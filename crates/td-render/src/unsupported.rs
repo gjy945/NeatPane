@@ -38,3 +38,35 @@ impl RenderBackend for UnsupportedRenderBackend {
         Err(RenderError::Unsupported)
     }
 }
+
+/// A desktop session that is never available off Windows.
+#[derive(Debug, Default)]
+pub struct DesktopSession;
+
+impl DesktopSession {
+    /// Always fails on unsupported platforms.
+    pub fn new() -> Result<Self, RenderError> {
+        Err(RenderError::Unsupported)
+    }
+
+    /// Always fails on unsupported platforms.
+    pub fn attach(&mut self) -> Result<(), RenderError> {
+        Err(RenderError::Unsupported)
+    }
+
+    /// Always fails on unsupported platforms.
+    pub fn present(&mut self) -> Result<(), RenderError> {
+        Err(RenderError::Unsupported)
+    }
+
+    /// Always fails on unsupported platforms.
+    pub fn run(&mut self) -> Result<(), RenderError> {
+        Err(RenderError::Unsupported)
+    }
+
+    /// No monitors are covered.
+    #[must_use]
+    pub fn monitor_count(&self) -> usize {
+        0
+    }
+}

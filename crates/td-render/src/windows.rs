@@ -13,13 +13,16 @@
 //! fails we fall back to `Progman`, which is the host on those builds.
 
 use td_core::{Dpi, Rect};
+use windows::Win32::Graphics::Gdi::HMONITOR as WindowsMonitor;
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows_sys::core::BOOL;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows_sys::Win32::Graphics::Gdi::{
     EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, FindWindowExW, FindWindowW, SendMessageTimeoutW, MONITORINFOF_PRIMARY, SMTO_NORMAL,
+    EnumWindows, FindWindowExW, FindWindowW, IsWindow, SendMessageTimeoutW, MONITORINFOF_PRIMARY,
+    SMTO_NORMAL,
 };
 
 use crate::{
@@ -151,6 +154,18 @@ unsafe extern "system" fn monitor_proc(
         let device = String::from_utf16_lossy(&info.szDevice[..device_len]);
         let bounds = info.monitorInfo.rcMonitor;
         let work = info.monitorInfo.rcWork;
+        let mut dpi_x = 96u32;
+        let mut dpi_y = 96u32;
+        // SAFETY: `monitor` is the HMONITOR supplied by the OS and the output
+        // pointers are valid for the call. Failure falls back to 96 DPI.
+        let _ = unsafe {
+            GetDpiForMonitor(
+                WindowsMonitor(monitor),
+                MDT_EFFECTIVE_DPI,
+                &mut dpi_x,
+                &mut dpi_y,
+            )
+        };
         search.targets.push(DesktopTarget {
             monitor_id: if device.is_empty() {
                 format!("monitor-{}", search.targets.len())
@@ -169,8 +184,7 @@ unsafe extern "system" fn monitor_proc(
                 (work.right - work.left).max(0) as u32,
                 (work.bottom - work.top).max(0) as u32,
             ),
-            // Per-monitor V2 DPI is wired in when surfaces are created.
-            dpi: Dpi::default(),
+            dpi: Dpi::new(dpi_x.max(1), dpi_y.max(1)),
             native_handle: search.host as usize,
             primary: info.monitorInfo.dwFlags & MONITORINFOF_PRIMARY != 0,
         });
@@ -233,6 +247,10 @@ impl DesktopHost for WindowsDesktopHost {
         self.host.is_some()
     }
 
+    fn is_host_alive(&self) -> bool {
+        self.host.is_some_and(|hwnd| unsafe { IsWindow(hwnd) != 0 })
+    }
+
     fn targets(&self) -> &[DesktopTarget] {
         &self.targets
     }
@@ -250,8 +268,8 @@ impl DesktopHost for WindowsDesktopHost {
 
 /// The Windows render backend.
 ///
-/// The surface factory is deliberately explicit about being unfinished until
-/// the D3D11/D2D/DComp pipeline lands.
+/// Each surface owns a child HWND under the desktop host, a D3D11 device and
+/// composition swap chain, a Direct2D context and a DirectComposition visual.
 #[derive(Debug)]
 pub struct WindowsRenderBackend {
     host: HWND,
@@ -279,13 +297,8 @@ impl RenderBackend for WindowsRenderBackend {
         &mut self,
         config: &SurfaceConfig,
     ) -> Result<Box<dyn DesktopSurface>, RenderError> {
-        let _ = config;
-        // Planned pipeline for the next step:
-        // - create a child HWND under `self.host`;
-        // - create a D3D11 device and DXGI swap chain;
-        // - wrap the back buffer in a D2D device context;
-        // - attach a DComp visual to the child HWND.
-        Err(RenderError::NotImplemented)
+        let surface = crate::surface::create_surface(self.host, config)?;
+        Ok(Box::new(surface))
     }
 }
 

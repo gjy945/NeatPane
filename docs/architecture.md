@@ -126,13 +126,17 @@ schema versions so a future migration can be inserted deliberately.
 
 ## 4. Rendering (`td-render`)
 
-- `windows-rs` is the only Win32/COM layer: `windows-sys` raw bindings for the
-  desktop host today, typed `windows` interfaces for D3D11/D2D/DComp as the
-  surface lands. The safe contracts are in [`contracts.md`](contracts.md).
-- Desktop surface: Direct3D 11 device, DirectComposition visual, Direct2D device
-  context, attached below the Explorer icon layer.
+- `windows-rs` is the only Win32/COM layer: `windows-sys` raw bindings for
+  host discovery and monitor enumeration, typed `windows` interfaces for
+  D3D11/D2D/DComp. The safe contracts are in [`contracts.md`](contracts.md).
+- Desktop surface: per monitor, a child HWND under the host, a Direct3D 11
+  device, a flip-sequential composition swap chain, a Direct2D device context
+  over the back buffer and a DirectComposition visual, attached below the
+  Explorer icon layer.
 - Host attachment: `Progman` / `WorkerW` discovery, re-attachment after Explorer
   restarts, per-monitor virtual-screen bounds.
+- `DesktopSession` owns the STA COM apartment, Per-Monitor V2 awareness, a
+  500 ms recovery timer and the Win32 message loop.
 - DPI: per-monitor V2 awareness; layout metrics are computed in DIPs and
   converted at render time.
 - Hot-plug: monitor topology changes update the safe layout snapshot, then the

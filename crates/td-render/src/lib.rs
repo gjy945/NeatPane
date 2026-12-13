@@ -1,17 +1,21 @@
-//! Desktop rendering contracts and the Windows WorkerW host.
+//! Desktop rendering contracts and the Windows D3D11/D2D/DComp layer.
 //!
 //! This crate is the only place allowed to touch Win32, Direct3D, Direct2D or
 //! DirectComposition. The rest of the application talks to the small traits in
 //! [`contract`] and never sees a raw handle.
 //!
-//! Step 3 establishes the contracts and the desktop-host attachment. The
-//! D3D11/D2D/DComp surface implementation plugs into [`RenderBackend`] in a
-//! later step; until then the Windows backend reports
-//! [`RenderError::NotImplemented`] instead of pretending to render.
+//! On Windows, [`DesktopSession`] attaches to the `Progman`/`WorkerW` host,
+//! creates one composition surface per monitor, and drives a placeholder grid
+//! through a thread timer. The session re-attaches after Explorer restarts and
+//! rebuilds surfaces when the display topology changes.
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
 mod contract;
+#[cfg(windows)]
+mod desktop;
+#[cfg(windows)]
+mod surface;
 #[cfg(not(windows))]
 mod unsupported;
 #[cfg(windows)]
@@ -21,7 +25,10 @@ pub use contract::{
     DesktopHost, DesktopSurface, DesktopTarget, RenderBackend, RenderError, SurfaceConfig,
 };
 
-#[cfg(not(windows))]
-pub use unsupported::{UnsupportedDesktopHost, UnsupportedRenderBackend};
+#[cfg(windows)]
+pub use desktop::DesktopSession;
 #[cfg(windows)]
 pub use windows::{WindowsDesktopHost, WindowsRenderBackend};
+
+#[cfg(not(windows))]
+pub use unsupported::{DesktopSession, UnsupportedDesktopHost, UnsupportedRenderBackend};

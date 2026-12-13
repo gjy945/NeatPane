@@ -74,6 +74,14 @@ pub trait DesktopHost {
     /// Returns whether the host is attached.
     fn is_attached(&self) -> bool;
 
+    /// Returns whether the native host window still exists.
+    ///
+    /// Explorer restarts destroy the host; callers use this to decide whether
+    /// to attach again before presenting.
+    fn is_host_alive(&self) -> bool {
+        self.is_attached()
+    }
+
     /// Returns the monitors discovered during the last attach or refresh.
     fn targets(&self) -> &[DesktopTarget];
 

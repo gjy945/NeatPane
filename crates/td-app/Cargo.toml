@@ -13,4 +13,5 @@ name = "neatpane"
 path = "src/main.rs"
 
 [dependencies]
+td-render = { path = "../td-render" }
 td-settings-ui = { path = "../td-settings-ui" }

@@ -62,7 +62,7 @@ point and lands after the first renderer and desktop-enumeration slices.
 | Phase | Scope | Status |
 | --- | --- | --- |
 | 0 | Workspace, `td-core` domain model, docs, CI | Done (`d25acea`) |
-| 1 | Desktop host and D3D11/D2D/DComp renderer | Contracts + WorkerW host done (`7c2c204`); surface next |
+| 1 | Desktop host and D3D11/D2D/DComp renderer | Surface, DPI, recovery and session done |
 | 2 | Slint settings application | Done (`00ccd19`) |
 | 3 | Desktop items and interaction | Next |
 | 4 | Widgets | Pending |
@@ -85,25 +85,20 @@ Delivered:
 Exit criteria: `cargo test --workspace` and clippy pass; `td-core` has no
 `unsafe`.
 
-### Phase 1 — Desktop host and renderer
+### Phase 1 — Desktop host and renderer (done)
 
-Delivered so far:
+Delivered:
 
 - `DesktopHost`, `DesktopSurface` and `RenderBackend` contracts;
-- `Progman`/`WorkerW` discovery, the `0x052C` spawn recipe, monitor enumeration
-  and work-area extraction;
-- an explicit `NotImplemented` surface factory so callers cannot mistake the
-  stub for a working renderer.
-
-Next:
-
-- create a child HWND under the WorkerW host for each monitor;
-- create the D3D11 device and DXGI swap chain;
-- create the D2D device context over the back buffer;
-- create the DComp device, target and visual tree;
-- render a placeholder page grid and commit one frame;
-- re-attach after Explorer restart and monitor topology changes;
-- per-monitor V2 DPI and device-loss recovery.
+- `Progman`/`WorkerW` discovery, the `0x052C` spawn recipe, monitor enumeration,
+  work-area extraction and per-monitor `GetDpiForMonitor`;
+- one child HWND per monitor, a D3D11 device with BGRA support, a flip-sequential
+  composition swap chain, a D2D device context over the back buffer, and a DComp
+  visual tree;
+- a transparent placeholder frame with a 96-DIP grid and card outlines;
+- `DesktopSession`: STA COM apartment, Per-Monitor V2 DPI awareness, a message
+  loop with a 500 ms recovery timer, re-attach after Explorer restart, rebuild
+  after topology changes, and `DeviceLost` recovery.
 
 Exit criteria: the overlay survives an Explorer restart; multi-monitor and
 mixed-DPI layouts match the virtual screen; the render crate remains the only

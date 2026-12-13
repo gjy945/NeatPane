@@ -24,15 +24,23 @@ attachment:
    `FindWindowExW` for the following `WorkerW`.
 4. Fall back to `Progman` when Windows 11 does not expose a separate WorkerW.
 
-`EnumDisplayMonitors` and `GetMonitorInfoW` produce monitor bounds and work
-areas. Per-monitor V2 DPI is attached when surfaces are created; until then the
-target reports 96 DPI.
+`EnumDisplayMonitors`, `GetMonitorInfoW` and `GetDpiForMonitor` produce monitor
+bounds, work areas and effective DPI.
 
-`WindowsRenderBackend::create_surface` intentionally returns
-`RenderError::NotImplemented`. The planned implementation is a child HWND under
-the host, a D3D11 device plus DXGI swap chain, a D2D context over the back
-buffer, and a DComp visual tree. Returning an error keeps callers from treating
-the stub as a working renderer.
+`WindowsRenderBackend::create_surface` builds, per monitor, a child HWND under
+the host (`WS_EX_NOREDIRECTIONBITMAP | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE |
+WS_EX_TOOLWINDOW`), a D3D11 device with BGRA support, a `FLIP_SEQUENTIAL`
+composition swap chain in `B8G8R8A8_UNORM` with premultiplied alpha, a D2D
+device context whose target is the back buffer, and a DComp target/visual rooted
+at the swap chain. The placeholder frame is transparent, with a faint 96-DIP grid
+and card outlines so the layer is visible while the item model is still being
+built.
+
+`DesktopSession` owns the single-threaded COM apartment, enables Per-Monitor V2
+DPI awareness, enumerates one surface per monitor, and runs a Win32 message
+loop. A 500 ms timer drives recovery: it re-attaches when the `Progman`/`WorkerW`
+host disappears (Explorer restart), rebuilds every surface when the monitor
+topology changes, and rebuilds after `DeviceLost` from `EndDraw` or `Present`.
 
 ## Media (`td-media`)
 
@@ -84,7 +92,6 @@ lists installed manifests, and removes by validated id.
 
 ## Next steps
 
-- Implement the D3D11/D2D/DComp surface and per-monitor DPI.
 - Connect the media worker to the wallpaper rule arbitration in `td-core`.
 - Add the first-party widget API and permission checks on top of `WidgetHost`.
 - Wire the settings ViewModel to persisted `td-core` documents.

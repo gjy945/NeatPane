@@ -1,0 +1,592 @@
+//! One D3D11/Direct2D/DirectComposition surface per monitor.
+
+use std::ffi::c_void;
+use std::mem::ManuallyDrop;
+use std::sync::OnceLock;
+
+use td_core::{Dpi, Rect};
+use windows::core::{Interface, BOOL, PCWSTR};
+use windows::Win32::Foundation::{
+    GetLastError, D2DERR_RECREATE_TARGET, ERROR_CLASS_ALREADY_EXISTS, HINSTANCE, HMODULE, HWND,
+    LPARAM, LRESULT, POINT, WPARAM,
+};
+use windows::Win32::Graphics::Direct2D::Common::{
+    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_RECT_F,
+};
+use windows::Win32::Graphics::Direct2D::{
+    D2D1CreateFactory, ID2D1Bitmap1, ID2D1Device, ID2D1DeviceContext, ID2D1Factory1, ID2D1Image,
+    ID2D1RenderTarget, D2D1_BITMAP_OPTIONS_CANNOT_DRAW, D2D1_BITMAP_OPTIONS_TARGET,
+    D2D1_BITMAP_PROPERTIES1, D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1_FACTORY_TYPE_SINGLE_THREADED,
+};
+use windows::Win32::Graphics::Direct3D::{
+    D3D_DRIVER_TYPE_HARDWARE, D3D_FEATURE_LEVEL_10_0, D3D_FEATURE_LEVEL_10_1,
+    D3D_FEATURE_LEVEL_11_0,
+};
+use windows::Win32::Graphics::Direct3D11::{
+    D3D11CreateDevice, ID3D11Device, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION,
+};
+use windows::Win32::Graphics::DirectComposition::{
+    DCompositionCreateDevice, IDCompositionDevice, IDCompositionTarget, IDCompositionVisual,
+};
+use windows::Win32::Graphics::Dxgi::Common::{
+    DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC,
+};
+use windows::Win32::Graphics::Dxgi::{
+    IDXGIAdapter, IDXGIDevice, IDXGIFactory2, IDXGIOutput, IDXGISurface, IDXGISwapChain1,
+    DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET, DXGI_PRESENT, DXGI_SCALING_STRETCH,
+    DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
+    DXGI_USAGE_RENDER_TARGET_OUTPUT,
+};
+use windows::Win32::Graphics::Gdi::ClientToScreen;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassW, SetWindowPos, HTTRANSPARENT,
+    HWND_BOTTOM, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WM_ERASEBKGND, WM_NCHITTEST,
+    WNDCLASSW, WNDCLASS_STYLES, WS_CHILD, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
+    WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_VISIBLE,
+};
+
+use crate::{DesktopSurface, RenderError, SurfaceConfig};
+
+const SURFACE_CLASS: &str = "NeatPaneDesktopSurface";
+const GRID_STEP_DIP: f32 = 96.0;
+
+/// A composition surface covering one monitor.
+pub(crate) struct WindowsSurface {
+    host: HWND,
+    hwnd: HWND,
+    dpi: Dpi,
+    width: u32,
+    height: u32,
+    transparent: bool,
+    _bitmap: Option<ID2D1Bitmap1>,
+    dcomp_visual: IDCompositionVisual,
+    dcomp_target: IDCompositionTarget,
+    dcomp_device: IDCompositionDevice,
+    d2d_target: ID2D1RenderTarget,
+    d2d_context: ID2D1DeviceContext,
+    swap_chain: IDXGISwapChain1,
+    _device: ID3D11Device,
+    vsync: bool,
+}
+
+pub(crate) fn create_surface(
+    host: *mut c_void,
+    config: &SurfaceConfig,
+) -> Result<WindowsSurface, RenderError> {
+    let host = HWND(host);
+    let width = config.target.bounds.width();
+    let height = config.target.bounds.height();
+    if width == 0 || height == 0 {
+        return Err(RenderError::Platform("empty monitor bounds".into()));
+    }
+
+    let (x, y) = position_for(host, config.target.bounds)?;
+    let hwnd = create_child_window(host, x, y, width as i32, height as i32)?;
+    match build_surface(host, hwnd, config) {
+        Ok(surface) => Ok(surface),
+        Err(error) => {
+            // SAFETY: `hwnd` was created above and is not owned by a surface.
+            let _ = unsafe { DestroyWindow(hwnd) };
+            Err(error)
+        }
+    }
+}
+
+impl DesktopSurface for WindowsSurface {
+    fn resize(&mut self, bounds: Rect, dpi: Dpi) -> Result<(), RenderError> {
+        let width = bounds.width();
+        let height = bounds.height();
+        if width == 0 || height == 0 {
+            return Err(RenderError::Platform("empty monitor bounds".into()));
+        }
+
+        let (x, y) = position_for(self.host, bounds)?;
+        // SAFETY: `self.hwnd` is a live child window and the flags only move
+        // and resize it without changing activation or z-order.
+        unsafe {
+            SetWindowPos(
+                self.hwnd,
+                None,
+                x,
+                y,
+                width as i32,
+                height as i32,
+                SWP_NOACTIVATE | SWP_NOZORDER,
+            )
+        }
+        .map_err(platform)?;
+
+        // SAFETY: release the D2D target before resizing its back buffer.
+        unsafe { self.d2d_context.SetTarget(None::<&ID2D1Image>) };
+        self._bitmap = None;
+
+        if width != self.width || height != self.height {
+            // SAFETY: no D2D target references the swap chain buffers now.
+            unsafe {
+                self.swap_chain.ResizeBuffers(
+                    0,
+                    width,
+                    height,
+                    DXGI_FORMAT_B8G8R8A8_UNORM,
+                    DXGI_SWAP_CHAIN_FLAG(0),
+                )
+            }
+            .map_err(platform)?;
+            self.width = width;
+            self.height = height;
+        }
+
+        self.dpi = dpi;
+        // SAFETY: the render target is live and used on the creating thread.
+        unsafe { self.d2d_target.SetDpi(dpi.x as f32, dpi.y as f32) };
+        self.attach_back_buffer()?;
+        self.render()?;
+        // SAFETY: the composition device is live and used on the creating thread.
+        unsafe { self.dcomp_device.Commit() }.map_err(platform)?;
+        Ok(())
+    }
+
+    fn present(&mut self) -> Result<(), RenderError> {
+        self.render()?;
+        let interval = if self.vsync { 1 } else { 0 };
+        // SAFETY: the swap chain is live and owned by this surface.
+        let result = unsafe { self.swap_chain.Present(interval, DXGI_PRESENT(0)) };
+        if result.is_err() {
+            if result == DXGI_ERROR_DEVICE_REMOVED || result == DXGI_ERROR_DEVICE_RESET {
+                return Err(RenderError::DeviceLost);
+            }
+            return Err(RenderError::Platform(
+                windows::core::Error::from_hresult(result).to_string(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn native_handle(&self) -> usize {
+        self.hwnd.0 as usize
+    }
+}
+
+impl Drop for WindowsSurface {
+    fn drop(&mut self) {
+        // SAFETY: release the composition target and the D2D target before the
+        // child window and the COM objects are dropped.
+        unsafe {
+            self.d2d_context.SetTarget(None::<&ID2D1Image>);
+            self._bitmap = None;
+            let _ = self.dcomp_target.SetRoot(None::<&IDCompositionVisual>);
+            let _ = self
+                .dcomp_visual
+                .SetContent(None::<&windows::core::IUnknown>);
+            let _ = self.dcomp_device.Commit();
+            let _ = DestroyWindow(self.hwnd);
+        }
+    }
+}
+
+fn build_surface(
+    host: HWND,
+    hwnd: HWND,
+    config: &SurfaceConfig,
+) -> Result<WindowsSurface, RenderError> {
+    let target = &config.target;
+    let width = target.bounds.width();
+    let height = target.bounds.height();
+    let device = create_d3d_device()?;
+    let dxgi_device: IDXGIDevice = device.cast().map_err(platform)?;
+    // SAFETY: the D3D11 device is live and on the creating thread.
+    let adapter = unsafe { dxgi_device.GetAdapter() }.map_err(platform)?;
+    // SAFETY: the adapter belongs to this device; the factory is queried from it.
+    let factory: IDXGIFactory2 = unsafe { adapter.GetParent() }.map_err(platform)?;
+
+    let description = DXGI_SWAP_CHAIN_DESC1 {
+        Width: width,
+        Height: height,
+        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+        Stereo: BOOL(0),
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
+        BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+        BufferCount: 2,
+        Scaling: DXGI_SCALING_STRETCH,
+        SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
+        AlphaMode: DXGI_ALPHA_MODE_PREMULTIPLIED,
+        Flags: 0,
+    };
+    // SAFETY: the device and factory are live; `None` means no output
+    // restriction, which is what a desktop surface wants.
+    let swap_chain = unsafe {
+        factory.CreateSwapChainForComposition(&device, &description, None::<&IDXGIOutput>)
+    }
+    .map_err(platform)?;
+
+    // SAFETY: the factory is live and used on the creating thread.
+    let d2d_factory: ID2D1Factory1 =
+        unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None) }.map_err(platform)?;
+    // SAFETY: the DXGI device is live and compatible with D2D interop.
+    let d2d_device: ID2D1Device =
+        unsafe { d2d_factory.CreateDevice(&dxgi_device) }.map_err(platform)?;
+    // SAFETY: the D2D device is live and used on the creating thread.
+    let d2d_context = unsafe { d2d_device.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE) }
+        .map_err(platform)?;
+    let d2d_target: ID2D1RenderTarget = d2d_context.cast().map_err(platform)?;
+    // SAFETY: the render target is live and used on the creating thread.
+    unsafe { d2d_target.SetDpi(target.dpi.x as f32, target.dpi.y as f32) };
+
+    // SAFETY: the DXGI device is live; DComp creation is on the same thread.
+    let dcomp_device: IDCompositionDevice =
+        unsafe { DCompositionCreateDevice(Some(&dxgi_device)) }.map_err(platform)?;
+    // SAFETY: the child window is live and the composition device is live.
+    let dcomp_target = unsafe { dcomp_device.CreateTargetForHwnd(hwnd, true) }.map_err(platform)?;
+    // SAFETY: the composition device is live.
+    let dcomp_visual = unsafe { dcomp_device.CreateVisual() }.map_err(platform)?;
+    // SAFETY: both objects belong to the same composition device.
+    unsafe { dcomp_target.SetRoot(&dcomp_visual) }.map_err(platform)?;
+    // SAFETY: the swap chain is a composition swap chain created above.
+    unsafe { dcomp_visual.SetContent(&swap_chain) }.map_err(platform)?;
+    // SAFETY: the composition device is live.
+    unsafe { dcomp_device.Commit() }.map_err(platform)?;
+
+    let mut surface = WindowsSurface {
+        host,
+        hwnd,
+        dpi: target.dpi,
+        width,
+        height,
+        transparent: config.transparent,
+        _device: device,
+        swap_chain,
+        d2d_context,
+        d2d_target,
+        dcomp_device,
+        dcomp_target,
+        dcomp_visual,
+        _bitmap: None,
+        vsync: config.vsync,
+    };
+    surface.attach_back_buffer()?;
+    Ok(surface)
+}
+
+impl WindowsSurface {
+    fn attach_back_buffer(&mut self) -> Result<(), RenderError> {
+        // SAFETY: the swap chain is live and has at least one buffer.
+        let surface: IDXGISurface = unsafe { self.swap_chain.GetBuffer(0) }.map_err(platform)?;
+        let properties = D2D1_BITMAP_PROPERTIES1 {
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+            },
+            dpiX: self.dpi.x as f32,
+            dpiY: self.dpi.y as f32,
+            bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+            colorContext: ManuallyDrop::new(None),
+        };
+        // SAFETY: the surface is a DXGI back buffer and the properties are valid.
+        let bitmap = unsafe {
+            self.d2d_context
+                .CreateBitmapFromDxgiSurface(&surface, Some(&properties))
+        }
+        .map_err(platform)?;
+        // SAFETY: the bitmap belongs to this device context.
+        unsafe { self.d2d_context.SetTarget(&bitmap) };
+        self._bitmap = Some(bitmap);
+        Ok(())
+    }
+
+    fn render(&mut self) -> Result<(), RenderError> {
+        let width = self.width as f32 * 96.0 / self.dpi.x.max(1) as f32;
+        let height = self.height as f32 * 96.0 / self.dpi.y.max(1) as f32;
+
+        let transparent = D2D1_COLOR_F {
+            r: 0.0,
+            g: 0.0,
+            b: 0.0,
+            a: 0.0,
+        };
+        let opaque = D2D1_COLOR_F {
+            r: 0.04,
+            g: 0.05,
+            b: 0.07,
+            a: 1.0,
+        };
+        let panel_color = D2D1_COLOR_F {
+            r: 0.01,
+            g: 0.02,
+            b: 0.03,
+            a: 0.10,
+        };
+        let grid_color = D2D1_COLOR_F {
+            r: 1.0,
+            g: 1.0,
+            b: 1.0,
+            a: 0.12,
+        };
+        let card_color = D2D1_COLOR_F {
+            r: 1.0,
+            g: 1.0,
+            b: 1.0,
+            a: 0.06,
+        };
+        let accent_color = D2D1_COLOR_F {
+            r: 0.0,
+            g: 0.63,
+            b: 0.84,
+            a: 0.45,
+        };
+
+        // Create brushes before BeginDraw so a failure cannot leave the target
+        // inside a draw block.
+        // SAFETY: the render target is live and used on the creating thread.
+        let (panel, grid, card, accent) = unsafe {
+            let panel = self
+                .d2d_target
+                .CreateSolidColorBrush(&panel_color, None)
+                .map_err(platform)?;
+            let grid = self
+                .d2d_target
+                .CreateSolidColorBrush(&grid_color, None)
+                .map_err(platform)?;
+            let card = self
+                .d2d_target
+                .CreateSolidColorBrush(&card_color, None)
+                .map_err(platform)?;
+            let accent = self
+                .d2d_target
+                .CreateSolidColorBrush(&accent_color, None)
+                .map_err(platform)?;
+            (panel, grid, card, accent)
+        };
+
+        // SAFETY: all drawing happens on the creating thread and the target is
+        // large enough for the monitor-sized surface.
+        unsafe {
+            self.d2d_target.BeginDraw();
+            if self.transparent {
+                self.d2d_target.Clear(Some(&transparent));
+            } else {
+                self.d2d_target.Clear(Some(&opaque));
+            }
+
+            let full = D2D_RECT_F {
+                left: 0.0,
+                top: 0.0,
+                right: width,
+                bottom: height,
+            };
+            self.d2d_target.FillRectangle(&full, &panel);
+
+            let mut x = GRID_STEP_DIP;
+            while x < width {
+                let line = D2D_RECT_F {
+                    left: x,
+                    top: 0.0,
+                    right: x + 1.0,
+                    bottom: height,
+                };
+                self.d2d_target.FillRectangle(&line, &grid);
+                x += GRID_STEP_DIP;
+            }
+            let mut y = GRID_STEP_DIP;
+            while y < height {
+                let line = D2D_RECT_F {
+                    left: 0.0,
+                    top: y,
+                    right: width,
+                    bottom: y + 1.0,
+                };
+                self.d2d_target.FillRectangle(&line, &grid);
+                y += GRID_STEP_DIP;
+            }
+
+            let margin = 64.0;
+            let gap = 24.0;
+            let columns = 4.0;
+            let card_width = (width - margin * 2.0 - gap * (columns - 1.0)) / columns;
+            let card_height = 120.0;
+            if card_width > 80.0 {
+                for row in 0..2 {
+                    for column in 0..4 {
+                        let left = margin + column as f32 * (card_width + gap);
+                        let top = GRID_STEP_DIP + row as f32 * (card_height + gap);
+                        let card_rect = D2D_RECT_F {
+                            left,
+                            top,
+                            right: left + card_width,
+                            bottom: top + card_height,
+                        };
+                        self.d2d_target.FillRectangle(&card_rect, &card);
+                        let accent_rect = D2D_RECT_F {
+                            left,
+                            top,
+                            right: left + card_width,
+                            bottom: top + 3.0,
+                        };
+                        self.d2d_target.FillRectangle(&accent_rect, &accent);
+                    }
+                }
+            }
+        }
+
+        match unsafe { self.d2d_target.EndDraw(None, None) } {
+            Ok(()) => Ok(()),
+            Err(error) if error.code() == D2DERR_RECREATE_TARGET => Err(RenderError::DeviceLost),
+            Err(error) => Err(RenderError::Platform(error.to_string())),
+        }
+    }
+}
+
+fn create_d3d_device() -> Result<ID3D11Device, RenderError> {
+    let levels = [
+        D3D_FEATURE_LEVEL_11_0,
+        D3D_FEATURE_LEVEL_10_1,
+        D3D_FEATURE_LEVEL_10_0,
+    ];
+    let mut device = None;
+    // SAFETY: all output pointers are valid and the adapter is intentionally
+    // left to the driver to select.
+    unsafe {
+        D3D11CreateDevice(
+            None::<&IDXGIAdapter>,
+            D3D_DRIVER_TYPE_HARDWARE,
+            HMODULE::default(),
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            Some(&levels),
+            D3D11_SDK_VERSION,
+            Some(&mut device),
+            None,
+            None,
+        )
+    }
+    .map_err(platform)?;
+    device.ok_or_else(|| RenderError::Platform("D3D11CreateDevice returned no device".into()))
+}
+
+fn ensure_window_class() -> Result<HINSTANCE, RenderError> {
+    static CLASS: OnceLock<Result<(), String>> = OnceLock::new();
+
+    let instance = module_instance()?;
+    let class_instance = HINSTANCE(instance.0);
+    let result = CLASS.get_or_init(|| {
+        let class_name = wide(SURFACE_CLASS);
+        let class = WNDCLASSW {
+            style: WNDCLASS_STYLES::default(),
+            lpfnWndProc: Some(surface_wndproc),
+            cbClsExtra: 0,
+            cbWndExtra: 0,
+            hInstance: class_instance,
+            hIcon: Default::default(),
+            hCursor: Default::default(),
+            hbrBackground: Default::default(),
+            lpszMenuName: PCWSTR::null(),
+            lpszClassName: PCWSTR(class_name.as_ptr()),
+        };
+        // SAFETY: `class` points to a valid WNDCLASSW whose class name stays
+        // alive for the duration of the call.
+        let atom = unsafe { RegisterClassW(&class) };
+        if atom == 0 {
+            // SAFETY: GetLastError has no preconditions.
+            let error = unsafe { GetLastError() };
+            if error != ERROR_CLASS_ALREADY_EXISTS {
+                return Err(format!("RegisterClassW failed: {error:?}"));
+            }
+        }
+        Ok(())
+    });
+
+    match result {
+        Ok(()) => Ok(instance),
+        Err(message) => Err(RenderError::Platform(message.clone())),
+    }
+}
+
+fn module_instance() -> Result<HINSTANCE, RenderError> {
+    // SAFETY: a null module name asks for the current executable.
+    let module = unsafe { GetModuleHandleW(PCWSTR::null()) }.map_err(platform)?;
+    Ok(HINSTANCE(module.0))
+}
+
+fn create_child_window(
+    host: HWND,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+) -> Result<HWND, RenderError> {
+    let instance = ensure_window_class()?;
+    let class_name = wide(SURFACE_CLASS);
+    let ex_style =
+        WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP | WS_EX_TRANSPARENT;
+    let style = WS_CHILD | WS_VISIBLE;
+
+    // SAFETY: the class is registered and the parent is a live desktop host.
+    let hwnd = unsafe {
+        CreateWindowExW(
+            ex_style,
+            PCWSTR(class_name.as_ptr()),
+            PCWSTR::null(),
+            style,
+            x,
+            y,
+            width,
+            height,
+            Some(host),
+            None,
+            Some(instance),
+            None,
+        )
+    }
+    .map_err(platform)?;
+
+    // Keep the surface below any existing desktop children (icons on builds
+    // that host them under Progman).
+    // SAFETY: `hwnd` is a live child window.
+    let _ = unsafe {
+        SetWindowPos(
+            hwnd,
+            Some(HWND_BOTTOM),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        )
+    };
+    Ok(hwnd)
+}
+
+fn position_for(host: HWND, bounds: Rect) -> Result<(i32, i32), RenderError> {
+    let mut origin = POINT { x: 0, y: 0 };
+    // SAFETY: `host` is a live window and `origin` is a valid POINT.
+    let ok = unsafe { ClientToScreen(host, &mut origin) };
+    if !ok.as_bool() {
+        return Err(RenderError::Platform("ClientToScreen failed".into()));
+    }
+    Ok((bounds.left - origin.x, bounds.top - origin.y))
+}
+
+unsafe extern "system" fn surface_wndproc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    match message {
+        WM_NCHITTEST => LRESULT(HTTRANSPARENT as isize),
+        WM_ERASEBKGND => LRESULT(1),
+        // SAFETY: forwarding to the default procedure is the documented
+        // behavior for messages this window does not handle.
+        _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
+    }
+}
+
+fn wide(value: &str) -> Vec<u16> {
+    value.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+fn platform(error: windows::core::Error) -> RenderError {
+    RenderError::Platform(error.to_string())
+}

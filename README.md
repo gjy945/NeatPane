@@ -10,7 +10,10 @@ demand and destroyed when closed.
 ## Status
 
 Early Rust rewrite. The workspace, pure domain model, architecture, and roadmap
-are in place. Feature crates are migrated step by step, with each step committed.
+are in place. Phase 1 attaches to the Explorer desktop, renders one transparent
+Direct2D page grid per monitor through DirectComposition, follows per-monitor
+DPI, and recovers from Explorer restarts and device loss. Feature crates are
+migrated step by step, with each step committed.
 
 ## Build
 
@@ -22,7 +25,13 @@ cargo build --workspace
 cargo test --workspace
 ```
 
-The host binary is `target\debug\neatpane.exe`.
+The host binary is `target\debug\neatpane.exe`:
+
+```powershell
+cargo run -p td-app                  # desktop wallpaper layer
+cargo run -p td-app -- --settings    # Slint settings window
+cargo run -p td-app -- --once        # attach, present one frame, exit
+```
 
 ## Workspace
 
