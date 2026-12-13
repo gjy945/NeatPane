@@ -126,7 +126,9 @@ schema versions so a future migration can be inserted deliberately.
 
 ## 4. Rendering (`td-render`)
 
-- `windows-rs` is the only Win32/COM layer.
+- `windows-rs` is the only Win32/COM layer: `windows-sys` raw bindings for the
+  desktop host today, typed `windows` interfaces for D3D11/D2D/DComp as the
+  surface lands. The safe contracts are in [`contracts.md`](contracts.md).
 - Desktop surface: Direct3D 11 device, DirectComposition visual, Direct2D device
   context, attached below the Explorer icon layer.
 - Host attachment: `Progman` / `WorkerW` discovery, re-attachment after Explorer
@@ -163,8 +165,8 @@ The settings application uses Slint and is never resident.
 
 ## 6. Media (`td-media`)
 
-- libmpv lives on its own worker thread. The public API is `apply`, `pause`,
-  `resume`, `stop`, `set_volume`, `set_muted`, and state events.
+- libmpv lives on its own worker thread. The public API is `load`, `pause`,
+  `stop`, `set_volume`, `set_muted`, and typed command/event messages.
 - Volume defaults to 50% and is not muted; legacy zero-volume/muted state is
   not inherited.
 - Non-16:9 video is filled with a cover crop.

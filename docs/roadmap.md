@@ -1,221 +1,515 @@
-# NeatPane Roadmap
+# NeatPane migration roadmap
 
-Each phase ends with a working, tested increment and a commit on `main`.
+This roadmap describes how the Rust rewrite reaches feature parity with the
+previous C++ desktop organizer, and where the Windows-specific risks are. Each
+phase ends with a working, tested increment and a commit on `main`.
 
-## Phase 0 — Workspace and domain core (this step)
+## 1. Migration strategy
+
+### 1.1 Port behavior, not code
+
+The previous C++ application is a behavioral reference. The new repository has
+a fresh history and a different architecture, so phases port *behavior and data
+formats*, not source files:
+
+- domain rules (grid layout, wallpaper priority, widget semantics) are
+  re-expressed in `td-core` and covered by unit tests;
+- Win32/COM behavior is re-expressed behind the safe contracts in `td-render`;
+- the legacy data files are read by a dedicated importer and never written.
+
+### 1.2 Vertical slices, not a big bang
+
+Each phase should produce a runnable slice:
+
+1. domain model and tests;
+2. platform contract and implementation;
+3. UI or shell integration;
+4. manual acceptance on a real desktop.
+
+A phase is not done when the code compiles; it is done when the acceptance
+checks below pass on Windows 10 and Windows 11, at 100% and 125% DPI, on a
+multi-monitor setup.
+
+### 1.3 Safety boundary
+
+- `td-core` has `#![forbid(unsafe_code)]` and no platform dependency.
+- `td-render` is the only crate allowed to touch Win32, COM, D3D11, D2D or
+  DComp. It exposes safe handles, frame callbacks and event-driven types.
+- `td-media` keeps libmpv pointers inside a worker thread; callers only send
+  commands and receive events.
+- `td-lua` runs each widget in a restricted Lua state with quotas.
+- `hook-dll` has no dependency beyond the hook protocol and stays small enough
+  to unload quickly.
+
+### 1.4 Parallel tracks
+
+The renderer, media, Lua and settings tracks can advance independently once
+their contracts are stable. The composition root (`td-app`) is the integration
+point and lands after the first renderer and desktop-enumeration slices.
+
+### 1.5 Rollback and dual run
+
+- The old application and its data stay untouched until the importer and the
+  acceptance matrix pass.
+- The new application writes only to its own data directory until the user
+  explicitly imports legacy data.
+- Every schema is versioned; backups are validated before restore.
+- Risky features (HTML wallpaper, taskbar hook, WebView2) sit behind runtime
+  flags so they can be disabled without removing the rest of the app.
+
+## 2. Phase status and deliverables
+
+| Phase | Scope | Status |
+| --- | --- | --- |
+| 0 | Workspace, `td-core` domain model, docs, CI | Done (`d25acea`) |
+| 1 | Desktop host and D3D11/D2D/DComp renderer | Contracts + WorkerW host done (`7c2c204`); surface next |
+| 2 | Slint settings application | Done (`00ccd19`) |
+| 3 | Desktop items and interaction | Next |
+| 4 | Widgets | Pending |
+| 5 | Lua platform | Sandbox + package skeleton done (`7c2c204`); runtime next |
+| 6 | Media and wallpapers | mpv worker + store skeleton done (`7c2c204`); wiring next |
+| 7 | Search, dock, shell | Pending |
+| 8 | Taskbar hook | Pending |
+| 9 | Packaging and release | Pending |
+
+### Phase 0 — Workspace and domain core (done)
+
+Delivered:
+
+- eight-crate Cargo workspace and Windows CI;
+- `td-core` geometry, multi-monitor grid layout, occupancy, hot-plug, offline
+  pages, eight wallpaper rules with priority arbitration, versioned JSON
+  persistence;
+- architecture, contracts and roadmap documents.
+
+Exit criteria: `cargo test --workspace` and clippy pass; `td-core` has no
+`unsafe`.
+
+### Phase 1 — Desktop host and renderer
+
+Delivered so far:
+
+- `DesktopHost`, `DesktopSurface` and `RenderBackend` contracts;
+- `Progman`/`WorkerW` discovery, the `0x052C` spawn recipe, monitor enumeration
+  and work-area extraction;
+- an explicit `NotImplemented` surface factory so callers cannot mistake the
+  stub for a working renderer.
+
+Next:
+
+- create a child HWND under the WorkerW host for each monitor;
+- create the D3D11 device and DXGI swap chain;
+- create the D2D device context over the back buffer;
+- create the DComp device, target and visual tree;
+- render a placeholder page grid and commit one frame;
+- re-attach after Explorer restart and monitor topology changes;
+- per-monitor V2 DPI and device-loss recovery.
+
+Exit criteria: the overlay survives an Explorer restart; multi-monitor and
+mixed-DPI layouts match the virtual screen; the render crate remains the only
+crate with Win32 `unsafe`.
+
+### Phase 2 — Slint settings application (done)
+
+Delivered:
+
+- `theme.slint` light/dark tokens, 8/12 px radii, hairlines and card shadows;
+- sidebar navigation, top title/search bar, rounded cards;
+- wallpaper rule matrix, volume/mute controls, monitor grid previews;
+- Rust view model mapping rule rows to `td-core::WallpaperRules`;
+- on-demand lifecycle: `SettingsWindow::open()` creates the Slint window and
+  `close()` drops it.
+
+Exit criteria: opening/closing settings repeatedly leaves no extra window or
+Slint thread; theme switching updates every control; rule and volume edits
+update the view model.
+
+### Phase 3 — Desktop items and interaction
 
 Deliverables:
 
-- Cargo workspace with eight crates.
-- `td-core`: geometry, multi-monitor grid layout, occupancy, hot-plug,
-  offline pages, eight wallpaper rules with priority arbitration, versioned
-  JSON persistence, and unit tests.
-- Architecture and roadmap documents.
-- Windows CI for format, clippy, tests, and build.
+- shell desktop enumeration (icons, names, PIDLs, system items);
+- icon extraction and bitmap caching per DPI;
+- grid placement, persistence, page navigation, first/last page pins;
+- hit testing, marquee selection, keyboard navigation, rename;
+- OLE drag/drop in and out, context menus, new-file menu;
+- desktop hide/restore and Explorer icon-layer toggling.
 
-Acceptance:
+Dependencies: Phase 1 surface and hit-test regions.
 
-- `cargo test --workspace` passes.
-- `cargo clippy --workspace --all-targets -- -D warnings` passes.
-- `td-core` contains no `unsafe`.
+Exit criteria: layout survives restart and monitor topology changes; drag/drop
+works with Explorer and external apps; no icon duplication or z-order
+regressions.
 
-## Phase 1 — Desktop host and renderer
-
-Deliverables:
-
-- `td-render` safe API: device, composition surface, frame callback, resize.
-- `Progman`/`WorkerW` discovery and attachment below the icon layer.
-- Re-attach after Explorer restart.
-- Per-monitor V2 DPI, virtual-screen bounds, monitor hot-plug events.
-- A visible placeholder grid rendered with Direct2D.
-
-Acceptance:
-
-- Overlay survives Explorer restart.
-- Multi-monitor and mixed-DPI layouts match the virtual screen.
-- The render crate is the only crate with Win32 `unsafe`.
-
-## Phase 2 — Slint settings application
+### Phase 4 — Widgets
 
 Deliverables:
 
-- Slint `theme.slint` with light/dark tokens, 8/12 px radii, hairlines, shadows.
-- Navigation shell, top search bar, rounded card sections.
-- Wallpaper rule matrix, volume slider, monitor/grid preview components.
-- View model and Rust command/event bridge.
-- On-demand lifecycle: create on open, destroy on close, no resident Slint
-  window or render thread.
+- collection, collection group, file categories, folder mapping, file group;
+- resize/move handles, scrolling, search, tabs, category filters;
+- widget context menus and persisted widget state;
+- widget preview and add-widget menu.
 
-Acceptance:
+Dependencies: Phase 3 item model and hit testing.
 
-- Opening/closing settings repeatedly leaves no extra window or thread.
-- Theme switching updates all controls without a restart.
-- Rules and volume changes apply to the media layer immediately.
+Exit criteria: every widget can be added, resized, moved, renamed and removed;
+layout/key migration preserves existing desktop content.
 
-## Phase 3 — Desktop items and interaction
+### Phase 5 — Lua platform
 
-Deliverables:
+Delivered so far:
 
-- Shell desktop enumeration (icons, names, PIDLs, system items).
-- Icon extraction and bitmap caching.
-- Grid placement, persistence, page navigation, first/last page pins.
-- Hit testing, marquee selection, keyboard navigation, rename.
-- OLE drag/drop in and out, context menus, new-file menu.
-- Desktop hide/restore and Explorer icon-layer toggling.
+- `LuaSandbox` with `StdLib::ALL_SAFE`, dangerous globals removed, memory cap
+  and instruction budget;
+- `neatpane` host API (`log`, `storage_get`, `storage_set`);
+- `WidgetPackage` validation and a package store with path/symlink checks.
 
-Acceptance:
+Next:
 
-- Desktop layout survives restart and monitor topology changes.
-- Drag/drop works with Explorer and external applications.
-- No Explorer icon duplication or z-order regressions.
-
-## Phase 4 — Widgets
-
-Deliverables:
-
-- Collection, collection group, file categories, folder mapping, file group.
-- Resize/move handles, scrolling, search, tabs, category filters.
-- Widget context menus and persisted widget state.
-- Widget preview and add-widget menu.
-
-Acceptance:
-
-- Every widget can be added, resized, moved, renamed, and removed.
-- Layout/key migration preserves existing desktop content.
-
-## Phase 5 — Lua platform
-
-Deliverables:
-
-- `td-lua` sandbox, quotas, permission model, package manager.
-- Built-in widgets: analog/digital clock, month calendar, agenda, reminders,
+- per-widget runtime instances and host permissions;
+- built-in widgets: analog/digital clock, month calendar, agenda, reminders,
   system monitor, media controls, sticky note, Pomodoro, RSS reader, quick
-  launcher.
-- Development hot reload and package validation.
+  launcher;
+- development hot reload and a compatibility layer for existing packages.
 
-Acceptance:
+Exit criteria: existing widget packages load through the compatibility layer;
+a failed reload keeps the last known good VM; the sandbox cannot escape its
+quotas or file boundaries.
 
-- Existing widget packages load through a compatibility layer.
-- A failed reload keeps the last known good VM.
+### Phase 6 — Media and wallpapers
 
-## Phase 6 — Media and wallpapers
+Delivered so far:
 
-Deliverables:
+- `MediaEngine` command/event worker and `MediaBackend` contract;
+- `MpvBackend` runtime loading of `mpv-2.dll`/`libmpv-2.dll`;
+- `WallpaperStore` atomic imports, path validation and a `Downloader` seam.
 
-- libmpv worker, apply/pause/resume/stop, volume/mute, cover crop.
-- Eight-rule engine wired to system state.
-- Wallpaper store search, downloads, progress, HTML package extraction.
-- WebView2 HTML wallpaper host created only while an HTML wallpaper is active.
-- Wallpaper rotation and playback persistence.
+Next:
 
-Acceptance:
+- wire the eight-rule engine to live system state (foreground window,
+  fullscreen, audio sessions, power, screen saver);
+- apply/pause/resume/stop and volume/mute through the worker;
+- cover crop, frame-rate limit, playback persistence;
+- store search, download progress, HTML package extraction;
+- WebView2 HTML wallpaper host created only while an HTML wallpaper is active;
+- wallpaper rotation.
 
-- Video and HTML wallpapers share the same rule decisions.
-- Static/video wallpapers leave zero WebView2 processes.
-- Restart restores the active wallpaper.
+Exit criteria: video and HTML wallpapers share the same rule decisions;
+static/video wallpapers leave zero WebView2 processes; restart restores the
+active wallpaper.
 
-## Phase 7 — Search, dock, shell
-
-Deliverables:
-
-- Quick navigation with sections, search, app index, Everything IPC.
-- Dock and floating dock, running-window previews, magnification, folder stacks.
-- Tray menu, global hotkeys, desktop passthrough.
-- Full data backup, restore, and migration.
-
-Acceptance:
-
-- Quick navigation launches items from every content source.
-- Dock previews reflect live window state.
-- Backup/restore round-trips layouts, settings, packages, and widget storage.
-
-## Phase 8 — Taskbar hook
+### Phase 7 — Search, dock and shell
 
 Deliverables:
 
-- `hook-dll` with shared-memory protocol and per-taskbar appearance.
-- Glass/acrylic styles, content theme, dynamic rules.
-- Hot reload without leaving Explorer locked.
+- quick navigation with sections, search, app index and Everything IPC;
+- dock and floating dock, running-window previews, magnification, folder
+  stacks;
+- tray menu, global hotkeys, desktop passthrough;
+- full data backup, restore and migration.
 
-Acceptance:
+Exit criteria: quick navigation launches from every content source; dock
+previews reflect live window state; backup/restore round-trips layouts,
+settings, packages and widget storage.
 
-- Explorer restart re-injects the hook cleanly.
-- The hook can be replaced without restarting Explorer.
-
-## Phase 9 — Packaging and release
+### Phase 8 — Taskbar hook
 
 Deliverables:
 
-- Portable ZIP, MSIX, symbols, and release notes.
-- Versioned artifacts and checksums.
-- Microsoft Store identity and display names.
-- License and third-party notices for libmpv, WebView2 loader, Slint, mlua.
+- `hook-dll` with a versioned shared-memory protocol and per-taskbar appearance;
+- glass/acrylic styles, content theme and dynamic rules;
+- hot reload without leaving Explorer locked.
 
-Acceptance:
+Exit criteria: Explorer restart re-injects the hook cleanly; the hook can be
+replaced without restarting Explorer, or the first upgrade explains why it
+cannot.
 
-- Portable and MSIX builds start from a clean machine.
-- Store package updates preserve the package identity.
+### Phase 9 — Packaging and release
 
-## Windows pitfalls checklist
+Deliverables:
 
-### `WorkerW` / `Progman` differences
+- portable ZIP, MSIX, symbols and release notes;
+- versioned artifacts and checksums;
+- Microsoft Store identity and display names;
+- license and third-party notices for libmpv, WebView2 loader, Slint and mlua.
 
-- Windows 10 and 11 create different `WorkerW` hierarchies. Probe both
-  `Progman` children and top-level `WorkerW` windows, and re-probe after
-  Explorer restarts.
-- Never assume a fixed child index. Match by window class and the presence of
-  the `SHELLDLL_DefView` child.
-- Keep `SWP_NOZORDER` on every position change; omitting it can bring the host
-  above the icon layer.
+Exit criteria: portable and MSIX builds start on a clean machine; Store updates
+preserve the package identity.
 
-### COM lifetimes
+## 3. Feature parity matrix
 
-- Keep every COM pointer on the thread that created it.
-- Do not hold raw pointers across an Explorer restart or device loss.
-- Release Direct2D/D3D/DComp interfaces before the device; use RAII wrappers.
-- `CoInitializeEx` should be balanced, and UI-thread COM should stay STA.
+| Area | Must have for first public beta | Later |
+| --- | --- | --- |
+| Desktop layer | WorkerW attach, multi-monitor, DPI, Explorer restart | Per-monitor animations, HDR |
+| Items | Enumerate, place, rename, open, drag/drop, menus | Inline previews, stacks |
+| Widgets | Collections, categories, folder mapping | Advanced filters, sharing |
+| Lua | Sandbox, host API, built-in widgets, package install | Visual editor, marketplace |
+| Media | libmpv video, eight rules, volume/mute | HDR, multi-audio tracks |
+| HTML | WebView2 composition host, package assets | DevTools, remote debugging |
+| Search | Desktop, apps, folders, Everything IPC | Semantic ranking |
+| Dock | Dock, floating dock, previews, hotkeys | Magnification tuning |
+| Hook | Per-taskbar appearance, hot reload | Animated taskbar themes |
+| Data | Import legacy data, backup/restore | Cloud sync |
 
-### DirectComposition and Direct2D
+## 4. Windows deep-water guide
 
-- Recreate device-dependent resources after device loss.
-- Handle `D2DERR_RECREATE_TARGET` and `DXGI_ERROR_DEVICE_REMOVED`.
-- Resize composition surfaces on DPI/monitor changes, not only window resize.
-- Use premultiplied alpha for layered/transparent visuals.
+### 4.1 `Progman` / `WorkerW` differences
 
-### HTML wallpaper zero-copy
+**What changes between Windows versions**
 
-- Mount WebView2 as a child of the desktop layer below the icon layer.
-- Map the wallpaper folder through a virtual host so relative css/js assets load.
-- Create the WebView2 environment only while an HTML wallpaper is active; drop
-  it when switching to static or video wallpapers.
-- Never put the WebView2 host above the icon layer; use `SWP_NOZORDER` and
-  explicit composition z-order.
+- Windows 10 and Windows 11 22H2/23H2 create a top-level `WorkerW` behind the
+  desktop icons after `Progman` receives `0x052C`.
+- Windows 11 24H2 sometimes keeps the wallpaper host in `Progman`, or changes
+  which `WorkerW` owns the wallpaper. Widgets/Copilot updates have moved this
+  topology before.
+- Explorer restarts destroy the host window and every child surface.
 
-### Drag and drop
+**Rules**
 
-- Register the OLE drop target on the correct thread and window.
+- Probe at startup and after `WM_DISPLAYCHANGE`, `WM_DPICHANGED`, and every
+  Explorer restart.
+- Never assume a fixed child index. Find the window that owns a
+  `SHELLDLL_DefView` child, then look for the following `WorkerW`; fall back to
+  `Progman`.
+- Use `SendMessageTimeoutW` with `SMTO_ABORTIFHUNG` and a short timeout; never
+  block the UI thread.
+- Parent each per-monitor surface to the host. Use `SWP_NOACTIVATE`; use
+  `SWP_NOZORDER` only for position-only changes, not when establishing the
+  initial z-order.
+- Do not fight Wallpaper Engine or other wallpaper hosts. Detect a foreign
+  host, disable the desktop layer, and explain the conflict.
+- Keep one surface per monitor; the host spans the virtual screen, but each
+  surface has its own bounds and DPI.
+
+**Test matrix**: Windows 10 22H2, Windows 11 23H2, Windows 11 24H2; Explorer
+restart; light/dark; 100%/125%/150% DPI; two monitors with different DPI;
+monitor unplug/replug while the app is running.
+
+### 4.2 COM smart-pointer lifetimes
+
+**Thread model**
+
+- The UI thread is STA (`CoInitializeEx(COINIT_APARTMENTTHREADED)`); the render
+  thread owns D3D11/D2D/DComp and is initialized explicitly.
+- D3D11 devices are thread-safe, but D2D device contexts and DComp devices are
+  not. Create and use them on one render thread; pass snapshots, not COM
+  pointers, back to the UI.
+- Do not mark COM wrappers `Send`/`Sync` unless the interface is agile. If a
+  cross-thread call is needed, marshal through the render-thread actor.
+
+**Ownership**
+
+- windows-rs `Interface` clones add a reference; prefer `Option<Interface>` and
+  explicit `take()` when release order matters.
+- Rust drops struct fields in declaration order. A `DComp` visual holds a
+  reference to the D3D device, so release in this order: visual tree/target,
+  D2D context, D2D device, D3D context, D3D device, DXGI factory.
+- Never hold raw pointers across an Explorer restart, display change, or device
+  loss.
+- Balance `CoInitializeEx`; use RAII guards. Do not call COM from `DllMain`.
+
+**Device loss**
+
+- Handle `DXGI_ERROR_DEVICE_REMOVED`, `DXGI_ERROR_DEVICE_RESET` and
+  `D2DERR_RECREATE_TARGET`.
+- Separate device-independent resources (icon bytes, text strings, layout) from
+  device-dependent resources (bitmaps, brushes, swap chains); rebuild only the
+  latter.
+- Recreate the composition target after a device loss; do not reuse stale
+  visuals.
+
+**Debugging**: enable the D3D11 debug layer and D2D debug level in debug
+builds; watch the debug output for live-object leaks at shutdown.
+
+### 4.3 HTML wallpaper zero-copy
+
+**Composition, not capture**
+
+- Use `CreateCoreWebView2CompositionController` and set
+  `put_RootVisualTarget` to a DComp visual. This is the zero-copy path: WebView2
+  renders into the composition tree.
+- Do not use `CapturePreview` for a live wallpaper; it copies frames and cannot
+  keep up.
+- Set the WebView2 default background to transparent (alpha 0) and use
+  premultiplied alpha on the D2D/D3D surface.
+- Forward mouse and keyboard input to the composition controller only when the
+  desktop layer is interactive; otherwise the desktop keeps input.
+
+**Security and assets**
+
+- Map the wallpaper package through
+  `SetVirtualHostNameToFolderMapping`; never expose an arbitrary local folder.
+- Extract HTML packages into a validated directory; reject zip-slip entries and
+  symlinks.
+- Deny permission requests by default; allow only what the wallpaper manifest
+  declares.
+- Never pass `--disable-web-security` or remote-debugging flags in production.
+
+**Lifecycle**
+
+- Create the WebView2 environment and controller only while an HTML wallpaper
+  is active.
+- On switch to static/video, close the controller, drop the environment and
+  wait for the WebView2 processes to exit. Static/video wallpapers must leave
+  zero WebView2 processes.
+- Detect the Evergreen runtime with
+  `GetAvailableCoreWebView2BrowserVersionString`; show a clear fallback message
+  when it is missing.
+- The WebView2 GPU process can lose its device independently; recreate the
+  composition visual and reload the page if needed.
+
+**Rules**: `Keep` keeps rendering, `Pause` hides or suspends the controller,
+`Stop` closes it. The same arbitration result must drive video and HTML
+wallpapers.
+
+### 4.4 Hook DLL hot reload and file occupancy
+
+**The problem**
+
+Explorer loads `NeatPaneTaskbarHook.dll` into its own process. While loaded, the
+file is locked; an in-place replacement fails with a sharing violation. A hook
+crash takes Explorer down with it.
+
+**Replacement strategy**
+
+1. Ship versioned file names, e.g. `NeatPaneTaskbarHook-1.3.12.0.dll`.
+2. Inject the new version under a new name; the old file stays locked but the
+   new file is not.
+3. Perform a handshake over versioned shared memory plus a named event: the new
+   hook signals ready, the app stops sending to the old hook.
+4. Export an unload entry point; remove hooks, free shared memory, then
+   `FreeLibraryAndExitThread` from a worker thread.
+5. Delete the old file on the next launch, or let the installer clean it up.
+6. If the installed old hook has no unload support, require one Explorer
+   restart for the first upgrade and explain the side effect.
+
+**Protocol and safety**
+
+- Shared memory contains only fixed-size fields and offsets, never pointers.
+  Include `magic`, `version`, `size` and a writer mutex.
+- Validate the version before reading; a mismatched hook must fail closed.
+- Do not do COM, DLL loading, or blocking waits in `DllMain`. Do work on a
+  worker thread or in the hook callback.
+- Wrap callbacks and fail open; a panic or access violation in the hook must not
+  take down Explorer.
+- Match Explorer's architecture (x64); sign the DLL; EDR/anti-cheat products
+  may block injection.
+- Re-inject after Explorer restart and re-create the shared memory.
+
+**Acceptance**: install v1, hot-upgrade to v2 without restarting Explorer,
+restart Explorer and verify re-injection, then uninstall and verify the DLL is
+released.
+
+### 4.5 Other Windows traps
+
+**DPI and monitors**
+
+- Use per-monitor V2 awareness. Handle `WM_DPICHANGED`, `WM_DISPLAYCHANGE` and
+  `WM_SETTINGCHANGE`.
+- Never cache scaled pixels across DPI changes; re-rasterize icons and text.
+- The virtual-screen origin can be negative and can move; compute page bounds
+  from the current topology, not from an assumed `(0, 0)`.
+
+**Shell and OLE**
+
+- `OleInitialize` on the UI thread; keep `IDropTarget`/`IDataObject` reference
+  counts balanced.
 - Forward `IContextMenu2/3` messages for shell menus.
-- Rebind drag sources after every widget rebuild.
+- Extract icons with `IShellItemImageFactory` and cache by PIDL + size + DPI;
+  never block the UI on a slow network item.
 
-### Taskbar hook hot reload
+**libmpv**
 
-- Keep `hook-dll` dependency-light.
-- Preflight-check that Explorer is not holding the DLL before replacing it.
-- Use a versioned shared-memory protocol and a named ready event.
-- If the old hook is still loaded, require an Explorer restart for the first
-  upgrade.
+- Ship `mpv-2.dll` beside the executable; load from the app directory, not the
+  current working directory. Use `SetDefaultDllDirectories` and validate the
+  DLL hash/signature to reduce hijacking risk.
+- Handle no-GPU and remote-desktop sessions; fall back to software or a static
+  wallpaper.
+- Keep all mpv calls on the worker thread; the UI only sends commands.
 
-### DPI and multi-monitor
+**WebView2 runtime**
 
-- Use per-monitor V2 awareness.
-- Convert layout units at render time; never cache scaled pixels across DPI
+- Evergreen runtime detection is mandatory; MSIX can declare the runtime as a
+  dependency, portable builds need a clear installer path.
+- Offline installations need a fixed-version runtime or a documented
+  requirement.
+
+**MSIX and portable data**
+
+- The package identity is immutable once published; only display names change.
+- Portable data lives beside the executable; MSIX data lives in `LocalState`.
+  The importer must handle both and keep a rollback copy.
+- The install directory may be read-only; never write settings there in MSIX
+  mode.
+
+**Single instance, tray, hotkeys**
+
+- Use a named mutex for single instance and a named pipe/`WM_COPYDATA` to
+  activate the existing process.
+- `Shell_NotifyIcon` needs `NIM_SETVERSION`; re-add the icon after Explorer
+  restart.
+- Register global hotkeys on the UI thread and release them on exit; report
+  conflicts instead of silently failing.
+
+**Power and session**
+
+- Handle `WM_POWERBROADCAST`, suspend/resume, lock and screen-saver events. The
+  wallpaper rule engine must see these transitions even when no foreground
+  window changes.
+- Do not assume the audio session list is stable; re-enumerate on device
   changes.
-- Recompute page bounds when the virtual screen origin changes.
 
-### MSIX and data
+**Security**
 
-- The package identity (`identityName` / package family name) is immutable once
-  published; only display names can change safely.
-- Migrate portable and `LocalState` data with copy-on-write semantics, and keep
-  the old files for rollback.
-- Validate backup manifests before replacing live data.
+- Validate every archive path (zip slip), Lua package path and wallpaper id.
+- Do not auto-elevate; request elevation only for actions that need it.
+- Treat downloaded wallpapers and widget packages as untrusted data.
+
+## 5. Cutover and acceptance
+
+### 5.1 Legacy data import
+
+- Read legacy layout/settings files with a dedicated, read-only importer.
+- Map old monitor/page/widget identifiers into the new domain model; keep
+  unknown fields for diagnostics.
+- Copy wallpaper files and widget packages into the new store; verify hashes.
+- Write a migration report (imported, skipped, failed) and keep the original
+  data untouched.
+
+### 5.2 Acceptance matrix
+
+Run on Windows 10 and Windows 11, at 100% and 125% DPI, with one and two
+monitors:
+
+1. first launch, settings open/close, theme switch;
+2. Explorer restart and re-attach;
+3. monitor unplug/replug and mixed DPI;
+4. desktop item open/rename/drag/drop;
+5. widget add/resize/move/persist;
+6. Lua package install, run, quota failure, reload;
+7. video wallpaper rules (foreground, fullscreen, audio, battery);
+8. HTML wallpaper on/off and zero WebView2 processes after switch;
+9. search, dock and hotkeys;
+10. taskbar hook inject, hot reload, Explorer restart;
+11. backup/restore and legacy import;
+12. portable ZIP and MSIX install/update/uninstall.
+
+### 5.3 Rollback
+
+- Keep the previous application version and data directory until the new
+  version passes the matrix.
+- Schema versions are monotonic; a downgrade requires an explicit export/import,
+  never an in-place edit.
+- The first public beta keeps the legacy importer read-only so users can return
+  to the old app without losing data.
+
+## 6. Immediate next steps
+
+1. Implement the D3D11/D2D/DComp surface behind `WindowsRenderBackend` and
+   render a placeholder grid.
+2. Add the `td-app` composition root: message loop, render host, settings
+   command channel and a tray stub.
+3. Port desktop enumeration and icon extraction into `td-app`/`td-render`.
+4. Wire `td-core` settings and the Slint view model to persisted documents.
+5. Connect the media worker to the wallpaper rule engine with live system
+   state.
