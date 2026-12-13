@@ -4353,6 +4353,7 @@ dependencies = [
  "td-core",
  "td-render",
  "td-settings-ui",
+ "windows",
 ]
 
 [[package]]

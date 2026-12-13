@@ -45,10 +45,17 @@ topology changes, and rebuilds after `DeviceLost` from `EndDraw` or `Present`.
 The desktop scene is a `Vec<ItemVisual>` in virtual-desktop pixel coordinates.
 `DesktopSession::set_items` filters the scene per monitor and calls
 `DesktopSurface::set_items`; the Windows surface draws each item as a rounded
-card, a category-colored tile and a DirectWrite label. Item placement and hit
-testing are platform-neutral and live in `td-core::items`. The session
-hit-tests the cursor position on its recovery timer and highlights the item
-under the pointer; the overlay itself is still click-through.
+card, a shell icon (or a category-colored tile while none is available) and a
+DirectWrite label. Item placement and hit testing are platform-neutral and live
+in `td-core::items`. The session hit-tests the cursor position on its recovery
+timer and highlights the item under the pointer; the overlay itself is still
+click-through.
+
+Icons stay outside the renderer's platform boundary: `td-app` asks
+`IShellItemImageFactory` for a 96 px image, converts it to premultiplied BGRA
+through WIC and shares it as `Arc<IconImage>`. The surface uploads each icon once
+into a Direct2D bitmap and reuses it while the `Arc` pointer and item id are
+unchanged.
 
 ## Media (`td-media`)
 

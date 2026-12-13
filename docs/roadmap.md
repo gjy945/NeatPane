@@ -129,14 +129,16 @@ Delivered so far:
   `.lnk` / `.url` label cleanup;
 - automatic per-monitor grid metrics derived from the work area and effective
   DPI;
-- item rendering: rounded card, category-colored tile and DirectWrite label,
-  filtered per monitor by `DesktopSession::set_items`;
+- item rendering: rounded card, shell icon or category-colored tile, and a
+  DirectWrite label, filtered per monitor by `DesktopSession::set_items`;
+- real shell icons through `IShellItemImageFactory` and WIC, uploaded once per
+  item and cached by `Arc` identity;
 - cursor hit testing on the recovery timer with a hover highlight.
 
 Next:
 
 - shell namespace enumeration for virtual items and PIDLs;
-- real icon extraction through WIC and per-DPI bitmap caching;
+- per-DPI icon reloading and a persistent icon cache;
 - mouse capture for click, drag and double-click (hover hit testing already
   works), selection, keyboard navigation and rename;
 - grid placement persistence, page navigation, first/last page pins;

@@ -1,14 +1,21 @@
 //! Maps enumerated desktop items onto per-monitor grid pages.
 
+use std::collections::HashMap;
+use std::sync::Arc;
+
 use td_core::{DesktopItem, Dpi, GridMetrics, ItemKind, ItemPlacement, Layout, Monitor, Rect};
-use td_render::{DesktopTarget, ItemKind as RenderItemKind, ItemVisual};
+use td_render::{DesktopTarget, IconImage, ItemKind as RenderItemKind, ItemVisual};
 
 /// Builds the render scene for the current monitors.
 ///
 /// Monitors are filled left to right; items that do not fit on any monitor are
 /// omitted from the scene for now and stay in the placement result.
 #[must_use]
-pub fn build_scene(items: &[DesktopItem], targets: &[DesktopTarget]) -> Vec<ItemVisual> {
+pub fn build_scene(
+    items: &[DesktopItem],
+    targets: &[DesktopTarget],
+    icons: &HashMap<String, Arc<IconImage>>,
+) -> Vec<ItemVisual> {
     if items.is_empty() || targets.is_empty() {
         return Vec::new();
     }
@@ -53,6 +60,7 @@ pub fn build_scene(items: &[DesktopItem], targets: &[DesktopTarget]) -> Vec<Item
                 kind: render_kind(placed.item.kind),
                 bounds,
                 selected: false,
+                icon: icons.get(&placed.item.id).cloned(),
             })
         })
         .collect()
@@ -98,9 +106,12 @@ fn render_kind(kind: ItemKind) -> RenderItemKind {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
     use super::{build_scene, grid_metrics};
     use td_core::{DesktopItem, Dpi, ItemKind, Rect};
-    use td_render::DesktopTarget;
+    use td_render::{DesktopTarget, IconImage};
 
     fn target(id: &str, left: i32, primary: bool) -> DesktopTarget {
         DesktopTarget {
@@ -139,15 +150,25 @@ mod tests {
     #[test]
     fn scene_starts_on_the_left_monitor_and_overflows() {
         let targets = [target("m1", 0, true), target("m2", 1920, false)];
-        let scene = build_scene(&items(100), &targets);
+        let scene = build_scene(&items(100), &targets, &HashMap::new());
         assert_eq!(scene.len(), 100);
         assert!(scene[0].bounds.left < 1920);
         assert!(scene[99].bounds.left >= 1920);
     }
 
     #[test]
+    fn scene_attaches_matching_icons() {
+        let icon = Arc::new(IconImage::new(1, 1, vec![0, 0, 0, 0]).expect("icon"));
+        let mut icons = HashMap::new();
+        icons.insert("item-0".to_owned(), icon.clone());
+
+        let scene = build_scene(&items(1), &[target("m1", 0, true)], &icons);
+        assert_eq!(scene[0].icon.as_deref(), Some(icon.as_ref()));
+    }
+
+    #[test]
     fn empty_inputs_produce_an_empty_scene() {
-        assert!(build_scene(&[], &[target("m1", 0, true)]).is_empty());
-        assert!(build_scene(&items(2), &[]).is_empty());
+        assert!(build_scene(&[], &[target("m1", 0, true)], &HashMap::new()).is_empty());
+        assert!(build_scene(&items(2), &[], &HashMap::new()).is_empty());
     }
 }

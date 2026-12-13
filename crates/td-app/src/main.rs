@@ -5,6 +5,7 @@
 //! attaches, presents a single frame and exits so the renderer can be
 //! smoke-tested without an interactive session.
 
+mod desktop_icons;
 mod desktop_items;
 mod desktop_layout;
 
@@ -46,9 +47,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn run_desktop() -> Result<(), Box<dyn std::error::Error>> {
-    let (mut session, items) = open_session()?;
+    let (mut session, items, icons) = open_session()?;
     println!(
-        "neatpane: attached to the desktop on {} monitor(s) with {items} item(s)",
+        "neatpane: attached to the desktop on {} monitor(s) with {items} item(s), {icons} icon(s)",
         session.monitor_count()
     );
     session.run()?;
@@ -56,21 +57,22 @@ fn run_desktop() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn run_once() -> Result<(), Box<dyn std::error::Error>> {
-    let (mut session, items) = open_session()?;
+    let (mut session, items, icons) = open_session()?;
     session.present()?;
     println!(
-        "neatpane: presented one frame on {} monitor(s) with {items} item(s)",
+        "neatpane: presented one frame on {} monitor(s) with {items} item(s), {icons} icon(s)",
         session.monitor_count()
     );
     Ok(())
 }
 
-fn open_session() -> Result<(DesktopSession, usize), Box<dyn std::error::Error>> {
+fn open_session() -> Result<(DesktopSession, usize, usize), Box<dyn std::error::Error>> {
     let mut session = DesktopSession::new()?;
     let items = desktop_items::enumerate_desktop_items();
-    let scene = desktop_layout::build_scene(&items, &session.targets());
+    let icons = desktop_icons::load_icons(&items);
+    let scene = desktop_layout::build_scene(&items, &session.targets(), &icons);
     session.set_items(scene);
-    Ok((session, items.len()))
+    Ok((session, items.len(), icons.len()))
 }
 
 fn run_settings() -> Result<(), Box<dyn std::error::Error>> {

@@ -1,8 +1,9 @@
 //! One D3D11/Direct2D/DirectComposition surface per monitor.
 
+use std::collections::HashMap;
 use std::ffi::c_void;
 use std::mem::ManuallyDrop;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use td_core::{Dpi, Rect};
 use windows::core::{Interface, BOOL, PCWSTR};
@@ -11,12 +12,13 @@ use windows::Win32::Foundation::{
     LPARAM, LRESULT, POINT, WPARAM,
 };
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_RECT_F,
+    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_U,
 };
 use windows::Win32::Graphics::Direct2D::{
     D2D1CreateFactory, ID2D1Bitmap1, ID2D1Device, ID2D1DeviceContext, ID2D1Factory1, ID2D1Image,
-    ID2D1RenderTarget, D2D1_BITMAP_OPTIONS_CANNOT_DRAW, D2D1_BITMAP_OPTIONS_TARGET,
-    D2D1_BITMAP_PROPERTIES1, D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1_DRAW_TEXT_OPTIONS_CLIP,
+    ID2D1RenderTarget, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+    D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_OPTIONS_TARGET, D2D1_BITMAP_PROPERTIES1,
+    D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1_DRAW_TEXT_OPTIONS_CLIP,
     D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_ROUNDED_RECT,
 };
 use windows::Win32::Graphics::Direct3D::{
@@ -53,7 +55,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_VISIBLE,
 };
 
-use crate::{DesktopSurface, ItemKind, ItemVisual, RenderError, SurfaceConfig};
+use crate::{DesktopSurface, IconImage, ItemKind, ItemVisual, RenderError, SurfaceConfig};
 
 const SURFACE_CLASS: &str = "NeatPaneDesktopSurface";
 const GRID_STEP_DIP: f32 = 96.0;
@@ -68,6 +70,7 @@ pub(crate) struct WindowsSurface {
     height: u32,
     transparent: bool,
     items: Vec<ItemVisual>,
+    icon_cache: HashMap<String, CachedIcon>,
     _bitmap: Option<ID2D1Bitmap1>,
     dcomp_visual: IDCompositionVisual,
     dcomp_target: IDCompositionTarget,
@@ -79,6 +82,11 @@ pub(crate) struct WindowsSurface {
     swap_chain: IDXGISwapChain1,
     _device: ID3D11Device,
     vsync: bool,
+}
+
+struct CachedIcon {
+    pointer: usize,
+    bitmap: ID2D1Bitmap1,
 }
 
 pub(crate) fn create_surface(
@@ -160,7 +168,17 @@ impl DesktopSurface for WindowsSurface {
     }
 
     fn set_items(&mut self, items: Vec<ItemVisual>) {
+        self.icon_cache.retain(|id, cached| {
+            items.iter().any(|item| {
+                item.id == *id
+                    && item
+                        .icon
+                        .as_ref()
+                        .is_some_and(|icon| Arc::as_ptr(icon) as usize == cached.pointer)
+            })
+        });
         self.items = items;
+        self.build_icon_cache();
     }
 
     fn present(&mut self) -> Result<(), RenderError> {
@@ -305,6 +323,7 @@ fn build_surface(
         height,
         transparent: config.transparent,
         items: Vec::new(),
+        icon_cache: HashMap::new(),
         _device: device,
         swap_chain,
         d2d_context,
@@ -345,6 +364,60 @@ impl WindowsSurface {
         unsafe { self.d2d_context.SetTarget(&bitmap) };
         self._bitmap = Some(bitmap);
         Ok(())
+    }
+
+    fn build_icon_cache(&mut self) {
+        let pending: Vec<(String, usize, Arc<IconImage>)> = self
+            .items
+            .iter()
+            .filter_map(|item| {
+                let icon = item.icon.clone()?;
+                let pointer = Arc::as_ptr(&icon) as usize;
+                if self
+                    .icon_cache
+                    .get(&item.id)
+                    .is_some_and(|cached| cached.pointer == pointer)
+                {
+                    return None;
+                }
+                Some((item.id.clone(), pointer, icon))
+            })
+            .collect();
+
+        for (id, pointer, icon) in pending {
+            if let Some(bitmap) = self.create_icon_bitmap(&icon) {
+                self.icon_cache.insert(id, CachedIcon { pointer, bitmap });
+            }
+        }
+    }
+
+    fn create_icon_bitmap(&self, icon: &IconImage) -> Option<ID2D1Bitmap1> {
+        let properties = D2D1_BITMAP_PROPERTIES1 {
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+            },
+            dpiX: 96.0,
+            dpiY: 96.0,
+            bitmapOptions: D2D1_BITMAP_OPTIONS_NONE,
+            colorContext: ManuallyDrop::new(None),
+        };
+        let size = D2D_SIZE_U {
+            width: icon.width,
+            height: icon.height,
+        };
+        let stride = icon.width.checked_mul(4)?;
+        // SAFETY: `pixels` has `width * height * 4` bytes, as validated by
+        // `IconImage::new`, and the device context is live on this thread.
+        unsafe {
+            self.d2d_context.CreateBitmap(
+                size,
+                Some(icon.pixels.as_ptr() as *const c_void),
+                stride,
+                &properties,
+            )
+        }
+        .ok()
     }
 
     fn render(&mut self) -> Result<(), RenderError> {
@@ -569,24 +642,40 @@ impl WindowsSurface {
                 let icon_size = (item_width * 0.42).clamp(20.0, 40.0);
                 let icon_left = left + (item_width - icon_size) / 2.0;
                 let icon_top = top + 10.0;
-                let icon_shape = D2D1_ROUNDED_RECT {
-                    rect: D2D_RECT_F {
+                if let Some(cached) = self.icon_cache.get(&item.id) {
+                    let icon_rect = D2D_RECT_F {
                         left: icon_left,
                         top: icon_top,
                         right: icon_left + icon_size,
                         bottom: icon_top + icon_size,
-                    },
-                    radiusX: icon_size * 0.25,
-                    radiusY: icon_size * 0.25,
-                };
-                let kind_brush = match item.kind {
-                    ItemKind::File => &file,
-                    ItemKind::Folder => &folder,
-                    ItemKind::Shortcut => &shortcut,
-                    ItemKind::Other => &other,
-                };
-                self.d2d_target
-                    .FillRoundedRectangle(&icon_shape, kind_brush);
+                    };
+                    self.d2d_target.DrawBitmap(
+                        &cached.bitmap,
+                        Some(&icon_rect as *const D2D_RECT_F),
+                        1.0,
+                        D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                        None,
+                    );
+                } else {
+                    let icon_shape = D2D1_ROUNDED_RECT {
+                        rect: D2D_RECT_F {
+                            left: icon_left,
+                            top: icon_top,
+                            right: icon_left + icon_size,
+                            bottom: icon_top + icon_size,
+                        },
+                        radiusX: icon_size * 0.25,
+                        radiusY: icon_size * 0.25,
+                    };
+                    let kind_brush = match item.kind {
+                        ItemKind::File => &file,
+                        ItemKind::Folder => &folder,
+                        ItemKind::Shortcut => &shortcut,
+                        ItemKind::Other => &other,
+                    };
+                    self.d2d_target
+                        .FillRoundedRectangle(&icon_shape, kind_brush);
+                }
 
                 if !item.label.is_empty() {
                     let label_rect = D2D_RECT_F {

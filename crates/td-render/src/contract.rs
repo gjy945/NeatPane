@@ -1,5 +1,7 @@
 //! Platform-neutral rendering contracts.
 
+use std::sync::Arc;
+
 use td_core::{Dpi, Rect};
 use thiserror::Error;
 
@@ -79,6 +81,35 @@ pub enum ItemKind {
     Other,
 }
 
+/// A ready-to-upload icon bitmap.
+///
+/// Pixels are premultiplied BGRA, row-major, with `width * 4` bytes per row.
+/// The shell layer extracts and resizes icons; the renderer only uploads them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IconImage {
+    /// Bitmap width in pixels.
+    pub width: u32,
+    /// Bitmap height in pixels.
+    pub height: u32,
+    /// Premultiplied BGRA pixels.
+    pub pixels: Vec<u8>,
+}
+
+impl IconImage {
+    /// Creates an icon bitmap if the buffer matches the dimensions.
+    #[must_use]
+    pub fn new(width: u32, height: u32, pixels: Vec<u8>) -> Option<Self> {
+        let expected = (width as usize)
+            .checked_mul(height as usize)?
+            .checked_mul(4)?;
+        (width > 0 && height > 0 && pixels.len() == expected).then_some(Self {
+            width,
+            height,
+            pixels,
+        })
+    }
+}
+
 /// One desktop item to draw.
 ///
 /// `bounds` uses virtual-desktop pixel coordinates, the same space as
@@ -96,6 +127,8 @@ pub struct ItemVisual {
     pub bounds: Rect,
     /// Whether the item is highlighted (pointer or selection).
     pub selected: bool,
+    /// Extracted shell icon, shared by every monitor that draws the item.
+    pub icon: Option<Arc<IconImage>>,
 }
 
 /// Attaches the renderer to the desktop host and enumerates monitors.
@@ -149,7 +182,7 @@ pub trait RenderBackend {
 
 #[cfg(test)]
 mod tests {
-    use super::{DesktopTarget, SurfaceConfig};
+    use super::{DesktopTarget, IconImage, SurfaceConfig};
     use td_core::{Dpi, Rect};
 
     fn target() -> DesktopTarget {
@@ -170,5 +203,12 @@ mod tests {
         assert!(config.vsync);
         assert!(config.transparent);
         assert_eq!(config.target, target);
+    }
+
+    #[test]
+    fn icon_image_rejects_mismatched_buffers() {
+        assert!(IconImage::new(2, 2, vec![0; 16]).is_some());
+        assert!(IconImage::new(2, 2, vec![0; 15]).is_none());
+        assert!(IconImage::new(0, 2, Vec::new()).is_none());
     }
 }
