@@ -10,6 +10,7 @@ mod desktop_icons;
 mod desktop_items;
 mod desktop_layout;
 mod desktop_open;
+mod layout_store;
 
 use std::process::ExitCode;
 use std::time::Duration;
@@ -96,11 +97,13 @@ fn open_session(
 
     let items = desktop_items::enumerate_desktop_items();
     let icons = desktop_icons::load_icons(&items);
-    let scene = desktop_layout::build_scene(&items, &session.targets(), &icons);
-    session.set_items(scene);
+    let saved = layout_store::load();
+    let scene = desktop_layout::build_scene(&items, &session.targets(), &icons, &saved);
+    session.set_items(scene.visuals);
     session.set_action_handler(desktop_open::action_handler(&items));
 
     if take_over {
+        layout_store::save(&scene.placements);
         session.take_over_icons()?;
     }
     Ok((session, items.len(), icons.len()))

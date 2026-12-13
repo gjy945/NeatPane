@@ -1,11 +1,11 @@
 //! Desktop items and their placement on grid pages.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
 use crate::geometry::{Point, Rect};
-use crate::layout::{GridCell, GridOccupancy, GridSpan, Layout, PageId};
+use crate::layout::{GridCell, GridOccupancy, GridSpan, Layout, MonitorId, PageId};
 
 /// Stable identifier for a desktop item.
 pub type ItemId = String;
@@ -78,6 +78,17 @@ impl PlacedItem {
     }
 }
 
+/// A persisted position for one item on one monitor.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedPlacement {
+    /// Item identity.
+    pub item_id: ItemId,
+    /// Monitor that owns the page.
+    pub monitor_id: MonitorId,
+    /// Top-left cell on that monitor's page.
+    pub cell: GridCell,
+}
+
 /// The result of assigning items to page grids.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ItemPlacement {
@@ -94,13 +105,71 @@ impl ItemPlacement {
     /// placement is a single pass over the item list.
     #[must_use]
     pub fn auto_place(items: &[DesktopItem], layout: &Layout, pages: &[PageId]) -> Self {
+        Self::arrange(items, layout, pages, &[])
+    }
+
+    /// Places items using saved positions first, then fills the rest.
+    ///
+    /// Saved entries are accepted only when the item still exists, its monitor
+    /// is online, its page is active, and the cell is inside the grid and free.
+    /// Everything else falls back to automatic placement.
+    #[must_use]
+    pub fn arrange(
+        items: &[DesktopItem],
+        layout: &Layout,
+        pages: &[PageId],
+        saved: &[SavedPlacement],
+    ) -> Self {
         let span = GridSpan::default();
+        let mut by_id: BTreeMap<&str, &DesktopItem> = BTreeMap::new();
+        for item in items {
+            by_id.entry(item.id.as_str()).or_insert(item);
+        }
+
         let mut occupancy: BTreeMap<PageId, GridOccupancy> = BTreeMap::new();
+        let mut placed_ids: BTreeSet<&str> = BTreeSet::new();
         let mut placements = Vec::with_capacity(items.len());
+
+        for entry in saved {
+            if placed_ids.contains(entry.item_id.as_str()) {
+                continue;
+            }
+            let Some(item) = by_id.get(entry.item_id.as_str()) else {
+                continue;
+            };
+            let Some(page_id) = layout.assignments.get(&entry.monitor_id) else {
+                continue;
+            };
+            if !pages.iter().any(|active| active == page_id) {
+                continue;
+            }
+            let Some(page) = layout.pages.get(page_id) else {
+                continue;
+            };
+            if !page.metrics.accepts(entry.cell, span) {
+                continue;
+            }
+
+            let occupied = occupancy.entry(page_id.clone()).or_default();
+            if !occupied.is_free(entry.cell, span) {
+                continue;
+            }
+            occupied.mark(entry.cell, span);
+            placed_ids.insert(item.id.as_str());
+            placements.push(PlacedItem {
+                item: (*item).clone(),
+                page_id: page_id.clone(),
+                cell: entry.cell,
+            });
+        }
+
         let mut unplaced = Vec::new();
         let mut page_index = 0;
-
         for item in items {
+            if placed_ids.contains(item.id.as_str()) {
+                continue;
+            }
+
             let mut placed = None;
             while page_index < pages.len() {
                 let page_id = &pages[page_index];
@@ -157,7 +226,7 @@ impl ItemPlacement {
 
 #[cfg(test)]
 mod tests {
-    use super::{DesktopItem, ItemKind, ItemPlacement};
+    use super::{DesktopItem, ItemKind, ItemPlacement, SavedPlacement};
     use crate::geometry::{Dpi, Point, Rect};
     use crate::layout::{GridCell, GridMetrics, Layout, Monitor, PageId};
 
@@ -253,6 +322,84 @@ mod tests {
         let pages = vec!["missing".into(), "p1".into()];
         let placement = ItemPlacement::auto_place(&items(1), &layout, &pages);
         assert_eq!(placement.placements[0].page_id, "p1");
+    }
+
+    #[test]
+    fn saved_positions_are_restored() {
+        let (layout, pages) = layout_with_pages();
+        let saved = [SavedPlacement {
+            item_id: "item-1".into(),
+            monitor_id: "m1".into(),
+            cell: GridCell::new(2, 1),
+        }];
+
+        let placement = ItemPlacement::arrange(&items(2), &layout, &pages, &saved);
+        let item_1 = placement
+            .placements
+            .iter()
+            .find(|placed| placed.item.id == "item-1")
+            .expect("item-1");
+        assert_eq!(item_1.cell, GridCell::new(2, 1));
+
+        let item_0 = placement
+            .placements
+            .iter()
+            .find(|placed| placed.item.id == "item-0")
+            .expect("item-0");
+        assert_eq!(item_0.cell, GridCell::new(0, 0));
+    }
+
+    #[test]
+    fn invalid_saved_positions_fall_back_to_auto_placement() {
+        let (layout, pages) = layout_with_pages();
+        let saved = [
+            SavedPlacement {
+                item_id: "item-0".into(),
+                monitor_id: "missing".into(),
+                cell: GridCell::new(0, 0),
+            },
+            SavedPlacement {
+                item_id: "item-1".into(),
+                monitor_id: "m1".into(),
+                cell: GridCell::new(99, 99),
+            },
+        ];
+
+        let placement = ItemPlacement::arrange(&items(2), &layout, &pages, &saved);
+        assert_eq!(placement.len(), 2);
+        assert_eq!(placement.placements[0].cell, GridCell::new(0, 0));
+        assert_eq!(placement.placements[1].cell, GridCell::new(1, 0));
+    }
+
+    #[test]
+    fn duplicate_saved_cells_are_placed_once() {
+        let (layout, pages) = layout_with_pages();
+        let saved = [
+            SavedPlacement {
+                item_id: "item-0".into(),
+                monitor_id: "m1".into(),
+                cell: GridCell::new(1, 1),
+            },
+            SavedPlacement {
+                item_id: "item-1".into(),
+                monitor_id: "m1".into(),
+                cell: GridCell::new(1, 1),
+            },
+        ];
+
+        let placement = ItemPlacement::arrange(&items(2), &layout, &pages, &saved);
+        let item_0 = placement
+            .placements
+            .iter()
+            .find(|placed| placed.item.id == "item-0")
+            .expect("item-0");
+        let item_1 = placement
+            .placements
+            .iter()
+            .find(|placed| placed.item.id == "item-1")
+            .expect("item-1");
+        assert_eq!(item_0.cell, GridCell::new(1, 1));
+        assert_eq!(item_1.cell, GridCell::new(0, 0));
     }
 
     #[test]

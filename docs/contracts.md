@@ -59,6 +59,14 @@ surface receives mouse input: a left click selects an item, a double click emits
 minimal Open/Exit menu. Mouse coordinates come from `lParam` and are mapped to
 virtual-desktop pixels with `ClientToScreen`.
 
+`td-core::items::ItemPlacement::arrange` applies saved positions before falling
+back to automatic placement. A saved entry is accepted only when the item still
+exists, its monitor is online, its page is active, and its cell is inside the
+grid and free; everything else is auto-placed. `td-app` stores the resulting
+`SavedPlacement` list in `%APPDATA%\NeatPane\item-layout.json` through the
+versioned `ItemLayoutDocument` (schema 1). Positions are saved on takeover so
+new files get appended cells instead of shifting the existing layout.
+
 Icons stay outside the renderer's platform boundary: `td-app` asks
 `IShellItemImageFactory` for a 96 px image, converts it to premultiplied BGRA
 through WIC and shares it as `Arc<IconImage>`. The surface uploads each icon once

@@ -137,7 +137,9 @@ Delivered so far:
 - takeover of Explorer's icon layer, restored on exit and through
   `--restore-icons`, with bounded `--seconds` runs for smoke tests;
 - mouse input: click selection, double-click open through `DesktopAction`, and
-  a minimal Open/Exit right-click menu.
+  a minimal Open/Exit right-click menu;
+- saved item positions in `%APPDATA%\NeatPane\item-layout.json`, applied before
+  automatic placement so new files do not shift the existing layout.
 
 Next:
 

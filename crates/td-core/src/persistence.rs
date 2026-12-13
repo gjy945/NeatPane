@@ -5,11 +5,15 @@ use std::path::Path;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use crate::items::SavedPlacement;
 use crate::layout::Layout;
 use crate::wallpaper::WallpaperPlaybackSettings;
 
 /// Current layout document schema version.
 pub const LAYOUT_SCHEMA_VERSION: u32 = 1;
+
+/// Current item layout document schema version.
+pub const ITEM_LAYOUT_SCHEMA_VERSION: u32 = 1;
 
 /// Current settings document schema version.
 pub const SETTINGS_SCHEMA_VERSION: u32 = 1;
@@ -49,6 +53,26 @@ impl LayoutDocument {
         Self {
             schema_version: LAYOUT_SCHEMA_VERSION,
             layout,
+        }
+    }
+}
+
+/// Item position document stored on disk.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemLayoutDocument {
+    /// Document schema version.
+    pub schema_version: u32,
+    /// Item positions.
+    pub placements: Vec<SavedPlacement>,
+}
+
+impl ItemLayoutDocument {
+    /// Wraps placements in the current schema version.
+    #[must_use]
+    pub fn new(placements: Vec<SavedPlacement>) -> Self {
+        Self {
+            schema_version: ITEM_LAYOUT_SCHEMA_VERSION,
+            placements,
         }
     }
 }
@@ -127,6 +151,18 @@ pub fn load_layout(path: &Path) -> Result<LayoutDocument, PersistenceError> {
     Ok(document)
 }
 
+/// Loads an item layout document and validates its schema version.
+pub fn load_item_layout(path: &Path) -> Result<ItemLayoutDocument, PersistenceError> {
+    let document: ItemLayoutDocument = load_json(path)?;
+    if document.schema_version != ITEM_LAYOUT_SCHEMA_VERSION {
+        return Err(PersistenceError::UnsupportedSchema {
+            found: document.schema_version,
+            expected: ITEM_LAYOUT_SCHEMA_VERSION,
+        });
+    }
+    Ok(document)
+}
+
 /// Loads a settings document and validates its schema version.
 pub fn load_settings(path: &Path) -> Result<SettingsDocument, PersistenceError> {
     let document: SettingsDocument = load_json(path)?;
@@ -142,11 +178,13 @@ pub fn load_settings(path: &Path) -> Result<SettingsDocument, PersistenceError> 
 #[cfg(test)]
 mod tests {
     use super::{
-        from_json, load_layout, load_settings, save_json_atomic, to_json_pretty, LayoutDocument,
-        PersistenceError, SettingsDocument, LAYOUT_SCHEMA_VERSION,
+        from_json, load_item_layout, load_layout, load_settings, save_json_atomic, to_json_pretty,
+        ItemLayoutDocument, LayoutDocument, PersistenceError, SettingsDocument,
+        LAYOUT_SCHEMA_VERSION,
     };
     use crate::geometry::{Dpi, Rect};
-    use crate::layout::{GridMetrics, Layout, Monitor};
+    use crate::items::SavedPlacement;
+    use crate::layout::{GridCell, GridMetrics, Layout, Monitor};
     use crate::wallpaper::WallpaperPlaybackSettings;
 
     fn sample_layout() -> Layout {
@@ -182,6 +220,21 @@ mod tests {
         save_json_atomic(&path, &LayoutDocument::new(layout.clone())).expect("save");
         let loaded = load_layout(&path).expect("load");
         assert_eq!(loaded.layout, layout);
+    }
+
+    #[test]
+    fn item_layout_round_trip() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let path = directory.path().join("items.json");
+        let placements = vec![SavedPlacement {
+            item_id: "item-0".to_owned(),
+            monitor_id: "m1".to_owned(),
+            cell: GridCell::new(2, 1),
+        }];
+
+        save_json_atomic(&path, &ItemLayoutDocument::new(placements.clone())).expect("save");
+        let loaded = load_item_layout(&path).expect("load");
+        assert_eq!(loaded.placements, placements);
     }
 
     #[test]

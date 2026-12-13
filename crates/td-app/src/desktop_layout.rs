@@ -3,21 +3,34 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use td_core::{DesktopItem, Dpi, GridMetrics, ItemKind, ItemPlacement, Layout, Monitor, Rect};
+use td_core::{
+    DesktopItem, Dpi, GridMetrics, ItemKind, ItemPlacement, Layout, Monitor, Rect, SavedPlacement,
+};
 use td_render::{DesktopTarget, IconImage, ItemKind as RenderItemKind, ItemVisual};
+
+/// The render scene plus the positions to persist.
+#[derive(Debug, Default)]
+pub struct Scene {
+    /// Items to draw.
+    pub visuals: Vec<ItemVisual>,
+    /// Current item positions, one entry per placed item.
+    pub placements: Vec<SavedPlacement>,
+}
 
 /// Builds the render scene for the current monitors.
 ///
-/// Monitors are filled left to right; items that do not fit on any monitor are
-/// omitted from the scene for now and stay in the placement result.
+/// Saved positions win when their item, monitor, page and cell are still valid;
+/// remaining items fill the first free cells left to right. Items that fit
+/// nowhere are omitted from the scene.
 #[must_use]
 pub fn build_scene(
     items: &[DesktopItem],
     targets: &[DesktopTarget],
     icons: &HashMap<String, Arc<IconImage>>,
-) -> Vec<ItemVisual> {
+    saved: &[SavedPlacement],
+) -> Scene {
     if items.is_empty() || targets.is_empty() {
-        return Vec::new();
+        return Scene::default();
     }
 
     let monitors: Vec<Monitor> = targets
@@ -48,22 +61,40 @@ pub fn build_scene(
         }
     }
 
-    let placement = ItemPlacement::auto_place(items, &layout, &pages);
-    placement
-        .placements
-        .iter()
-        .filter_map(|placed| {
-            let bounds = placed.rect(&layout)?;
-            Some(ItemVisual {
-                id: placed.item.id.clone(),
-                label: placed.item.name.clone(),
-                kind: render_kind(placed.item.kind),
-                bounds,
-                selected: false,
-                icon: icons.get(&placed.item.id).cloned(),
-            })
-        })
-        .collect()
+    let placement = ItemPlacement::arrange(items, &layout, &pages, saved);
+    let mut scene = Scene {
+        visuals: Vec::with_capacity(placement.placements.len()),
+        placements: Vec::with_capacity(placement.placements.len()),
+    };
+
+    for placed in &placement.placements {
+        let Some(monitor_id) = layout
+            .pages
+            .get(&placed.page_id)
+            .and_then(|page| page.monitor_id.clone())
+        else {
+            continue;
+        };
+        scene.placements.push(SavedPlacement {
+            item_id: placed.item.id.clone(),
+            monitor_id,
+            cell: placed.cell,
+        });
+
+        let Some(bounds) = placed.rect(&layout) else {
+            continue;
+        };
+        scene.visuals.push(ItemVisual {
+            id: placed.item.id.clone(),
+            label: placed.item.name.clone(),
+            kind: render_kind(placed.item.kind),
+            bounds,
+            selected: false,
+            icon: icons.get(&placed.item.id).cloned(),
+        });
+    }
+
+    scene
 }
 
 /// Chooses a grid that fits the work area at the monitor's effective DPI.
@@ -110,7 +141,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::{build_scene, grid_metrics};
-    use td_core::{DesktopItem, Dpi, ItemKind, Rect};
+    use td_core::{DesktopItem, Dpi, GridCell, ItemKind, Rect, SavedPlacement};
     use td_render::{DesktopTarget, IconImage};
 
     fn target(id: &str, left: i32, primary: bool) -> DesktopTarget {
@@ -150,10 +181,36 @@ mod tests {
     #[test]
     fn scene_starts_on_the_left_monitor_and_overflows() {
         let targets = [target("m1", 0, true), target("m2", 1920, false)];
-        let scene = build_scene(&items(100), &targets, &HashMap::new());
-        assert_eq!(scene.len(), 100);
-        assert!(scene[0].bounds.left < 1920);
-        assert!(scene[99].bounds.left >= 1920);
+        let scene = build_scene(&items(100), &targets, &HashMap::new(), &[]);
+        assert_eq!(scene.visuals.len(), 100);
+        assert_eq!(scene.placements.len(), 100);
+        assert!(scene.visuals[0].bounds.left < 1920);
+        assert!(scene.visuals[99].bounds.left >= 1920);
+    }
+
+    #[test]
+    fn scene_restores_saved_positions() {
+        let saved = [SavedPlacement {
+            item_id: "item-1".to_owned(),
+            monitor_id: "m1".to_owned(),
+            cell: GridCell::new(2, 1),
+        }];
+        let scene = build_scene(&items(2), &[target("m1", 0, true)], &HashMap::new(), &saved);
+
+        let item_1 = scene
+            .visuals
+            .iter()
+            .find(|visual| visual.id == "item-1")
+            .expect("item-1");
+        // margin 16 + 2 * pitch 104, margin 16 + 1 * pitch 124.
+        assert_eq!(item_1.bounds.left, 224);
+        assert_eq!(item_1.bounds.top, 140);
+        assert!(scene
+            .placements
+            .iter()
+            .any(|placement| placement.item_id == "item-1"
+                && placement.monitor_id == "m1"
+                && placement.cell == GridCell::new(2, 1)));
     }
 
     #[test]
@@ -162,13 +219,17 @@ mod tests {
         let mut icons = HashMap::new();
         icons.insert("item-0".to_owned(), icon.clone());
 
-        let scene = build_scene(&items(1), &[target("m1", 0, true)], &icons);
-        assert_eq!(scene[0].icon.as_deref(), Some(icon.as_ref()));
+        let scene = build_scene(&items(1), &[target("m1", 0, true)], &icons, &[]);
+        assert_eq!(scene.visuals[0].icon.as_deref(), Some(icon.as_ref()));
     }
 
     #[test]
     fn empty_inputs_produce_an_empty_scene() {
-        assert!(build_scene(&[], &[target("m1", 0, true)], &HashMap::new()).is_empty());
-        assert!(build_scene(&items(2), &[], &HashMap::new()).is_empty());
+        let empty = build_scene(&[], &[target("m1", 0, true)], &HashMap::new(), &[]);
+        assert!(empty.visuals.is_empty());
+        assert!(empty.placements.is_empty());
+        assert!(build_scene(&items(2), &[], &HashMap::new(), &[])
+            .visuals
+            .is_empty());
     }
 }
