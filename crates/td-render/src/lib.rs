@@ -22,14 +22,16 @@ mod unsupported;
 mod windows;
 
 pub use contract::{
-    DesktopHost, DesktopSurface, DesktopTarget, IconImage, ItemKind, ItemVisual, RenderBackend,
-    RenderError, SurfaceConfig,
+    DesktopAction, DesktopHost, DesktopSurface, DesktopTarget, IconImage, ItemKind, ItemVisual,
+    RenderBackend, RenderError, SurfaceConfig,
 };
 
 #[cfg(windows)]
 pub use desktop::DesktopSession;
 #[cfg(windows)]
-pub use windows::{WindowsDesktopHost, WindowsRenderBackend};
+pub use windows::{restore_explorer_icons, WindowsDesktopHost, WindowsRenderBackend};
 
 #[cfg(not(windows))]
-pub use unsupported::{DesktopSession, UnsupportedDesktopHost, UnsupportedRenderBackend};
+pub use unsupported::{
+    restore_explorer_icons, DesktopSession, UnsupportedDesktopHost, UnsupportedRenderBackend,
+};

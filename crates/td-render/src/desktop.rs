@@ -1,26 +1,33 @@
-//! Long-running desktop session: host lifetime, monitor topology and recovery.
+//! Long-running desktop session: host lifetime, item input and recovery.
 
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 use td_core::Point;
-use windows::Win32::Foundation::POINT;
+use windows::core::w;
+use windows::Win32::Foundation::{HWND, POINT};
+use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
 use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, GetCursorPos, GetMessageW, KillTimer, SetTimer, TranslateMessage, MSG,
+    AppendMenuW, CreatePopupMenu, DestroyMenu, DispatchMessageW, GetCursorPos, GetMessageW,
+    KillTimer, PostQuitMessage, SetForegroundWindow, SetTimer, TrackPopupMenu, TranslateMessage,
+    MF_STRING, MSG, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_RBUTTONUP,
     WM_TIMER,
 };
 
 use crate::windows::{WindowsDesktopHost, WindowsRenderBackend};
 use crate::{
-    DesktopHost, DesktopSurface, DesktopTarget, ItemVisual, RenderBackend, RenderError,
-    SurfaceConfig,
+    DesktopAction, DesktopHost, DesktopSurface, DesktopTarget, ItemVisual, RenderBackend,
+    RenderError, SurfaceConfig,
 };
 
 const TICK_TIMER_ID: usize = 1;
 const TICK_INTERVAL_MS: u32 = 500;
+const MENU_OPEN: usize = 1;
+const MENU_EXIT: usize = 2;
 
 /// Enables Per-Monitor V2 DPI awareness once per process.
 ///
@@ -65,13 +72,16 @@ struct MonitorSurface {
     surface: Box<dyn DesktopSurface>,
 }
 
-/// Owns the desktop host, one surface per monitor and the recovery loop.
+/// Owns the desktop host, one surface per monitor, the item scene and input.
 pub struct DesktopSession {
     host: WindowsDesktopHost,
     backend: Option<WindowsRenderBackend>,
     surfaces: Vec<MonitorSurface>,
     items: Vec<ItemVisual>,
     hovered: Option<String>,
+    selected: Option<String>,
+    action_handler: Option<Box<dyn Fn(DesktopAction)>>,
+    hide_icons: bool,
     _com: ComGuard,
 }
 
@@ -86,6 +96,9 @@ impl DesktopSession {
             surfaces: Vec::new(),
             items: Vec::new(),
             hovered: None,
+            selected: None,
+            action_handler: None,
+            hide_icons: false,
             _com: com,
         };
         session.attach()?;
@@ -112,6 +125,10 @@ impl DesktopSession {
         self.backend = Some(backend);
         self.surfaces = surfaces;
         self.apply_items();
+
+        if self.hide_icons {
+            let _ = crate::windows::set_explorer_icons_visible(false);
+        }
         Ok(())
     }
 
@@ -119,6 +136,11 @@ impl DesktopSession {
     pub fn set_items(&mut self, items: Vec<ItemVisual>) {
         self.items = items;
         self.apply_items();
+    }
+
+    /// Registers the callback for item actions such as opening a file.
+    pub fn set_action_handler(&mut self, handler: impl Fn(DesktopAction) + 'static) {
+        self.action_handler = Some(Box::new(handler));
     }
 
     /// Returns the monitors covered by the current surfaces.
@@ -130,44 +152,21 @@ impl DesktopSession {
             .collect()
     }
 
-    fn apply_items(&mut self) {
-        for index in 0..self.surfaces.len() {
-            let bounds = self.surfaces[index].target.bounds;
-            let visible: Vec<ItemVisual> = self
-                .items
-                .iter()
-                .filter(|item| bounds.intersect(&item.bounds).is_some())
-                .map(|item| {
-                    let mut item = item.clone();
-                    item.selected = self.hovered.as_deref() == Some(item.id.as_str());
-                    item
-                })
-                .collect();
-            self.surfaces[index].surface.set_items(visible);
-        }
+    /// Hides Explorer's icon layer so NeatPane owns the desktop items.
+    ///
+    /// The layer is restored by `show_explorer_icons`, by `Drop`, and by the
+    /// `--restore-icons` command after a forced termination.
+    pub fn take_over_icons(&mut self) -> Result<(), RenderError> {
+        crate::windows::set_explorer_icons_visible(false)?;
+        self.hide_icons = true;
+        Ok(())
     }
 
-    /// Highlights the item under the system cursor.
-    ///
-    /// The overlay is click-through today, so the timer does the hit test
-    /// against the item rectangles instead of receiving mouse messages.
-    fn update_hover(&mut self) {
-        let mut point = POINT::default();
-        // SAFETY: `point` is a valid POINT for the call.
-        let hovered = if unsafe { GetCursorPos(&mut point) }.is_ok() {
-            let point = Point::new(point.x, point.y);
-            self.items
-                .iter()
-                .find(|item| item.bounds.contains(point))
-                .map(|item| item.id.clone())
-        } else {
-            None
-        };
-
-        if hovered != self.hovered {
-            self.hovered = hovered;
-            self.apply_items();
-        }
+    /// Restores Explorer's icon layer.
+    pub fn show_explorer_icons(&mut self) -> Result<(), RenderError> {
+        crate::windows::set_explorer_icons_visible(true)?;
+        self.hide_icons = false;
+        Ok(())
     }
 
     /// Presents one frame on every monitor, rebuilding after device loss.
@@ -219,6 +218,18 @@ impl DesktopSession {
 
     /// Runs the desktop message loop until `WM_QUIT`.
     pub fn run(&mut self) -> Result<(), RenderError> {
+        self.run_until(None)
+    }
+
+    /// Runs the desktop message loop for a bounded time.
+    ///
+    /// Used by smoke tests and demos so the process exits through `Drop` and
+    /// restores Explorer's icon layer.
+    pub fn run_for(&mut self, duration: Duration) -> Result<(), RenderError> {
+        self.run_until(Some(Instant::now() + duration))
+    }
+
+    fn run_until(&mut self, deadline: Option<Instant>) -> Result<(), RenderError> {
         self.present()?;
 
         // SAFETY: the timer is owned by this thread and killed below.
@@ -250,6 +261,11 @@ impl DesktopSession {
                     result = Err(error);
                     break;
                 }
+            } else {
+                self.handle_input(&message);
+            }
+            if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                break;
             }
         }
 
@@ -262,5 +278,175 @@ impl DesktopSession {
     #[must_use]
     pub fn monitor_count(&self) -> usize {
         self.surfaces.len()
+    }
+
+    fn apply_items(&mut self) {
+        for index in 0..self.surfaces.len() {
+            let bounds = self.surfaces[index].target.bounds;
+            let visible: Vec<ItemVisual> = self
+                .items
+                .iter()
+                .filter(|item| bounds.intersect(&item.bounds).is_some())
+                .map(|item| {
+                    let mut item = item.clone();
+                    item.selected = self.selected.as_deref() == Some(item.id.as_str())
+                        || self.hovered.as_deref() == Some(item.id.as_str());
+                    item
+                })
+                .collect();
+            self.surfaces[index].surface.set_items(visible);
+        }
+    }
+
+    /// Highlights the item under the system cursor.
+    fn update_hover(&mut self) {
+        let mut point = POINT::default();
+        // SAFETY: `point` is a valid POINT for the call.
+        let hovered = if unsafe { GetCursorPos(&mut point) }.is_ok() {
+            let point = Point::new(point.x, point.y);
+            self.item_at(point).map(|item| item.id.clone())
+        } else {
+            None
+        };
+
+        if hovered != self.hovered {
+            self.hovered = hovered;
+            self.apply_items();
+        }
+    }
+
+    fn surface_hwnd(&self, hwnd: HWND) -> Option<HWND> {
+        let handle = hwnd.0 as usize;
+        self.surfaces
+            .iter()
+            .any(|entry| entry.surface.native_handle() == handle)
+            .then_some(hwnd)
+    }
+
+    fn item_at(&self, point: Point) -> Option<&ItemVisual> {
+        self.items.iter().find(|item| item.bounds.contains(point))
+    }
+
+    fn handle_input(&mut self, message: &MSG) {
+        let Some(hwnd) = self.surface_hwnd(message.hwnd) else {
+            return;
+        };
+
+        let mut screen = POINT {
+            x: signed_loword(message.lParam.0),
+            y: signed_highword(message.lParam.0),
+        };
+        // SAFETY: `hwnd` is a live surface window and `screen` is valid.
+        if !unsafe { ClientToScreen(hwnd, &mut screen) }.as_bool() {
+            return;
+        }
+        let point = Point::new(screen.x, screen.y);
+
+        match message.message {
+            WM_LBUTTONDOWN => {
+                let id = self.item_at(point).map(|item| item.id.clone());
+                self.select(id);
+            }
+            WM_LBUTTONDBLCLK => {
+                if let Some(id) = self.item_at(point).map(|item| item.id.clone()) {
+                    self.open(id);
+                }
+            }
+            WM_RBUTTONUP => self.show_context_menu(hwnd, screen),
+            _ => {}
+        }
+    }
+
+    fn select(&mut self, id: Option<String>) {
+        if self.selected != id {
+            self.selected = id;
+            self.apply_items();
+        }
+    }
+
+    fn open(&self, id: String) {
+        if let Some(handler) = &self.action_handler {
+            handler(DesktopAction::Open { id });
+        }
+    }
+
+    fn show_context_menu(&self, hwnd: HWND, point: POINT) {
+        let Ok(menu) = (unsafe { CreatePopupMenu() }) else {
+            return;
+        };
+        let hit = self
+            .item_at(Point::new(point.x, point.y))
+            .map(|item| item.id.clone());
+
+        // SAFETY: `menu` is a live popup menu and the strings outlive the call.
+        unsafe {
+            if hit.is_some() {
+                let _ = AppendMenuW(menu, MF_STRING, MENU_OPEN, w!("打开 / Open"));
+            }
+            let _ = AppendMenuW(menu, MF_STRING, MENU_EXIT, w!("退出 NeatPane / Exit"));
+        }
+
+        // SAFETY: the owner window is live; the menu is destroyed below.
+        let _ = unsafe { SetForegroundWindow(hwnd) };
+        let command = unsafe {
+            TrackPopupMenu(
+                menu,
+                TPM_RETURNCMD | TPM_RIGHTBUTTON,
+                point.x,
+                point.y,
+                None,
+                hwnd,
+                None,
+            )
+        }
+        .0 as usize;
+        // SAFETY: `menu` is no longer used after this call.
+        let _ = unsafe { DestroyMenu(menu) };
+
+        match command {
+            MENU_OPEN => {
+                if let Some(id) = hit {
+                    self.open(id);
+                }
+            }
+            MENU_EXIT => {
+                // SAFETY: posting WM_QUIT to the current thread ends `run`.
+                unsafe { PostQuitMessage(0) };
+            }
+            _ => {}
+        }
+    }
+}
+
+fn signed_loword(value: isize) -> i32 {
+    (value as u16) as i16 as i32
+}
+
+fn signed_highword(value: isize) -> i32 {
+    ((value as usize >> 16) as u16) as i16 as i32
+}
+
+impl Drop for DesktopSession {
+    fn drop(&mut self) {
+        if self.hide_icons {
+            let _ = crate::windows::set_explorer_icons_visible(true);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{signed_highword, signed_loword};
+
+    #[test]
+    fn mouse_coordinates_decode_signed_words() {
+        let packed = (300isize) << 16 | 100;
+        assert_eq!(signed_loword(packed), 100);
+        assert_eq!(signed_highword(packed), 300);
+
+        // -5 in the low word and -7 in the high word.
+        let negative = 0xFFF9isize << 16 | 0xFFFB;
+        assert_eq!(signed_loword(negative), -5);
+        assert_eq!(signed_highword(negative), -7);
     }
 }

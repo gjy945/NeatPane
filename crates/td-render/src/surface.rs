@@ -49,10 +49,10 @@ use windows::Win32::Graphics::Dxgi::{
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassW, SetWindowPos, HTTRANSPARENT,
-    HWND_BOTTOM, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WM_ERASEBKGND, WM_NCHITTEST,
-    WNDCLASSW, WNDCLASS_STYLES, WS_CHILD, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
-    WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_VISIBLE,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassW, SetWindowPos, CS_DBLCLKS,
+    HWND_TOP, MA_NOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WM_ERASEBKGND,
+    WM_MOUSEACTIVATE, WNDCLASSW, WS_CHILD, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
+    WS_EX_TOOLWINDOW, WS_VISIBLE,
 };
 
 use crate::{DesktopSurface, IconImage, ItemKind, ItemVisual, RenderError, SurfaceConfig};
@@ -739,7 +739,7 @@ fn ensure_window_class() -> Result<HINSTANCE, RenderError> {
     let result = CLASS.get_or_init(|| {
         let class_name = wide(SURFACE_CLASS);
         let class = WNDCLASSW {
-            style: WNDCLASS_STYLES::default(),
+            style: CS_DBLCLKS,
             lpfnWndProc: Some(surface_wndproc),
             cbClsExtra: 0,
             cbWndExtra: 0,
@@ -784,8 +784,7 @@ fn create_child_window(
 ) -> Result<HWND, RenderError> {
     let instance = ensure_window_class()?;
     let class_name = wide(SURFACE_CLASS);
-    let ex_style =
-        WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP | WS_EX_TRANSPARENT;
+    let ex_style = WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP;
     let style = WS_CHILD | WS_VISIBLE;
 
     // SAFETY: the class is registered and the parent is a live desktop host.
@@ -807,13 +806,13 @@ fn create_child_window(
     }
     .map_err(platform)?;
 
-    // Keep the surface below any existing desktop children (icons on builds
-    // that host them under Progman).
+    // Raise the surface above the (usually hidden) Explorer icon view so mouse
+    // input reaches NeatPane.
     // SAFETY: `hwnd` is a live child window.
     let _ = unsafe {
         SetWindowPos(
             hwnd,
-            Some(HWND_BOTTOM),
+            Some(HWND_TOP),
             0,
             0,
             0,
@@ -841,7 +840,7 @@ unsafe extern "system" fn surface_wndproc(
     lparam: LPARAM,
 ) -> LRESULT {
     match message {
-        WM_NCHITTEST => LRESULT(HTTRANSPARENT as isize),
+        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_ERASEBKGND => LRESULT(1),
         // SAFETY: forwarding to the default procedure is the documented
         // behavior for messages this window does not handle.

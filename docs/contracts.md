@@ -48,8 +48,16 @@ The desktop scene is a `Vec<ItemVisual>` in virtual-desktop pixel coordinates.
 card, a shell icon (or a category-colored tile while none is available) and a
 DirectWrite label. Item placement and hit testing are platform-neutral and live
 in `td-core::items`. The session hit-tests the cursor position on its recovery
-timer and highlights the item under the pointer; the overlay itself is still
-click-through.
+timer and highlights the item under the pointer.
+
+`DesktopSession::take_over_icons` hides Explorer's `SHELLDLL_DefView` icon view;
+the wallpaper lives elsewhere, so it stays visible. The layer is restored by
+`show_explorer_icons`, by `Drop`, and by `td_render::restore_explorer_icons`
+(`neatpane --restore-icons`) after a forced termination. While taken over, the
+surface receives mouse input: a left click selects an item, a double click emits
+`DesktopAction::Open` to the application handler, and a right click opens a
+minimal Open/Exit menu. Mouse coordinates come from `lParam` and are mapped to
+virtual-desktop pixels with `ClientToScreen`.
 
 Icons stay outside the renderer's platform boundary: `td-app` asks
 `IShellItemImageFactory` for a 96 px image, converts it to premultiplied BGRA

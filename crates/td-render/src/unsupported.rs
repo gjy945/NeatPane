@@ -1,7 +1,10 @@
 //! Fallbacks for non-Windows builds.
 
+use std::time::Duration;
+
 use crate::{
-    DesktopHost, DesktopSurface, DesktopTarget, RenderBackend, RenderError, SurfaceConfig,
+    DesktopAction, DesktopHost, DesktopSurface, DesktopTarget, ItemVisual, RenderBackend,
+    RenderError, SurfaceConfig,
 };
 
 /// A desktop host that is never available.
@@ -39,6 +42,11 @@ impl RenderBackend for UnsupportedRenderBackend {
     }
 }
 
+/// Explorer's icon layer does not exist off Windows.
+pub fn restore_explorer_icons() -> Result<(), RenderError> {
+    Err(RenderError::Unsupported)
+}
+
 /// A desktop session that is never available off Windows.
 #[derive(Debug, Default)]
 pub struct DesktopSession;
@@ -61,6 +69,33 @@ impl DesktopSession {
 
     /// Always fails on unsupported platforms.
     pub fn run(&mut self) -> Result<(), RenderError> {
+        Err(RenderError::Unsupported)
+    }
+
+    /// Always fails on unsupported platforms.
+    pub fn run_for(&mut self, _duration: Duration) -> Result<(), RenderError> {
+        Err(RenderError::Unsupported)
+    }
+
+    /// Ignores the scene off Windows.
+    pub fn set_items(&mut self, _items: Vec<ItemVisual>) {}
+
+    /// Ignores the action handler off Windows.
+    pub fn set_action_handler(&mut self, _handler: impl Fn(DesktopAction) + 'static) {}
+
+    /// No monitors are covered.
+    #[must_use]
+    pub fn targets(&self) -> Vec<DesktopTarget> {
+        Vec::new()
+    }
+
+    /// Always fails on unsupported platforms.
+    pub fn take_over_icons(&mut self) -> Result<(), RenderError> {
+        Err(RenderError::Unsupported)
+    }
+
+    /// Always fails on unsupported platforms.
+    pub fn show_explorer_icons(&mut self) -> Result<(), RenderError> {
         Err(RenderError::Unsupported)
     }
 

@@ -1,15 +1,18 @@
 //! NeatPane application entry point.
 //!
-//! The default mode attaches to the Explorer desktop and runs the wallpaper
-//! layer. `--settings` opens the Slint settings window instead, and `--once`
-//! attaches, presents a single frame and exits so the renderer can be
-//! smoke-tested without an interactive session.
+//! The default mode attaches to the Explorer desktop, hides the Explorer icon
+//! layer and runs the NeatPane item layer. `--settings` opens the Slint
+//! settings window, `--once` presents a single frame without taking over the
+//! desktop, `--seconds N` runs a bounded takeover for smoke tests and
+//! `--restore-icons` repairs a desktop left hidden by a forced termination.
 
 mod desktop_icons;
 mod desktop_items;
 mod desktop_layout;
+mod desktop_open;
 
 use std::process::ExitCode;
+use std::time::Duration;
 
 use td_render::DesktopSession;
 
@@ -17,10 +20,12 @@ const HELP: &str = "\
 NeatPane - 清序桌面
 
 Usage:
-  neatpane             Attach to the desktop and render the wallpaper layer
-  neatpane --settings  Open the settings window
-  neatpane --once      Attach, present one frame and exit
-  neatpane --help      Show this help
+  neatpane                 Take over the desktop item layer
+  neatpane --settings      Open the settings window
+  neatpane --once          Attach, present one frame and exit
+  neatpane --seconds N     Take over for N seconds, then exit and restore
+  neatpane --restore-icons Show Explorer desktop icons again
+  neatpane --help          Show this help
 ";
 
 fn main() -> ExitCode {
@@ -34,10 +39,17 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
-    match std::env::args().nth(1).as_deref() {
-        None => run_desktop(),
+    let mut args = std::env::args().skip(1);
+    match args.next().as_deref() {
+        None => run_desktop(None),
         Some("--settings") => run_settings(),
         Some("--once") => run_once(),
+        Some("--seconds") => {
+            let value = args.next().ok_or("--seconds needs a number")?;
+            let seconds: u64 = value.parse()?;
+            run_desktop(Some(Duration::from_secs(seconds)))
+        }
+        Some("--restore-icons") => restore_icons(),
         Some("--help" | "-h") => {
             print!("{HELP}");
             Ok(())
@@ -46,18 +58,21 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
 }
 
-fn run_desktop() -> Result<(), Box<dyn std::error::Error>> {
-    let (mut session, items, icons) = open_session()?;
+fn run_desktop(bounded: Option<Duration>) -> Result<(), Box<dyn std::error::Error>> {
+    let (mut session, items, icons) = open_session(true)?;
     println!(
-        "neatpane: attached to the desktop on {} monitor(s) with {items} item(s), {icons} icon(s)",
+        "neatpane: desktop layer on {} monitor(s) with {items} item(s), {icons} icon(s)",
         session.monitor_count()
     );
-    session.run()?;
+    match bounded {
+        Some(duration) => session.run_for(duration)?,
+        None => session.run()?,
+    }
     Ok(())
 }
 
 fn run_once() -> Result<(), Box<dyn std::error::Error>> {
-    let (mut session, items, icons) = open_session()?;
+    let (mut session, items, icons) = open_session(false)?;
     session.present()?;
     println!(
         "neatpane: presented one frame on {} monitor(s) with {items} item(s), {icons} icon(s)",
@@ -66,12 +81,28 @@ fn run_once() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-fn open_session() -> Result<(DesktopSession, usize, usize), Box<dyn std::error::Error>> {
+fn restore_icons() -> Result<(), Box<dyn std::error::Error>> {
+    td_render::restore_explorer_icons()?;
+    println!("neatpane: Explorer desktop icons are visible");
+    Ok(())
+}
+
+fn open_session(
+    take_over: bool,
+) -> Result<(DesktopSession, usize, usize), Box<dyn std::error::Error>> {
     let mut session = DesktopSession::new()?;
+    // Repair a desktop left hidden by a previous forced termination.
+    let _ = session.show_explorer_icons();
+
     let items = desktop_items::enumerate_desktop_items();
     let icons = desktop_icons::load_icons(&items);
     let scene = desktop_layout::build_scene(&items, &session.targets(), &icons);
     session.set_items(scene);
+    session.set_action_handler(desktop_open::action_handler(&items));
+
+    if take_over {
+        session.take_over_icons()?;
+    }
     Ok((session, items.len(), icons.len()))
 }
 

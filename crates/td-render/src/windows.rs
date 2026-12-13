@@ -21,8 +21,8 @@ use windows_sys::Win32::Graphics::Gdi::{
     EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, FindWindowExW, FindWindowW, IsWindow, SendMessageTimeoutW, MONITORINFOF_PRIMARY,
-    SMTO_NORMAL,
+    EnumWindows, FindWindowExW, FindWindowW, IsWindow, SendMessageTimeoutW, ShowWindow,
+    MONITORINFOF_PRIMARY, SMTO_NORMAL, SW_HIDE, SW_SHOW,
 };
 
 use crate::{
@@ -118,6 +118,82 @@ fn find_desktop_host() -> Option<HWND> {
     } else {
         Some(search.worker)
     }
+}
+
+struct IconViewSearch {
+    view: HWND,
+}
+
+unsafe extern "system" fn find_icon_view_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    // SAFETY: the caller passes a pointer to a live `IconViewSearch` for the
+    // duration of `EnumWindows`.
+    let search = unsafe { &mut *(lparam as *mut IconViewSearch) };
+    let class = wide("SHELLDLL_DefView");
+    // SAFETY: `hwnd` is a valid top-level window and the class name is a
+    // NUL-terminated UTF-16 string.
+    let view =
+        unsafe { FindWindowExW(hwnd, std::ptr::null_mut(), class.as_ptr(), std::ptr::null()) };
+    if !view.is_null() {
+        search.view = view;
+        return 0;
+    }
+    1
+}
+
+/// Finds Explorer's icon view (`SHELLDLL_DefView`).
+fn find_icon_view() -> Option<HWND> {
+    let progman_class = wide("Progman");
+    // SAFETY: the class name is a NUL-terminated UTF-16 string.
+    let progman = unsafe { FindWindowW(progman_class.as_ptr(), std::ptr::null()) };
+    if !progman.is_null() {
+        let class = wide("SHELLDLL_DefView");
+        // SAFETY: `progman` is a valid window and the class name is valid.
+        let view = unsafe {
+            FindWindowExW(
+                progman,
+                std::ptr::null_mut(),
+                class.as_ptr(),
+                std::ptr::null(),
+            )
+        };
+        if !view.is_null() {
+            return Some(view);
+        }
+    }
+
+    let mut search = IconViewSearch {
+        view: std::ptr::null_mut(),
+    };
+    // SAFETY: the callback only reads its `IconViewSearch` argument and calls
+    // user32 functions with valid handles and strings.
+    unsafe {
+        EnumWindows(
+            Some(find_icon_view_proc),
+            &mut search as *mut IconViewSearch as LPARAM,
+        );
+    }
+    (!search.view.is_null()).then_some(search.view)
+}
+
+/// Shows or hides Explorer's icon layer.
+///
+/// The wallpaper itself lives outside `SHELLDLL_DefView`, so hiding the view
+/// removes the icons without blanking the desktop.
+pub fn set_explorer_icons_visible(visible: bool) -> Result<(), RenderError> {
+    let view = find_icon_view().ok_or(RenderError::DesktopHostNotFound)?;
+    // SAFETY: `view` is a live window; ShowWindow only changes its visibility.
+    unsafe {
+        ShowWindow(view, if visible { SW_SHOW } else { SW_HIDE });
+    }
+    Ok(())
+}
+
+/// Restores Explorer's icon layer after a takeover.
+///
+/// Exposed as a command so a forced termination can be recovered without
+/// restarting Explorer.
+pub fn restore_explorer_icons() -> Result<(), RenderError> {
+    set_explorer_icons_visible(true)
 }
 
 struct MonitorSearch {

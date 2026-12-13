@@ -14,8 +14,9 @@ are in place. Phase 1 attaches to the Explorer desktop, renders one transparent
 Direct2D page grid per monitor through DirectComposition, follows per-monitor
 DPI, and recovers from Explorer restarts and device loss. Phase 3 now enumerates
 the user and public Desktop folders, places items on a per-monitor grid, loads
-their real shell icons and draws icons and labels on the overlay. Feature crates
-are migrated step by step, with each step committed.
+their real shell icons, hides the Explorer icon layer and handles hover, click
+selection, double-click open and a basic right-click menu. Feature crates are
+migrated step by step, with each step committed.
 
 ## Build
 
@@ -30,9 +31,11 @@ cargo test --workspace
 The host binary is `target\debug\neatpane.exe`:
 
 ```powershell
-cargo run -p td-app                  # desktop wallpaper layer
+cargo run -p td-app                  # take over the desktop item layer
 cargo run -p td-app -- --settings    # Slint settings window
 cargo run -p td-app -- --once        # attach, present one frame, exit
+cargo run -p td-app -- --seconds 10  # bounded takeover, restores icons on exit
+cargo run -p td-app -- --restore-icons # recover after a forced termination
 ```
 
 ## Workspace

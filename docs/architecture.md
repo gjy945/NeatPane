@@ -141,6 +141,9 @@ schema versions so a future migration can be inserted deliberately.
   through `IShellItemImageFactory`/WIC, `td-core` assigns items to per-monitor
   grid cells and resolves hit tests, and `td-render` draws the visual subset
   belonging to each surface.
+- Desktop takeover: the session hides `SHELLDLL_DefView`, routes mouse input
+  through the render surface and restores the Explorer icon layer on exit; item
+  actions are delivered back to the app as `DesktopAction` values.
 - DPI: per-monitor V2 awareness; layout metrics are computed in DIPs and
   converted at render time.
 - Hot-plug: monitor topology changes update the safe layout snapshot, then the

@@ -133,14 +133,18 @@ Delivered so far:
   DirectWrite label, filtered per monitor by `DesktopSession::set_items`;
 - real shell icons through `IShellItemImageFactory` and WIC, uploaded once per
   item and cached by `Arc` identity;
-- cursor hit testing on the recovery timer with a hover highlight.
+- cursor hit testing on the recovery timer with a hover highlight;
+- takeover of Explorer's icon layer, restored on exit and through
+  `--restore-icons`, with bounded `--seconds` runs for smoke tests;
+- mouse input: click selection, double-click open through `DesktopAction`, and
+  a minimal Open/Exit right-click menu.
 
 Next:
 
 - shell namespace enumeration for virtual items and PIDLs;
 - per-DPI icon reloading and a persistent icon cache;
-- mouse capture for click, drag and double-click (hover hit testing already
-  works), selection, keyboard navigation and rename;
+- drag and drop, marquee selection, keyboard navigation and rename;
+- a full shell context menu (new file/folder, properties, sort, view);
 - grid placement persistence, page navigation, first/last page pins;
 - OLE drag/drop in and out, context menus, new-file menu;
 - desktop hide/restore and Explorer icon-layer toggling.

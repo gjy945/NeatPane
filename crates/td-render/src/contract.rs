@@ -131,6 +131,16 @@ pub struct ItemVisual {
     pub icon: Option<Arc<IconImage>>,
 }
 
+/// Actions the desktop session forwards to the application.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DesktopAction {
+    /// Open the item with this id.
+    Open {
+        /// Item identity from [`ItemVisual::id`].
+        id: String,
+    },
+}
+
 /// Attaches the renderer to the desktop host and enumerates monitors.
 pub trait DesktopHost {
     /// Finds `Progman`/`WorkerW` and refreshes the monitor list.
