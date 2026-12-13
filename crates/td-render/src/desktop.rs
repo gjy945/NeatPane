@@ -31,7 +31,10 @@ const TICK_INTERVAL_MS: u32 = 500;
 /// Ask the application for a fresh scene every this many ticks (3 seconds).
 const REFRESH_TICKS: u32 = 6;
 const MENU_OPEN: usize = 1;
-const MENU_EXIT: usize = 2;
+const MENU_NEW_FOLDER: usize = 2;
+const MENU_TIDY: usize = 3;
+const MENU_REFRESH: usize = 4;
+const MENU_EXIT: usize = 5;
 
 /// Enables Per-Monitor V2 DPI awareness once per process.
 ///
@@ -541,6 +544,14 @@ impl DesktopSession {
             if hit.is_some() {
                 let _ = AppendMenuW(menu, MF_STRING, MENU_OPEN, w!("打开 / Open"));
             }
+            let _ = AppendMenuW(
+                menu,
+                MF_STRING,
+                MENU_NEW_FOLDER,
+                w!("新建文件夹 / New folder"),
+            );
+            let _ = AppendMenuW(menu, MF_STRING, MENU_TIDY, w!("整理图标 / Tidy icons"));
+            let _ = AppendMenuW(menu, MF_STRING, MENU_REFRESH, w!("刷新 / Refresh"));
             let _ = AppendMenuW(menu, MF_STRING, MENU_EXIT, w!("退出 NeatPane / Exit"));
         }
 
@@ -563,6 +574,11 @@ impl DesktopSession {
 
         match command {
             MENU_OPEN => hit.and_then(|id| self.open(id)),
+            MENU_NEW_FOLDER => self.emit(DesktopAction::NewFolder),
+            MENU_TIDY => self.emit(DesktopAction::Tidy),
+            MENU_REFRESH => self.emit(DesktopAction::Refresh {
+                targets: self.targets(),
+            }),
             MENU_EXIT => {
                 // SAFETY: posting WM_QUIT to the current thread ends `run`.
                 unsafe { PostQuitMessage(0) };

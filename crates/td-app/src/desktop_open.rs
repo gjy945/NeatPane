@@ -20,6 +20,7 @@ pub struct DesktopController {
     sources: HashMap<String, String>,
     icons: HashMap<String, Arc<IconImage>>,
     placements: Vec<SavedPlacement>,
+    last_targets: Vec<DesktopTarget>,
     item_count: usize,
     persist: bool,
 }
@@ -35,6 +36,7 @@ impl DesktopController {
             sources: HashMap::new(),
             icons: HashMap::new(),
             placements: saved,
+            last_targets: Vec::new(),
             item_count: 0,
             persist,
         }
@@ -58,6 +60,7 @@ impl DesktopController {
     /// positions for items that disappeared are dropped, and a changed layout
     /// is written back to the store when persistence is enabled.
     pub fn refresh(&mut self, targets: &[DesktopTarget]) -> DesktopUpdate {
+        self.last_targets = targets.to_vec();
         let items = desktop_items::enumerate_desktop_items();
 
         let missing: Vec<_> = items
@@ -126,6 +129,18 @@ impl DesktopController {
                 None
             }
             DesktopAction::Refresh { targets } => Some(self.refresh(&targets)),
+            DesktopAction::NewFolder => {
+                if let Err(error) = desktop_items::create_desktop_folder() {
+                    eprintln!("neatpane: cannot create desktop folder: {error}");
+                }
+                let targets = self.last_targets.clone();
+                Some(self.refresh(&targets))
+            }
+            DesktopAction::Tidy => {
+                self.placements.clear();
+                let targets = self.last_targets.clone();
+                Some(self.refresh(&targets))
+            }
         }
     }
 }

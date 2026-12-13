@@ -15,7 +15,8 @@ Direct2D page grid per monitor through DirectComposition, follows per-monitor
 DPI, and recovers from Explorer restarts and device loss. Phase 3 now enumerates
 the user and public Desktop folders, places items on a per-monitor grid, loads
 their real shell icons, hides the Explorer icon layer and handles hover, click
-selection, double-click open, drag-to-move and a basic right-click menu. Item positions are
+selection, double-click open, drag-to-move, and a right-click menu with open,
+new folder, tidy, refresh and exit. Item positions are
 saved to `%APPDATA%\NeatPane\item-layout.json` so later runs keep the layout
 stable when files are added. Feature crates are migrated step by step, with each
 step committed.

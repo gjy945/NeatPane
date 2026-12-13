@@ -186,6 +186,10 @@ pub enum DesktopAction {
         /// Monitors currently covered by the session.
         targets: Vec<DesktopTarget>,
     },
+    /// Create a new folder on the user's desktop.
+    NewFolder,
+    /// Discard saved positions and re-place every item automatically.
+    Tidy,
 }
 
 /// Attaches the renderer to the desktop host and enumerates monitors.

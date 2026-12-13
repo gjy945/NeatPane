@@ -67,6 +67,50 @@ fn desktop_roots() -> Vec<PathBuf> {
     roots
 }
 
+/// The user's desktop folder as resolved by the shell.
+#[cfg(windows)]
+pub fn user_desktop() -> Option<PathBuf> {
+    known_folder(&FOLDERID_Desktop)
+}
+
+/// The user's desktop folder as resolved from the environment.
+#[cfg(not(windows))]
+pub fn user_desktop() -> Option<PathBuf> {
+    std::env::var_os("USERPROFILE").map(|profile| Path::new(&profile).join("Desktop"))
+}
+
+/// Creates a uniquely named folder on the user's desktop.
+pub fn create_desktop_folder() -> std::io::Result<PathBuf> {
+    let root = user_desktop().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "desktop folder is not available",
+        )
+    })?;
+    create_unique_folder(&root, "新建文件夹")
+}
+
+/// Creates `base`, then `base (2)`, `base (3)`, ... under `root`.
+pub fn create_unique_folder(root: &Path, base: &str) -> std::io::Result<PathBuf> {
+    for index in 0..1000u32 {
+        let name = if index == 0 {
+            base.to_owned()
+        } else {
+            format!("{base} ({})", index + 1)
+        };
+        let path = root.join(name);
+        match std::fs::create_dir(&path) {
+            Ok(()) => return Ok(path),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "no free folder name",
+    ))
+}
+
 fn collect(root: &Path, items: &mut Vec<DesktopItem>) {
     let Ok(entries) = std::fs::read_dir(root) else {
         return;
@@ -158,6 +202,26 @@ mod tests {
         let roots = super::desktop_roots();
         assert!(!roots.is_empty());
         assert!(roots.iter().all(|root| root.is_dir()));
+    }
+
+    #[test]
+    fn unique_folders_do_not_collide() {
+        let root = std::env::temp_dir().join(format!("neatpane-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("temp root");
+
+        let first = super::create_unique_folder(&root, "Folder").expect("first");
+        let second = super::create_unique_folder(&root, "Folder").expect("second");
+        assert_eq!(
+            first.file_name().and_then(|name| name.to_str()),
+            Some("Folder")
+        );
+        assert_eq!(
+            second.file_name().and_then(|name| name.to_str()),
+            Some("Folder (2)")
+        );
+
+        std::fs::remove_dir_all(&root).expect("cleanup");
     }
 
     #[test]
