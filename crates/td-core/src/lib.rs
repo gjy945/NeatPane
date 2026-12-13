@@ -5,11 +5,13 @@
 //! shell integration consume these types through safe APIs.
 
 pub mod geometry;
+pub mod items;
 pub mod layout;
 pub mod persistence;
 pub mod wallpaper;
 
 pub use geometry::{Dpi, Point, Rect, Size};
+pub use items::{DesktopItem, ItemId, ItemKind, ItemPlacement, PlacedItem};
 pub use layout::{
     GridCell, GridMetrics, GridOccupancy, GridPage, GridSpan, Layout, LayoutError, Monitor,
     MonitorId, PageId,

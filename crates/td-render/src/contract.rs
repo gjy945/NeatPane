@@ -66,6 +66,38 @@ impl SurfaceConfig {
     }
 }
 
+/// Visual category of an item drawn on a desktop surface.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ItemKind {
+    /// A regular file.
+    File,
+    /// A directory.
+    Folder,
+    /// A shortcut.
+    Shortcut,
+    /// A virtual shell item.
+    Other,
+}
+
+/// One desktop item to draw.
+///
+/// `bounds` uses virtual-desktop pixel coordinates, the same space as
+/// [`DesktopTarget::bounds`]. Each surface translates the items for its own
+/// monitor into local coordinates.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemVisual {
+    /// Stable item identity.
+    pub id: String,
+    /// Display label.
+    pub label: String,
+    /// Visual category.
+    pub kind: ItemKind,
+    /// Item rectangle in virtual-desktop pixels.
+    pub bounds: Rect,
+    /// Whether the item is highlighted (pointer or selection).
+    pub selected: bool,
+}
+
 /// Attaches the renderer to the desktop host and enumerates monitors.
 pub trait DesktopHost {
     /// Finds `Progman`/`WorkerW` and refreshes the monitor list.
@@ -93,6 +125,11 @@ pub trait DesktopHost {
 pub trait DesktopSurface {
     /// Updates the surface after a DPI or topology change.
     fn resize(&mut self, bounds: Rect, dpi: Dpi) -> Result<(), RenderError>;
+
+    /// Replaces the items drawn on this surface.
+    ///
+    /// Backends without item rendering keep the default no-op.
+    fn set_items(&mut self, _items: Vec<ItemVisual>) {}
 
     /// Presents the current frame.
     fn present(&mut self) -> Result<(), RenderError>;

@@ -16,7 +16,8 @@ use windows::Win32::Graphics::Direct2D::Common::{
 use windows::Win32::Graphics::Direct2D::{
     D2D1CreateFactory, ID2D1Bitmap1, ID2D1Device, ID2D1DeviceContext, ID2D1Factory1, ID2D1Image,
     ID2D1RenderTarget, D2D1_BITMAP_OPTIONS_CANNOT_DRAW, D2D1_BITMAP_OPTIONS_TARGET,
-    D2D1_BITMAP_PROPERTIES1, D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1_FACTORY_TYPE_SINGLE_THREADED,
+    D2D1_BITMAP_PROPERTIES1, D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1_DRAW_TEXT_OPTIONS_CLIP,
+    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_ROUNDED_RECT,
 };
 use windows::Win32::Graphics::Direct3D::{
     D3D_DRIVER_TYPE_HARDWARE, D3D_FEATURE_LEVEL_10_0, D3D_FEATURE_LEVEL_10_1,
@@ -27,6 +28,12 @@ use windows::Win32::Graphics::Direct3D11::{
 };
 use windows::Win32::Graphics::DirectComposition::{
     DCompositionCreateDevice, IDCompositionDevice, IDCompositionTarget, IDCompositionVisual,
+};
+use windows::Win32::Graphics::DirectWrite::{
+    DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED,
+    DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_NORMAL,
+    DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER,
+    DWRITE_WORD_WRAPPING_NO_WRAP,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC,
@@ -46,7 +53,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_VISIBLE,
 };
 
-use crate::{DesktopSurface, RenderError, SurfaceConfig};
+use crate::{DesktopSurface, ItemKind, ItemVisual, RenderError, SurfaceConfig};
 
 const SURFACE_CLASS: &str = "NeatPaneDesktopSurface";
 const GRID_STEP_DIP: f32 = 96.0;
@@ -55,16 +62,20 @@ const GRID_STEP_DIP: f32 = 96.0;
 pub(crate) struct WindowsSurface {
     host: HWND,
     hwnd: HWND,
+    bounds: Rect,
     dpi: Dpi,
     width: u32,
     height: u32,
     transparent: bool,
+    items: Vec<ItemVisual>,
     _bitmap: Option<ID2D1Bitmap1>,
     dcomp_visual: IDCompositionVisual,
     dcomp_target: IDCompositionTarget,
     dcomp_device: IDCompositionDevice,
     d2d_target: ID2D1RenderTarget,
     d2d_context: ID2D1DeviceContext,
+    _dwrite_factory: IDWriteFactory,
+    text_format: IDWriteTextFormat,
     swap_chain: IDXGISwapChain1,
     _device: ID3D11Device,
     vsync: bool,
@@ -137,6 +148,7 @@ impl DesktopSurface for WindowsSurface {
             self.height = height;
         }
 
+        self.bounds = bounds;
         self.dpi = dpi;
         // SAFETY: the render target is live and used on the creating thread.
         unsafe { self.d2d_target.SetDpi(dpi.x as f32, dpi.y as f32) };
@@ -145,6 +157,10 @@ impl DesktopSurface for WindowsSurface {
         // SAFETY: the composition device is live and used on the creating thread.
         unsafe { self.dcomp_device.Commit() }.map_err(platform)?;
         Ok(())
+    }
+
+    fn set_items(&mut self, items: Vec<ItemVisual>) {
+        self.items = items;
     }
 
     fn present(&mut self) -> Result<(), RenderError> {
@@ -236,6 +252,36 @@ fn build_surface(
     // SAFETY: the render target is live and used on the creating thread.
     unsafe { d2d_target.SetDpi(target.dpi.x as f32, target.dpi.y as f32) };
 
+    // SAFETY: the shared DirectWrite factory and its text format are created
+    // on this thread and used only by this surface.
+    let dwrite_factory: IDWriteFactory =
+        unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED) }.map_err(platform)?;
+    let text_format = unsafe {
+        dwrite_factory.CreateTextFormat(
+            windows::core::w!("Segoe UI"),
+            None::<&windows::Win32::Graphics::DirectWrite::IDWriteFontCollection>,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL,
+            12.0,
+            windows::core::w!("zh-CN"),
+        )
+    }
+    .map_err(platform)?;
+    // SAFETY: the text format belongs to this factory and is not shared across
+    // threads.
+    unsafe {
+        text_format
+            .SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)
+            .map_err(platform)?;
+        text_format
+            .SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)
+            .map_err(platform)?;
+        text_format
+            .SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)
+            .map_err(platform)?;
+    }
+
     // SAFETY: the DXGI device is live; DComp creation is on the same thread.
     let dcomp_device: IDCompositionDevice =
         unsafe { DCompositionCreateDevice(Some(&dxgi_device)) }.map_err(platform)?;
@@ -253,14 +299,18 @@ fn build_surface(
     let mut surface = WindowsSurface {
         host,
         hwnd,
+        bounds: target.bounds,
         dpi: target.dpi,
         width,
         height,
         transparent: config.transparent,
+        items: Vec::new(),
         _device: device,
         swap_chain,
         d2d_context,
         d2d_target,
+        _dwrite_factory: dwrite_factory,
+        text_format,
         dcomp_device,
         dcomp_target,
         dcomp_visual,
@@ -317,13 +367,13 @@ impl WindowsSurface {
             r: 0.01,
             g: 0.02,
             b: 0.03,
-            a: 0.10,
+            a: 0.08,
         };
         let grid_color = D2D1_COLOR_F {
             r: 1.0,
             g: 1.0,
             b: 1.0,
-            a: 0.12,
+            a: 0.10,
         };
         let card_color = D2D1_COLOR_F {
             r: 1.0,
@@ -331,17 +381,64 @@ impl WindowsSurface {
             b: 1.0,
             a: 0.06,
         };
-        let accent_color = D2D1_COLOR_F {
+        let label_color = D2D1_COLOR_F {
+            r: 1.0,
+            g: 1.0,
+            b: 1.0,
+            a: 0.88,
+        };
+        let file_color = D2D1_COLOR_F {
+            r: 0.80,
+            g: 0.82,
+            b: 0.86,
+            a: 0.55,
+        };
+        let folder_color = D2D1_COLOR_F {
+            r: 0.30,
+            g: 0.62,
+            b: 0.95,
+            a: 0.80,
+        };
+        let shortcut_color = D2D1_COLOR_F {
             r: 0.0,
             g: 0.63,
             b: 0.84,
-            a: 0.45,
+            a: 0.80,
+        };
+        let other_color = D2D1_COLOR_F {
+            r: 0.65,
+            g: 0.55,
+            b: 0.90,
+            a: 0.80,
+        };
+        let selected_card_color = D2D1_COLOR_F {
+            r: 0.0,
+            g: 0.63,
+            b: 0.84,
+            a: 0.20,
+        };
+        let selected_outline_color = D2D1_COLOR_F {
+            r: 0.0,
+            g: 0.63,
+            b: 0.84,
+            a: 0.90,
         };
 
         // Create brushes before BeginDraw so a failure cannot leave the target
         // inside a draw block.
         // SAFETY: the render target is live and used on the creating thread.
-        let (panel, grid, card, accent) = unsafe {
+        let (
+            panel,
+            grid,
+            card,
+            label,
+            file,
+            folder,
+            shortcut,
+            other,
+            selected_card,
+            selected_outline,
+        ) = unsafe {
             let panel = self
                 .d2d_target
                 .CreateSolidColorBrush(&panel_color, None)
@@ -354,11 +451,46 @@ impl WindowsSurface {
                 .d2d_target
                 .CreateSolidColorBrush(&card_color, None)
                 .map_err(platform)?;
-            let accent = self
+            let label = self
                 .d2d_target
-                .CreateSolidColorBrush(&accent_color, None)
+                .CreateSolidColorBrush(&label_color, None)
                 .map_err(platform)?;
-            (panel, grid, card, accent)
+            let file = self
+                .d2d_target
+                .CreateSolidColorBrush(&file_color, None)
+                .map_err(platform)?;
+            let folder = self
+                .d2d_target
+                .CreateSolidColorBrush(&folder_color, None)
+                .map_err(platform)?;
+            let shortcut = self
+                .d2d_target
+                .CreateSolidColorBrush(&shortcut_color, None)
+                .map_err(platform)?;
+            let other = self
+                .d2d_target
+                .CreateSolidColorBrush(&other_color, None)
+                .map_err(platform)?;
+            let selected_card = self
+                .d2d_target
+                .CreateSolidColorBrush(&selected_card_color, None)
+                .map_err(platform)?;
+            let selected_outline = self
+                .d2d_target
+                .CreateSolidColorBrush(&selected_outline_color, None)
+                .map_err(platform)?;
+            (
+                panel,
+                grid,
+                card,
+                label,
+                file,
+                folder,
+                shortcut,
+                other,
+                selected_card,
+                selected_outline,
+            )
         };
 
         // SAFETY: all drawing happens on the creating thread and the target is
@@ -402,31 +534,76 @@ impl WindowsSurface {
                 y += GRID_STEP_DIP;
             }
 
-            let margin = 64.0;
-            let gap = 24.0;
-            let columns = 4.0;
-            let card_width = (width - margin * 2.0 - gap * (columns - 1.0)) / columns;
-            let card_height = 120.0;
-            if card_width > 80.0 {
-                for row in 0..2 {
-                    for column in 0..4 {
-                        let left = margin + column as f32 * (card_width + gap);
-                        let top = GRID_STEP_DIP + row as f32 * (card_height + gap);
-                        let card_rect = D2D_RECT_F {
-                            left,
-                            top,
-                            right: left + card_width,
-                            bottom: top + card_height,
-                        };
-                        self.d2d_target.FillRectangle(&card_rect, &card);
-                        let accent_rect = D2D_RECT_F {
-                            left,
-                            top,
-                            right: left + card_width,
-                            bottom: top + 3.0,
-                        };
-                        self.d2d_target.FillRectangle(&accent_rect, &accent);
-                    }
+            let scale_x = 96.0 / self.dpi.x.max(1) as f32;
+            let scale_y = 96.0 / self.dpi.y.max(1) as f32;
+            for item in &self.items {
+                let left = (item.bounds.left - self.bounds.left) as f32 * scale_x;
+                let top = (item.bounds.top - self.bounds.top) as f32 * scale_y;
+                let right = (item.bounds.right - self.bounds.left) as f32 * scale_x;
+                let bottom = (item.bounds.bottom - self.bounds.top) as f32 * scale_y;
+                let item_width = right - left;
+                let item_height = bottom - top;
+                if item_width < 24.0 || item_height < 24.0 {
+                    continue;
+                }
+
+                let card_rect = D2D_RECT_F {
+                    left: left + 2.0,
+                    top: top + 2.0,
+                    right: right - 2.0,
+                    bottom: bottom - 2.0,
+                };
+                let card_shape = D2D1_ROUNDED_RECT {
+                    rect: card_rect,
+                    radiusX: 10.0,
+                    radiusY: 10.0,
+                };
+                let card_brush = if item.selected { &selected_card } else { &card };
+                self.d2d_target
+                    .FillRoundedRectangle(&card_shape, card_brush);
+                if item.selected {
+                    self.d2d_target
+                        .DrawRoundedRectangle(&card_shape, &selected_outline, 1.5, None);
+                }
+
+                let icon_size = (item_width * 0.42).clamp(20.0, 40.0);
+                let icon_left = left + (item_width - icon_size) / 2.0;
+                let icon_top = top + 10.0;
+                let icon_shape = D2D1_ROUNDED_RECT {
+                    rect: D2D_RECT_F {
+                        left: icon_left,
+                        top: icon_top,
+                        right: icon_left + icon_size,
+                        bottom: icon_top + icon_size,
+                    },
+                    radiusX: icon_size * 0.25,
+                    radiusY: icon_size * 0.25,
+                };
+                let kind_brush = match item.kind {
+                    ItemKind::File => &file,
+                    ItemKind::Folder => &folder,
+                    ItemKind::Shortcut => &shortcut,
+                    ItemKind::Other => &other,
+                };
+                self.d2d_target
+                    .FillRoundedRectangle(&icon_shape, kind_brush);
+
+                if !item.label.is_empty() {
+                    let label_rect = D2D_RECT_F {
+                        left: left + 4.0,
+                        top: icon_top + icon_size + 4.0,
+                        right: right - 4.0,
+                        bottom: bottom - 2.0,
+                    };
+                    let text: Vec<u16> = item.label.encode_utf16().collect();
+                    self.d2d_target.DrawText(
+                        &text,
+                        &self.text_format,
+                        &label_rect,
+                        &label,
+                        D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                        DWRITE_MEASURING_MODE_NATURAL,
+                    );
                 }
             }
         }

@@ -22,7 +22,8 @@ mod unsupported;
 mod windows;
 
 pub use contract::{
-    DesktopHost, DesktopSurface, DesktopTarget, RenderBackend, RenderError, SurfaceConfig,
+    DesktopHost, DesktopSurface, DesktopTarget, ItemKind, ItemVisual, RenderBackend, RenderError,
+    SurfaceConfig,
 };
 
 #[cfg(windows)]

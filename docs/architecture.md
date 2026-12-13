@@ -137,6 +137,9 @@ schema versions so a future migration can be inserted deliberately.
   restarts, per-monitor virtual-screen bounds.
 - `DesktopSession` owns the STA COM apartment, Per-Monitor V2 awareness, a
   500 ms recovery timer and the Win32 message loop.
+- Item scene: the app enumerates the desktop folders, `td-core` assigns items to
+  per-monitor grid cells and resolves hit tests, and `td-render` draws the
+  visual subset belonging to each surface.
 - DPI: per-monitor V2 awareness; layout metrics are computed in DIPs and
   converted at render time.
 - Hot-plug: monitor topology changes update the safe layout snapshot, then the

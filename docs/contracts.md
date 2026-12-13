@@ -42,6 +42,14 @@ loop. A 500 ms timer drives recovery: it re-attaches when the `Progman`/`WorkerW
 host disappears (Explorer restart), rebuilds every surface when the monitor
 topology changes, and rebuilds after `DeviceLost` from `EndDraw` or `Present`.
 
+The desktop scene is a `Vec<ItemVisual>` in virtual-desktop pixel coordinates.
+`DesktopSession::set_items` filters the scene per monitor and calls
+`DesktopSurface::set_items`; the Windows surface draws each item as a rounded
+card, a category-colored tile and a DirectWrite label. Item placement and hit
+testing are platform-neutral and live in `td-core::items`. The session
+hit-tests the cursor position on its recovery timer and highlights the item
+under the pointer; the overlay itself is still click-through.
+
 ## Media (`td-media`)
 
 `MediaEngine` is the UI-facing handle. It owns a command channel and an event

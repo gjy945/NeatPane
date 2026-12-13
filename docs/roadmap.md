@@ -64,7 +64,7 @@ point and lands after the first renderer and desktop-enumeration slices.
 | 0 | Workspace, `td-core` domain model, docs, CI | Done (`d25acea`) |
 | 1 | Desktop host and D3D11/D2D/DComp renderer | Surface, DPI, recovery and session done |
 | 2 | Slint settings application | Done (`00ccd19`) |
-| 3 | Desktop items and interaction | Next |
+| 3 | Desktop items and interaction | In progress: item model, enumeration, placement, labels |
 | 4 | Widgets | Pending |
 | 5 | Lua platform | Sandbox + package skeleton done (`7c2c204`); runtime next |
 | 6 | Media and wallpapers | mpv worker + store skeleton done (`7c2c204`); wiring next |
@@ -119,14 +119,27 @@ Exit criteria: opening/closing settings repeatedly leaves no extra window or
 Slint thread; theme switching updates every control; rule and volume edits
 update the view model.
 
-### Phase 3 — Desktop items and interaction
+### Phase 3 — Desktop items and interaction (in progress)
 
-Deliverables:
+Delivered so far:
 
-- shell desktop enumeration (icons, names, PIDLs, system items);
-- icon extraction and bitmap caching per DPI;
-- grid placement, persistence, page navigation, first/last page pins;
-- hit testing, marquee selection, keyboard navigation, rename;
+- `td-core::items`: `DesktopItem`, `ItemKind`, `ItemPlacement`, one-pass
+  automatic grid placement with overflow, and cell hit testing;
+- user and public Desktop folder enumeration with hidden/system filtering and
+  `.lnk` / `.url` label cleanup;
+- automatic per-monitor grid metrics derived from the work area and effective
+  DPI;
+- item rendering: rounded card, category-colored tile and DirectWrite label,
+  filtered per monitor by `DesktopSession::set_items`;
+- cursor hit testing on the recovery timer with a hover highlight.
+
+Next:
+
+- shell namespace enumeration for virtual items and PIDLs;
+- real icon extraction through WIC and per-DPI bitmap caching;
+- mouse capture for click, drag and double-click (hover hit testing already
+  works), selection, keyboard navigation and rename;
+- grid placement persistence, page navigation, first/last page pins;
 - OLE drag/drop in and out, context menus, new-file menu;
 - desktop hide/restore and Explorer icon-layer toggling.
 

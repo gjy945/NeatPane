@@ -1,0 +1,130 @@
+//! Enumeration of the files and folders shown on the Explorer desktop.
+
+use std::path::{Path, PathBuf};
+
+use td_core::{DesktopItem, ItemKind};
+
+/// Reads the user and public desktop folders.
+///
+/// Hidden and system entries are skipped, matching the default Explorer view.
+/// Enumeration is best effort: an unreadable folder contributes no items.
+#[must_use]
+pub fn enumerate_desktop_items() -> Vec<DesktopItem> {
+    let mut items = Vec::new();
+    for root in desktop_roots() {
+        collect(&root, &mut items);
+    }
+    items.sort_by(|left, right| {
+        left.name
+            .to_lowercase()
+            .cmp(&right.name.to_lowercase())
+            .then_with(|| left.id.cmp(&right.id))
+    });
+    items
+}
+
+fn desktop_roots() -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    if let Some(profile) = std::env::var_os("USERPROFILE") {
+        roots.push(Path::new(&profile).join("Desktop"));
+    }
+    if let Some(public) = std::env::var_os("PUBLIC") {
+        roots.push(Path::new(&public).join("Desktop"));
+    }
+    roots
+}
+
+fn collect(root: &Path, items: &mut Vec<DesktopItem>) {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+        if is_hidden_or_system(&metadata) {
+            continue;
+        }
+        let Some(file_name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if file_name.eq_ignore_ascii_case("desktop.ini") {
+            continue;
+        }
+
+        let kind = classify(
+            path.extension().and_then(|extension| extension.to_str()),
+            metadata.is_dir(),
+        );
+        let source = path.to_string_lossy().into_owned();
+        items.push(DesktopItem::new(
+            source.clone(),
+            display_name(file_name, kind),
+            source,
+            kind,
+        ));
+    }
+}
+
+fn classify(extension: Option<&str>, is_dir: bool) -> ItemKind {
+    if is_dir {
+        return ItemKind::Folder;
+    }
+    match extension.map(str::to_ascii_lowercase).as_deref() {
+        Some("lnk" | "url") => ItemKind::Shortcut,
+        _ => ItemKind::File,
+    }
+}
+
+fn display_name(file_name: &str, kind: ItemKind) -> String {
+    if kind == ItemKind::Shortcut {
+        for extension in [".lnk", ".url"] {
+            if file_name.len() > extension.len()
+                && file_name[file_name.len() - extension.len()..].eq_ignore_ascii_case(extension)
+            {
+                return file_name[..file_name.len() - extension.len()].to_owned();
+            }
+        }
+    }
+    file_name.to_owned()
+}
+
+#[cfg(windows)]
+fn is_hidden_or_system(metadata: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+
+    const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+    const FILE_ATTRIBUTE_SYSTEM: u32 = 0x4;
+
+    metadata.file_attributes() & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM) != 0
+}
+
+#[cfg(not(windows))]
+fn is_hidden_or_system(_metadata: &std::fs::Metadata) -> bool {
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{classify, display_name};
+    use td_core::ItemKind;
+
+    #[test]
+    fn classify_recognises_folders_and_shortcuts() {
+        assert_eq!(classify(Some("txt"), false), ItemKind::File);
+        assert_eq!(classify(Some("LNK"), false), ItemKind::Shortcut);
+        assert_eq!(classify(Some("url"), false), ItemKind::Shortcut);
+        assert_eq!(classify(None, true), ItemKind::Folder);
+    }
+
+    #[test]
+    fn display_name_hides_shortcut_extensions() {
+        assert_eq!(display_name("Chrome.lnk", ItemKind::Shortcut), "Chrome");
+        assert_eq!(display_name("Site.URL", ItemKind::Shortcut), "Site");
+        assert_eq!(display_name("notes.txt", ItemKind::File), "notes.txt");
+        assert_eq!(display_name("Folder", ItemKind::Folder), "Folder");
+        assert_eq!(display_name(".lnk", ItemKind::Shortcut), ".lnk");
+    }
+}
