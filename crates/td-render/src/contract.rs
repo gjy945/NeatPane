@@ -1,0 +1,129 @@
+//! Platform-neutral rendering contracts.
+
+use td_core::{Dpi, Rect};
+use thiserror::Error;
+
+/// Errors raised while attaching to the desktop or creating a surface.
+#[derive(Debug, Error)]
+pub enum RenderError {
+    /// `Progman`/`WorkerW` could not be located.
+    #[error("the desktop host window was not found")]
+    DesktopHostNotFound,
+    /// An operation needs an attached host first.
+    #[error("the desktop host is not attached")]
+    NotAttached,
+    /// The graphics device was removed or reset.
+    #[error("the graphics device was lost")]
+    DeviceLost,
+    /// The selected backend path is not implemented yet.
+    #[error("this rendering path is not implemented yet")]
+    NotImplemented,
+    /// A Win32 call failed.
+    #[error("platform error: {0}")]
+    Platform(String),
+    /// The current platform has no desktop renderer.
+    #[error("the platform is not supported")]
+    Unsupported,
+}
+
+/// One monitor that the desktop layer must cover.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DesktopTarget {
+    /// Stable monitor device name, for example `\\.\DISPLAY1`.
+    pub monitor_id: String,
+    /// Full monitor bounds in virtual-desktop coordinates.
+    pub bounds: Rect,
+    /// Work area excluding taskbars and other appbars.
+    pub work_area: Rect,
+    /// Effective DPI for this monitor.
+    pub dpi: Dpi,
+    /// Native host window handle, stored as an integer to keep this type safe.
+    pub native_handle: usize,
+    /// Whether Windows marks this monitor as primary.
+    pub primary: bool,
+}
+
+/// Options for one desktop surface.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SurfaceConfig {
+    /// The monitor this surface covers.
+    pub target: DesktopTarget,
+    /// Whether presentation should wait for vblank.
+    pub vsync: bool,
+    /// Whether the surface starts transparent.
+    pub transparent: bool,
+}
+
+impl SurfaceConfig {
+    /// Creates a vsynced, transparent surface for a monitor.
+    #[must_use]
+    pub fn for_target(target: DesktopTarget) -> Self {
+        Self {
+            target,
+            vsync: true,
+            transparent: true,
+        }
+    }
+}
+
+/// Attaches the renderer to the desktop host and enumerates monitors.
+pub trait DesktopHost {
+    /// Finds `Progman`/`WorkerW` and refreshes the monitor list.
+    fn attach(&mut self) -> Result<(), RenderError>;
+
+    /// Returns whether the host is attached.
+    fn is_attached(&self) -> bool;
+
+    /// Returns the monitors discovered during the last attach or refresh.
+    fn targets(&self) -> &[DesktopTarget];
+
+    /// Re-enumerates monitors after a display topology change.
+    fn refresh(&mut self) -> Result<(), RenderError>;
+}
+
+/// A renderable surface covering one monitor.
+pub trait DesktopSurface {
+    /// Updates the surface after a DPI or topology change.
+    fn resize(&mut self, bounds: Rect, dpi: Dpi) -> Result<(), RenderError>;
+
+    /// Presents the current frame.
+    fn present(&mut self) -> Result<(), RenderError>;
+
+    /// Returns the native window handle backing this surface.
+    fn native_handle(&self) -> usize;
+}
+
+/// Creates surfaces for monitor targets.
+pub trait RenderBackend {
+    /// Creates a surface for one monitor.
+    fn create_surface(
+        &mut self,
+        config: &SurfaceConfig,
+    ) -> Result<Box<dyn DesktopSurface>, RenderError>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DesktopTarget, SurfaceConfig};
+    use td_core::{Dpi, Rect};
+
+    fn target() -> DesktopTarget {
+        DesktopTarget {
+            monitor_id: r"\\.\DISPLAY1".into(),
+            bounds: Rect::from_xywh(0, 0, 1920, 1080),
+            work_area: Rect::from_xywh(0, 0, 1920, 1040),
+            dpi: Dpi::new(120, 120),
+            native_handle: 42,
+            primary: true,
+        }
+    }
+
+    #[test]
+    fn surface_config_defaults_to_vsync_and_transparency() {
+        let target = target();
+        let config = SurfaceConfig::for_target(target.clone());
+        assert!(config.vsync);
+        assert!(config.transparent);
+        assert_eq!(config.target, target);
+    }
+}

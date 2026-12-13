@@ -9,3 +9,12 @@ authors.workspace = true
 description = "Direct2D, Direct3D 11, and DirectComposition rendering for NeatPane"
 
 [dependencies]
+td-core = { path = "../td-core" }
+thiserror.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_WindowsAndMessaging",
+] }

@@ -1,0 +1,90 @@
+# Runtime contracts
+
+This page records the interfaces established in step 3. Later steps fill in the
+implementations without changing the boundaries below.
+
+## Rendering (`td-render`)
+
+All Win32, Direct3D 11, Direct2D and DirectComposition code stays in
+`td-render`. The rest of the application uses three traits:
+
+- `DesktopHost` attaches to the desktop and enumerates `DesktopTarget`s.
+- `DesktopSurface` owns one monitor-sized surface (`resize`, `present`,
+  `native_handle`).
+- `RenderBackend` creates a surface from a `SurfaceConfig`.
+
+`DesktopTarget` stores the native handle as a `usize` so the safe contract does
+not leak a Win32 handle type. The Windows host performs the classic WorkerW
+attachment:
+
+1. `FindWindowW("Progman")`.
+2. `SendMessageTimeoutW(Progman, 0x052C, 0xD, 0, ...)` to spawn the wallpaper
+   worker.
+3. `EnumWindows` for a window containing `SHELLDLL_DefView`, then
+   `FindWindowExW` for the following `WorkerW`.
+4. Fall back to `Progman` when Windows 11 does not expose a separate WorkerW.
+
+`EnumDisplayMonitors` and `GetMonitorInfoW` produce monitor bounds and work
+areas. Per-monitor V2 DPI is attached when surfaces are created; until then the
+target reports 96 DPI.
+
+`WindowsRenderBackend::create_surface` intentionally returns
+`RenderError::NotImplemented`. The planned implementation is a child HWND under
+the host, a D3D11 device plus DXGI swap chain, a D2D context over the back
+buffer, and a DComp visual tree. Returning an error keeps callers from treating
+the stub as a working renderer.
+
+## Media (`td-media`)
+
+`MediaEngine` is the UI-facing handle. It owns a command channel and an event
+channel, and a dedicated thread owns the actual backend:
+
+```text
+MediaEngine --MediaCommand--> worker thread --MediaBackend--> libmpv
+MediaEngine <--MediaEvent--- worker thread
+```
+
+`MpvBackend` loads `mpv-2.dll` / `libmpv-2.dll` at runtime with `libloading`, so
+a missing player is an ordinary `MediaError::BackendUnavailable` instead of a
+link-time failure. The backend is explicitly `Send` but never shared: it moves
+into the worker thread and is only touched through `&mut self` there.
+
+`WallpaperStore` uses one directory per wallpaper:
+
+```text
+<root>/<id>/manifest.json
+<root>/<id>/source.<ext>
+```
+
+Imports write to `.tmp-<id>-<nonce>` and rename into place, so a crash cannot
+leave a visible half-written wallpaper. IDs and manifest source names are
+validated as single path components; `..`, absolute paths and separators are
+rejected. `Downloader` is the asynchronous HTTP seam; the concrete client is
+supplied by the app, which keeps the store testable without a network.
+
+## Lua (`td-lua`)
+
+`LuaSandbox` creates a fresh Lua 5.4 state from `StdLib::ALL_SAFE`, removes
+`os`, `io`, `package`, `debug`, `dofile`, `loadfile` and `require`, caps the
+heap, and installs an instruction hook that aborts a chunk after its budget.
+The only host surface is the `neatpane` table:
+
+- `neatpane.log(message)`
+- `neatpane.storage_get(key)`
+- `neatpane.storage_set(key, value)`
+
+`WidgetHost` is the Rust side of that table. `NullHost` is the test/default
+implementation.
+
+`WidgetPackage::open` parses `manifest.json`, validates the widget id, rejects
+absolute or parent-directory entries, canonicalizes the entry and verifies it
+stays under the package root. `WidgetPackageStore` copies packages into
+`<root>/<id>/` through a temporary directory, rejects symlinks while copying,
+lists installed manifests, and removes by validated id.
+
+## Next steps
+
+- Implement the D3D11/D2D/DComp surface and per-monitor DPI.
+- Connect the media worker to the wallpaper rule arbitration in `td-core`.
+- Add the first-party widget API and permission checks on top of `WidgetHost`.
+- Wire the settings ViewModel to persisted `td-core` documents.

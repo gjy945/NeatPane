@@ -1,3 +1,19 @@
 //! Lua widget runtime for NeatPane.
 //!
-//! See `docs/roadmap.md` for the mlua sandbox and package-manager plan.
+//! Widgets run in a fresh Lua state created with `StdLib::ALL_SAFE`. The
+//! dangerous globals (`os`, `io`, `package`, `debug`, `dofile`, `loadfile`,
+//! `require`) are removed, memory is capped, and an instruction hook aborts
+//! runaway scripts. Host access is exposed only through the `neatpane` table.
+//!
+//! [`WidgetPackage`] validates a package directory before any script runs, and
+//! rejects entries that escape the package root.
+
+#![forbid(unsafe_code)]
+
+mod package;
+mod sandbox;
+
+pub use package::{
+    PackageError, WidgetManifest, WidgetPackage, WidgetPackageStore, WidgetPermission,
+};
+pub use sandbox::{LuaSandbox, LuaSandboxError, NullHost, SandboxLimits, WidgetHost};
