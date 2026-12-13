@@ -136,10 +136,12 @@ schema versions so a future migration can be inserted deliberately.
 - Host attachment: `Progman` / `WorkerW` discovery, re-attachment after Explorer
   restarts, per-monitor virtual-screen bounds.
 - `DesktopSession` owns the STA COM apartment, Per-Monitor V2 awareness, a
-  500 ms recovery timer and the Win32 message loop.
-- Item scene: the app enumerates the desktop folders and extracts shell icons
-  through `IShellItemImageFactory`/WIC, `td-core` assigns items to per-monitor
-  grid cells and resolves hit tests, and `td-render` draws the visual subset
+  500 ms recovery timer and the Win32 message loop. Every third second it asks
+  the app for a fresh scene, so desktop changes appear live.
+- Item scene: the app resolves the user and public desktop folders with
+  `SHGetKnownFolderPath`, extracts shell icons through
+  `IShellItemImageFactory`/WIC, `td-core` assigns items to per-monitor grid
+  cells and resolves hit tests, and `td-render` draws the visual subset
   belonging to each surface.
 - Desktop takeover: the session hides `SHELLDLL_DefView`, routes mouse input
   through the render surface and restores the Explorer icon layer on exit; item

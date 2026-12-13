@@ -155,6 +155,15 @@ pub struct ItemSlot {
     pub cell: GridCell,
 }
 
+/// A new item scene produced in response to an action.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DesktopUpdate {
+    /// Replacement items.
+    pub items: Vec<ItemVisual>,
+    /// Replacement grid pages.
+    pub grids: Vec<PageGrid>,
+}
+
 /// Actions the desktop session forwards to the application.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DesktopAction {
@@ -171,6 +180,11 @@ pub enum DesktopAction {
         monitor_id: String,
         /// Target cell.
         cell: GridCell,
+    },
+    /// The periodic refresh timer fired; rebuild the scene if needed.
+    Refresh {
+        /// Monitors currently covered by the session.
+        targets: Vec<DesktopTarget>,
     },
 }
 

@@ -41,6 +41,16 @@ DPI awareness, enumerates one surface per monitor, and runs a Win32 message
 loop. A 500 ms timer drives recovery: it re-attaches when the `Progman`/`WorkerW`
 host disappears (Explorer restart), rebuilds every surface when the monitor
 topology changes, and rebuilds after `DeviceLost` from `EndDraw` or `Present`.
+A thread timer ignores the requested id and generates its own, so the session
+matches and kills the value returned by `SetTimer` rather than the constant
+passed in.
+
+Every sixth tick (three seconds) the session emits
+`DesktopAction::Refresh { targets }`. The handler may return a `DesktopUpdate`
+with replacement `ItemVisual`s and `PageGrid`s, which the session applies before
+the next frame; this is how files created or deleted on the desktop appear
+without a restart. Refresh is skipped while a drag is active so a rebuild cannot
+discard the live preview.
 
 The desktop scene is a `Vec<ItemVisual>` in virtual-desktop pixel coordinates.
 `DesktopSession::set_items` filters the scene per monitor and calls
@@ -79,7 +89,15 @@ Icons stay outside the renderer's platform boundary: `td-app` asks
 `IShellItemImageFactory` for a 96 px image, converts it to premultiplied BGRA
 through WIC and shares it as `Arc<IconImage>`. The surface uploads each icon once
 into a Direct2D bitmap and reuses it while the `Arc` pointer and item id are
-unchanged.
+unchanged. A periodic refresh extracts icons only for items seen for the first
+time, drops cached icons for removed items, and rewrites the layout store only
+when the placement list actually changed.
+
+Desktop folders come from `SHGetKnownFolderPath` (`FOLDERID_Desktop` and
+`FOLDERID_PublicDesktop`), not from `%USERPROFILE%` and `%PUBLIC%`: profile
+redirection and OneDrive move the real desktop elsewhere. Grid metrics use up to
+24 columns at a 96 x 116 DIP cell, which keeps a large desktop (100+ items) on
+one screen.
 
 ## Media (`td-media`)
 

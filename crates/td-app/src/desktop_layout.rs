@@ -134,7 +134,7 @@ pub fn grid_metrics(area: Rect, dpi: Dpi) -> GridMetrics {
     let usable_width = area.width().saturating_sub(margin.saturating_mul(2));
     let usable_height = area.height().saturating_sub(margin.saturating_mul(2));
     let columns =
-        ((usable_width.saturating_add(gap)) / (cell_width.saturating_add(gap))).clamp(1, 12);
+        ((usable_width.saturating_add(gap)) / (cell_width.saturating_add(gap))).clamp(1, 24);
     let rows =
         ((usable_height.saturating_add(gap)) / (cell_height.saturating_add(gap))).clamp(1, 10);
 
@@ -197,7 +197,7 @@ mod tests {
         let metrics = grid_metrics(Rect::from_xywh(0, 0, 1920, 1040), Dpi::default());
         assert_eq!(metrics.cell_width, 96);
         assert_eq!(metrics.cell_height, 116);
-        assert!(metrics.columns >= 1 && metrics.columns <= 12);
+        assert!(metrics.columns >= 1 && metrics.columns <= 24);
         assert!(metrics.rows >= 1 && metrics.rows <= 10);
         assert!(metrics.margin_x * 2 + metrics.columns * metrics.pitch_x() <= 1920);
     }
@@ -205,11 +205,11 @@ mod tests {
     #[test]
     fn scene_starts_on_the_left_monitor_and_overflows() {
         let targets = [target("m1", 0, true), target("m2", 1920, false)];
-        let scene = build_scene(&items(100), &targets, &HashMap::new(), &[]);
-        assert_eq!(scene.visuals.len(), 100);
-        assert_eq!(scene.placements.len(), 100);
+        let scene = build_scene(&items(250), &targets, &HashMap::new(), &[]);
+        assert_eq!(scene.visuals.len(), 250);
+        assert_eq!(scene.placements.len(), 250);
         assert!(scene.visuals[0].bounds.left < 1920);
-        assert!(scene.visuals[99].bounds.left >= 1920);
+        assert!(scene.visuals[249].bounds.left >= 1920);
     }
 
     #[test]

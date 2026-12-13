@@ -22,12 +22,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::windows::{WindowsDesktopHost, WindowsRenderBackend};
 use crate::{
-    DesktopAction, DesktopHost, DesktopSurface, DesktopTarget, ItemSlot, ItemVisual, PageGrid,
-    RenderBackend, RenderError, SurfaceConfig,
+    DesktopAction, DesktopHost, DesktopSurface, DesktopTarget, DesktopUpdate, ItemSlot, ItemVisual,
+    PageGrid, RenderBackend, RenderError, SurfaceConfig,
 };
 
 const TICK_TIMER_ID: usize = 1;
 const TICK_INTERVAL_MS: u32 = 500;
+/// Ask the application for a fresh scene every this many ticks (3 seconds).
+const REFRESH_TICKS: u32 = 6;
 const MENU_OPEN: usize = 1;
 const MENU_EXIT: usize = 2;
 
@@ -83,7 +85,7 @@ struct DragState {
     active: bool,
 }
 
-type ActionHandler = RefCell<Box<dyn FnMut(DesktopAction)>>;
+type ActionHandler = RefCell<Box<dyn FnMut(DesktopAction) -> Option<DesktopUpdate>>>;
 
 /// Owns the desktop host, one surface per monitor, the item scene and input.
 pub struct DesktopSession {
@@ -96,6 +98,7 @@ pub struct DesktopSession {
     selected: Option<String>,
     drag: Option<DragState>,
     action_handler: Option<ActionHandler>,
+    ticks: u32,
     hide_icons: bool,
     _com: ComGuard,
 }
@@ -115,6 +118,7 @@ impl DesktopSession {
             selected: None,
             drag: None,
             action_handler: None,
+            ticks: 0,
             hide_icons: false,
             _com: com,
         };
@@ -161,7 +165,14 @@ impl DesktopSession {
     }
 
     /// Registers the callback for item actions such as opening or moving.
-    pub fn set_action_handler(&mut self, handler: impl FnMut(DesktopAction) + 'static) {
+    ///
+    /// The handler may return a replacement scene, which the session applies
+    /// before the next frame. This is how a periodic [`DesktopAction::Refresh`]
+    /// turns into a live desktop.
+    pub fn set_action_handler(
+        &mut self,
+        handler: impl FnMut(DesktopAction) -> Option<DesktopUpdate> + 'static,
+    ) {
         self.action_handler = Some(RefCell::new(Box::new(handler)));
     }
 
@@ -221,8 +232,33 @@ impl DesktopSession {
             self.attach()?;
             return Ok(());
         }
+        self.ticks = self.ticks.wrapping_add(1);
+        if self.drag.is_none() && self.ticks % REFRESH_TICKS == 0 {
+            let update = self.emit(DesktopAction::Refresh {
+                targets: self.targets(),
+            });
+            if let Some(update) = update {
+                self.apply_update(update);
+            }
+        }
         self.update_hover();
         self.present()
+    }
+
+    /// Replaces the scene with a handler-produced update, keeping selection
+    /// only while the selected item still exists.
+    fn apply_update(&mut self, update: DesktopUpdate) {
+        self.items = update.items;
+        self.grids = update.grids;
+        if self
+            .selected
+            .as_deref()
+            .is_some_and(|id| !self.items.iter().any(|item| item.id == id))
+        {
+            self.selected = None;
+        }
+        self.hovered = None;
+        self.apply_items();
     }
 
     fn topology_matches(&mut self) -> bool {
@@ -278,7 +314,9 @@ impl DesktopSession {
                 let _ = TranslateMessage(&message);
                 DispatchMessageW(&message);
             }
-            if message.message == WM_TIMER && message.wParam.0 == TICK_TIMER_ID {
+            // Thread timers ignore the requested id and generate their own, so
+            // the value returned by `SetTimer` is the one to match and kill.
+            if message.message == WM_TIMER && message.wParam.0 == timer {
                 if let Err(error) = self.tick() {
                     result = Err(error);
                     break;
@@ -292,7 +330,7 @@ impl DesktopSession {
         }
 
         // SAFETY: balances `SetTimer` above.
-        let _ = unsafe { KillTimer(None, TICK_TIMER_ID) };
+        let _ = unsafe { KillTimer(None, timer) };
         result
     }
 
@@ -364,17 +402,25 @@ impl DesktopSession {
         }
         let point = Point::new(screen.x, screen.y);
 
-        match message.message {
-            WM_LBUTTONDOWN => self.begin_drag(hwnd, point),
-            WM_LBUTTONDBLCLK => {
-                if let Some(id) = self.item_at(point).map(|item| item.id.clone()) {
-                    self.open(id);
-                }
+        let update = match message.message {
+            WM_LBUTTONDOWN => {
+                self.begin_drag(hwnd, point);
+                None
             }
-            WM_MOUSEMOVE => self.drag_to(point),
+            WM_LBUTTONDBLCLK => self
+                .item_at(point)
+                .map(|item| item.id.clone())
+                .and_then(|id| self.open(id)),
+            WM_MOUSEMOVE => {
+                self.drag_to(point);
+                None
+            }
             WM_LBUTTONUP => self.finish_drag(point),
             WM_RBUTTONUP => self.show_context_menu(hwnd, screen),
-            _ => {}
+            _ => None,
+        };
+        if let Some(update) = update {
+            self.apply_update(update);
         }
     }
 
@@ -430,12 +476,10 @@ impl DesktopSession {
         self.apply_items();
     }
 
-    fn finish_drag(&mut self, point: Point) {
-        let Some(drag) = self.drag.take() else {
-            return;
-        };
+    fn finish_drag(&mut self, point: Point) -> Option<DesktopUpdate> {
+        let drag = self.drag.take()?;
         if !drag.active {
-            return;
+            return None;
         }
 
         // SAFETY: balances `SetCapture` in `drag_to`.
@@ -447,7 +491,7 @@ impl DesktopSession {
                 item.slot = drag.original_slot;
             }
             self.apply_items();
-            return;
+            return None;
         };
 
         if let Some(item) = self.items.iter_mut().find(|item| item.id == drag.id) {
@@ -464,7 +508,7 @@ impl DesktopSession {
             id: drag.id,
             monitor_id: grid.monitor_id,
             cell,
-        });
+        })
     }
 
     fn select(&mut self, id: Option<String>) {
@@ -474,19 +518,19 @@ impl DesktopSession {
         }
     }
 
-    fn open(&self, id: String) {
-        self.emit(DesktopAction::Open { id });
+    fn open(&self, id: String) -> Option<DesktopUpdate> {
+        self.emit(DesktopAction::Open { id })
     }
 
-    fn emit(&self, action: DesktopAction) {
-        if let Some(handler) = &self.action_handler {
-            (handler.borrow_mut())(action);
-        }
+    fn emit(&self, action: DesktopAction) -> Option<DesktopUpdate> {
+        self.action_handler
+            .as_ref()
+            .and_then(|handler| (handler.borrow_mut())(action))
     }
 
-    fn show_context_menu(&self, hwnd: HWND, point: POINT) {
+    fn show_context_menu(&self, hwnd: HWND, point: POINT) -> Option<DesktopUpdate> {
         let Ok(menu) = (unsafe { CreatePopupMenu() }) else {
-            return;
+            return None;
         };
         let hit = self
             .item_at(Point::new(point.x, point.y))
@@ -518,16 +562,13 @@ impl DesktopSession {
         let _ = unsafe { DestroyMenu(menu) };
 
         match command {
-            MENU_OPEN => {
-                if let Some(id) = hit {
-                    self.open(id);
-                }
-            }
+            MENU_OPEN => hit.and_then(|id| self.open(id)),
             MENU_EXIT => {
                 // SAFETY: posting WM_QUIT to the current thread ends `run`.
                 unsafe { PostQuitMessage(0) };
+                None
             }
-            _ => {}
+            _ => None,
         }
     }
 }

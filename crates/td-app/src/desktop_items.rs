@@ -4,6 +4,15 @@ use std::path::{Path, PathBuf};
 
 use td_core::{DesktopItem, ItemKind};
 
+#[cfg(windows)]
+use windows::core::GUID;
+#[cfg(windows)]
+use windows::Win32::System::Com::CoTaskMemFree;
+#[cfg(windows)]
+use windows::Win32::UI::Shell::{
+    FOLDERID_Desktop, FOLDERID_PublicDesktop, SHGetKnownFolderPath, KF_FLAG_DEFAULT,
+};
+
 /// Reads the user and public desktop folders.
 ///
 /// Hidden and system entries are skipped, matching the default Explorer view.
@@ -23,6 +32,30 @@ pub fn enumerate_desktop_items() -> Vec<DesktopItem> {
     items
 }
 
+/// Asks the shell for the user and public desktop folders.
+///
+/// Environment paths are not reliable: OneDrive or policy redirection can move
+/// the user's desktop elsewhere, and the public folder may be localized.
+#[cfg(windows)]
+fn desktop_roots() -> Vec<PathBuf> {
+    [&FOLDERID_Desktop, &FOLDERID_PublicDesktop]
+        .into_iter()
+        .filter_map(known_folder)
+        .collect()
+}
+
+#[cfg(windows)]
+fn known_folder(folder: &GUID) -> Option<PathBuf> {
+    // SAFETY: the returned string is owned by COM and freed below.
+    let wide = unsafe { SHGetKnownFolderPath(folder, KF_FLAG_DEFAULT, None) }.ok()?;
+    let path = unsafe { wide.to_string() }.ok();
+    // SAFETY: `SHGetKnownFolderPath` transfers ownership to the caller.
+    unsafe { CoTaskMemFree(Some(wide.0.cast())) };
+    path.map(PathBuf::from)
+        .filter(|path| !path.as_os_str().is_empty())
+}
+
+#[cfg(not(windows))]
 fn desktop_roots() -> Vec<PathBuf> {
     let mut roots = Vec::new();
     if let Some(profile) = std::env::var_os("USERPROFILE") {
@@ -117,6 +150,14 @@ mod tests {
         assert_eq!(classify(Some("LNK"), false), ItemKind::Shortcut);
         assert_eq!(classify(Some("url"), false), ItemKind::Shortcut);
         assert_eq!(classify(None, true), ItemKind::Folder);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn desktop_roots_come_from_the_shell() {
+        let roots = super::desktop_roots();
+        assert!(!roots.is_empty());
+        assert!(roots.iter().all(|root| root.is_dir()));
     }
 
     #[test]

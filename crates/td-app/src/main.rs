@@ -1,10 +1,12 @@
 //! NeatPane application entry point.
 //!
 //! The default mode attaches to the Explorer desktop, hides the Explorer icon
-//! layer and runs the NeatPane item layer. `--settings` opens the Slint
-//! settings window, `--once` presents a single frame without taking over the
-//! desktop, `--seconds N` runs a bounded takeover for smoke tests and
-//! `--restore-icons` repairs a desktop left hidden by a forced termination.
+//! layer and runs the NeatPane item layer. The scene is refreshed every few
+//! seconds, so files added or removed on the desktop appear without a restart.
+//! `--settings` opens the Slint settings window, `--once` presents a single
+//! frame without taking over the desktop, `--seconds N` runs a bounded takeover
+//! for smoke tests and `--restore-icons` repairs a desktop left hidden by a
+//! forced termination.
 
 mod desktop_icons;
 mod desktop_items;
@@ -12,9 +14,7 @@ mod desktop_layout;
 mod desktop_open;
 mod layout_store;
 
-use std::cell::RefCell;
 use std::process::ExitCode;
-use std::rc::Rc;
 use std::time::Duration;
 
 use td_render::DesktopSession;
@@ -97,20 +97,19 @@ fn open_session(
     // Repair a desktop left hidden by a previous forced termination.
     let _ = session.show_explorer_icons();
 
-    let items = desktop_items::enumerate_desktop_items();
-    let icons = desktop_icons::load_icons(&items);
-    let saved = layout_store::load();
-    let scene = desktop_layout::build_scene(&items, &session.targets(), &icons, &saved);
-    let placements = Rc::new(RefCell::new(scene.placements.clone()));
-    session.set_grids(scene.grids.clone());
-    session.set_items(scene.visuals);
-    session.set_action_handler(desktop_open::action_handler(&items, Rc::clone(&placements)));
+    let targets = session.targets();
+    let mut controller = desktop_open::DesktopController::new(layout_store::load(), take_over);
+    let initial = controller.refresh(&targets);
+    let (items, icons) = (controller.item_count(), controller.icon_count());
+
+    session.set_grids(initial.grids);
+    session.set_items(initial.items);
+    session.set_action_handler(move |action| controller.handle(action));
 
     if take_over {
-        layout_store::save(&placements.borrow()[..]);
         session.take_over_icons()?;
     }
-    Ok((session, items.len(), icons.len()))
+    Ok((session, items, icons))
 }
 
 fn run_settings() -> Result<(), Box<dyn std::error::Error>> {

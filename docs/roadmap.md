@@ -141,7 +141,14 @@ Delivered so far:
 - drag to move items between free cells with a live preview and snap-back on
   occupied or invalid targets; moves persist immediately;
 - saved item positions in `%APPDATA%\NeatPane\item-layout.json`, applied before
-  automatic placement so new files do not shift the existing layout.
+  automatic placement so new files do not shift the existing layout;
+- desktop folders resolved through `SHGetKnownFolderPath`, so redirected
+  profiles and OneDrive desktops are picked up;
+- live refresh: every three seconds the session asks for a new scene, new files
+  appear and removed ones disappear without a restart, icons are extracted only
+  for new items, and the store is written only when placements change;
+- up to 24 grid columns so a 100+ item desktop fits on one 1920 px screen;
+- thread-timer handling fixed to use the id returned by `SetTimer`.
 
 Next:
 
@@ -150,8 +157,7 @@ Next:
 - OLE drag and drop with Explorer and other applications, marquee selection,
   keyboard navigation and rename;
 - a full shell context menu (new file/folder, properties, sort, view);
-- grid placement persistence, page navigation, first/last page pins;
-- OLE drag/drop in and out, context menus, new-file menu;
+- desktop pages and page navigation, first/last page pins;
 - desktop hide/restore and Explorer icon-layer toggling.
 
 Dependencies: Phase 1 surface and hit-test regions.

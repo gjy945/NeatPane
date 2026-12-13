@@ -20,6 +20,11 @@ saved to `%APPDATA%\NeatPane\item-layout.json` so later runs keep the layout
 stable when files are added. Feature crates are migrated step by step, with each
 step committed.
 
+The scene refreshes every three seconds: files created or deleted on the desktop
+appear or disappear without restarting NeatPane, and saved positions are kept.
+Desktop folders are resolved through the shell, so redirected profiles and
+OneDrive desktops are enumerated correctly.
+
 ## Build
 
 Requirements: Rust stable (MSVC toolchain), Visual Studio 2022 Build Tools, and
