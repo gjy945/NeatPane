@@ -1,0 +1,393 @@
+import { Button, ComboBox, LineEdit, ScrollView, Slider, Switch } from "std-widgets.slint";
+import { Tokens } from "theme.slint";
+
+export struct RuleRow {
+    key: string,
+    title: string,
+    action: int,
+    enabled: bool,
+    triggered: bool
+}
+
+component SidebarItem inherits Rectangle {
+    in property <string> label;
+    in property <bool> active;
+    callback clicked();
+
+    height: 42px;
+    border-radius: Tokens.radius-control;
+    background: active ? Tokens.selected : transparent;
+
+    Text {
+        text: label;
+        color: active ? Tokens.accent : Tokens.text;
+        font-size: Tokens.font-body;
+        font-weight: active ? 600 : 400;
+        vertical-alignment: center;
+        x: 14px;
+        y: 0;
+        width: parent.width - 28px;
+        height: parent.height;
+        overflow: elide;
+    }
+
+    ta := TouchArea {
+        width: parent.width;
+        height: parent.height;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component Card inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle;
+
+    background: Tokens.card;
+    border-radius: Tokens.radius-card;
+    border-width: 1px;
+    border-color: Tokens.border;
+    drop-shadow-blur: 18px;
+    drop-shadow-color: #00000012;
+    drop-shadow-offset-y: 4px;
+
+    VerticalLayout {
+        padding: 18px;
+        spacing: 12px;
+
+        Text {
+            text: title;
+            color: Tokens.text;
+            font-size: Tokens.font-card;
+            font-weight: 600;
+        }
+        Text {
+            text: subtitle;
+            color: Tokens.muted;
+            font-size: Tokens.font-caption;
+            wrap: word-wrap;
+        }
+        @children
+    }
+}
+
+component RuleCard inherits Rectangle {
+    in property <RuleRow> row-data;
+    callback action-changed(int);
+    callback enabled-changed(bool);
+
+    height: 58px;
+    border-radius: Tokens.radius-control;
+    background: Tokens.card-alt;
+    border-width: 1px;
+    border-color: row-data.triggered ? Tokens.accent : Tokens.border;
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 12px;
+
+        Text {
+            text: row-data.title;
+            color: Tokens.text;
+            font-size: Tokens.font-body;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+
+        Rectangle {
+            width: 76px;
+            height: 24px;
+            border-radius: 12px;
+            background: row-data.action == 2 ? Tokens.danger-soft : (row-data.action == 1 ? Tokens.warn-soft : Tokens.accent-soft);
+            VerticalLayout {
+                alignment: center;
+                Text {
+                    text: row-data.action == 2 ? "停止优先" : (row-data.action == 1 ? "暂停优先" : (row-data.action == 3 ? "仅静音" : "保持"));
+                    color: Tokens.text;
+                    font-size: 11px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        action-combo := ComboBox {
+            width: 132px;
+            model: ["保持", "暂停", "停止", "仅静音"];
+            current-index: row-data.action;
+            selected(value) => { root.action-changed(action-combo.current-index); }
+        }
+
+        enabled-switch := Switch {
+            checked: row-data.enabled;
+            toggled => { root.enabled-changed(enabled-switch.checked); }
+        }
+    }
+}
+
+component MonitorPreview inherits Rectangle {
+    in property <string> label;
+    in property <bool> active;
+    in property <int> columns;
+    in property <int> rows;
+    property <[int]> row-indices: [0, 1, 2, 3];
+    property <[int]> cell-indices: [0, 1, 2, 3, 4, 5];
+
+    height: 140px;
+    border-radius: Tokens.radius-card;
+    background: Tokens.card-alt;
+    border-width: 1px;
+    border-color: active ? Tokens.accent : Tokens.border;
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+
+        HorizontalLayout {
+            Text {
+                text: label;
+                color: Tokens.text;
+                font-size: Tokens.font-body;
+                font-weight: 600;
+                horizontal-stretch: 1;
+            }
+            Text {
+                text: "\{columns} × \{rows}";
+                color: Tokens.muted;
+                font-size: Tokens.font-caption;
+            }
+        }
+
+        Rectangle {
+            height: 72px;
+            background: Tokens.surface;
+            border-radius: 8px;
+
+            VerticalLayout {
+                padding: 8px;
+                spacing: 4px;
+                alignment: center;
+
+                for r in root.row-indices: HorizontalLayout {
+                    spacing: 4px;
+
+                    for c in root.cell-indices: Rectangle {
+                        height: 10px;
+                        horizontal-stretch: 1;
+                        border-radius: 2px;
+                        background: Math.mod(c + r, 7) == 0 ? Tokens.accent-soft : Tokens.grid-cell;
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "清序桌面 · NeatPane — 设置";
+    width: 1120px;
+    height: 620px;
+    background: Tokens.bg;
+
+    in-out property <[RuleRow]> rules;
+    in-out property <float> volume: 0.5;
+    in-out property <bool> muted: false;
+    in-out property <int> active-page: 2;
+    in-out property <int> grid-columns: 6;
+    in-out property <int> grid-rows: 4;
+
+    callback volume-changed(float);
+    callback muted-changed(bool);
+    callback rule-action-changed(int, int);
+    callback rule-enabled-changed(int, bool);
+
+    property <[string]> nav-labels: ["通用", "外观", "壁纸", "分类设置", "组件", "备份", "关于"];
+    out property <string> page-title: active-page == 0 ? "通用" : (active-page == 1 ? "外观" : (active-page == 2 ? "壁纸" : (active-page == 3 ? "分类设置" : (active-page == 4 ? "组件" : (active-page == 5 ? "备份" : "关于")))));
+
+    HorizontalLayout {
+        padding: 0;
+
+        Rectangle {
+            width: 220px;
+            background: Tokens.surface;
+            border-width: 1px;
+            border-color: Tokens.border;
+
+            VerticalLayout {
+                padding: 16px;
+                spacing: 6px;
+
+                Text {
+                    text: "清序桌面 · NeatPane";
+                    color: Tokens.text;
+                    font-size: 17px;
+                    font-weight: 700;
+                }
+                Text {
+                    text: "桌面整理与个性化";
+                    color: Tokens.muted;
+                    font-size: Tokens.font-caption;
+                }
+                Rectangle { height: 14px; }
+
+                for label[i] in nav-labels: SidebarItem {
+                    label: label;
+                    active: root.active-page == i;
+                    clicked => { root.active-page = i; }
+                }
+
+                Rectangle { vertical-stretch: 1; }
+
+                Text {
+                    text: Tokens.dark ? "深色模式" : "浅色模式";
+                    color: Tokens.muted;
+                    font-size: Tokens.font-caption;
+                }
+                Button {
+                    text: Tokens.dark ? "切换到浅色" : "切换到深色";
+                    clicked => { Tokens.dark = !Tokens.dark; }
+                }
+                Text {
+                    text: "v0.1.0";
+                    color: Tokens.muted;
+                    font-size: 11px;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+
+        Rectangle {
+            horizontal-stretch: 1;
+            background: Tokens.bg;
+
+            VerticalLayout {
+                padding: Tokens.pad;
+                spacing: Tokens.gap;
+
+                HorizontalLayout {
+                    spacing: 12px;
+
+                    Text {
+                        text: root.page-title;
+                        color: Tokens.text;
+                        font-size: Tokens.font-title;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    LineEdit {
+                        width: 240px;
+                        placeholder-text: "搜索设置";
+                    }
+                }
+
+                ScrollView {
+                    vertical-stretch: 1;
+
+                    VerticalLayout {
+                        spacing: Tokens.gap;
+
+                        Card {
+                            title: "壁纸播放";
+                            subtitle: "音量默认 50% 有声；规则按 停止 > 暂停 > 仅静音 > 保持 仲裁。";
+
+                            HorizontalLayout {
+                                spacing: 16px;
+
+                                Text {
+                                    text: "音量";
+                                    color: Tokens.muted;
+                                    font-size: Tokens.font-body;
+                                    width: 48px;
+                                    vertical-alignment: center;
+                                }
+                                Slider {
+                                    minimum: 0;
+                                    maximum: 100;
+                                    value: root.volume * 100;
+                                    horizontal-stretch: 1;
+                                    changed(value) => { root.volume-changed(value / 100); }
+                                }
+                                Text {
+                                    text: "\{round(root.volume * 100)}%";
+                                    color: Tokens.text;
+                                    font-size: Tokens.font-body;
+                                    width: 48px;
+                                    horizontal-alignment: right;
+                                    vertical-alignment: center;
+                                }
+                                Text {
+                                    text: "静音";
+                                    color: Tokens.muted;
+                                    font-size: Tokens.font-body;
+                                    vertical-alignment: center;
+                                }
+                                mute-switch := Switch {
+                                    checked: root.muted;
+                                    toggled => { root.muted-changed(mute-switch.checked); }
+                                }
+                            }
+                        }
+
+                        Card {
+                            title: "播放规则矩阵";
+                            subtitle: "八条规则独立开关；多规则同时触发时按优先级取最强动作。";
+
+                            for row[i] in root.rules: RuleCard {
+                                row-data: row;
+                                action-changed(action) => { root.rule-action-changed(i, action); }
+                                enabled-changed(enabled) => { root.rule-enabled-changed(i, enabled); }
+                            }
+                        }
+
+                        Card {
+                            title: "显示器与网格";
+                            subtitle: "每台显示器拥有独立页面与网格；离线页面会保留并可恢复。";
+
+                            HorizontalLayout {
+                                spacing: 12px;
+
+                                MonitorPreview {
+                                    label: "主显示器";
+                                    active: true;
+                                    columns: root.grid-columns;
+                                    rows: root.grid-rows;
+                                    horizontal-stretch: 1;
+                                }
+                                MonitorPreview {
+                                    label: "扩展显示器";
+                                    active: false;
+                                    columns: root.grid-columns;
+                                    rows: root.grid-rows;
+                                    horizontal-stretch: 1;
+                                }
+                            }
+                        }
+
+                        Card {
+                            title: "外观";
+                            subtitle: "深浅色主题、圆角与卡片层级由统一 Design Token 控制。";
+
+                            HorizontalLayout {
+                                spacing: 8px;
+
+                                Rectangle { width: 64px; height: 40px; border-radius: 8px; background: Tokens.accent; }
+                                Rectangle { width: 64px; height: 40px; border-radius: 8px; background: Tokens.selected; border-width: 1px; border-color: Tokens.border; }
+                                Rectangle { width: 64px; height: 40px; border-radius: 8px; background: Tokens.card; border-width: 1px; border-color: Tokens.border; }
+                                Text {
+                                    text: "8px / 12px 圆角 · 柔和分割线 · 卡片微阴影";
+                                    color: Tokens.muted;
+                                    font-size: Tokens.font-caption;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

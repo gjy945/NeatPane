@@ -9,3 +9,8 @@ authors.workspace = true
 description = "Slint settings application for NeatPane"
 
 [dependencies]
+td-core = { path = "../td-core" }
+slint = "1"
+
+[build-dependencies]
+slint-build = "1"

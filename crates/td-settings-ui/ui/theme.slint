@@ -1,0 +1,26 @@
+export global Tokens {
+    in-out property <bool> dark: false;
+
+    out property <color> bg: dark ? #17181b : #f1f2f3;
+    out property <color> surface: dark ? #1f2023 : #ffffff;
+    out property <color> card: dark ? #24262a : #ffffff;
+    out property <color> card-alt: dark ? #202226 : #f7f8fa;
+    out property <color> text: dark ? #e5e6eb : #18191c;
+    out property <color> muted: dark ? #9499a0 : #61666d;
+    out property <color> border: dark ? #3a3c40 : #e3e5e7;
+    out property <color> accent: #00a1d6;
+    out property <color> accent-soft: dark ? #123a4a : #e6f7ff;
+    out property <color> selected: dark ? #293846 : #e6f7ff;
+    out property <color> grid-cell: dark ? #2b2e33 : #e9ecf0;
+    out property <color> danger-soft: dark ? #4a2226 : #ffe9e9;
+    out property <color> warn-soft: dark ? #4a3a1c : #fff4d6;
+
+    out property <length> radius-card: 12px;
+    out property <length> radius-control: 8px;
+    out property <length> gap: 16px;
+    out property <length> pad: 24px;
+    out property <length> font-title: 24px;
+    out property <length> font-card: 18px;
+    out property <length> font-body: 14px;
+    out property <length> font-caption: 12px;
+}
