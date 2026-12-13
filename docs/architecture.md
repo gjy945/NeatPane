@@ -144,6 +144,8 @@ schema versions so a future migration can be inserted deliberately.
 - Desktop takeover: the session hides `SHELLDLL_DefView`, routes mouse input
   through the render surface and restores the Explorer icon layer on exit; item
   actions are delivered back to the app as `DesktopAction` values.
+- Input: clicks select, double clicks open, and a captured left-button drag moves
+  an item live before snapping it to a free grid cell or back to its origin.
 - DPI: per-monitor V2 awareness; layout metrics are computed in DIPs and
   converted at render time.
 - Hot-plug: monitor topology changes update the safe layout snapshot, then the

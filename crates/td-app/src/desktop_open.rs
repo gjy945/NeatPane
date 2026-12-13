@@ -1,24 +1,53 @@
-//! Opens desktop items through the Windows shell.
+//! Handles desktop item actions: opening files and persisting moves.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 
-use td_core::DesktopItem;
+use td_core::{DesktopItem, SavedPlacement};
+use td_render::DesktopAction;
 use windows::core::{w, PCWSTR};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
-/// Builds the action handler that opens an item by its id.
-pub fn action_handler(items: &[DesktopItem]) -> impl Fn(td_render::DesktopAction) + 'static {
+use crate::layout_store;
+
+/// Builds the action handler for opening and moving desktop items.
+pub fn action_handler(
+    items: &[DesktopItem],
+    placements: Rc<RefCell<Vec<SavedPlacement>>>,
+) -> impl FnMut(DesktopAction) + 'static {
     let sources: HashMap<String, String> = items
         .iter()
         .map(|item| (item.id.clone(), item.source.clone()))
         .collect();
 
     move |action| match action {
-        td_render::DesktopAction::Open { id } => {
+        DesktopAction::Open { id } => {
             if let Some(source) = sources.get(&id) {
                 open(source);
             }
+        }
+        DesktopAction::MoveItem {
+            id,
+            monitor_id,
+            cell,
+        } => {
+            let mut placements = placements.borrow_mut();
+            if let Some(placement) = placements
+                .iter_mut()
+                .find(|placement| placement.item_id == id)
+            {
+                placement.monitor_id = monitor_id;
+                placement.cell = cell;
+            } else {
+                placements.push(SavedPlacement {
+                    item_id: id,
+                    monitor_id,
+                    cell,
+                });
+            }
+            layout_store::save(&placements[..]);
         }
     }
 }

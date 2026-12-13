@@ -138,6 +138,8 @@ Delivered so far:
   `--restore-icons`, with bounded `--seconds` runs for smoke tests;
 - mouse input: click selection, double-click open through `DesktopAction`, and
   a minimal Open/Exit right-click menu;
+- drag to move items between free cells with a live preview and snap-back on
+  occupied or invalid targets; moves persist immediately;
 - saved item positions in `%APPDATA%\NeatPane\item-layout.json`, applied before
   automatic placement so new files do not shift the existing layout.
 
@@ -145,7 +147,8 @@ Next:
 
 - shell namespace enumeration for virtual items and PIDLs;
 - per-DPI icon reloading and a persistent icon cache;
-- drag and drop, marquee selection, keyboard navigation and rename;
+- OLE drag and drop with Explorer and other applications, marquee selection,
+  keyboard navigation and rename;
 - a full shell context menu (new file/folder, properties, sort, view);
 - grid placement persistence, page navigation, first/last page pins;
 - OLE drag/drop in and out, context menus, new-file menu;

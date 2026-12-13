@@ -12,7 +12,9 @@ mod desktop_layout;
 mod desktop_open;
 mod layout_store;
 
+use std::cell::RefCell;
 use std::process::ExitCode;
+use std::rc::Rc;
 use std::time::Duration;
 
 use td_render::DesktopSession;
@@ -99,11 +101,13 @@ fn open_session(
     let icons = desktop_icons::load_icons(&items);
     let saved = layout_store::load();
     let scene = desktop_layout::build_scene(&items, &session.targets(), &icons, &saved);
+    let placements = Rc::new(RefCell::new(scene.placements.clone()));
+    session.set_grids(scene.grids.clone());
     session.set_items(scene.visuals);
-    session.set_action_handler(desktop_open::action_handler(&items));
+    session.set_action_handler(desktop_open::action_handler(&items, Rc::clone(&placements)));
 
     if take_over {
-        layout_store::save(&scene.placements);
+        layout_store::save(&placements.borrow()[..]);
         session.take_over_icons()?;
     }
     Ok((session, items.len(), icons.len()))

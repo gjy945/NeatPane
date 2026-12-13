@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use crate::{
-    DesktopAction, DesktopHost, DesktopSurface, DesktopTarget, ItemVisual, RenderBackend,
+    DesktopAction, DesktopHost, DesktopSurface, DesktopTarget, ItemVisual, PageGrid, RenderBackend,
     RenderError, SurfaceConfig,
 };
 
@@ -80,8 +80,11 @@ impl DesktopSession {
     /// Ignores the scene off Windows.
     pub fn set_items(&mut self, _items: Vec<ItemVisual>) {}
 
+    /// Ignores the grid pages off Windows.
+    pub fn set_grids(&mut self, _grids: Vec<PageGrid>) {}
+
     /// Ignores the action handler off Windows.
-    pub fn set_action_handler(&mut self, _handler: impl Fn(DesktopAction) + 'static) {}
+    pub fn set_action_handler(&mut self, _handler: impl FnMut(DesktopAction) + 'static) {}
 
     /// No monitors are covered.
     #[must_use]

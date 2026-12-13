@@ -147,6 +147,61 @@ impl GridMetrics {
     pub fn pitch_y(&self) -> u32 {
         self.cell_height.saturating_add(self.gap_y)
     }
+
+    /// Returns the pixel rectangle of a cell inside `area`.
+    #[must_use]
+    pub fn cell_rect(&self, area: Rect, cell: GridCell) -> Option<Rect> {
+        if !self.accepts(cell, GridSpan::default()) {
+            return None;
+        }
+        let x = area
+            .left
+            .saturating_add(to_offset(self.margin_x))
+            .saturating_add(to_offset(cell.column.saturating_mul(self.pitch_x())));
+        let y = area
+            .top
+            .saturating_add(to_offset(self.margin_y))
+            .saturating_add(to_offset(cell.row.saturating_mul(self.pitch_y())));
+        Some(Rect::from_xywh(x, y, self.cell_width, self.cell_height))
+    }
+
+    /// Maps a point inside `area` to a cell, rejecting margins and gaps.
+    #[must_use]
+    pub fn cell_from_point(&self, area: Rect, point: Point) -> Option<GridCell> {
+        if !area.contains(point) || self.cell_width == 0 || self.cell_height == 0 {
+            return None;
+        }
+
+        let local_x = point
+            .x
+            .checked_sub(area.left)?
+            .checked_sub(to_offset(self.margin_x))?;
+        let local_y = point
+            .y
+            .checked_sub(area.top)?
+            .checked_sub(to_offset(self.margin_y))?;
+        if local_x < 0 || local_y < 0 {
+            return None;
+        }
+
+        let pitch_x = self.pitch_x();
+        let pitch_y = self.pitch_y();
+        if pitch_x == 0 || pitch_y == 0 {
+            return None;
+        }
+
+        let column = (local_x as u32) / pitch_x;
+        let row = (local_y as u32) / pitch_y;
+        if column >= self.columns || row >= self.rows {
+            return None;
+        }
+        if (local_x as u32) % pitch_x >= self.cell_width
+            || (local_y as u32) % pitch_y >= self.cell_height
+        {
+            return None;
+        }
+        Some(GridCell::new(column, row))
+    }
 }
 
 /// A page of grid content, usually owned by one display.
@@ -391,27 +446,7 @@ impl Layout {
     #[must_use]
     pub fn cell_rect(&self, page_id: &str, cell: GridCell) -> Option<Rect> {
         let page = self.pages.get(page_id)?;
-        if !page.metrics.accepts(cell, GridSpan::default()) {
-            return None;
-        }
-        let x = page
-            .area
-            .left
-            .saturating_add(to_offset(page.metrics.margin_x))
-            .saturating_add(to_offset(
-                cell.column.saturating_mul(page.metrics.pitch_x()),
-            ));
-        let y = page
-            .area
-            .top
-            .saturating_add(to_offset(page.metrics.margin_y))
-            .saturating_add(to_offset(cell.row.saturating_mul(page.metrics.pitch_y())));
-        Some(Rect::from_xywh(
-            x,
-            y,
-            page.metrics.cell_width,
-            page.metrics.cell_height,
-        ))
+        page.metrics.cell_rect(page.area, cell)
     }
 
     /// Returns the pixel rectangle covered by a cell and span.
@@ -434,42 +469,7 @@ impl Layout {
     #[must_use]
     pub fn cell_from_point(&self, page_id: &str, point: Point) -> Option<GridCell> {
         let page = self.pages.get(page_id)?;
-        if !page.area.contains(point)
-            || page.metrics.cell_width == 0
-            || page.metrics.cell_height == 0
-        {
-            return None;
-        }
-
-        let local_x = point
-            .x
-            .checked_sub(page.area.left)?
-            .checked_sub(to_offset(page.metrics.margin_x))?;
-        let local_y = point
-            .y
-            .checked_sub(page.area.top)?
-            .checked_sub(to_offset(page.metrics.margin_y))?;
-        if local_x < 0 || local_y < 0 {
-            return None;
-        }
-
-        let pitch_x = page.metrics.pitch_x();
-        let pitch_y = page.metrics.pitch_y();
-        if pitch_x == 0 || pitch_y == 0 {
-            return None;
-        }
-
-        let column = (local_x as u32) / pitch_x;
-        let row = (local_y as u32) / pitch_y;
-        if column >= page.metrics.columns || row >= page.metrics.rows {
-            return None;
-        }
-        if (local_x as u32) % pitch_x >= page.metrics.cell_width
-            || (local_y as u32) % pitch_y >= page.metrics.cell_height
-        {
-            return None;
-        }
-        Some(GridCell::new(column, row))
+        page.metrics.cell_from_point(page.area, point)
     }
 
     /// Finds the first free cell for a span.
@@ -576,6 +576,23 @@ mod tests {
         );
         assert_eq!(layout.cell_from_point("p1", Point::new(115, 115)), None);
         assert_eq!(layout.cell_from_point("p1", Point::new(5, 5)), None);
+    }
+
+    #[test]
+    fn metrics_map_points_and_cells() {
+        let metrics = metrics();
+        let area = Rect::from_xywh(0, 0, 1920, 1080);
+        let cell = metrics
+            .cell_from_point(area, Point::new(125, 125))
+            .expect("cell");
+        assert_eq!(cell, GridCell::new(1, 1));
+        assert_eq!(
+            metrics.cell_rect(area, cell),
+            Some(Rect::new(120, 120, 220, 220))
+        );
+        assert!(metrics
+            .cell_from_point(area, Point::new(115, 115))
+            .is_none());
     }
 
     #[test]

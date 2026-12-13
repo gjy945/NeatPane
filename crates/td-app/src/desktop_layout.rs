@@ -6,7 +6,9 @@ use std::sync::Arc;
 use td_core::{
     DesktopItem, Dpi, GridMetrics, ItemKind, ItemPlacement, Layout, Monitor, Rect, SavedPlacement,
 };
-use td_render::{DesktopTarget, IconImage, ItemKind as RenderItemKind, ItemVisual};
+use td_render::{
+    DesktopTarget, IconImage, ItemKind as RenderItemKind, ItemSlot, ItemVisual, PageGrid,
+};
 
 /// The render scene plus the positions to persist.
 #[derive(Debug, Default)]
@@ -15,6 +17,8 @@ pub struct Scene {
     pub visuals: Vec<ItemVisual>,
     /// Current item positions, one entry per placed item.
     pub placements: Vec<SavedPlacement>,
+    /// Grid pages used for drop targeting.
+    pub grids: Vec<PageGrid>,
 }
 
 /// Builds the render scene for the current monitors.
@@ -65,7 +69,23 @@ pub fn build_scene(
     let mut scene = Scene {
         visuals: Vec::with_capacity(placement.placements.len()),
         placements: Vec::with_capacity(placement.placements.len()),
+        grids: Vec::with_capacity(pages.len()),
     };
+
+    for page_id in &pages {
+        let Some(page) = layout.pages.get(page_id) else {
+            continue;
+        };
+        let Some(monitor_id) = page.monitor_id.clone() else {
+            continue;
+        };
+        scene.grids.push(PageGrid {
+            page_id: page_id.clone(),
+            monitor_id,
+            area: page.area,
+            metrics: page.metrics.clone(),
+        });
+    }
 
     for placed in &placement.placements {
         let Some(monitor_id) = layout
@@ -91,6 +111,10 @@ pub fn build_scene(
             bounds,
             selected: false,
             icon: icons.get(&placed.item.id).cloned(),
+            slot: Some(ItemSlot {
+                page_id: placed.page_id.clone(),
+                cell: placed.cell,
+            }),
         });
     }
 
@@ -228,6 +252,7 @@ mod tests {
         let empty = build_scene(&[], &[target("m1", 0, true)], &HashMap::new(), &[]);
         assert!(empty.visuals.is_empty());
         assert!(empty.placements.is_empty());
+        assert!(empty.grids.is_empty());
         assert!(build_scene(&items(2), &[], &HashMap::new(), &[])
             .visuals
             .is_empty());

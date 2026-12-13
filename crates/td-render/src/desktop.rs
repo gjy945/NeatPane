@@ -1,9 +1,10 @@
 //! Long-running desktop session: host lifetime, item input and recovery.
 
+use std::cell::RefCell;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use td_core::Point;
+use td_core::{GridCell, Point, Rect};
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
@@ -11,17 +12,18 @@ use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTME
 use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
+use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, DestroyMenu, DispatchMessageW, GetCursorPos, GetMessageW,
     KillTimer, PostQuitMessage, SetForegroundWindow, SetTimer, TrackPopupMenu, TranslateMessage,
-    MF_STRING, MSG, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_RBUTTONUP,
-    WM_TIMER,
+    MF_STRING, MSG, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEMOVE, WM_RBUTTONUP, WM_TIMER,
 };
 
 use crate::windows::{WindowsDesktopHost, WindowsRenderBackend};
 use crate::{
-    DesktopAction, DesktopHost, DesktopSurface, DesktopTarget, ItemVisual, RenderBackend,
-    RenderError, SurfaceConfig,
+    DesktopAction, DesktopHost, DesktopSurface, DesktopTarget, ItemSlot, ItemVisual, PageGrid,
+    RenderBackend, RenderError, SurfaceConfig,
 };
 
 const TICK_TIMER_ID: usize = 1;
@@ -72,15 +74,28 @@ struct MonitorSurface {
     surface: Box<dyn DesktopSurface>,
 }
 
+struct DragState {
+    hwnd: HWND,
+    id: String,
+    start: Point,
+    original_bounds: Rect,
+    original_slot: Option<ItemSlot>,
+    active: bool,
+}
+
+type ActionHandler = RefCell<Box<dyn FnMut(DesktopAction)>>;
+
 /// Owns the desktop host, one surface per monitor, the item scene and input.
 pub struct DesktopSession {
     host: WindowsDesktopHost,
     backend: Option<WindowsRenderBackend>,
     surfaces: Vec<MonitorSurface>,
     items: Vec<ItemVisual>,
+    grids: Vec<PageGrid>,
     hovered: Option<String>,
     selected: Option<String>,
-    action_handler: Option<Box<dyn Fn(DesktopAction)>>,
+    drag: Option<DragState>,
+    action_handler: Option<ActionHandler>,
     hide_icons: bool,
     _com: ComGuard,
 }
@@ -95,8 +110,10 @@ impl DesktopSession {
             backend: None,
             surfaces: Vec::new(),
             items: Vec::new(),
+            grids: Vec::new(),
             hovered: None,
             selected: None,
+            drag: None,
             action_handler: None,
             hide_icons: false,
             _com: com,
@@ -138,9 +155,14 @@ impl DesktopSession {
         self.apply_items();
     }
 
-    /// Registers the callback for item actions such as opening a file.
-    pub fn set_action_handler(&mut self, handler: impl Fn(DesktopAction) + 'static) {
-        self.action_handler = Some(Box::new(handler));
+    /// Replaces the grid pages used for drop targeting.
+    pub fn set_grids(&mut self, grids: Vec<PageGrid>) {
+        self.grids = grids;
+    }
+
+    /// Registers the callback for item actions such as opening or moving.
+    pub fn set_action_handler(&mut self, handler: impl FnMut(DesktopAction) + 'static) {
+        self.action_handler = Some(RefCell::new(Box::new(handler)));
     }
 
     /// Returns the monitors covered by the current surfaces.
@@ -343,18 +365,106 @@ impl DesktopSession {
         let point = Point::new(screen.x, screen.y);
 
         match message.message {
-            WM_LBUTTONDOWN => {
-                let id = self.item_at(point).map(|item| item.id.clone());
-                self.select(id);
-            }
+            WM_LBUTTONDOWN => self.begin_drag(hwnd, point),
             WM_LBUTTONDBLCLK => {
                 if let Some(id) = self.item_at(point).map(|item| item.id.clone()) {
                     self.open(id);
                 }
             }
+            WM_MOUSEMOVE => self.drag_to(point),
+            WM_LBUTTONUP => self.finish_drag(point),
             WM_RBUTTONUP => self.show_context_menu(hwnd, screen),
             _ => {}
         }
+    }
+
+    fn begin_drag(&mut self, hwnd: HWND, point: Point) {
+        let Some((id, bounds, slot)) = self
+            .item_at(point)
+            .map(|item| (item.id.clone(), item.bounds, item.slot.clone()))
+        else {
+            self.select(None);
+            self.drag = None;
+            return;
+        };
+
+        self.select(Some(id.clone()));
+        self.drag = Some(DragState {
+            hwnd,
+            id,
+            start: point,
+            original_bounds: bounds,
+            original_slot: slot,
+            active: false,
+        });
+    }
+
+    fn drag_to(&mut self, point: Point) {
+        let Some(drag) = self.drag.as_mut() else {
+            return;
+        };
+
+        if !drag.active {
+            let dx = point.x - drag.start.x;
+            let dy = point.y - drag.start.y;
+            if dx * dx + dy * dy < 16 {
+                return;
+            }
+            drag.active = true;
+            // SAFETY: the surface window is live while it owns the mouse.
+            let _ = unsafe { SetCapture(drag.hwnd) };
+        }
+
+        let id = drag.id.clone();
+        let dx = point.x - drag.start.x;
+        let dy = point.y - drag.start.y;
+        let original = drag.original_bounds;
+        if let Some(item) = self.items.iter_mut().find(|item| item.id == id) {
+            item.bounds = Rect::new(
+                original.left + dx,
+                original.top + dy,
+                original.right + dx,
+                original.bottom + dy,
+            );
+        }
+        self.apply_items();
+    }
+
+    fn finish_drag(&mut self, point: Point) {
+        let Some(drag) = self.drag.take() else {
+            return;
+        };
+        if !drag.active {
+            return;
+        }
+
+        // SAFETY: balances `SetCapture` in `drag_to`.
+        let _ = unsafe { ReleaseCapture() };
+
+        let Some((grid, cell)) = drop_target(&self.grids, &self.items, &drag.id, point) else {
+            if let Some(item) = self.items.iter_mut().find(|item| item.id == drag.id) {
+                item.bounds = drag.original_bounds;
+                item.slot = drag.original_slot;
+            }
+            self.apply_items();
+            return;
+        };
+
+        if let Some(item) = self.items.iter_mut().find(|item| item.id == drag.id) {
+            if let Some(bounds) = grid.metrics.cell_rect(grid.area, cell) {
+                item.bounds = bounds;
+                item.slot = Some(ItemSlot {
+                    page_id: grid.page_id.clone(),
+                    cell,
+                });
+            }
+        }
+        self.apply_items();
+        self.emit(DesktopAction::MoveItem {
+            id: drag.id,
+            monitor_id: grid.monitor_id,
+            cell,
+        });
     }
 
     fn select(&mut self, id: Option<String>) {
@@ -365,8 +475,12 @@ impl DesktopSession {
     }
 
     fn open(&self, id: String) {
+        self.emit(DesktopAction::Open { id });
+    }
+
+    fn emit(&self, action: DesktopAction) {
         if let Some(handler) = &self.action_handler {
-            handler(DesktopAction::Open { id });
+            (handler.borrow_mut())(action);
         }
     }
 
@@ -418,6 +532,31 @@ impl DesktopSession {
     }
 }
 
+fn drop_target(
+    grids: &[PageGrid],
+    items: &[ItemVisual],
+    id: &str,
+    point: Point,
+) -> Option<(PageGrid, GridCell)> {
+    for grid in grids {
+        let Some(cell) = grid.metrics.cell_from_point(grid.area, point) else {
+            continue;
+        };
+        let occupied = items.iter().any(|item| {
+            item.id != id
+                && item
+                    .slot
+                    .as_ref()
+                    .is_some_and(|slot| slot.page_id == grid.page_id && slot.cell == cell)
+        });
+        if occupied {
+            return None;
+        }
+        return Some((grid.clone(), cell));
+    }
+    None
+}
+
 fn signed_loword(value: isize) -> i32 {
     (value as u16) as i16 as i32
 }
@@ -436,7 +575,56 @@ impl Drop for DesktopSession {
 
 #[cfg(test)]
 mod tests {
-    use super::{signed_highword, signed_loword};
+    use super::{drop_target, signed_highword, signed_loword};
+    use crate::{ItemKind, ItemSlot, ItemVisual, PageGrid};
+    use td_core::{GridCell, GridMetrics, Point, Rect};
+
+    fn grid() -> PageGrid {
+        PageGrid {
+            page_id: "p1".into(),
+            monitor_id: "m1".into(),
+            area: Rect::from_xywh(0, 0, 400, 300),
+            metrics: GridMetrics {
+                columns: 3,
+                rows: 2,
+                cell_width: 100,
+                cell_height: 100,
+                gap_x: 10,
+                gap_y: 10,
+                margin_x: 10,
+                margin_y: 10,
+            },
+        }
+    }
+
+    fn item(id: &str, cell: Option<GridCell>) -> ItemVisual {
+        ItemVisual {
+            id: id.into(),
+            label: id.into(),
+            kind: ItemKind::File,
+            bounds: Rect::from_xywh(0, 0, 100, 100),
+            selected: false,
+            icon: None,
+            slot: cell.map(|cell| ItemSlot {
+                page_id: "p1".into(),
+                cell,
+            }),
+        }
+    }
+
+    #[test]
+    fn drop_target_rejects_occupied_cells_and_gaps() {
+        let grids = [grid()];
+        let items = [item("a", Some(GridCell::new(1, 0))), item("b", None)];
+
+        assert!(drop_target(&grids, &items, "b", Point::new(150, 30)).is_none());
+        assert_eq!(
+            drop_target(&grids, &items, "b", Point::new(30, 30)).map(|(_, cell)| cell),
+            Some(GridCell::new(0, 0))
+        );
+        assert!(drop_target(&grids, &items, "b", Point::new(115, 30)).is_none());
+        assert!(drop_target(&grids, &items, "b", Point::new(500, 30)).is_none());
+    }
 
     #[test]
     fn mouse_coordinates_decode_signed_words() {

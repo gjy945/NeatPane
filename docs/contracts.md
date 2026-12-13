@@ -59,6 +59,14 @@ surface receives mouse input: a left click selects an item, a double click emits
 minimal Open/Exit menu. Mouse coordinates come from `lParam` and are mapped to
 virtual-desktop pixels with `ClientToScreen`.
 
+`ItemVisual::slot` carries each item's page and cell, and `PageGrid` describes a
+page's work area and grid metrics. A left-button drag starts after a 4 px
+threshold, captures the mouse and moves the visual live. On release the drop
+point is mapped with `GridMetrics::cell_from_point`; a free cell updates the
+item's slot and emits `DesktopAction::MoveItem`, while an occupied cell, a gap or
+a point outside every page restores the original bounds and slot. The
+application persists the new `SavedPlacement` through the same layout store.
+
 `td-core::items::ItemPlacement::arrange` applies saved positions before falling
 back to automatic placement. A saved entry is accepted only when the item still
 exists, its monitor is online, its page is active, and its cell is inside the

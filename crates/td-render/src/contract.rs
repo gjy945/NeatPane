@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use td_core::{Dpi, Rect};
+use td_core::{Dpi, GridCell, GridMetrics, Rect};
 use thiserror::Error;
 
 /// Errors raised while attaching to the desktop or creating a surface.
@@ -129,6 +129,30 @@ pub struct ItemVisual {
     pub selected: bool,
     /// Extracted shell icon, shared by every monitor that draws the item.
     pub icon: Option<Arc<IconImage>>,
+    /// Grid position, used for drag-and-drop.
+    pub slot: Option<ItemSlot>,
+}
+
+/// A grid page exposed to the session for drop targeting.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PageGrid {
+    /// Page identity.
+    pub page_id: String,
+    /// Monitor that owns the page.
+    pub monitor_id: String,
+    /// Work-area rectangle in virtual-desktop pixels.
+    pub area: Rect,
+    /// Grid geometry inside the work area.
+    pub metrics: GridMetrics,
+}
+
+/// The grid position of an item.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemSlot {
+    /// Page that holds the item.
+    pub page_id: String,
+    /// Top-left cell.
+    pub cell: GridCell,
 }
 
 /// Actions the desktop session forwards to the application.
@@ -138,6 +162,15 @@ pub enum DesktopAction {
     Open {
         /// Item identity from [`ItemVisual::id`].
         id: String,
+    },
+    /// Move the item to a new grid cell.
+    MoveItem {
+        /// Item identity.
+        id: String,
+        /// Monitor that owns the target page.
+        monitor_id: String,
+        /// Target cell.
+        cell: GridCell,
     },
 }
 
