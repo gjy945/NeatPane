@@ -1,0 +1,45 @@
+# 清序桌面 · NeatPane
+
+A modern Windows desktop organizer written in Rust.
+
+NeatPane replaces the Explorer icon layer with a custom Direct2D / Direct3D 11 /
+DirectComposition surface, organizes desktop items into multi-monitor grid pages
+and widgets, and ships a native Slint settings application that is created on
+demand and destroyed when closed.
+
+## Status
+
+Early Rust rewrite. The workspace, pure domain model, architecture, and roadmap
+are in place. Feature crates are migrated step by step, with each step committed.
+
+## Build
+
+Requirements: Rust stable (MSVC toolchain), Visual Studio 2022 Build Tools, and
+the Windows 10 SDK.
+
+```powershell
+cargo build --workspace
+cargo test --workspace
+```
+
+The host binary is `target\debug\neatpane.exe`.
+
+## Workspace
+
+| Crate | Responsibility |
+| --- | --- |
+| `td-core` | Pure domain model: monitors, grid pages, wallpaper rules, persistence. No `unsafe`. |
+| `td-render` | Direct2D / D3D11 / DirectComposition, desktop host attachment, DPI and monitor hot-plug. |
+| `td-media` | libmpv video wallpapers, async wallpaper store search and downloads. |
+| `td-lua` | mlua sandbox and widget package runtime. |
+| `td-search` | Quick navigation, application indexing, Everything integration. |
+| `td-settings-ui` | Slint settings UI, design tokens, and view models with an on-demand lifecycle. |
+| `td-app` | Process composition, tray, global hotkeys, message bus, lifecycle. |
+| `hook-dll` | Minimal taskbar hook DLL. |
+
+See [docs/architecture.md](docs/architecture.md) and
+[docs/roadmap.md](docs/roadmap.md).
+
+## License
+
+GPL-3.0-or-later. See [LICENSE](LICENSE) and [NOTICE](NOTICE).

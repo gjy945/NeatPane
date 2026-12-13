@@ -1,0 +1,11 @@
+[package]
+name = "td-render"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Direct2D, Direct3D 11, and DirectComposition rendering for NeatPane"
+
+[dependencies]

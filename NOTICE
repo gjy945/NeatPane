@@ -1,0 +1,23 @@
+NeatPane
+Copyright © 2026 gjy
+
+This project is a Rust reimplementation of a GPLv3 Windows desktop organizer.
+The original work, SnowDesktop, was created by Guo Yunzhe (FreeFallingSnow) and
+was later maintained as TidyDesktop. The original work is distributed under the
+GNU General Public License v3.0; that attribution and license are retained here
+in accordance with the GPLv3.
+
+Upstream source:
+  https://github.com/FreeFallingSnow/SnowDesktop
+
+This project is free software: you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later
+version.
+
+This project is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+PARTICULAR PURPOSE. See the GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License along with
+this program. If not, see <https://www.gnu.org/licenses/>.

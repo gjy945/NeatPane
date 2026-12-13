@@ -1,0 +1,11 @@
+[package]
+name = "td-search"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Quick navigation, application indexing, and Everything integration"
+
+[dependencies]
