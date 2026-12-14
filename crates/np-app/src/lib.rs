@@ -61,6 +61,7 @@ pub mod taskbar_hook_protocol;
 pub mod types;
 pub mod ui_animation_scheduler_rules;
 pub mod ui_theme;
+pub mod utils;
 pub mod widget_scroll_rules;
 pub mod widget_spacing_rules;
 pub mod widget_visibility_rules;

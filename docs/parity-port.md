@@ -229,7 +229,7 @@
 - [x] `src/collection_popup_layout.h`（声明，并入对应 `.rs`）
 - [ ] `src/component_preview.cpp` → `crates/np-app/src/component_preview.rs`
 - [ ] `src/component_preview.h`（声明，并入对应 `.rs`）
-- [ ] `src/constants.h`（声明，并入对应 `.rs`）
+- [x] `src/constants.h`（声明，并入对应 `.rs`）
 - [x] `src/crashlog.h`（声明，并入对应 `.rs`）
 - [x] `src/data_paths.cpp` → `crates/np-app/src/data_paths.rs`
 - [x] `src/data_paths.h`（声明，并入对应 `.rs`）
@@ -315,14 +315,14 @@
 - [ ] `src/steam_workshop_sync.h`（声明，并入对应 `.rs`）
 - [ ] `src/system_snapshot.cpp` → `crates/np-app/src/system_snapshot.rs`
 - [ ] `src/system_snapshot.h`（声明，并入对应 `.rs`）
-- [ ] `src/types.h`（声明，并入对应 `.rs`）
+- [x] `src/types.h`（声明，并入对应 `.rs`）
 - [ ] `src/ui_animation_scheduler.cpp` → `crates/np-app/src/ui_animation_scheduler.rs`
 - [ ] `src/ui_animation_scheduler.h`（声明，并入对应 `.rs`）
 - [x] `src/ui_animation_scheduler_rules.h`（声明，并入对应 `.rs`）
 - [x] `src/ui_theme.cpp` → `crates/np-app/src/ui_theme.rs`
 - [x] `src/ui_theme.h`（声明，并入对应 `.rs`）
-- [ ] `src/utils.cpp` → `crates/np-app/src/utils.rs`
-- [ ] `src/utils.h`（声明，并入对应 `.rs`）
+- [x] `src/utils.cpp` → `crates/np-app/src/utils.rs`
+- [x] `src/utils.h`（声明，并入对应 `.rs`）
 - [ ] `src/widget_engine.cpp` → `crates/np-app/src/widget_engine.rs`
 - [ ] `src/widget_engine.h`（声明，并入对应 `.rs`）
 - [ ] `src/widget_package.cpp` → `crates/np-app/src/widget_package.rs`
