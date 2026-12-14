@@ -767,7 +767,14 @@ fn rename_source(source: &str, name: &str) -> std::io::Result<PathBuf> {
 }
 
 fn open(source: &str) {
-    let path: Vec<u16> = source.encode_utf16().chain(std::iter::once(0)).collect();
+    let target = if source.eq_ignore_ascii_case("::{20D04FE0-3AEA-1069-A2D8-08002B30309D}") {
+        "shell:MyComputerFolder"
+    } else if source.eq_ignore_ascii_case("::{645FF040-5081-101B-9F08-00AA002F954E}") {
+        "shell:RecycleBinFolder"
+    } else {
+        source
+    };
+    let path: Vec<u16> = target.encode_utf16().chain(std::iter::once(0)).collect();
     // SAFETY: the path is NUL-terminated and stays alive for the call.
     unsafe {
         ShellExecuteW(
