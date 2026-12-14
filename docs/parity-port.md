@@ -301,18 +301,18 @@
 - [ ] `src/settings_window.cpp` → `crates/np-app/src/settings_window.rs`
 - [ ] `src/settings_window.h`（声明，并入对应 `.rs`）
 - [x] `src/shell_context_menu_invoke.h`（声明，并入对应 `.rs`）
-- [ ] `src/shell_context_menu_site.cpp` → `crates/np-app/src/shell_context_menu_site.rs`
-- [ ] `src/shell_context_menu_site.h`（声明，并入对应 `.rs`）
-- [ ] `src/shell_file_operation_worker.cpp` → `crates/np-app/src/shell_file_operation_worker.rs`
-- [ ] `src/shell_file_operation_worker.h`（声明，并入对应 `.rs`）
+- [x] `src/shell_context_menu_site.cpp` → `crates/np-app/src/shell_context_menu_site.rs`
+- [x] `src/shell_context_menu_site.h`（声明，并入对应 `.rs`）
+- [x] `src/shell_file_operation_worker.cpp` → `crates/np-app/src/shell_file_operation_worker.rs`
+- [x] `src/shell_file_operation_worker.h`（声明，并入对应 `.rs`）
 - [x] `src/shell_item_visibility.h`（声明，并入对应 `.rs`）
 - [x] `src/shortcut_application_rules.h`（声明，并入对应 `.rs`）
 - [x] `src/single_instance.cpp` → `crates/np-app/src/single_instance.rs`
 - [x] `src/single_instance.h`（声明，并入对应 `.rs`）
 - [ ] `src/steam_workshop_source.cpp` → `crates/np-app/src/steam_workshop_source.rs`
 - [ ] `src/steam_workshop_source.h`（声明，并入对应 `.rs`）
-- [ ] `src/steam_workshop_sync.cpp` → `crates/np-app/src/steam_workshop_sync.rs`
-- [ ] `src/steam_workshop_sync.h`（声明，并入对应 `.rs`）
+- [x] `src/steam_workshop_sync.cpp` → `crates/np-app/src/steam_workshop_sync.rs`
+- [x] `src/steam_workshop_sync.h`（声明，并入对应 `.rs`）
 - [x] `src/system_snapshot.cpp` → `crates/np-app/src/system_snapshot.rs`
 - [x] `src/system_snapshot.h`（声明，并入对应 `.rs`）
 - [x] `src/types.h`（声明，并入对应 `.rs`）

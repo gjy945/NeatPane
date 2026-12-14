@@ -23,6 +23,131 @@ pub const K_MAX_PREVIEW_BYTES: u64 = 2 * 1024 * 1024;
 /// Maximum number of files allowed in a package.
 pub const K_MAX_PACKAGE_FILES: usize = 512;
 
+/// Localized metadata override for one locale.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LocalizedMetadata {
+    pub title: String,
+    pub description: String,
+    pub strings: std::collections::HashMap<String, String>,
+}
+
+/// One preview variant supplied by a package.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PreviewVariant {
+    pub id: String,
+    pub title: String,
+    pub title_key: String,
+    pub description: String,
+    pub description_key: String,
+    pub columns: i32,
+    pub rows: i32,
+    pub storage: std::collections::HashMap<String, String>,
+    pub storage_keys: std::collections::HashMap<String, String>,
+}
+
+/// Parsed component package manifest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackageManifest {
+    pub schema_version: i32,
+    pub id: String,
+    pub slug: String,
+    pub version: String,
+    pub api_version: i32,
+    pub data_version: i32,
+    pub entry: String,
+    pub min_host_version: String,
+    pub name: String,
+    pub name_key: String,
+    pub description: String,
+    pub description_key: String,
+    pub author: String,
+    pub license: String,
+    pub preview: String,
+    pub preview_introduction: String,
+    pub preview_introduction_key: String,
+    pub preview_storage: std::collections::HashMap<String, String>,
+    pub preview_storage_keys: std::collections::HashMap<String, String>,
+    pub preview_variants: Vec<PreviewVariant>,
+    pub default_columns: i32,
+    pub default_rows: i32,
+    pub min_columns: i32,
+    pub min_rows: i32,
+    pub max_columns: i32,
+    pub max_rows: i32,
+    pub refresh_interval_ms: i32,
+    pub permissions: Vec<String>,
+    pub network_domains: Vec<String>,
+    pub locales: std::collections::HashMap<String, LocalizedMetadata>,
+}
+
+impl Default for PackageManifest {
+    fn default() -> Self {
+        Self {
+            schema_version: 0,
+            id: String::new(),
+            slug: String::new(),
+            version: String::new(),
+            api_version: 0,
+            data_version: 1,
+            entry: "main.lua".to_owned(),
+            min_host_version: String::new(),
+            name: String::new(),
+            name_key: String::new(),
+            description: String::new(),
+            description_key: String::new(),
+            author: String::new(),
+            license: String::new(),
+            preview: String::new(),
+            preview_introduction: String::new(),
+            preview_introduction_key: String::new(),
+            preview_storage: std::collections::HashMap::new(),
+            preview_storage_keys: std::collections::HashMap::new(),
+            preview_variants: Vec::new(),
+            default_columns: 1,
+            default_rows: 1,
+            min_columns: 1,
+            min_rows: 1,
+            max_columns: 0,
+            max_rows: 0,
+            refresh_interval_ms: 0,
+            permissions: Vec::new(),
+            network_domains: Vec::new(),
+            locales: std::collections::HashMap::new(),
+        }
+    }
+}
+
+/// Reference back to the provider a package came from.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PackageSourceRef {
+    pub provider_id: String,
+    pub external_item_id: String,
+}
+
+/// Details of a package offered by a provider.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PackageDetails {
+    pub manifest: PackageManifest,
+    pub source: PackageSourceRef,
+    pub versions: Vec<String>,
+    pub withdrawn: bool,
+}
+
+/// A package installed on disk.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct InstalledPackage {
+    pub manifest: PackageManifest,
+    pub source: PackageSourceRef,
+    pub root: PathBuf,
+    pub sha256: String,
+    pub granted_permissions: Vec<String>,
+    pub granted_network_domains: Vec<String>,
+    pub builtin: bool,
+    pub development: bool,
+    pub enabled: bool,
+    pub active: bool,
+}
+
 /// Package locations for the current deployment.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PackagePaths {
