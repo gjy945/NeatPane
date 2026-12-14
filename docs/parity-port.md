@@ -251,8 +251,8 @@
 - [x] `src/dock_window_preview.cpp` → `crates/np-app/src/dock_window_preview.rs`
 - [x] `src/dock_window_preview.h`（声明，并入对应 `.rs`）
 - [x] `src/dock_window_rules.h`（声明，并入对应 `.rs`）
-- [ ] `src/dock_window_transition.cpp` → `crates/np-app/src/dock_window_transition.rs`
-- [ ] `src/dock_window_transition.h`（声明，并入对应 `.rs`）
+- [x] `src/dock_window_transition.cpp` → `crates/np-app/src/dock_window_transition.rs`
+- [x] `src/dock_window_transition.h`（声明，并入对应 `.rs`）
 - [x] `src/everything_search.cpp` → `crates/np-app/src/everything_search.rs`
 - [x] `src/everything_search.h`（声明，并入对应 `.rs`）
 - [x] `src/floating_dock_rules.h`（声明，并入对应 `.rs`）

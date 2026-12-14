@@ -32,6 +32,7 @@ pub mod dock_rename_layout;
 pub mod dock_settings;
 pub mod dock_settings_rules;
 pub mod dock_window_rules;
+pub mod dock_window_transition;
 pub mod everything_search;
 pub mod floating_dock_rules;
 pub mod folder_self_drop_rules;
