@@ -27,5 +27,6 @@ pub mod layout_storage;
 pub mod navigation_settings;
 pub mod personalization;
 pub mod portable_data_migration;
+pub mod taskbar_hook_protocol;
 pub mod types;
 pub mod ui_theme;

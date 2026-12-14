@@ -6,21 +6,32 @@
 
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{fence, AtomicBool, AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::thread::JoinHandle;
 
-use windows::core::PCWSTR;
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WPARAM};
+use windows::core::{PCSTR, PCWSTR};
+use windows::core::BOOL;
+use windows::Win32::Foundation::{
+    CloseHandle, FreeLibrary, GetLastError, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND,
+    ERROR_INVALID_FUNCTION, ERROR_NOT_ENOUGH_MEMORY, ERROR_PROCESS_ABORTED, ERROR_TIMEOUT, HANDLE,
+    HINSTANCE, HWND, INVALID_HANDLE_VALUE, LPARAM, WPARAM, WAIT_OBJECT_0, WAIT_TIMEOUT,
+};
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
 };
 use windows::Win32::Storage::FileSystem::SYNCHRONIZE;
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
+use windows::Win32::System::Memory::{CreateFileMappingW, MapViewOfFile, FILE_MAP_ALL_ACCESS, PAGE_READWRITE};
 use windows::Win32::System::Registry::{
     RegCloseKey, RegCreateKeyExW, RegGetValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
     HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE, KEY_WRITE, REG_BINARY, REG_DWORD,
     REG_SAM_FLAGS, RRF_RT_REG_DWORD,
 };
-use windows::Win32::System::SystemInformation::GetWindowsDirectoryW;
+use windows::Win32::System::SystemInformation::{GetTickCount64, GetWindowsDirectoryW, OSVERSIONINFOW};
 use windows::Win32::System::Threading::{
-    CreateProcessW, OpenProcess, TerminateProcess, WaitForSingleObject, PROCESS_ACCESS_RIGHTS,
+    CreateEventW, CreateProcessW, GetCurrentProcessId, OpenProcess, ResetEvent, SetEvent,
+    TerminateProcess, WaitForMultipleObjects, WaitForSingleObject, PROCESS_ACCESS_RIGHTS,
     PROCESS_INFORMATION, PROCESS_TERMINATE, STARTUPINFOW,
 };
 use windows::Win32::UI::Shell::{
@@ -28,12 +39,18 @@ use windows::Win32::UI::Shell::{
     ABM_SETSTATE, ABS_AUTOHIDE, APPBARDATA,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowW, PostMessageW, SendMessageTimeoutW, SendNotifyMessageW, SetWindowPos,
-    HWND_BROADCAST, SMTO_ABORTIFHUNG, SMTO_NORMAL, SWP_NOACTIVATE, SWP_NOZORDER, WM_SETTINGCHANGE,
-    WM_THEMECHANGED, WM_USER,
+    EnumWindows, FindWindowW, GetClassNameW, IsWindow, PostMessageW, RegisterWindowMessageW,
+    GetWindowThreadProcessId, SendMessageTimeoutW, SendNotifyMessageW, SetWindowPos,
+    SetWindowsHookExW, UnhookWindowsHookEx, HOOKPROC, HWND_BROADCAST, SMTO_ABORTIFHUNG,
+    SMTO_BLOCK, SMTO_NORMAL, SWP_NOACTIVATE, SWP_NOZORDER, WH_CALLWNDPROC, WM_NULL,
+    WM_SETTINGCHANGE, WM_THEMECHANGED, WM_USER,
 };
 
 use crate::data_paths::get_data_file_path;
+use crate::taskbar_hook_protocol::{
+    self as protocol, SharedState, MAXIMUM_TASKBAR_TARGETS, STATUS_APPLIED, STATUS_CONNECTED,
+    STATUS_FAILED, STATUS_IDLE, STATUS_INJECTING, STYLE_ACRYLIC_BACKDROP, STYLE_GLASS_BACKDROP,
+};
 use crate::dock_settings_rules;
 use crate::personalization::{
     make_appearance_preset, normalize_appearance_preset_id, PersonalizationSettings,
@@ -860,7 +877,7 @@ pub fn restart_windows_explorer() -> bool {
     };
     let mut explorer_process_id = 0u32;
     // SAFETY: the taskbar handle is valid and the out-pointer is writable.
-    if unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(taskbar, Some(&mut explorer_process_id)) } == 0
+    if (unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(taskbar, Some(&mut explorer_process_id)) }) == 0
         || explorer_process_id == 0
     {
         return false;
@@ -946,6 +963,593 @@ pub fn restart_windows_explorer() -> bool {
     let _ = unsafe { CloseHandle(process_info.hThread) };
     let _ = unsafe { CloseHandle(process_info.hProcess) };
     true
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+struct ControllerState {
+    mapping: HANDLE,
+    state: *mut SharedState,
+    cancel_event: HANDLE,
+}
+
+// The raw shared-memory pointer is only used while `inner` is locked.
+unsafe impl Send for ControllerState {}
+
+struct TaskbarBackdropController {
+    inner: Mutex<ControllerState>,
+    injection: Mutex<Option<JoinHandle<()>>>,
+    injection_in_flight: AtomicBool,
+    last_injection_attempt_tick: AtomicU64,
+}
+
+impl TaskbarBackdropController {
+    fn new() -> Self {
+        let event_name = wide(protocol::READY_EVENT_NAME);
+        // SAFETY: the name is NUL-terminated; a null result leaves the event
+        // unset, matching the legacy `CreateEventW` failure path.
+        let cancel_event = unsafe {
+            CreateEventW(None, true, false, PCWSTR(event_name.as_ptr()))
+        }
+        .unwrap_or_default();
+        Self {
+            inner: Mutex::new(ControllerState {
+                mapping: HANDLE::default(),
+                state: std::ptr::null_mut(),
+                cancel_event,
+            }),
+            injection: Mutex::new(None),
+            injection_in_flight: AtomicBool::new(false),
+            last_injection_attempt_tick: AtomicU64::new(0),
+        }
+    }
+
+    fn open_state(inner: &mut ControllerState) -> bool {
+        if !inner.state.is_null() {
+            return true;
+        }
+        let name = wide(protocol::SHARED_STATE_NAME);
+        let size = std::mem::size_of::<SharedState>();
+        // SAFETY: the map name is NUL-terminated and the size is the exact
+        // shared-state size.
+        let Ok(mapping) = (unsafe {
+            CreateFileMappingW(
+                INVALID_HANDLE_VALUE,
+                None,
+                PAGE_READWRITE,
+                0,
+                size as u32,
+                PCWSTR(name.as_ptr()),
+            )
+        }) else {
+            return false;
+        };
+        // SAFETY: no pointer arguments.
+        let created = unsafe { GetLastError() } != ERROR_ALREADY_EXISTS;
+        // SAFETY: the mapping handle is valid and the size matches.
+        let view = unsafe { MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, size) };
+        if view.Value.is_null() {
+            // SAFETY: the mapping handle came from `CreateFileMappingW`.
+            let _ = unsafe { CloseHandle(mapping) };
+            return false;
+        }
+        inner.mapping = mapping;
+        inner.state = view.Value.cast::<SharedState>();
+        // SAFETY: the view is large enough for one `SharedState`.
+        let state = unsafe { &*inner.state };
+        if created
+            || state.magic != protocol::SHARED_STATE_MAGIC
+            || state.version != protocol::SHARED_STATE_VERSION
+            || state.size != size as u32
+        {
+            // SAFETY: the view is writable and correctly sized.
+            unsafe { std::ptr::write(inner.state, SharedState::new()) };
+        }
+        true
+    }
+
+    fn notify_taskbar_created(&self) {
+        let mut inner = lock(&self.inner);
+        if !Self::open_state(&mut inner) {
+            return;
+        }
+        let mut current_explorer_process_id = 0u32;
+        if let Some(taskbar) = shell_tray_window() {
+            // SAFETY: the taskbar handle is valid and the out-pointer is writable.
+            unsafe { GetWindowThreadProcessId(taskbar, Some(&mut current_explorer_process_id)) };
+        }
+
+        // A TaskbarCreated broadcast can arrive before Shell_TrayWnd is fully
+        // available. Clear only stale-process state; same-process taskbar
+        // recreation is still owned by the existing visual-tree watcher.
+        let explorer_process_changed = current_explorer_process_id == 0
+            || unsafe { (*inner.state).explorer_process_id } != current_explorer_process_id;
+        if explorer_process_changed {
+            if !inner.cancel_event.0.is_null() {
+                // SAFETY: the cancel event was created in `new`.
+                let _ = unsafe { SetEvent(inner.cancel_event) };
+            }
+            // SAFETY: the state view is writable and the lock is held.
+            let state = unsafe { &mut *inner.state };
+            state.explorer_process_id = 0;
+            state.status.store(STATUS_IDLE, Ordering::SeqCst);
+            state.last_error.store(0, Ordering::SeqCst);
+            state.diagnostic_stage.store(0, Ordering::SeqCst);
+        }
+        self.last_injection_attempt_tick.store(
+            if explorer_process_changed {
+                0
+            } else {
+                // SAFETY: no pointer arguments.
+                unsafe { GetTickCount64() }
+            },
+            Ordering::SeqCst,
+        );
+    }
+
+    fn apply(
+        &'static self,
+        hook_enabled: bool,
+        default_enabled: bool,
+        appearance: &PersonalizationSettings,
+        targets: &[SystemTaskbarTargetAppearance],
+    ) -> bool {
+        // Reap a completed worker before reusing its thread object. The actual
+        // injection never runs on the UI thread.
+        if !self.injection_in_flight.load(Ordering::Acquire) {
+            if let Some(thread) = lock(&self.injection).take() {
+                let _ = thread.join();
+            }
+        }
+
+        let mut inner = lock(&self.inner);
+        if !Self::open_state(&mut inner) {
+            return false;
+        }
+
+        let primary_taskbar = shell_tray_window();
+        let mut explorer_process_id = 0u32;
+        if let Some(taskbar) = primary_taskbar {
+            // SAFETY: the taskbar handle is valid and the out-pointer is writable.
+            unsafe { GetWindowThreadProcessId(taskbar, Some(&mut explorer_process_id)) };
+        }
+
+        // SAFETY: the state view is writable and the lock is held.
+        let state = unsafe { &mut *inner.state };
+        state.generation.fetch_add(1, Ordering::SeqCst); // odd: write in progress
+        state
+            .enabled
+            .store(i32::from(hook_enabled), Ordering::SeqCst);
+        state
+            .default_enabled
+            .store(i32::from(default_enabled), Ordering::SeqCst);
+        let mut style = if appearance.glass_enabled {
+            STYLE_GLASS_BACKDROP
+        } else {
+            0
+        };
+        if appearance.glass_enabled && appearance.acrylic_enabled {
+            style |= STYLE_ACRYLIC_BACKDROP;
+        }
+        state.style.store(style, Ordering::SeqCst);
+        state
+            .content_theme
+            .store(appearance.content_theme, Ordering::SeqCst);
+        state.system_uses_light_theme.store(
+            i32::from(is_windows_system_light_theme_enabled()),
+            Ordering::SeqCst,
+        );
+        state.owner_process_id = unsafe { GetCurrentProcessId() };
+        state.red = appearance.widget_bg_r.clamp(0.0, 1.0);
+        state.green = appearance.widget_bg_g.clamp(0.0, 1.0);
+        state.blue = appearance.widget_bg_b.clamp(0.0, 1.0);
+        state.alpha = appearance.widget_alpha.clamp(0.0, 1.0);
+        state.blur_amount = appearance.glass_blur_radius.clamp(0.0, 48.0);
+        state.border_red = appearance.widget_border_r.clamp(0.0, 1.0);
+        state.border_green = appearance.widget_border_g.clamp(0.0, 1.0);
+        state.border_blue = appearance.widget_border_b.clamp(0.0, 1.0);
+        state.border_alpha = appearance.widget_border_alpha.clamp(0.0, 1.0);
+        let target_count = targets.len().min(MAXIMUM_TASKBAR_TARGETS);
+        state
+            .target_count
+            .store(target_count as i32, Ordering::SeqCst);
+        for (index, source) in targets.iter().take(target_count).enumerate() {
+            let destination = &mut state.targets[index];
+            destination.taskbar = source.taskbar.0 as usize;
+            destination.enabled = i32::from(source.enabled);
+            let mut target_style = if source.appearance.glass_enabled {
+                STYLE_GLASS_BACKDROP
+            } else {
+                0
+            };
+            if source.appearance.glass_enabled && source.appearance.acrylic_enabled {
+                target_style |= STYLE_ACRYLIC_BACKDROP;
+            }
+            destination.style = target_style;
+            destination.content_theme = source.appearance.content_theme;
+            destination.red = source.appearance.widget_bg_r.clamp(0.0, 1.0);
+            destination.green = source.appearance.widget_bg_g.clamp(0.0, 1.0);
+            destination.blue = source.appearance.widget_bg_b.clamp(0.0, 1.0);
+            destination.alpha = source.appearance.widget_alpha.clamp(0.0, 1.0);
+            destination.blur_amount = source.appearance.glass_blur_radius.clamp(0.0, 48.0);
+            destination.border_red = source.appearance.widget_border_r.clamp(0.0, 1.0);
+            destination.border_green = source.appearance.widget_border_g.clamp(0.0, 1.0);
+            destination.border_blue = source.appearance.widget_border_b.clamp(0.0, 1.0);
+            destination.border_alpha = source.appearance.widget_border_alpha.clamp(0.0, 1.0);
+        }
+        for destination in state.targets.iter_mut().skip(target_count) {
+            *destination = protocol::TargetAppearance::default();
+        }
+        fence(Ordering::SeqCst);
+        state.generation.fetch_add(1, Ordering::SeqCst); // even: snapshot complete
+
+        let message_name = wide(protocol::APPLY_MESSAGE_NAME);
+        // SAFETY: the message name is NUL-terminated.
+        let apply_message = unsafe { RegisterWindowMessageW(PCWSTR(message_name.as_ptr())) };
+        let mut taskbars = find_system_taskbar_windows();
+        for target in targets {
+            if !target.taskbar.0.is_null()
+                && unsafe { IsWindow(Some(target.taskbar)) }.as_bool()
+                && !taskbars.contains(&target.taskbar)
+            {
+                taskbars.push(target.taskbar);
+            }
+        }
+        for taskbar in taskbars {
+            // SAFETY: taskbar handles came from the shell enumeration.
+            let _ = unsafe { PostMessageW(Some(taskbar), apply_message, WPARAM(0), LPARAM(0)) };
+        }
+
+        if !hook_enabled {
+            if !inner.cancel_event.0.is_null() {
+                // SAFETY: the cancel event was created in `new`.
+                let _ = unsafe { SetEvent(inner.cancel_event) };
+            }
+            return true;
+        }
+        let Some(primary_taskbar) = primary_taskbar else {
+            return false;
+        };
+        if !is_windows11_or_greater() || explorer_process_id == 0 {
+            return false;
+        }
+
+        if state.explorer_process_id == explorer_process_id
+            && state.status.load(Ordering::SeqCst) >= STATUS_INJECTING
+        {
+            return true;
+        }
+        if self.injection_in_flight.load(Ordering::Acquire) {
+            return false;
+        }
+        // SAFETY: no pointer arguments.
+        let now = unsafe { GetTickCount64() };
+        const FAILED_INJECTION_RETRY_DELAY_MS: u64 = 10_000;
+        if state.explorer_process_id == explorer_process_id
+            && now.saturating_sub(self.last_injection_attempt_tick.load(Ordering::SeqCst))
+                < FAILED_INJECTION_RETRY_DELAY_MS
+        {
+            return false;
+        }
+
+        state.explorer_process_id = explorer_process_id;
+        self.last_injection_attempt_tick.store(now, Ordering::SeqCst);
+        state.status.store(STATUS_INJECTING, Ordering::SeqCst);
+        state.last_error.store(0, Ordering::SeqCst);
+        if !inner.cancel_event.0.is_null() {
+            // SAFETY: the cancel event was created in `new`.
+            let _ = unsafe { ResetEvent(inner.cancel_event) };
+        }
+        self.injection_in_flight.store(true, Ordering::Release);
+
+        let taskbar_value = primary_taskbar.0 as isize;
+        let spawned = std::thread::Builder::new().spawn(move || {
+            // SAFETY: the raw window handle is only used as an opaque lookup key.
+            let taskbar = HWND(taskbar_value as *mut c_void);
+            let injected = self.inject(taskbar, explorer_process_id);
+            {
+                let inner = lock(&self.inner);
+                if !injected && !inner.state.is_null() {
+                    let state = unsafe { &*inner.state };
+                    if state.explorer_process_id == explorer_process_id {
+                        // SAFETY: no pointer arguments.
+                        self.last_injection_attempt_tick
+                            .store(unsafe { GetTickCount64() }, Ordering::SeqCst);
+                    }
+                }
+            }
+            self.injection_in_flight.store(false, Ordering::Release);
+        });
+        match spawned {
+            Ok(handle) => {
+                *lock(&self.injection) = Some(handle);
+                true
+            }
+            Err(_error) => {
+                self.injection_in_flight.store(false, Ordering::Release);
+                self.last_injection_attempt_tick
+                    .store(unsafe { GetTickCount64() }, Ordering::SeqCst);
+                state
+                    .last_error
+                    .store(ERROR_NOT_ENOUGH_MEMORY.0 as i32, Ordering::SeqCst);
+                state.status.store(STATUS_FAILED, Ordering::SeqCst);
+                false
+            }
+        }
+    }
+
+    fn runtime_state(&self) -> SystemTaskbarBackdropRuntimeState {
+        let inner = lock(&self.inner);
+        if inner.state.is_null() {
+            return SystemTaskbarBackdropRuntimeState::Disabled;
+        }
+        let state = unsafe { &*inner.state };
+        if state.enabled.load(Ordering::SeqCst) == 0 {
+            return SystemTaskbarBackdropRuntimeState::Disabled;
+        }
+        if !is_windows11_or_greater() {
+            return SystemTaskbarBackdropRuntimeState::Unsupported;
+        }
+        let status = state.status.load(Ordering::SeqCst);
+        if status >= STATUS_APPLIED {
+            return SystemTaskbarBackdropRuntimeState::Active;
+        }
+        if status < STATUS_IDLE {
+            return SystemTaskbarBackdropRuntimeState::Failed;
+        }
+        SystemTaskbarBackdropRuntimeState::Loading
+    }
+
+    fn inject(&'static self, taskbar: HWND, expected_explorer_process_id: u32) -> bool {
+        let hook_path = crate::deployment_context::get_taskbar_hook_path();
+        if !hook_path.is_file() {
+            return self.fail(expected_explorer_process_id, ERROR_FILE_NOT_FOUND.0);
+        }
+
+        let ready_event_name = wide(protocol::READY_EVENT_NAME);
+        // SAFETY: the event name is NUL-terminated.
+        let Ok(ready_event) = (unsafe {
+            CreateEventW(None, true, false, PCWSTR(ready_event_name.as_ptr()))
+        }) else {
+            return self.fail(expected_explorer_process_id, unsafe { GetLastError() }.0);
+        };
+        // SAFETY: the ready event was just created.
+        let _ = unsafe { ResetEvent(ready_event) };
+
+        // SAFETY: the process id came from Explorer's taskbar.
+        let explorer_process = unsafe {
+            OpenProcess(
+                PROCESS_ACCESS_RIGHTS(SYNCHRONIZE.0),
+                false,
+                expected_explorer_process_id,
+            )
+        }
+        .ok();
+
+        let hook_path = wide(&hook_path.to_string_lossy());
+        // SAFETY: the path is NUL-terminated.
+        let Ok(module) = (unsafe { LoadLibraryW(PCWSTR(hook_path.as_ptr())) }) else {
+            let error = unsafe { GetLastError() }.0;
+            if let Some(process) = explorer_process {
+                let _ = unsafe { CloseHandle(process) };
+            }
+            let _ = unsafe { CloseHandle(ready_event) };
+            return self.fail(expected_explorer_process_id, error);
+        };
+        // SAFETY: the module handle came from `LoadLibraryW`.
+        let hook_pointer = unsafe {
+            GetProcAddress(module, PCSTR(c"NeatPaneTaskbarHookProc".as_ptr().cast()))
+        };
+        // SAFETY: both are optional `extern "system"` function pointers with
+        // the same representation; the DLL exports this exact signature.
+        let hook_proc: HOOKPROC = unsafe { std::mem::transmute(hook_pointer) };
+        let mut process_id = 0u32;
+        // SAFETY: the taskbar handle is valid and the out-pointer is writable.
+        let thread_id = unsafe { GetWindowThreadProcessId(taskbar, Some(&mut process_id)) };
+        let mut hook_error = 0u32;
+        let hook = if hook_proc.is_some() && thread_id != 0 {
+            // SAFETY: the hook procedure belongs to the loaded module and the
+            // thread id came from the taskbar window.
+            match unsafe {
+                SetWindowsHookExW(
+                    WH_CALLWNDPROC,
+                    hook_proc,
+                    Some(HINSTANCE(module.0)),
+                    thread_id,
+                )
+            } {
+                Ok(hook) => Some(hook),
+                Err(error) => {
+                    hook_error = error.code().0 as u32;
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let Some(hook) = hook else {
+            let error = if hook_error != 0 {
+                hook_error
+            } else {
+                unsafe { GetLastError() }.0
+            };
+            let _ = unsafe { FreeLibrary(module) };
+            if let Some(process) = explorer_process {
+                let _ = unsafe { CloseHandle(process) };
+            }
+            let _ = unsafe { CloseHandle(ready_event) };
+            return self.fail(
+                expected_explorer_process_id,
+                if error != 0 {
+                    error
+                } else {
+                    ERROR_INVALID_FUNCTION.0
+                },
+            );
+        };
+
+        let mut ignored = 0usize;
+        // SAFETY: the taskbar handle is valid and the result pointer is writable.
+        unsafe {
+            SendMessageTimeoutW(
+                taskbar,
+                WM_NULL,
+                WPARAM(0),
+                LPARAM(0),
+                windows::Win32::UI::WindowsAndMessaging::SEND_MESSAGE_TIMEOUT_FLAGS(
+                    SMTO_ABORTIFHUNG.0 | SMTO_BLOCK.0,
+                ),
+                2000,
+                Some(&mut ignored),
+            );
+        }
+
+        let mut wait_handles = vec![ready_event];
+        let explorer_wait_index = explorer_process.map(|process| {
+            wait_handles.push(process);
+            wait_handles.len() - 1
+        });
+        let cancel_wait_index = {
+            let cancel = lock(&self.inner).cancel_event;
+            if cancel.0.is_null() {
+                None
+            } else {
+                wait_handles.push(cancel);
+                Some(wait_handles.len() - 1)
+            }
+        };
+        // SAFETY: every handle is valid and kept alive by `wait_handles`.
+        let wait_result = unsafe { WaitForMultipleObjects(&wait_handles, false, 35_000) };
+        // SAFETY: the hook and module handles are valid.
+        let _ = unsafe { UnhookWindowsHookEx(hook) };
+        let _ = unsafe { FreeLibrary(module) };
+        if let Some(process) = explorer_process {
+            let _ = unsafe { CloseHandle(process) };
+        }
+        let _ = unsafe { CloseHandle(ready_event) };
+
+        if cancel_wait_index.is_some_and(|index| {
+            wait_result.0 == WAIT_OBJECT_0.0 + index as u32
+        }) {
+            return false;
+        }
+        if explorer_wait_index.is_some_and(|index| {
+            wait_result.0 == WAIT_OBJECT_0.0 + index as u32
+        }) {
+            return self.fail(expected_explorer_process_id, ERROR_PROCESS_ABORTED.0);
+        }
+        if wait_result.0 != WAIT_OBJECT_0.0 {
+            let error = if wait_result == WAIT_TIMEOUT {
+                ERROR_TIMEOUT.0
+            } else {
+                unsafe { GetLastError() }.0
+            };
+            return self.fail(expected_explorer_process_id, error);
+        }
+
+        let inner = lock(&self.inner);
+        !inner.state.is_null()
+            && (unsafe { (*inner.state).explorer_process_id }) == expected_explorer_process_id
+            && (unsafe { (*inner.state).status.load(Ordering::SeqCst) }) >= STATUS_CONNECTED
+    }
+
+    fn fail(&self, expected_explorer_process_id: u32, error: u32) -> bool {
+        let inner = lock(&self.inner);
+        if !inner.state.is_null() {
+            let state = unsafe { &*inner.state };
+            if state.explorer_process_id == expected_explorer_process_id {
+                state.last_error.store(error as i32, Ordering::SeqCst);
+                state.status.store(STATUS_FAILED, Ordering::SeqCst);
+            }
+        }
+        false
+    }
+}
+
+fn is_windows11_or_greater() -> bool {
+    type RtlGetVersionProc = unsafe extern "system" fn(*mut OSVERSIONINFOW) -> i32;
+    let module_name = wide("ntdll.dll");
+    // SAFETY: the module name is NUL-terminated.
+    let Ok(module) = (unsafe { GetModuleHandleW(PCWSTR(module_name.as_ptr())) }) else {
+        return false;
+    };
+    // SAFETY: the module handle is valid and the name is NUL-terminated.
+    let Some(procedure) = (unsafe { GetProcAddress(module, PCSTR(c"RtlGetVersion".as_ptr().cast())) })
+    else {
+        return false;
+    };
+    // SAFETY: `RtlGetVersion` has this documented signature.
+    let rtl_get_version: RtlGetVersionProc = unsafe { std::mem::transmute(procedure) };
+    let mut version = OSVERSIONINFOW {
+        dwOSVersionInfoSize: std::mem::size_of::<OSVERSIONINFOW>() as u32,
+        ..OSVERSIONINFOW::default()
+    };
+    // SAFETY: the version structure is writable and correctly sized.
+    (unsafe { rtl_get_version(&mut version) }) == 0
+        && version.dwMajorVersion >= 10
+        && version.dwBuildNumber >= 22000
+}
+
+fn find_system_taskbar_windows() -> Vec<HWND> {
+    unsafe extern "system" fn enum_taskbar(window: HWND, parameter: LPARAM) -> BOOL {
+        // SAFETY: `parameter` is the `&mut Vec<HWND>` passed by the caller.
+        let taskbars = unsafe { &mut *(parameter.0 as *mut Vec<HWND>) };
+        let mut class_name = [0u16; 64];
+        // SAFETY: the buffer is 64 UTF-16 units.
+        let length = unsafe { GetClassNameW(window, &mut class_name) };
+        if length > 0 {
+            let name = String::from_utf16_lossy(&class_name[..length as usize]);
+            if (name.eq_ignore_ascii_case("Shell_TrayWnd")
+                || name.eq_ignore_ascii_case("Shell_SecondaryTrayWnd"))
+                && !taskbars.contains(&window)
+            {
+                taskbars.push(window);
+            }
+        }
+        BOOL::from(true)
+    }
+
+    let mut taskbars = Vec::new();
+    if let Some(primary) = shell_tray_window() {
+        taskbars.push(primary);
+    }
+    // SAFETY: the callback only touches the `Vec` referenced by `parameter`.
+    let _ = unsafe {
+        EnumWindows(
+            Some(enum_taskbar),
+            LPARAM((&mut taskbars as *mut Vec<HWND>) as isize),
+        )
+    };
+    taskbars
+}
+
+static TASKBAR_BACKDROP_CONTROLLER: OnceLock<TaskbarBackdropController> = OnceLock::new();
+
+fn taskbar_backdrop_controller() -> &'static TaskbarBackdropController {
+    TASKBAR_BACKDROP_CONTROLLER.get_or_init(TaskbarBackdropController::new)
+}
+
+/// Returns the current system taskbar backdrop state.
+#[must_use]
+pub fn get_system_taskbar_backdrop_runtime_state() -> SystemTaskbarBackdropRuntimeState {
+    taskbar_backdrop_controller().runtime_state()
+}
+
+/// Notifies the controller that Explorer recreated the taskbar.
+pub fn notify_system_taskbar_created() {
+    taskbar_backdrop_controller().notify_taskbar_created();
+}
+
+/// Applies the taskbar backdrop to the shell taskbars.
+pub fn apply_system_taskbar_backdrop(
+    hook_enabled: bool,
+    default_enabled: bool,
+    appearance: &PersonalizationSettings,
+    targets: &[SystemTaskbarTargetAppearance],
+) -> bool {
+    taskbar_backdrop_controller().apply(hook_enabled, default_enabled, appearance, targets)
 }
 
 /// Loads Dock settings, starting system-taskbar fields from Windows state.

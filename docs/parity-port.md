@@ -208,7 +208,7 @@
 ## taskbar_hook（3 个文件）
 
 - [ ] `src/taskbar_hook/taskbar_hook.cpp` → `crates/np-app/src/taskbar_hook/taskbar_hook.rs`
-- [ ] `src/taskbar_hook/taskbar_hook_protocol.h`（声明，并入对应 `.rs`）
+- [x] `src/taskbar_hook/taskbar_hook_protocol.h`（声明，并入对应 `.rs`）
 - [ ] `src/taskbar_hook/taskview_visibility.h`（声明，并入对应 `.rs`）
 
 ## taskbar_dynamic（2 个文件）
@@ -245,8 +245,8 @@
 - [ ] `src/dock_launch_animation.h`（声明，并入对应 `.rs`）
 - [ ] `src/dock_magnification.h`（声明，并入对应 `.rs`）
 - [x] `src/dock_rename_layout.h`（声明，并入对应 `.rs`）
-- [ ] `src/dock_settings.cpp` → `crates/np-app/src/dock_settings.rs`
-- [ ] `src/dock_settings.h`（声明，并入对应 `.rs`）
+- [x] `src/dock_settings.cpp` → `crates/np-app/src/dock_settings.rs`
+- [x] `src/dock_settings.h`（声明，并入对应 `.rs`）
 - [x] `src/dock_settings_rules.h`（声明，并入对应 `.rs`）
 - [ ] `src/dock_window_preview.cpp` → `crates/np-app/src/dock_window_preview.rs`
 - [ ] `src/dock_window_preview.h`（声明，并入对应 `.rs`）
