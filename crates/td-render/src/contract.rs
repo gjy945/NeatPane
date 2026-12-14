@@ -418,6 +418,11 @@ pub enum DesktopAction {
         /// Zero-based tab index.
         tab: u32,
     },
+    /// Scroll the 桌面文件 card by whole rows.
+    ScrollFiles {
+        /// Positive scrolls down, negative scrolls up.
+        delta: i32,
+    },
     /// Filter the 桌面文件 card by a search string.
     SetFileSearch {
         /// Query text; empty clears the filter.

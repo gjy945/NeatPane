@@ -768,17 +768,19 @@ impl WindowsSurface {
             b: 0.07,
             a: 1.0,
         };
+        // Legacy personalization defaults: widget background 0.08/0.10/0.13 at
+        // 40% opacity with a 32% white border and a 12 DIP corner radius.
         let bar_color = D2D1_COLOR_F {
-            r: 0.05,
-            g: 0.045,
-            b: 0.075,
-            a: 0.6,
+            r: 0.08,
+            g: 0.10,
+            b: 0.13,
+            a: 0.4,
         };
         let edge_color = D2D1_COLOR_F {
             r: 1.0,
             g: 1.0,
             b: 1.0,
-            a: 0.12,
+            a: 0.32,
         };
         let card_color = D2D1_COLOR_F {
             r: 1.0,
@@ -925,8 +927,8 @@ impl WindowsSurface {
                         right: right - 2.0,
                         bottom: bottom - 2.0,
                     },
-                    radiusX: 22.0,
-                    radiusY: 22.0,
+                    radiusX: 12.0,
+                    radiusY: 12.0,
                 };
                 self.d2d_target.FillRoundedRectangle(&shape, &bar);
                 self.d2d_target

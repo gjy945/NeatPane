@@ -103,18 +103,25 @@ collection members and virtual items on the first, documents inside the legacy
 search field, category tab row and a six-row icon grid, its title in the bottom
 bar. Clicking the search box floats a themed edit control over it; `EN_CHANGE`
 is posted to the desktop loop, which emits `SetFileSearch` and rebuilds the
-card live. The tabs emit `SetFileTab` with the same immediate refresh.
+card live. The tabs emit `SetFileTab` with the same immediate refresh. The
+card keeps a six-column, five-row window over the auto-collected desktop
+files (new top-level files appear on the next refresh and deleted ones are
+pruned); the wheel over the card emits `ScrollFiles` and shifts that window
+one row at a time.
 The wheel or the context menu switches pages (新增页 adds empty pages). The
 dock shows every entry of its collection in one centred row, matching the
 legacy dock.
 
 A collection panel keeps the footprint authored in the legacy layout instead
 of growing to fit its members. When the members overflow that footprint, the
-last cell holds a "全部" tile with a 2 x 2 mosaic of member icons; clicking it
-opens a Fluent-style popup (`collection_popup.rs`) with every member, a search
-field and a six-column icon grid, and the chosen entry is opened through the
-regular `DesktopAction::Open` path. Panels, the dock and their eight-row grid
-do not reserve the clock row, matching the legacy layout.
+last cell holds a tile labelled with the collection title (办公, 游戏, …) and a
+2 x 2 mosaic of the first hidden member icons; clicking it opens a Fluent-style
+popup (`collection_popup.rs`) with every member, a search field and a
+six-column icon grid, and the chosen entry is opened through the regular
+`DesktopAction::Open` path. The dock uses the same rule with its authored
+width: nine entries plus the 游戏 tile for the imported layout. Panels, the
+dock and their eight-row grid do not reserve the clock row, matching the
+legacy layout.
 
 Legacy Lua widgets are replayed through `WidgetDraw` display lists: `draw.rect`,
 `strokeRect`, `circle`, `line`, `text` and `measureText` become primitives that

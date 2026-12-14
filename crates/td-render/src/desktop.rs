@@ -851,12 +851,17 @@ impl DesktopSession {
                 let step = if delta < 0 { 1 } else { -1 };
                 let mut cursor = POINT::default();
                 // SAFETY: `cursor` is a valid POINT for the call.
-                let over_dock = unsafe { GetCursorPos(&mut cursor) }.is_ok()
-                    && self
-                        .item_at(Point::new(cursor.x, cursor.y))
-                        .is_some_and(|item| item.dock);
+                let got_cursor = unsafe { GetCursorPos(&mut cursor) }.is_ok();
+                let cursor_point = Point::new(cursor.x, cursor.y);
+                let over_dock =
+                    got_cursor && self.item_at(cursor_point).is_some_and(|item| item.dock);
+                let over_files = self.widgets.iter().any(|widget| {
+                    widget.id == "files-panel" && widget.bounds.contains(cursor_point)
+                });
                 if over_dock {
                     self.emit(DesktopAction::DockScroll { delta: step })
+                } else if over_files {
+                    self.emit(DesktopAction::ScrollFiles { delta: step })
                 } else {
                     self.emit(DesktopAction::SwitchPage { delta: step })
                 }
@@ -944,11 +949,11 @@ impl DesktopSession {
     fn finish_drag(&mut self, point: Point) -> Option<DesktopUpdate> {
         let drag = self.drag.take()?;
         if !drag.active {
-            if drag.id.starts_with("dock::") {
-                return self.emit(DesktopAction::Open { id: drag.id });
-            }
             if drag.id.starts_with(COLLECTION_ALL_PREFIX) {
                 return self.open_any(drag.hwnd, drag.id);
+            }
+            if drag.id.starts_with("dock::") {
+                return self.emit(DesktopAction::Open { id: drag.id });
             }
             return None;
         }

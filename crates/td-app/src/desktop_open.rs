@@ -7,7 +7,6 @@ use std::sync::Arc;
 
 use std::ffi::c_void;
 
-use td_core::dock::{DockEdge, DockItem, DockLayout, DockMetrics};
 use td_core::{DesktopStyle, Rect, SavedPlacement};
 use td_lua::{LegacyDraw, LegacyLayout, LegacyWidgetRuntime, NullHost, SandboxLimits};
 use td_render::{
@@ -52,6 +51,10 @@ const CMIC_MASK_UNICODE: u32 = 0x0000_0040;
 /// Synthetic item identity for a collection's "all items" tile.
 const ALL_TILE_PREFIX: &str = "collection-all::";
 
+/// Visible grid of the legacy 桌面文件 card: six columns, five item rows.
+const DOC_COLUMNS: usize = 6;
+const DOC_ROWS: usize = 5;
+
 fn all_tile_id(title: &str) -> String {
     format!("{ALL_TILE_PREFIX}{title}")
 }
@@ -79,12 +82,30 @@ fn all_tile_items(groups: &[collection_store::CollectionGroup]) -> Vec<td_core::
         .map(|group| {
             td_core::DesktopItem::new(
                 all_tile_id(&group.title),
-                "全部",
+                group.title.clone(),
                 String::new(),
                 td_core::ItemKind::Folder,
             )
         })
         .collect()
+}
+
+/// Dock columns: the authored legacy width, or ten when an older store kept 0.
+fn dock_capacity(group: &collection_store::CollectionGroup) -> usize {
+    if group.width == 0 {
+        10
+    } else {
+        group.width as usize
+    }
+}
+
+fn dock_visible_count(group: &collection_store::CollectionGroup) -> usize {
+    let capacity = dock_capacity(group);
+    if group.item_ids.len() > capacity {
+        capacity.saturating_sub(1)
+    } else {
+        group.item_ids.len()
+    }
 }
 
 /// Builds a 2 x 2 mosaic from up to four member icons.
@@ -125,6 +146,7 @@ pub struct DesktopController {
     extra_pages: usize,
     file_tab: usize,
     file_search: String,
+    file_scroll: usize,
     persist: bool,
     groups: Vec<collection_store::CollectionGroup>,
     legacy_widgets: Vec<collection_store::LegacyWidgetPlacement>,
@@ -148,6 +170,7 @@ impl DesktopController {
             extra_pages: 0,
             file_tab: 0,
             file_search: String::new(),
+            file_scroll: 0,
             persist,
             groups: Vec::new(),
             legacy_widgets: Vec::new(),
@@ -320,6 +343,8 @@ impl DesktopController {
                         && !desktop_items::VIRTUAL_ITEMS.contains(&item.id.as_str())
                         && self.file_matches(item)
                 })
+                .skip(self.file_scroll * DOC_COLUMNS)
+                .take(DOC_COLUMNS * DOC_ROWS)
                 .cloned()
                 .collect();
         }
@@ -347,6 +372,24 @@ impl DesktopController {
             .collect();
         documents.extend(all_tile_items(&self.groups));
         documents
+    }
+
+    /// Largest first-row offset for the page-two card.
+    fn max_file_scroll(&self, items: &[td_core::DesktopItem]) -> usize {
+        let grouped: HashSet<&str> = self
+            .groups
+            .iter()
+            .flat_map(|group| group.item_ids.iter().map(String::as_str))
+            .collect();
+        let count = items
+            .iter()
+            .filter(|item| {
+                !grouped.contains(item.id.as_str())
+                    && !desktop_items::VIRTUAL_ITEMS.contains(&item.id.as_str())
+                    && self.file_matches(item)
+            })
+            .count();
+        count.div_ceil(DOC_COLUMNS).saturating_sub(DOC_ROWS)
     }
 
     /// Whether a document passes the active category tab and search query.
@@ -485,6 +528,9 @@ impl DesktopController {
         let live: HashSet<&str> = items.iter().map(|item| item.id.as_str()).collect();
         self.icons
             .retain(|id, _| live.contains(id.as_str()) || id.starts_with(ALL_TILE_PREFIX));
+        if self.page == 1 {
+            self.file_scroll = self.file_scroll.min(self.max_file_scroll(&items));
+        }
         self.sources = items
             .iter()
             .map(|item| (item.id.clone(), item.source.clone()))
@@ -518,6 +564,7 @@ impl DesktopController {
                 let member_icons: Vec<Arc<IconImage>> = group
                     .item_ids
                     .iter()
+                    .skip(visible_member_count(group))
                     .take(4)
                     .filter_map(|id| self.icons.get(id).cloned())
                     .collect();
@@ -612,9 +659,13 @@ impl DesktopController {
             items.iter().map(|item| (item.id.as_str(), item)).collect();
         self.groups
             .iter()
-            .filter(|group| {
-                group.kind == collection_store::GroupKind::Panel
-                    && group.item_ids.len() > visible_member_count(group)
+            .filter(|group| match group.kind {
+                collection_store::GroupKind::Panel => {
+                    group.item_ids.len() > visible_member_count(group)
+                }
+                collection_store::GroupKind::Dock => {
+                    group.item_ids.len() > dock_visible_count(group)
+                }
             })
             .map(|group| CollectionView {
                 id: all_tile_id(&group.title),
@@ -1025,11 +1076,26 @@ impl DesktopController {
             }
             DesktopAction::SetFileTab { tab } => {
                 self.file_tab = (tab as usize).min(5);
+                self.file_scroll = 0;
+                let targets = self.last_targets.clone();
+                Some(self.refresh(&targets))
+            }
+            DesktopAction::ScrollFiles { delta } => {
+                let next = if delta >= 0 {
+                    self.file_scroll
+                        .saturating_add(delta.unsigned_abs() as usize)
+                } else {
+                    self.file_scroll
+                        .saturating_sub(delta.unsigned_abs() as usize)
+                };
+                let max = self.max_file_scroll(&desktop_items::enumerate_desktop_items());
+                self.file_scroll = next.min(max);
                 let targets = self.last_targets.clone();
                 Some(self.refresh(&targets))
             }
             DesktopAction::SetFileSearch { text } => {
                 self.file_search = text;
+                self.file_scroll = 0;
                 let targets = self.last_targets.clone();
                 Some(self.refresh(&targets))
             }
@@ -1393,8 +1459,8 @@ fn file_category(item: &td_core::DesktopItem) -> usize {
 /// item visuals were already built against the page grid, so their bounds are
 /// remapped here; ordering is left as the scene produced it.
 fn layout_document_items(items: &mut [ItemVisual], panel: Rect) {
-    const COLUMNS: usize = 6;
-    const ROWS: usize = 6;
+    const COLUMNS: usize = DOC_COLUMNS;
+    const ROWS: usize = DOC_ROWS;
     const PADDING: i32 = 8;
     const HEADER: i32 = 72;
     let usable_width = panel.width() as i32 - PADDING * 2;
@@ -1452,43 +1518,26 @@ fn dock_visuals(
         if members.is_empty() {
             continue;
         }
-        let metrics = DockMetrics {
-            icon_size: 64,
-            gap: 12,
-            padding: 8,
-            edge: DockEdge::Bottom,
-        };
-        let dock_items: Vec<DockItem> = members
-            .iter()
-            .map(|item| DockItem {
-                id: item.id.clone(),
-                title: item.name.clone(),
-                pinned: true,
-                running: false,
-            })
-            .collect();
-        let layout = DockLayout::new(dock_items, metrics);
-        let area = Rect::from_xywh(
-            grid.area.left,
-            grid.area.top + grid.area.height() as i32 - 104,
-            grid.area.width(),
-            104,
-        );
-        let placements = layout.placements(area);
-        let mut left = i32::MAX;
-        let mut right = i32::MIN;
-        for (placement, item) in placements.iter().zip(&members) {
+        // The legacy dock keeps its authored column span and reserves the last
+        // slot for a mosaic tile labelled with the collection title.
+        let capacity = dock_capacity(group).max(1);
+        let visible = dock_visible_count(group).min(members.len());
+        let metrics = &grid.metrics;
+        let bar_width = (capacity as i32 * metrics.pitch_x() as i32 - metrics.gap_x as i32).max(1);
+        let height = 104.min(grid.area.height() as i32).max(1);
+        let left = grid.area.left + (grid.area.width() as i32 - bar_width) / 2;
+        let top = grid.area.bottom - height;
+        let slot = (bar_width / capacity as i32).max(1);
+        for (index, item) in members.iter().take(visible).enumerate() {
             let dock_id = format!("dock::{}", item.id);
             sources.insert(dock_id.clone(), item.source.clone());
-            left = left.min(placement.bounds.left);
-            right = right.max(placement.bounds.right);
             visuals.push(ItemVisual {
                 id: dock_id,
                 label: item.name.clone(),
                 kind: desktop_layout::render_kind(item.kind),
                 bounds: Rect::from_xywh(
-                    placement.bounds.left + (placement.bounds.width() as i32 - 76) / 2,
-                    area.top + 6,
+                    left + index as i32 * slot + (slot - 76) / 2,
+                    top + 6,
                     76,
                     100,
                 ),
@@ -1498,20 +1547,37 @@ fn dock_visuals(
                 dock: true,
             });
         }
-        if left <= right {
-            panels.push(WidgetVisual {
-                id: format!("dock-panel-{}", group.title),
-                title: String::new(),
-                lines: Vec::new(),
-                bounds: Rect::new(
-                    left - 12,
-                    area.top,
-                    right + 12,
-                    area.top + area.height() as i32,
+        if members.len() > capacity {
+            let tile_icons: Vec<Arc<IconImage>> = group
+                .item_ids
+                .iter()
+                .skip(visible)
+                .take(4)
+                .filter_map(|id| icons.get(id).cloned())
+                .collect();
+            visuals.push(ItemVisual {
+                id: all_tile_id(&group.title),
+                label: group.title.clone(),
+                kind: td_render::ItemKind::Folder,
+                bounds: Rect::from_xywh(
+                    left + visible as i32 * slot + (slot - 76) / 2,
+                    top + 6,
+                    76,
+                    100,
                 ),
-                draws: Vec::new(),
+                selected: false,
+                icon: mosaic_icon(&tile_icons).map(Arc::new),
+                slot: None,
+                dock: true,
             });
         }
+        panels.push(WidgetVisual {
+            id: format!("dock-panel-{}", group.title),
+            title: String::new(),
+            lines: Vec::new(),
+            bounds: Rect::new(left, top, left + bar_width, top + height),
+            draws: Vec::new(),
+        });
     }
     (visuals, panels)
 }
@@ -2014,6 +2080,37 @@ mod tests {
         let controller = DesktopController::new(Vec::new(), false);
         assert_eq!(controller.item_count(), 0);
         assert_eq!(controller.icon_count(), 0);
+    }
+
+    #[test]
+    fn dock_and_panel_tiles_reserve_one_cell() {
+        use crate::collection_store::{CollectionGroup, GroupKind};
+
+        let dock = CollectionGroup {
+            title: "游戏".into(),
+            monitor_id: "m1".into(),
+            kind: GroupKind::Dock,
+            column: 0,
+            width: 10,
+            height: 1,
+            item_ids: (0..24).map(|index| format!("g{index}")).collect(),
+        };
+        assert_eq!(super::dock_visible_count(&dock), 9);
+
+        let panel = CollectionGroup {
+            title: "办公".into(),
+            monitor_id: "m1".into(),
+            kind: GroupKind::Panel,
+            column: 17,
+            width: 3,
+            height: 8,
+            item_ids: (0..30).map(|index| format!("p{index}")).collect(),
+        };
+        let tiles = super::all_tile_items(&[panel]);
+        assert_eq!(tiles.len(), 1);
+        assert_eq!(tiles[0].name, "办公");
+        assert_eq!(tiles[0].id, "collection-all::办公");
+        assert!(super::all_tile_items(&[dock]).is_empty());
     }
 
     #[test]

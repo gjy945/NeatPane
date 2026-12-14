@@ -271,7 +271,7 @@ pub fn plan_placements(
                 monitor_id: monitor_id.to_owned(),
                 kind: GroupKind::Dock,
                 column: 0,
-                width: 0,
+                width: collection.width.max(1),
                 height: 1,
                 item_ids: members.clone(),
             });
