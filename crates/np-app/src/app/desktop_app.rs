@@ -927,6 +927,29 @@ impl DesktopApp {
                 unsafe { self.on_mouse_leave() };
                 LRESULT(0)
             }
+            0x0100 => {
+                // WM_KEYDOWN
+                self.on_key_down(wparam.0);
+                LRESULT(0)
+            }
+            0x0101 => {
+                // WM_KEYUP
+                self.refresh_drag_hint_from_keyboard();
+                LRESULT(0)
+            }
+            0x0102 => {
+                // WM_CHAR
+                let character = u32::try_from(wparam.0)
+                    .ok()
+                    .and_then(|value| u16::try_from(value).ok())
+                    .and_then(|value| char::from_u32(u32::from(value)));
+                if let Some(character) = character {
+                    if character >= '\u{20}' && character != '\u{7F}' {
+                        self.handle_search_char(character);
+                    }
+                }
+                LRESULT(0)
+            }
             crate::constants::SHELL_CHANGE_MESSAGE => {
                 // SAFETY: debounce timer owned by the overlay window.
                 unsafe {
@@ -966,12 +989,96 @@ impl DesktopApp {
     /// Dispatches the independent input window messages.
     pub(crate) unsafe fn handle_input_message(
         &mut self,
-        _hwnd: HWND,
-        _message: u32,
-        _wparam: WPARAM,
-        _lparam: LPARAM,
+        hwnd: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
     ) -> LRESULT {
-        LRESULT(0)
+        match message {
+            0x0087 => {
+                // WM_GETDLGCODE
+                LRESULT(0x0004 | 0x0100) // DLGC_WANTALLKEYS | DLGC_WANTARROWS
+            }
+            0x0084 => {
+                // WM_NCHITTEST
+                LRESULT(-1) // HTTRANSPARENT
+            }
+            0x010D => {
+                // WM_IME_STARTCOMPOSITION
+                if unsafe { self.handle_ime_start_composition(hwnd) } {
+                    return LRESULT(0);
+                }
+                unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+            }
+            0x010F => {
+                // WM_IME_COMPOSITION
+                if unsafe { self.handle_ime_composition(hwnd, lparam) } {
+                    return LRESULT(0);
+                }
+                unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+            }
+            0x010E => {
+                // WM_IME_ENDCOMPOSITION
+                if unsafe { self.handle_ime_end_composition(hwnd) } {
+                    return LRESULT(0);
+                }
+                unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+            }
+            0x0100 => {
+                // WM_KEYDOWN
+                self.on_key_down(wparam.0);
+                unsafe { self.update_host_input_ime_position() };
+                LRESULT(0)
+            }
+            0x0102 => {
+                // WM_CHAR
+                let character = u32::try_from(wparam.0)
+                    .ok()
+                    .and_then(|value| u16::try_from(value).ok())
+                    .and_then(|value| char::from_u32(u32::from(value)));
+                if let Some(character) = character {
+                    if character >= '\u{20}' && character != '\u{7F}' {
+                        self.handle_search_char(character);
+                        unsafe { self.update_host_input_ime_position() };
+                    }
+                }
+                LRESULT(0)
+            }
+            0x0101 => {
+                // WM_KEYUP
+                self.refresh_drag_hint_from_keyboard();
+                LRESULT(0)
+            }
+            0x0113 => {
+                // WM_TIMER
+                unsafe { self.on_timer(wparam.0, hwnd) };
+                LRESULT(0)
+            }
+            0x0312 => {
+                // WM_HOTKEY
+                let hotkey_id = wparam.0 as i32;
+                if hotkey_id == crate::constants::QUICK_NAVIGATION_HOTKEY_ID {
+                    // ToggleQuickNavigation is ported with the quick navigation suite.
+                } else if hotkey_id == crate::constants::FLOATING_DOCK_HOTKEY_ID {
+                    // ToggleFloatingDock is ported with the floating dock suite.
+                } else if hotkey_id == crate::constants::DESKTOP_PASSTHROUGH_HOTKEY_ID {
+                    unsafe { self.begin_desktop_passthrough_hold() };
+                }
+                LRESULT(0)
+            }
+            0x0002 => {
+                // WM_DESTROY
+                if self.navigation_hotkey_hwnd == hwnd {
+                    self.navigation_hotkey_hwnd = HWND::default();
+                    self.navigation_hotkey_registered = false;
+                }
+                if self.input_hwnd == hwnd {
+                    self.input_hwnd = HWND::default();
+                }
+                LRESULT(0)
+            }
+            _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
+        }
     }
 
     /// Handles `WM_DESTROY`: persist the layout, drop the tray icon and quit.

@@ -1,9 +1,11 @@
 //! Ports of the legacy `src/app/` modules.
 
+pub mod app_container_navigation;
 pub mod app_desktop_enumeration;
 pub mod app_desktop_layout;
 pub mod app_desktop_reload;
 pub mod app_bitmap_cache;
+pub mod app_dock_launch;
 pub mod app_dock_layout;
 pub mod app_floating_dock_lifecycle;
 pub mod app_grid_drag;
@@ -20,6 +22,8 @@ pub mod app_navigation_render;
 pub mod app_scene_render;
 pub mod app_selection_interaction;
 pub mod app_icon_render;
+pub mod app_keyboard_input;
+pub mod app_keyboard_navigation;
 pub mod app_layout;
 pub mod app_lifecycle;
 pub mod app_quick_navigation_window;

@@ -172,7 +172,9 @@ impl Collection {
         rows * cell_height + (rows - 1) * gap_y
     }
 
-    fn scroll_max_offset(&self) -> i32 {
+    /// Legacy `GetMaxScrollOffset`.
+    #[must_use]
+    pub fn scroll_max_offset(&self) -> i32 {
         let Some(data) = self.data() else {
             return 0;
         };
