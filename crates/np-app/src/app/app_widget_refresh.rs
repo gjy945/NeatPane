@@ -270,23 +270,67 @@ impl DesktopApp {
         }
     }
 
+    /// Legacy `CollectFileCategoryWidget`.
+    pub(crate) fn collect_file_category_widget(&mut self, widget_index: usize, persist: bool) -> bool {
+        if widget_index >= self.widgets.len()
+            || self.widgets[widget_index].widget_type != DesktopWidgetType::FileCategories
+        {
+            return false;
+        }
+        let app_ptr = self.self_ptr.get();
+        let widget_app: Option<crate::widgets::widget_base::WidgetAppPtr> = if app_ptr.is_null() {
+            None
+        } else {
+            Some(app_ptr as *mut dyn crate::widgets::widget_base::WidgetApp)
+        };
+        let data = &mut self.widgets[widget_index] as *mut crate::types::DesktopWidget;
+        let mut collector = crate::widgets::file_categories::FileCategories::new(Some(data), widget_app);
+        let changed = collector.collect_top_level_desktop_items();
+        if !changed {
+            return false;
+        }
+        self.refresh_collected_keys_cache();
+        if persist {
+            self.layout_items();
+            self.rebuild_containers_and_items();
+            self.save_layout_slots();
+            if !self.hwnd.0.is_null() {
+                // SAFETY: plain invalidation of the overlay window.
+                unsafe {
+                    let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, true);
+                }
+            }
+        }
+        true
+    }
+
     /// Legacy `ApplyAutoCollectFileCategoryWidgets`.
-    ///
-    /// Collection itself lives in the `FileCategories` widget translation;
-    /// this keeps the single-active invariant before that widget is rebuilt.
     pub(crate) fn apply_auto_collect_file_category_widgets(&mut self) {
         let mut active: Option<usize> = None;
-        for (index, widget) in self.widgets.iter_mut().enumerate() {
-            if widget.widget_type != DesktopWidgetType::FileCategories {
+        for index in 0..self.widgets.len() {
+            if self.widgets[index].widget_type != DesktopWidgetType::FileCategories {
                 continue;
             }
-            if widget.auto_collect {
+            let app_ptr = self.self_ptr.get();
+            let widget_app: Option<crate::widgets::widget_base::WidgetAppPtr> = if app_ptr.is_null() {
+                None
+            } else {
+                Some(app_ptr as *mut dyn crate::widgets::widget_base::WidgetApp)
+            };
+            let data = &mut self.widgets[index] as *mut crate::types::DesktopWidget;
+            let mut collector = crate::widgets::file_categories::FileCategories::new(Some(data), widget_app);
+            collector.prune_uncollectable_items();
+            if self.widgets[index].auto_collect {
                 if active.is_none() {
                     active = Some(index);
                 } else {
-                    widget.auto_collect = false;
+                    self.widgets[index].auto_collect = false;
                 }
             }
+        }
+        self.refresh_collected_keys_cache();
+        if let Some(active) = active {
+            self.collect_file_category_widget(active, false);
         }
     }
 }
