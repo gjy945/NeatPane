@@ -173,20 +173,20 @@
 - [ ] `src/wallpaper/dynamic_wallpaper_host.h`（声明，并入对应 `.rs`）
 - [x] `src/wallpaper/folder_scan_rules.cpp` → `crates/np-app/src/wallpaper/folder_scan_rules.rs`
 - [x] `src/wallpaper/folder_scan_rules.h`（声明，并入对应 `.rs`）
-- [ ] `src/wallpaper/local_folder_wallpaper_source.cpp` → `crates/np-app/src/wallpaper/local_folder_wallpaper_source.rs`
-- [ ] `src/wallpaper/local_folder_wallpaper_source.h`（声明，并入对应 `.rs`）
+- [x] `src/wallpaper/local_folder_wallpaper_source.cpp` → `crates/np-app/src/wallpaper/local_folder_wallpaper_source.rs`
+- [x] `src/wallpaper/local_folder_wallpaper_source.h`（声明，并入对应 `.rs`）
 - [x] `src/wallpaper/set_desktop_wallpaper.cpp` → `crates/np-app/src/wallpaper/set_desktop_wallpaper.rs`
 - [x] `src/wallpaper/set_desktop_wallpaper.h`（声明，并入对应 `.rs`）
 - [ ] `src/wallpaper/sucrose_store_wallpaper_source.cpp` → `crates/np-app/src/wallpaper/sucrose_store_wallpaper_source.rs`
 - [ ] `src/wallpaper/sucrose_store_wallpaper_source.h`（声明，并入对应 `.rs`）
-- [ ] `src/wallpaper/thumbnail_cache_service.cpp` → `crates/np-app/src/wallpaper/thumbnail_cache_service.rs`
-- [ ] `src/wallpaper/thumbnail_cache_service.h`（声明，并入对应 `.rs`）
+- [x] `src/wallpaper/thumbnail_cache_service.cpp` → `crates/np-app/src/wallpaper/thumbnail_cache_service.rs`
+- [x] `src/wallpaper/thumbnail_cache_service.h`（声明，并入对应 `.rs`）
 - [ ] `src/wallpaper/video_wallpaper_player.cpp` → `crates/np-app/src/wallpaper/video_wallpaper_player.rs`
 - [ ] `src/wallpaper/video_wallpaper_player.h`（声明，并入对应 `.rs`）
 - [x] `src/wallpaper/wallpaper_engine_rules.cpp` → `crates/np-app/src/wallpaper/wallpaper_engine_rules.rs`
 - [x] `src/wallpaper/wallpaper_engine_rules.h`（声明，并入对应 `.rs`）
-- [ ] `src/wallpaper/wallpaper_engine_source.cpp` → `crates/np-app/src/wallpaper/wallpaper_engine_source.rs`
-- [ ] `src/wallpaper/wallpaper_engine_source.h`（声明，并入对应 `.rs`）
+- [x] `src/wallpaper/wallpaper_engine_source.cpp` → `crates/np-app/src/wallpaper/wallpaper_engine_source.rs`
+- [x] `src/wallpaper/wallpaper_engine_source.h`（声明，并入对应 `.rs`）
 - [x] `src/wallpaper/wallpaper_folder_settings.cpp` → `crates/np-app/src/wallpaper/wallpaper_folder_settings.rs`
 - [x] `src/wallpaper/wallpaper_folder_settings.h`（声明，并入对应 `.rs`）
 - [x] `src/wallpaper/wallpaper_playback_settings.cpp` → `crates/np-app/src/wallpaper/wallpaper_playback_settings.rs`
@@ -194,8 +194,8 @@
 - [ ] `src/wallpaper/wallpaper_rotator.cpp` → `crates/np-app/src/wallpaper/wallpaper_rotator.rs`
 - [ ] `src/wallpaper/wallpaper_rotator.h`（声明，并入对应 `.rs`）
 - [x] `src/wallpaper/wallpaper_source.h`（声明，并入对应 `.rs`）
-- [ ] `src/wallpaper/wallpaper_thumbnail_presenter.cpp` → `crates/np-app/src/wallpaper/wallpaper_thumbnail_presenter.rs`
-- [ ] `src/wallpaper/wallpaper_thumbnail_presenter.h`（声明，并入对应 `.rs`）
+- [x] `src/wallpaper/wallpaper_thumbnail_presenter.cpp` → `crates/np-app/src/wallpaper/wallpaper_thumbnail_presenter.rs`
+- [x] `src/wallpaper/wallpaper_thumbnail_presenter.h`（声明，并入对应 `.rs`）
 - [ ] `src/wallpaper/web_wallpaper_host.cpp` → `crates/np-app/src/wallpaper/web_wallpaper_host.rs`
 - [ ] `src/wallpaper/web_wallpaper_host.h`（声明，并入对应 `.rs`）
 
