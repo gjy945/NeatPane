@@ -339,6 +339,11 @@ pub enum DesktopAction {
     },
     /// Paste files from the clipboard into the desktop folder.
     Paste,
+    /// Switch between desktop pages.
+    SwitchPage {
+        /// `1` for the next page, `-1` for the previous page.
+        delta: i32,
+    },
     /// Re-sort the items of every collection panel.
     Sort {
         /// Ordering to apply.

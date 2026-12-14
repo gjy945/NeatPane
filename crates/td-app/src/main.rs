@@ -129,6 +129,11 @@ fn open_session(
     let mut controller = desktop_open::DesktopController::new(layout_store::load(), take_over);
     controller.set_groups(collection_store::load());
     controller.set_legacy_widgets(collection_store::load_widgets());
+    if let Ok(page) = std::env::var("NEATPANE_PAGE") {
+        if let Ok(page) = page.parse::<usize>() {
+            controller.set_page(page.saturating_sub(1));
+        }
+    }
     let initial = controller.refresh(&targets);
     let (items, icons) = (controller.item_count(), controller.icon_count());
     if std::env::var_os("NEATPANE_DEBUG_LAYOUT").is_some() {

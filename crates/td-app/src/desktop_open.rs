@@ -47,6 +47,7 @@ pub struct DesktopController {
     placements: Vec<SavedPlacement>,
     last_targets: Vec<DesktopTarget>,
     item_count: usize,
+    page: usize,
     persist: bool,
     groups: Vec<collection_store::CollectionGroup>,
     legacy_widgets: Vec<collection_store::LegacyWidgetPlacement>,
@@ -66,6 +67,7 @@ impl DesktopController {
             placements: saved,
             last_targets: Vec::new(),
             item_count: 0,
+            page: 0,
             persist,
             groups: Vec::new(),
             legacy_widgets: Vec::new(),
@@ -76,6 +78,11 @@ impl DesktopController {
     /// Sets the decorative collection panels drawn behind imported groups.
     pub fn set_groups(&mut self, groups: Vec<collection_store::CollectionGroup>) {
         self.groups = groups;
+    }
+
+    /// Starts on the given zero-based page (clamped by the caller).
+    pub fn set_page(&mut self, page: usize) {
+        self.page = page.min(1);
     }
 
     /// Sets the legacy Lua widgets placed on the grid.
@@ -94,6 +101,64 @@ impl DesktopController {
     #[must_use]
     pub fn icon_count(&self) -> usize {
         self.icons.len()
+    }
+
+    /// Returns the items visible on the current page.
+    ///
+    /// Without imported collections everything stays on one page. With
+    /// collections, page one holds the virtual items and collection members
+    /// while page two holds the remaining desktop files, matching the legacy
+    /// layout where documents lived inside a file widget on a second page.
+    fn active_items(&self, items: &[td_core::DesktopItem]) -> Vec<td_core::DesktopItem> {
+        if self.groups.is_empty() {
+            return items.to_vec();
+        }
+        let panels: HashSet<&str> = self
+            .groups
+            .iter()
+            .filter(|group| group.kind == collection_store::GroupKind::Panel)
+            .flat_map(|group| group.item_ids.iter().map(String::as_str))
+            .collect();
+        let grouped: HashSet<&str> = self
+            .groups
+            .iter()
+            .flat_map(|group| group.item_ids.iter().map(String::as_str))
+            .collect();
+        items
+            .iter()
+            .filter(|item| {
+                let virtual_item = desktop_items::VIRTUAL_ITEMS.contains(&item.id.as_str());
+                if self.page == 0 {
+                    panels.contains(item.id.as_str()) || virtual_item
+                } else {
+                    !grouped.contains(item.id.as_str()) && !virtual_item
+                }
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// Adds the card that hosts the document page.
+    fn add_files_panel(&self, widgets: &mut Vec<WidgetVisual>, grids: &[td_render::PageGrid]) {
+        let Some(grid) = grids.iter().find(|grid| {
+            self.last_targets
+                .iter()
+                .any(|target| target.primary && target.monitor_id == grid.monitor_id)
+        }) else {
+            return;
+        };
+        let metrics = &grid.metrics;
+        let left = grid.area.left + metrics.margin_x as i32;
+        let top = grid.area.top + metrics.margin_y as i32;
+        let right = left + metrics.columns as i32 * metrics.pitch_x() as i32 - metrics.gap_x as i32;
+        let bottom = top + metrics.rows as i32 * metrics.pitch_y() as i32 - metrics.gap_y as i32;
+        widgets.push(WidgetVisual {
+            id: "files-panel".into(),
+            title: "桌面文件 / Desktop files".into(),
+            lines: Vec::new(),
+            bounds: Rect::new(left, top, right, bottom),
+            draws: Vec::new(),
+        });
     }
 
     /// Re-enumerates the desktop and rebuilds the scene for `targets`.
@@ -123,34 +188,55 @@ impl DesktopController {
         self.item_count = items.len();
 
         let lines = [local_time(), local_date()];
+        let active = self.active_items(&items);
+        let lines: &[String] = if self.page == 0 { &lines } else { &[] };
         let mut scene = desktop_layout::build_scene_with_widgets(
-            &items,
+            &active,
             targets,
             &self.icons,
             &self.placements,
-            &lines,
+            lines,
         );
-        self.add_group_panels(&mut scene.widgets, &scene.grids);
-        if self
-            .groups
-            .iter()
-            .any(|group| group.kind == collection_store::GroupKind::Dock)
-        {
+        if self.page == 0 {
+            self.add_group_panels(&mut scene.widgets, &scene.grids);
+            if self
+                .groups
+                .iter()
+                .any(|group| group.kind == collection_store::GroupKind::Dock)
+            {
+                scene.widgets.retain(|widget| widget.id != "clock");
+            }
+            let (dock_items, dock_panels) = dock_visuals(
+                &self.groups,
+                &items,
+                &self.icons,
+                &scene.grids,
+                &mut self.sources,
+            );
+            scene.visuals.extend(dock_items);
+            scene.widgets.extend(dock_panels);
+            self.add_legacy_widgets(&scene.grids, &mut scene.widgets);
+            self.avoid_legacy_widgets(&mut scene);
+        } else {
             scene.widgets.retain(|widget| widget.id != "clock");
+            self.add_files_panel(&mut scene.widgets, &scene.grids);
         }
-        let (dock_items, dock_panels) = dock_visuals(
-            &self.groups,
-            &items,
-            &self.icons,
-            &scene.grids,
-            &mut self.sources,
-        );
-        scene.visuals.extend(dock_items);
-        scene.widgets.extend(dock_panels);
-        self.add_legacy_widgets(&scene.grids, &mut scene.widgets);
-        self.avoid_legacy_widgets(&mut scene);
-        if scene.placements != self.placements {
-            self.placements = scene.placements;
+
+        let active_ids: HashSet<&str> = active.iter().map(|item| item.id.as_str()).collect();
+        let live: HashSet<&str> = items.iter().map(|item| item.id.as_str()).collect();
+        let mut merged: Vec<SavedPlacement> = self
+            .placements
+            .iter()
+            .filter(|placement| {
+                !active_ids.contains(placement.item_id.as_str())
+                    && live.contains(placement.item_id.as_str())
+            })
+            .cloned()
+            .collect();
+        merged.extend(scene.placements.iter().cloned());
+        merged.sort_by(|left, right| left.item_id.cmp(&right.item_id));
+        if merged != self.placements {
+            self.placements = merged;
             if self.persist {
                 layout_store::save(&self.placements);
             }
@@ -505,6 +591,14 @@ impl DesktopController {
                         delete_to_recycle_bin(source);
                     }
                 }
+                let targets = self.last_targets.clone();
+                Some(self.refresh(&targets))
+            }
+            DesktopAction::SwitchPage { delta } => {
+                if self.groups.is_empty() {
+                    return None;
+                }
+                self.page = if delta > 0 { 1 } else { 0 };
                 let targets = self.last_targets.clone();
                 Some(self.refresh(&targets))
             }

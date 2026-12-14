@@ -27,8 +27,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     TranslateMessage, WindowFromPoint, HMENU, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG, SW_SHOW,
     TPM_RETURNCMD, TPM_RIGHTBUTTON, WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_COMMAND,
     WM_DESTROY, WM_HOTKEY, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-    WM_RBUTTONUP, WM_SETFONT, WM_TIMER, WNDCLASSW, WS_CAPTION, WS_CHILD, WS_EX_CLIENTEDGE,
-    WS_EX_DLGMODALFRAME, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
+    WM_MOUSEWHEEL, WM_RBUTTONUP, WM_SETFONT, WM_TIMER, WNDCLASSW, WS_CAPTION, WS_CHILD,
+    WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
 };
 
 use crate::tray::{TrayIcon, TRAY_SETTINGS_MESSAGE};
@@ -56,6 +56,8 @@ const MENU_DELETE: usize = 11;
 const MENU_EXIT: usize = 9;
 const MENU_PASTE: usize = 12;
 const MENU_SETTINGS: usize = 13;
+const MENU_PAGE_PREV: usize = 14;
+const MENU_PAGE_NEXT: usize = 15;
 const MENU_SORT_NAME: usize = 20;
 const MENU_SORT_TYPE: usize = 21;
 const MENU_SORT_SIZE: usize = 22;
@@ -764,6 +766,12 @@ impl DesktopSession {
             }
             WM_LBUTTONUP => self.finish_drag(point),
             WM_RBUTTONUP => self.show_context_menu(hwnd, screen),
+            WM_MOUSEWHEEL => {
+                let delta = ((message.wParam.0 >> 16) & 0xFFFF) as u16 as i16;
+                self.emit(DesktopAction::SwitchPage {
+                    delta: if delta < 0 { 1 } else { -1 },
+                })
+            }
             _ => None,
         };
         if let Some(update) = update {
@@ -959,6 +967,13 @@ impl DesktopSession {
                 );
             }
             let _ = AppendMenuW(menu, MF_STRING, MENU_REFRESH, w!("刷新 / Refresh"));
+            let _ = AppendMenuW(
+                menu,
+                MF_STRING,
+                MENU_PAGE_PREV,
+                w!("上一页 / Previous page"),
+            );
+            let _ = AppendMenuW(menu, MF_STRING, MENU_PAGE_NEXT, w!("下一页 / Next page"));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
             let _ = AppendMenuW(menu, MF_STRING, MENU_SETTINGS, w!("设置 / Settings"));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
@@ -1002,6 +1017,8 @@ impl DesktopSession {
             MENU_NEW_FOLDER => self.emit(DesktopAction::NewFolder),
             MENU_NEW_TEXT_FILE => self.emit(DesktopAction::NewTextFile),
             MENU_TIDY => self.emit(DesktopAction::Tidy),
+            MENU_PAGE_PREV => self.emit(DesktopAction::SwitchPage { delta: -1 }),
+            MENU_PAGE_NEXT => self.emit(DesktopAction::SwitchPage { delta: 1 }),
             MENU_SORT_NAME => self.emit(DesktopAction::Sort { key: SortKey::Name }),
             MENU_SORT_TYPE => self.emit(DesktopAction::Sort { key: SortKey::Type }),
             MENU_SORT_SIZE => self.emit(DesktopAction::Sort { key: SortKey::Size }),
