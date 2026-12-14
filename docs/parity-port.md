@@ -151,7 +151,7 @@
 - [x] `src/core/slot.cpp` → `crates/np-app/src/core/slot.rs`
 - [x] `src/core/slot.h`（声明，并入对应 `.rs`）
 - [x] `src/core/slot_contract.h` → `crates/np-app/src/core/slot_contract.rs`
-- [ ] `src/core/widget.h`（声明，并入对应 `.rs`）
+- [ ] `src/core/widget.h`（声明，并入对应 `.rs`；Widget/WidgetContainer/ScrollingItemWidget 已移植，具体组件声明随各自 `.rs` 补齐）
 
 ## widgets（11 个文件）
 
@@ -164,7 +164,7 @@
 - [ ] `src/widgets/guide_widget.cpp` → `crates/np-app/src/widgets/guide_widget.rs`
 - [x] `src/widgets/guide_widget_rules.h`（声明，并入对应 `.rs`）
 - [ ] `src/widgets/lua_script.cpp` → `crates/np-app/src/widgets/lua_script.rs`
-- [ ] `src/widgets/widget_base.cpp` → `crates/np-app/src/widgets/widget_base.rs`
+- [ ] `src/widgets/widget_base.cpp` → `crates/np-app/src/widgets/widget_base.rs`（基础类、几何/命中/拖放/搜索框/滚动条已移植；`CreateWidget` 工厂待具体组件类型就绪后补齐）
 - [x] `src/widgets/widget_chrome_rules.h`（声明，并入对应 `.rs`）
 
 ## wallpaper（29 个文件）
