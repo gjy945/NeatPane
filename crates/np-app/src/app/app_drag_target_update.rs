@@ -63,9 +63,8 @@ pub(crate) fn current_drag_mods() -> i32 {
 }
 
 impl DesktopApp {
-    /// Legacy `RefreshDragTargetAt`. `mods` feeds the drag hint window, which
-    /// lands with `app_drag_hint_window.cpp`.
-    pub(crate) fn refresh_drag_target_at(&mut self, client_point: POINT, _mods: i32) {
+    /// Legacy `RefreshDragTargetAt`.
+    pub(crate) fn refresh_drag_target_at(&mut self, client_point: POINT, mods: i32) {
         if !self.drag_session.is_active() {
             return;
         }
@@ -96,8 +95,28 @@ impl DesktopApp {
             target_slot,
             target_region,
         );
-        // The drag hint window (legacy `ShowDragHintWindow`) and the floating
-        // dock repaint land with their suites.
+
+        // The Dock drag-out removal hint lands with the Dock suite.
+        let mut hint = String::new();
+        if !target_container.is_null() && target_region != HitRegion::None {
+            let origin = self.drag_session.source();
+            // SAFETY: identical slice layout; only the trait-object lifetime is
+            // shortened to this call's borrow.
+            let source_items: &[*mut dyn Item] =
+                unsafe { std::mem::transmute(self.drag_session.items()) };
+            // SAFETY: the target container lives during the drag session.
+            hint = unsafe {
+                (*target_container).drag_hint(
+                    target_slot.unwrap_or(std::ptr::null_mut()),
+                    target_region,
+                    source_items,
+                    origin,
+                    mods,
+                )
+            };
+        }
+        self.show_drag_hint_window(client_point, &hint);
+        // The floating-dock repaint lands with the floating-dock suite.
     }
 
     /// Resolves the topmost internal target honouring the hidden-desktop and

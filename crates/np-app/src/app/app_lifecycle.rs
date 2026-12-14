@@ -75,6 +75,7 @@ impl DesktopApp {
             }
         }
         self.input_hwnd = HWND::default();
+        self.destroy_drag_hint_window();
 
         self.dcomp_surface = None;
         self.dcomp_visual = None;

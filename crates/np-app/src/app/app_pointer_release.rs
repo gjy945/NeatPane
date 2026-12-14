@@ -9,6 +9,7 @@ use crate::app::desktop_app::{DesktopApp, WidgetAction};
 impl DesktopApp {
     /// Legacy `OnLeftButtonUp`.
     pub(crate) unsafe fn on_left_button_up(&mut self, _wp: windows::Win32::Foundation::WPARAM, _lp: LPARAM) {
+        self.hide_drag_hint_window();
         let action = self.widget_action;
         if matches!(action, WidgetAction::Move | WidgetAction::Resize)
             && self.mouse_down_widget_index < self.widgets.len()

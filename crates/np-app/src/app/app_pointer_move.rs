@@ -207,6 +207,7 @@ impl DesktopApp {
                 self.widget_preview_cell = cell;
                 self.widget_preview_span = span;
             }
+            self.show_drag_hint_window(current, &crate::l10n::tr("core.drag.resize_widget"));
             if !self.hwnd.0.is_null() {
                 // SAFETY: plain invalidation of the overlay window.
                 unsafe {
@@ -221,6 +222,127 @@ impl DesktopApp {
         if self.widget_action == WidgetAction::Move
             && self.mouse_down_widget_index < self.widgets.len()
         {
+            let moving_type = self.widgets[self.mouse_down_widget_index].widget_type;
+            let moving_payload = crate::core::slot_contract::payload_for_widget_type(moving_type);
+            let moving_collection = crate::core::slot_contract::accepts_slot_drop(
+                crate::core::slot_contract::SlotSurfaceKind::Desktop,
+                moving_payload,
+                crate::core::slot_contract::SlotSurfaceKind::CollectionGroup,
+                crate::core::slot_contract::DragRelation::CrossSurface,
+            );
+            let moving_file_source = crate::core::slot_contract::accepts_slot_drop(
+                crate::core::slot_contract::SlotSurfaceKind::Desktop,
+                moving_payload,
+                crate::core::slot_contract::SlotSurfaceKind::FileGroup,
+                crate::core::slot_contract::DragRelation::CrossSurface,
+            );
+            let group_target = if moving_collection {
+                self.hit_test_collection_group_index(current, self.mouse_down_widget_index)
+            } else if moving_file_source {
+                self.hit_test_file_group_index(current, self.mouse_down_widget_index)
+            } else {
+                usize::MAX
+            };
+            if group_target < self.widgets.len() {
+                self.widget_collection_group_target_index = group_target;
+                self.widget_collection_group_insert_index =
+                    self.widgets[group_target].child_widget_ids.len();
+                if let Some(instance_index) = self.widget_instance_index_for_data(group_target) {
+                    match &mut *self.widget_instances[instance_index] {
+                        crate::widgets::widget_base::WidgetInstance::CollectionGroup(group) => {
+                            let over_tab = !group.category_id_at_point(current).is_empty();
+                            if over_tab {
+                                let container: &mut dyn crate::core::container::Container = group;
+                                let (slot, region) = container.hit_test_drag(current);
+                                self.widget_collection_group_insert_index = group
+                                    .drop_insert_index(
+                                        if slot.is_null() { None } else { Some(slot) },
+                                        region,
+                                    );
+                            }
+                        }
+                        crate::widgets::widget_base::WidgetInstance::FileGroup(group) => {
+                            let over_tab = !group.source_id_at_point(current).is_empty();
+                            if over_tab {
+                                let container: &mut dyn crate::core::container::Container = group;
+                                let (slot, region) = container.hit_test_drag(current);
+                                self.widget_collection_group_insert_index = group
+                                    .drop_insert_index(
+                                        if slot.is_null() { None } else { Some(slot) },
+                                        region,
+                                    );
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                self.widget_dock_target = false;
+                self.widget_dock_target_container = 0;
+                self.show_drag_hint_window(
+                    current,
+                    &crate::l10n::tr(if moving_collection {
+                        "core.drag.move_collection_group"
+                    } else {
+                        "core.drag.move_file_group"
+                    }),
+                );
+                if !self.hwnd.0.is_null() {
+                    // SAFETY: plain invalidation of the overlay window.
+                    unsafe {
+                        let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
+                            Some(self.hwnd),
+                            None,
+                            false,
+                        );
+                    }
+                }
+                return;
+            }
+            self.widget_collection_group_target_index = usize::MAX;
+            self.widget_collection_group_insert_index = usize::MAX;
+
+            let dock_container = self.get_dock_container_at_point(current);
+            let can_dock = dock_container.is_some()
+                && crate::core::slot_contract::accepts_slot_drop(
+                    crate::core::slot_contract::SlotSurfaceKind::Desktop,
+                    moving_payload,
+                    crate::core::slot_contract::SlotSurfaceKind::Dock,
+                    crate::core::slot_contract::DragRelation::CrossSurface,
+                );
+            if can_dock {
+                self.widget_dock_target = true;
+                self.widget_dock_target_container = dock_container
+                    .and_then(|dock| {
+                        self.dock_container_ptrs.iter().position(|&container| {
+                            std::ptr::addr_eq(
+                                container as *const (),
+                                dock as *const (),
+                            )
+                        })
+                    })
+                    .unwrap_or(0);
+                if let Some(dock) = dock_container {
+                    // SAFETY: dock containers live in the runtime tree.
+                    self.widget_dock_insert_index =
+                        unsafe { (*dock).get_insert_index_at_point(current) };
+                }
+                self.show_drag_hint_window(current, &crate::l10n::tr("core.drag.move_collection_dock"));
+                if !self.hwnd.0.is_null() {
+                    // SAFETY: plain invalidation of the overlay window.
+                    unsafe {
+                        let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
+                            Some(self.hwnd),
+                            None,
+                            false,
+                        );
+                    }
+                }
+                return;
+            }
+            self.widget_dock_target = false;
+            self.widget_dock_target_container = 0;
+            self.widget_dock_insert_index = 0;
+
             if self.max_page_offset() > 0 {
                 let (prev_rect, next_rect) = self.get_nav_button_rects();
                 let nav_side = if pt_in_rect(&prev_rect, current) {
@@ -300,6 +422,7 @@ impl DesktopApp {
                 }
                 self.widget_preview_cell = cell;
             }
+            self.show_drag_hint_window(current, &crate::l10n::tr("core.drag.move_widget"));
             if !self.hwnd.0.is_null() {
                 // SAFETY: plain invalidation of the overlay window.
                 unsafe {

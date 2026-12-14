@@ -40,9 +40,9 @@
 - [ ] `src/app/app_dock_render.cpp` → `crates/np-app/src/app/app_dock_render.rs`
 - [ ] `src/app/app_dock_window_control.cpp` → `crates/np-app/src/app/app_dock_window_control.rs`
 - [ ] `src/app/app_dock_window_tracking.cpp` → `crates/np-app/src/app/app_dock_window_tracking.rs`
-- [ ] `src/app/app_drag_hint_window.cpp` → `crates/np-app/src/app/app_drag_hint_window.rs`
+- [x] `src/app/app_drag_hint_window.cpp` → `crates/np-app/src/app/app_drag_hint_window.rs`
 - [~] `src/app/app_drag_lifecycle.cpp` → `crates/np-app/src/app/app_drag_lifecycle.rs`（指针呈现/拖拽结束/视觉提交已完成；拖拽提示窗、DwmFlush 与浮动 Dock 悬停尾段待对应套件）
-- [~] `src/app/app_drag_target_update.cpp` → `crates/np-app/src/app/app_drag_target_update.rs`（拖拽目标解析/集合弹窗命中/翻页停留/重建重绑完成；Dock 文件夹弹窗分支、拖拽提示窗、离屏预览缓存待对应套件）
+- [~] `src/app/app_drag_target_update.cpp` → `crates/np-app/src/app/app_drag_target_update.rs`（拖拽目标解析/集合弹窗命中/翻页停留/重建重绑/拖拽提示完成；Dock 文件夹弹窗与 Dock 拖出移除提示待 Dock 套件）
 - [ ] `src/app/app_drop_data_extraction.cpp` → `crates/np-app/src/app/app_drop_data_extraction.rs`
 - [~] `src/app/app_drop_execution.cpp` → `crates/np-app/src/app/app_drop_execution.rs`（文件落地 MaterializeFilesToDesktop/Folder 完成；内部拖放计划与 pending landing 待拖拽套件）
 - [x] `src/app/app_drop_preview.cpp` → `crates/np-app/src/app/app_drop_preview.rs`
@@ -77,7 +77,7 @@
 - [ ] `src/app/app_paint.cpp` → `crates/np-app/src/app/app_paint.rs`
 - [~] `src/app/app_pointer_context.cpp` → `crates/np-app/src/app/app_pointer_context.rs`（翻页点击、Dock 命中、组件右键与集合弹窗右键分发已移；Dock 菜单与文件组标签分支待移）
 - [~] `src/app/app_pointer_down.cpp` → `crates/np-app/src/app/app_pointer_down.rs`（桌面/组件/Dock/集合弹窗按下已移，Dock 文件夹弹窗与 Lua 分支待移）
-- [~] `src/app/app_pointer_move.cpp` → `crates/np-app/src/app/app_pointer_move.rs`（拖拽/组件移动缩放/框选/翻页悬停已移，OLE 外拖分支待移）
+- [~] `src/app/app_pointer_move.cpp` → `crates/np-app/src/app/app_pointer_move.rs`（拖拽/组件移动缩放/集合与文件组目标/Dock 投放目标/框选/翻页悬停已移，OLE 外拖分支待移）
 - [~] `src/app/app_pointer_release.cpp` → `crates/np-app/src/app/app_pointer_release.rs`（组件提交/拖拽结束/离开已移，drop 执行待移）
 - [~] `src/app/app_popup_dwell_interaction.cpp` → `crates/np-app/src/app/app_popup_dwell_interaction.rs`（集合弹窗悬停开启、集合/文件组标签停留切换完成；Dock 文件夹弹窗右键菜单待 Dock 套件）
 - [~] `src/app/app_popup_geometry.cpp` → `crates/np-app/src/app/app_popup_geometry.rs`（集合弹窗模型/几何/命中完成；Dock 文件夹弹窗模型与选中项、离屏动画缓存与合成叠加层待对应套件）

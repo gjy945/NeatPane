@@ -157,6 +157,7 @@ impl DesktopApp {
             return;
         }
 
+        self.hide_drag_hint_window();
         self.desktop_passthrough_hold_active = true;
         if !self.desktop_passthrough_hold_active
             || self.hwnd.0.is_null()
@@ -362,6 +363,7 @@ impl DesktopApp {
         if !enabled {
             if was_enabled {
                 self.save_layout_slots();
+                self.hide_drag_hint_window();
             }
             unsafe {
                 let _ = ShowWindow(self.hwnd, SW_HIDE);
