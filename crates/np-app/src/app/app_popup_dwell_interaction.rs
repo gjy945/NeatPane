@@ -350,7 +350,7 @@ impl DesktopApp {
         true
     }
 
-    fn kill_popup_dwell_timer(&self) {
+    pub(crate) fn kill_popup_dwell_timer(&self) {
         if !self.hwnd.0.is_null() {
             // SAFETY: kills the timer owned by the overlay window.
             unsafe {
@@ -360,7 +360,7 @@ impl DesktopApp {
     }
 
     /// Legacy `clearDwell` for the group-tab timer.
-    fn clear_collection_group_tab_dwell(&mut self) {
+    pub(crate) fn clear_collection_group_tab_dwell(&mut self) {
         self.collection_group_tab_dwell_widget_index = usize::MAX;
         self.collection_group_tab_dwell_id.clear();
         self.collection_group_tab_dwell_tick = 0;

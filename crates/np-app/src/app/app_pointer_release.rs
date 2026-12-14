@@ -7,12 +7,6 @@ use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
 use crate::app::desktop_app::{DesktopApp, WidgetAction};
 
 impl DesktopApp {
-    /// Legacy `EndDragSession`.
-    pub(crate) fn end_drag_session(&mut self) {
-        self.drag_session.end();
-        self.invalidate_drag_static_scene();
-    }
-
     /// Legacy `OnLeftButtonUp`.
     pub(crate) unsafe fn on_left_button_up(&mut self, _wp: windows::Win32::Foundation::WPARAM, _lp: LPARAM) {
         let action = self.widget_action;

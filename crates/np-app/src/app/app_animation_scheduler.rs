@@ -10,6 +10,11 @@ use crate::ui_animation_scheduler::UiAnimationSurface;
 impl DesktopApp {
     /// Legacy `EnsureUiAnimationFrame`.
     pub(crate) fn ensure_ui_animation_frame(&mut self) {
+        self.ensure_popup_animation_frame();
+        self.ensure_pointer_recovery_frame();
+    }
+
+    fn ensure_popup_animation_frame(&mut self) {
         if self.popup_animation_frame_token != 0 || !self.popup_animation.is_animating() {
             return;
         }
@@ -56,11 +61,62 @@ impl DesktopApp {
         self.popup_animation_frame_token = token;
     }
 
+    /// Pointer-recovery track of legacy `EnsureUiAnimationFrame`.
+    fn ensure_pointer_recovery_frame(&mut self) {
+        if self.pointer_recovery_frame_token != 0 || !self.desktop_pointer_present_pending {
+            return;
+        }
+        let app_ptr = self.self_ptr.get();
+        if app_ptr.is_null() {
+            return;
+        }
+        let token = self.scheduler.start_animation(
+            UiAnimationSurface::FloatingDock,
+            Some(Box::new(move |_now_milliseconds| {
+                use windows::Win32::Foundation::RECT;
+                use windows::Win32::Graphics::Gdi::{GetUpdateRect, ValidateRect};
+                use windows::Win32::UI::WindowsAndMessaging::IsWindow;
+
+                // SAFETY: `self_ptr` is set once after boxing and never moves.
+                let app = unsafe { &mut *app_ptr };
+                if app.desktop_pointer_present_pending
+                    && (app.hwnd.0.is_null()
+                        || !unsafe { IsWindow(Some(app.hwnd)) }.as_bool())
+                {
+                    app.desktop_pointer_present_pending = false;
+                }
+                if app.desktop_pointer_present_pending
+                    && !app.composition_paint_in_progress
+                    && !app.hwnd.0.is_null()
+                {
+                    app.desktop_pointer_present_pending = false;
+                    let mut update = RECT::default();
+                    // SAFETY: plain update-region query and repaint.
+                    if unsafe { GetUpdateRect(app.hwnd, Some(&mut update), false) }.as_bool() {
+                        let _ = unsafe { ValidateRect(Some(app.hwnd), Some(&update)) };
+                        unsafe { app.on_paint(Some(&update)) };
+                    }
+                }
+
+                let keep = app.desktop_pointer_present_pending;
+                if !keep {
+                    app.pointer_recovery_frame_token = 0;
+                }
+                keep
+            })),
+        );
+        self.pointer_recovery_frame_token = token;
+    }
+
     /// Legacy `CancelUiAnimationFrame`.
     pub(crate) fn cancel_ui_animation_frame(&mut self) {
         if self.popup_animation_frame_token != 0 {
             self.scheduler.cancel(self.popup_animation_frame_token);
             self.popup_animation_frame_token = 0;
+        }
+        if self.pointer_recovery_frame_token != 0 {
+            self.scheduler.cancel(self.pointer_recovery_frame_token);
+            self.pointer_recovery_frame_token = 0;
         }
     }
 }
