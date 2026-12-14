@@ -224,9 +224,9 @@
 - [ ] `src/autostart_task.h`（声明，并入对应 `.rs`）
 - [ ] `src/calendar_service.cpp` → `crates/np-app/src/calendar_service.rs`
 - [ ] `src/calendar_service.h`（声明，并入对应 `.rs`）
-- [ ] `src/category_settings.cpp` → `crates/np-app/src/category_settings.rs`
-- [ ] `src/category_settings.h`（声明，并入对应 `.rs`）
-- [ ] `src/collection_popup_layout.h`（声明，并入对应 `.rs`）
+- [x] `src/category_settings.cpp` → `crates/np-app/src/category_settings.rs`
+- [x] `src/category_settings.h`（声明，并入对应 `.rs`）
+- [x] `src/collection_popup_layout.h`（声明，并入对应 `.rs`）
 - [ ] `src/component_preview.cpp` → `crates/np-app/src/component_preview.rs`
 - [ ] `src/component_preview.h`（声明，并入对应 `.rs`）
 - [ ] `src/constants.h`（声明，并入对应 `.rs`）
@@ -244,10 +244,10 @@
 - [ ] `src/dock_folder_rules.h`（声明，并入对应 `.rs`）
 - [ ] `src/dock_launch_animation.h`（声明，并入对应 `.rs`）
 - [ ] `src/dock_magnification.h`（声明，并入对应 `.rs`）
-- [ ] `src/dock_rename_layout.h`（声明，并入对应 `.rs`）
+- [x] `src/dock_rename_layout.h`（声明，并入对应 `.rs`）
 - [ ] `src/dock_settings.cpp` → `crates/np-app/src/dock_settings.rs`
 - [ ] `src/dock_settings.h`（声明，并入对应 `.rs`）
-- [ ] `src/dock_settings_rules.h`（声明，并入对应 `.rs`）
+- [x] `src/dock_settings_rules.h`（声明，并入对应 `.rs`）
 - [ ] `src/dock_window_preview.cpp` → `crates/np-app/src/dock_window_preview.rs`
 - [ ] `src/dock_window_preview.h`（声明，并入对应 `.rs`）
 - [ ] `src/dock_window_rules.h`（声明，并入对应 `.rs`）
@@ -284,8 +284,8 @@
 - [ ] `src/modern_menu.h`（声明，并入对应 `.rs`）
 - [ ] `src/modern_menu_appearance_rules.h`（声明，并入对应 `.rs`）
 - [ ] `src/name_pinyin.h`（声明，并入对应 `.rs`）
-- [ ] `src/navigation_settings.cpp` → `crates/np-app/src/navigation_settings.rs`
-- [ ] `src/navigation_settings.h`（声明，并入对应 `.rs`）
+- [x] `src/navigation_settings.cpp` → `crates/np-app/src/navigation_settings.rs`
+- [x] `src/navigation_settings.h`（声明，并入对应 `.rs`）
 - [x] `src/personalization.cpp` → `crates/np-app/src/personalization.rs`
 - [x] `src/personalization.h`（声明，并入对应 `.rs`）
 - [ ] `src/popup_animation_rules.h`（声明，并入对应 `.rs`）
@@ -319,8 +319,8 @@
 - [ ] `src/ui_animation_scheduler.cpp` → `crates/np-app/src/ui_animation_scheduler.rs`
 - [ ] `src/ui_animation_scheduler.h`（声明，并入对应 `.rs`）
 - [ ] `src/ui_animation_scheduler_rules.h`（声明，并入对应 `.rs`）
-- [ ] `src/ui_theme.cpp` → `crates/np-app/src/ui_theme.rs`
-- [ ] `src/ui_theme.h`（声明，并入对应 `.rs`）
+- [x] `src/ui_theme.cpp` → `crates/np-app/src/ui_theme.rs`
+- [x] `src/ui_theme.h`（声明，并入对应 `.rs`）
 - [ ] `src/utils.cpp` → `crates/np-app/src/utils.rs`
 - [ ] `src/utils.h`（声明，并入对应 `.rs`）
 - [ ] `src/widget_engine.cpp` → `crates/np-app/src/widget_engine.rs`

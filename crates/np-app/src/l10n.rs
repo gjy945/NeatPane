@@ -644,6 +644,12 @@ pub fn tr(key: &str) -> String {
     LOCALE.with(|locale| locale.borrow().tr(key))
 }
 
+/// Returns whether `value` is one of the catalogs' translations for `key`.
+#[must_use]
+pub fn is_translation_value(key: &str, value: &str) -> bool {
+    LOCALE.with(|locale| locale.borrow().is_translation_value(key, value))
+}
+
 /// Returns the NUL-terminated wide translation for `key`.
 #[must_use]
 pub fn tr_w(key: &str) -> Vec<u16> {
