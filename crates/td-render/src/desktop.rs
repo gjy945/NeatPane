@@ -54,6 +54,8 @@ const MENU_RENAME: usize = 7;
 const MENU_OPEN_WITH: usize = 8;
 const MENU_DELETE: usize = 11;
 const MENU_EXIT: usize = 9;
+const MENU_PASTE: usize = 12;
+const MENU_SETTINGS: usize = 13;
 const DIALOG_OK: usize = 1;
 const DIALOG_CANCEL: usize = 2;
 const ES_AUTOHSCROLL: u32 = 0x0080;
@@ -326,6 +328,8 @@ pub struct DesktopSession {
     grids: Vec<PageGrid>,
     hovered: Option<String>,
     selected: Option<String>,
+    dock_base: std::collections::HashMap<String, Rect>,
+    hidden: bool,
     drag: Option<DragState>,
     action_handler: Option<ActionHandler>,
     ticks: u32,
@@ -348,6 +352,8 @@ impl DesktopSession {
             grids: Vec::new(),
             hovered: None,
             selected: None,
+            dock_base: std::collections::HashMap::new(),
+            hidden: false,
             drag: None,
             action_handler: None,
             ticks: 0,
@@ -388,7 +394,18 @@ impl DesktopSession {
 
     /// Replaces the item scene and forwards each monitor its visible subset.
     pub fn set_items(&mut self, items: Vec<ItemVisual>) {
+        self.dock_base.retain(|id, _| {
+            items
+                .iter()
+                .any(|item| item.dock && item.id.as_str() == id.as_str())
+        });
+        for item in &items {
+            if item.dock {
+                self.dock_base.insert(item.id.clone(), item.bounds);
+            }
+        }
         self.items = items;
+        self.apply_dock_magnification();
         self.apply_items();
     }
 
@@ -613,6 +630,13 @@ impl DesktopSession {
     }
 
     fn apply_items(&mut self) {
+        if self.hidden {
+            for entry in &mut self.surfaces {
+                entry.surface.set_items(Vec::new());
+                entry.surface.set_widgets(Vec::new());
+            }
+            return;
+        }
         for index in 0..self.surfaces.len() {
             let bounds = self.surfaces[index].target.bounds;
             let visible: Vec<ItemVisual> = self
@@ -650,7 +674,36 @@ impl DesktopSession {
 
         if hovered != self.hovered {
             self.hovered = hovered;
+            self.apply_dock_magnification();
             self.apply_items();
+        }
+    }
+
+    /// Grows the hovered dock entry, mirroring the legacy dock behaviour.
+    fn apply_dock_magnification(&mut self) {
+        if self.dock_base.is_empty() {
+            return;
+        }
+        let hovered = self.hovered.clone();
+        for item in &mut self.items {
+            if !item.dock {
+                continue;
+            }
+            let Some(base) = self.dock_base.get(&item.id).copied() else {
+                continue;
+            };
+            item.bounds = if hovered.as_deref() == Some(item.id.as_str()) {
+                let width = (base.width() as f32 * 1.18).round() as i32;
+                let height = (base.height() as f32 * 1.18).round() as i32;
+                Rect::new(
+                    base.left - (width - base.width() as i32) / 2,
+                    base.bottom - height,
+                    base.left + (width + base.width() as i32) / 2,
+                    base.bottom,
+                )
+            } else {
+                base
+            };
         }
     }
 
@@ -663,6 +716,9 @@ impl DesktopSession {
     }
 
     fn item_at(&self, point: Point) -> Option<&ItemVisual> {
+        if self.hidden {
+            return None;
+        }
         self.items.iter().find(|item| item.bounds.contains(point))
     }
 
@@ -686,11 +742,22 @@ impl DesktopSession {
                 self.begin_drag(hwnd, point);
                 None
             }
-            WM_LBUTTONDBLCLK => self
-                .item_at(point)
-                .map(|item| item.id.clone())
-                .and_then(|id| self.open(id)),
-            WM_MOUSEMOVE => self.drag_to(point),
+            WM_LBUTTONDBLCLK => {
+                if let Some(id) = self.item_at(point).map(|item| item.id.clone()) {
+                    self.open(id)
+                } else {
+                    self.hidden = !self.hidden;
+                    self.apply_items();
+                    None
+                }
+            }
+            WM_MOUSEMOVE => {
+                let update = self.drag_to(point);
+                if self.drag.is_none() {
+                    self.update_hover();
+                }
+                update
+            }
             WM_LBUTTONUP => self.finish_drag(point),
             WM_RBUTTONUP => self.show_context_menu(hwnd, screen),
             _ => None,
@@ -855,6 +922,8 @@ impl DesktopSession {
                 let _ = AppendMenuW(menu, MF_STRING, MENU_DELETE, w!("删除 / Delete"));
                 let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
             }
+            let _ = AppendMenuW(menu, MF_STRING, MENU_PASTE, w!("粘贴 / Paste"));
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
             let _ = AppendMenuW(
                 menu,
                 MF_STRING,
@@ -869,6 +938,8 @@ impl DesktopSession {
             );
             let _ = AppendMenuW(menu, MF_STRING, MENU_TIDY, w!("整理图标 / Tidy icons"));
             let _ = AppendMenuW(menu, MF_STRING, MENU_REFRESH, w!("刷新 / Refresh"));
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+            let _ = AppendMenuW(menu, MF_STRING, MENU_SETTINGS, w!("设置 / Settings"));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
             let _ = AppendMenuW(menu, MF_STRING, MENU_EXIT, w!("退出 NeatPane / Exit"));
         }
@@ -905,6 +976,8 @@ impl DesktopSession {
                 let name = prompt_rename(hwnd, initial)?;
                 self.emit(DesktopAction::Rename { id, name })
             }
+            MENU_PASTE => self.emit(DesktopAction::Paste),
+            MENU_SETTINGS => self.emit(DesktopAction::OpenSettings),
             MENU_NEW_FOLDER => self.emit(DesktopAction::NewFolder),
             MENU_NEW_TEXT_FILE => self.emit(DesktopAction::NewTextFile),
             MENU_TIDY => self.emit(DesktopAction::Tidy),

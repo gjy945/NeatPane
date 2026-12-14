@@ -232,6 +232,8 @@ pub enum DesktopAction {
         /// Item identity.
         id: String,
     },
+    /// Paste files from the clipboard into the desktop folder.
+    Paste,
     /// Import files dropped from Explorer onto the desktop.
     ImportFiles {
         /// Absolute source paths in drop order.

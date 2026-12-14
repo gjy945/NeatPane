@@ -14,16 +14,18 @@ use windows::Win32::Foundation::{
     DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS,
 };
 use windows::Win32::System::Com::{IBindCtx, IDataObject};
+use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
 use windows::Win32::System::Ole::{
-    DoDragDrop, IDropSource, IDropSource_Impl, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_LINK,
-    DROPEFFECT_MOVE, DROPEFFECT_NONE,
+    DoDragDrop, IDropSource, IDropSource_Impl, CF_HDROP, DROPEFFECT, DROPEFFECT_COPY,
+    DROPEFFECT_LINK, DROPEFFECT_MOVE, DROPEFFECT_NONE,
 };
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::SystemServices::{MK_LBUTTON, MODIFIERKEYS_FLAGS};
 use windows::Win32::UI::Shell::{BHID_DataObject, IShellItem, SHCreateItemFromParsingName};
 use windows::Win32::UI::Shell::{
-    SHFileOperationW, SHObjectProperties, ShellExecuteW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION,
-    FOF_NOERRORUI, FO_DELETE, FO_MOVE, SHFILEOPSTRUCTW, SHOP_FILEPATH,
+    DragQueryFileW, SHFileOperationW, SHObjectProperties, ShellExecuteW, FOF_ALLOWUNDO,
+    FOF_NOCONFIRMATION, FOF_NOERRORUI, FO_COPY, FO_DELETE, FO_MOVE, HDROP, SHFILEOPSTRUCTW,
+    SHOP_FILEPATH,
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, IDYES, MB_ICONWARNING, MB_YESNO};
@@ -252,6 +254,14 @@ impl DesktopController {
                     if confirm_delete(source) {
                         delete_to_recycle_bin(source);
                     }
+                }
+                let targets = self.last_targets.clone();
+                Some(self.refresh(&targets))
+            }
+            DesktopAction::Paste => {
+                let paths = clipboard_files();
+                if !paths.is_empty() {
+                    transfer_files(&paths, FO_COPY);
                 }
                 let targets = self.last_targets.clone();
                 Some(self.refresh(&targets))
@@ -495,6 +505,11 @@ impl IDropSource_Impl for ShellDropSource_Impl {
 /// accept the drop. Blocks until the user releases the mouse or cancels.
 /// Moves files dropped from Explorer into the user's desktop folder.
 fn import_files(paths: &[String]) {
+    transfer_files(paths, FO_MOVE);
+}
+
+/// Copies or moves `paths` into the user's desktop folder.
+fn transfer_files(paths: &[String], function: u32) {
     let Some(desktop) = desktop_items::user_desktop() else {
         return;
     };
@@ -519,7 +534,7 @@ fn import_files(paths: &[String]) {
     let mut to: Vec<u16> = desktop.as_os_str().encode_wide().collect();
     to.extend([0u16, 0u16]);
     let mut operation = SHFILEOPSTRUCTW {
-        wFunc: FO_MOVE,
+        wFunc: function,
         pFrom: PCWSTR(from.as_ptr()),
         pTo: PCWSTR(to.as_ptr()),
         fFlags: (FOF_ALLOWUNDO.0 | FOF_NOCONFIRMATION.0 | FOF_NOERRORUI.0) as u16,
@@ -528,6 +543,32 @@ fn import_files(paths: &[String]) {
     // SAFETY: both path lists are double-NUL terminated and the operation is
     // synchronous.
     let _ = unsafe { SHFileOperationW(&mut operation) };
+}
+
+/// Reads file paths from the clipboard, if it currently holds files.
+fn clipboard_files() -> Vec<String> {
+    // SAFETY: the clipboard is opened and closed on this thread; the HDROP
+    // handle stays valid until `CloseClipboard`.
+    unsafe {
+        if OpenClipboard(None).is_err() {
+            return Vec::new();
+        }
+        let mut paths = Vec::new();
+        if let Ok(handle) = GetClipboardData(CF_HDROP.0 as u32) {
+            let drop = HDROP(handle.0);
+            let count = DragQueryFileW(drop, u32::MAX, None);
+            for index in 0..count {
+                let length = DragQueryFileW(drop, index, None) as usize;
+                let mut buffer = vec![0u16; length + 1];
+                let written = DragQueryFileW(drop, index, Some(&mut buffer));
+                if written > 0 {
+                    paths.push(String::from_utf16_lossy(&buffer[..written as usize]));
+                }
+            }
+        }
+        let _ = CloseClipboard();
+        paths
+    }
 }
 
 fn shell_drag(source: &str) {
