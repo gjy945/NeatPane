@@ -2,6 +2,7 @@
 
 | Script | Purpose |
 | --- | --- |
+| `package-msix.ps1` | Stages the release with logos and packs an unsigned MSIX with the Windows SDK MakeAppx. |
 | `package.ps1` | Builds the release host and taskbar hook, stages the portable folder under `artifacts/`, writes `version.json`, zips it and writes a SHA-256 file. |
 
 ```powershell

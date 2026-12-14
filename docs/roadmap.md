@@ -288,11 +288,13 @@ Delivered so far:
 - `scripts/package.ps1` builds the release host and hook DLL, stages the
   executable, readme, licenses and built-in widgets, writes `version.json`,
   and produces a ZIP with a SHA-256 file under `artifacts/`;
-- a tag-triggered release workflow publishes the archive and checksum.
+- a tag-triggered release workflow publishes the archive and checksum;
+- `scripts/package-msix.ps1` stages the release, generates logos and packs an
+  unsigned MSIX with MakeAppx.
 
 Next:
 
-- MSIX package and Microsoft Store identity;
+- MSIX signing and Microsoft Store identity;
 - symbols, release notes and richer checksums;
 - final license and third-party notice review for libmpv, Slint and mlua.
 
