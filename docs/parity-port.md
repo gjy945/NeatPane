@@ -155,15 +155,15 @@
 
 ## widgets（11 个文件）
 
-- [ ] `src/widgets/collection.cpp` → `crates/np-app/src/widgets/collection.rs`
+- [x] `src/widgets/collection.cpp` → `crates/np-app/src/widgets/collection.rs`
 - [ ] `src/widgets/collection_group.cpp` → `crates/np-app/src/widgets/collection_group.rs`
 - [x] `src/widgets/collection_group_rules.h`（声明，并入对应 `.rs`）
 - [ ] `src/widgets/file_categories.cpp` → `crates/np-app/src/widgets/file_categories.rs`
 - [ ] `src/widgets/file_group.cpp` → `crates/np-app/src/widgets/file_group.rs`
 - [ ] `src/widgets/folder_mapping.cpp` → `crates/np-app/src/widgets/folder_mapping.rs`
-- [ ] `src/widgets/guide_widget.cpp` → `crates/np-app/src/widgets/guide_widget.rs`
+- [x] `src/widgets/guide_widget.cpp` → `crates/np-app/src/widgets/guide_widget.rs`
 - [x] `src/widgets/guide_widget_rules.h`（声明，并入对应 `.rs`）
-- [ ] `src/widgets/lua_script.cpp` → `crates/np-app/src/widgets/lua_script.rs`
+- [x] `src/widgets/lua_script.cpp` → `crates/np-app/src/widgets/lua_script.rs`（引擎调用经 `LuaWidgetEngine` 抽象，具体引擎随 `widget_engine` 移植）
 - [ ] `src/widgets/widget_base.cpp` → `crates/np-app/src/widgets/widget_base.rs`（基础类、几何/命中/拖放/搜索框/滚动条已移植；`CreateWidget` 工厂待具体组件类型就绪后补齐）
 - [x] `src/widgets/widget_chrome_rules.h`（声明，并入对应 `.rs`）
 

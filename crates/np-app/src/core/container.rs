@@ -62,6 +62,12 @@ impl SlotCache {
     pub fn is_valid(&self) -> bool {
         self.valid
     }
+
+    /// Built slot list, without building it.
+    #[must_use]
+    pub fn slots(&self) -> &[Slot] {
+        &self.slots
+    }
 }
 
 /// Abstract base for every container.
@@ -92,7 +98,7 @@ pub trait Container {
     );
 
     /// Draws the container chrome layer.
-    fn draw_chrome(&self, _context: &ID2D1DeviceContext, _mouse_pt: POINT) {}
+    fn draw_chrome(&mut self, _context: &ID2D1DeviceContext, _mouse_pt: POINT) {}
 
     /// Draws every mounted item.
     fn draw_contents(&mut self, context: &ID2D1DeviceContext) {
@@ -155,7 +161,7 @@ pub trait Container {
         _slot: *mut Slot,
         _region: HitRegion,
         _source_items: &[*mut dyn Item],
-        _origin: *mut dyn Container,
+        _origin: Option<ContainerPtr>,
         _mods: i32,
     ) -> String {
         String::new()

@@ -33,7 +33,7 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_BOLD,
     DWRITE_FONT_WEIGHT_NORMAL, DWRITE_HIT_TEST_METRICS, DWRITE_LINE_SPACING_METHOD_UNIFORM,
     DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
-    DWRITE_TEXT_METRICS, DWRITE_TEXT_RANGE, DWRITE_WORD_WRAPPING_NO_WRAP,
+    DWRITE_TEXT_METRICS, DWRITE_TEXT_RANGE, DWRITE_WORD_WRAPPING, DWRITE_WORD_WRAPPING_NO_WRAP,
 };
 use windows::Win32::Graphics::Gdi::HBITMAP;
 use windows::Win32::System::DataExchange::{
@@ -141,7 +141,7 @@ pub trait WidgetApp: ItemRenderHost {
         opacity: f32,
         light_theme: bool,
     );
-    /// Draws a single-line text run.
+    /// Draws a text run with the requested word-wrapping mode.
     fn draw_d2d_text(
         &self,
         context: &ID2D1RenderTarget,
@@ -149,7 +149,48 @@ pub trait WidgetApp: ItemRenderHost {
         rect: RECT,
         format: Option<&IDWriteTextFormat>,
         color: D2D1_COLOR_F,
+        wrapping: DWRITE_WORD_WRAPPING,
     );
+    /// Saved page identities, used by the guide widget.
+    fn saved_page_ids(&self) -> Vec<String>;
+    /// Current grid page count, used by the guide widget.
+    fn grid_page_count(&self) -> usize;
+    /// Whether a guide button is currently pressed.
+    fn mouse_down(&self) -> bool;
+    /// Pending guide action reported by the app hit-test state.
+    fn pending_guide_action(&self) -> WidgetHit;
+    /// Standalone-widget frame rect (Lua scripts use their own frame rules).
+    fn standalone_widget_frame_rect(&self, data: &DesktopWidget) -> RECT;
+    /// Standalone-widget move-handle rect.
+    fn standalone_widget_move_handle_rect(&self, data: &DesktopWidget) -> RECT;
+    /// Standalone-widget resize-handle rect.
+    fn standalone_widget_resize_handle_rect(&self, data: &DesktopWidget) -> RECT;
+    /// Converts a Win32 rect to a D2D rect.
+    fn to_d2d_rect(&self, rect: RECT) -> D2D_RECT_F;
+    /// Lua widget engine, when it has been created.
+    fn widget_engine(&self) -> Option<*mut dyn crate::widgets::lua_script::LuaWidgetEngine>;
+    /// Item-render host view of this app, used by the `DesktopIcon` adapters.
+    fn item_render_host_ptr(&self) -> *mut dyn ItemRenderHost;
+    /// Desktop item index for a layout key.
+    fn find_item_index_by_key(&self, key: &str) -> Option<usize>;
+    /// Desktop item pointer at an index.
+    fn desktop_item_ptr(&self, index: usize) -> Option<*mut crate::types::DesktopItem>;
+    /// Visible collection bounds for a desktop item index.
+    fn visible_collection_item_bounds(&self, index: usize) -> RECT;
+    /// Whether an internal drag session is active.
+    fn drag_session_active(&self) -> bool;
+    /// Runs the legacy drag source/preview/drop pipeline for a widget drop.
+    fn execute_widget_drop(
+        &self,
+        source_items: &[*mut dyn Item],
+        origin: ContainerPtr,
+        target: ContainerPtr,
+        target_slot: *mut Slot,
+        region: HitRegion,
+        mods: i32,
+    );
+    /// Fluent glyph text format used by widget buttons.
+    fn fluent_icon_text_format(&self) -> Option<IDWriteTextFormat>;
     /// Draws the shared widget panel background, border and backdrop.
     #[allow(clippy::too_many_arguments)]
     fn draw_widget_panel_background(
@@ -697,6 +738,12 @@ impl WidgetContainer {
     /// Marks the slot cache stale and bumps the generation.
     pub fn invalidate_slots(&mut self) {
         self.cache.invalidate();
+    }
+
+    /// Built slot list, without building it.
+    #[must_use]
+    pub fn cached_slots(&self) -> &[Slot] {
+        self.cache.slots()
     }
 
     /// Legacy `GetFrameRect`.
@@ -1858,7 +1905,14 @@ impl ScrollingItemWidget {
         } else {
             color(1.0, 1.0, 1.0, if active { 0.98 } else { 0.78 })
         };
-        app.draw_d2d_text(&target, label, text_rect, tab_format.as_ref(), text_color);
+        app.draw_d2d_text(
+            &target,
+            label,
+            text_rect,
+            tab_format.as_ref(),
+            text_color,
+            DWRITE_WORD_WRAPPING_NO_WRAP,
+        );
     }
 
     // ── Search editing state ──────────────────────────────────────────────
@@ -2885,6 +2939,7 @@ impl ScrollingItemWidget {
             } else {
                 color(1.0, 1.0, 1.0, 0.88)
             },
+            DWRITE_WORD_WRAPPING_NO_WRAP,
         );
     }
 }

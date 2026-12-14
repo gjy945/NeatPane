@@ -1,7 +1,7 @@
 //! Port of the legacy `src/widget_preview_scene.h`,
 //! `src/widget_preview_scene.cpp` and `src/widget_preview_scene_model.cpp`.
 
-use std::ffi::c_void;
+
 
 use windows::Win32::Foundation::{COLORREF, POINT, RECT, SIZE};
 use windows::Win32::Graphics::Gdi::{
@@ -344,7 +344,7 @@ pub struct WidgetRenderOptions {
     /// Optional preview scene supplying mock items.
     pub preview_scene: Option<*mut WidgetPreviewScene>,
     /// Optional Lua engine pointer (owned by the caller).
-    pub lua_engine: Option<*mut c_void>,
+    pub lua_engine: Option<*mut dyn crate::widgets::lua_script::LuaWidgetEngine>,
     /// Pointer position in scene coordinates.
     pub pointer: POINT,
     /// Frame rectangle.
