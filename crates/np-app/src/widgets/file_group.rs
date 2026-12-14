@@ -223,7 +223,7 @@ impl HostedSource {
         }
     }
 
-    fn data_ptr(&self) -> Option<*mut DesktopWidget> {
+    pub fn data_ptr(&self) -> Option<*mut DesktopWidget> {
         self.scrolling().container.widget.data()
     }
 

@@ -45,7 +45,7 @@
 - [~] `src/app/app_drag_target_update.cpp` → `crates/np-app/src/app/app_drag_target_update.rs`（拖拽目标解析/集合弹窗命中/翻页停留/重建重绑完成；Dock 文件夹弹窗分支、拖拽提示窗、离屏预览缓存待对应套件）
 - [ ] `src/app/app_drop_data_extraction.cpp` → `crates/np-app/src/app/app_drop_data_extraction.rs`
 - [~] `src/app/app_drop_execution.cpp` → `crates/np-app/src/app/app_drop_execution.rs`（文件落地 MaterializeFilesToDesktop/Folder 完成；内部拖放计划与 pending landing 待拖拽套件）
-- [ ] `src/app/app_drop_preview.cpp` → `crates/np-app/src/app/app_drop_preview.rs`
+- [x] `src/app/app_drop_preview.cpp` → `crates/np-app/src/app/app_drop_preview.rs`
 - [ ] `src/app/app_drop_render.cpp` → `crates/np-app/src/app/app_drop_render.rs`
 - [ ] `src/app/app_floating_dock_interaction.cpp` → `crates/np-app/src/app/app_floating_dock_interaction.rs`
 - [~] `src/app/app_floating_dock_lifecycle.cpp` → `crates/np-app/src/app/app_floating_dock_lifecycle.rs`

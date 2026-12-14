@@ -373,7 +373,10 @@ impl DesktopApp {
         }
     }
 
-    fn widget_index_for_data_ptr(&self, data: *mut crate::types::DesktopWidget) -> Option<usize> {
+    pub(crate) fn widget_index_for_data_ptr(
+        &self,
+        data: *mut crate::types::DesktopWidget,
+    ) -> Option<usize> {
         self.widgets
             .iter()
             .position(|widget| std::ptr::eq(widget, data))

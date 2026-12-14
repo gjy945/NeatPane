@@ -605,25 +605,22 @@ impl DesktopHost for DesktopApp {
 
     fn build_drag_source_list(
         &self,
-        _items: &[crate::core::item::ItemPtr],
+        items: &[crate::core::item::ItemPtr],
         origin: ContainerPtr,
     ) -> DragSourceList {
-        DragSourceList {
-            origin: if origin.is_null() { None } else { Some(origin) },
-            ..DragSourceList::default()
-        }
+        DesktopApp::build_drag_source_list_full(self, items, origin)
     }
 
     fn build_drop_preview_list(
         &self,
-        _source: &DragSourceList,
-        _target: ContainerPtr,
-        _slot: Option<*mut Slot>,
-        _region: HitRegion,
-        _mods: i32,
-        _point: POINT,
+        source: &DragSourceList,
+        target: ContainerPtr,
+        slot: Option<*mut Slot>,
+        region: HitRegion,
+        mods: i32,
+        point: POINT,
     ) -> DropPreviewList {
-        DropPreviewList::default()
+        DesktopApp::build_drop_preview_list_full(self, source, target, slot, region, mods, point)
     }
 
     fn execute_drop_pipeline(&self, _source: DragSourceList, _preview: DropPreviewList) {
