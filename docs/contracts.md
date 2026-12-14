@@ -84,9 +84,12 @@ disabled for This PC and the Recycle Bin. On the background it offers 粘贴
 `CLSID_NewMenu`), 刷新, 展开更多选项 (the desktop's shell menu), 排序方式 with
 名称/类型 × 正序/反序, 显示设置 (行列调整, 图标间距 50–200 %, 标题字号,
 标题粗细, 更多外观选项), 添加组件 (legacy Lua packages), 上一页/下一页,
-跳转到, 新增页 and 设置. Rename shows a small modal edit box and emits
-`DesktopAction::Rename`; the application renames the file, carries the old grid
-placement to the new path and refreshes. Show in folder launches Explorer with
+跳转到, 新增页 and 设置. Rename floats a native `EDIT` directly over the item
+label (`rename_editor.rs`, ported from `app_rename_editor.cpp`): the item
+label font, centered multiline text, the file stem selected but not the
+extension, `Enter` to commit, `Esc` to cancel and commit on focus loss. It
+emits `DesktopAction::Rename`; the application renames the file, carries the
+old grid placement to the new path and refreshes. Show in folder launches Explorer with
 `/select`, Properties uses `SHObjectProperties`. Delete moves the item to the
 Recycle Bin without the legacy extra prompt; Cut/Copy put `CF_HDROP` and the
 preferred drop effect on the clipboard, and Copy path writes `CF_UNICODETEXT`.
@@ -109,8 +112,10 @@ files (new top-level files appear on the next refresh and deleted ones are
 pruned); the wheel over the card emits `ScrollFiles` and shifts that window
 one row at a time.
 The wheel or the context menu switches pages (新增页 adds empty pages). The
-dock shows every entry of its collection in one centred row, matching the
-legacy dock.
+horizontal bottom bar is not a dock: in the legacy data it is an ordinary
+`collection` widget stretched to `w × 1` (imported as `GroupKind::Dock`). It
+keeps the authored `x/y/w/h` span and lays its visible members out in one row;
+an overflow keeps the last cell as the title tile.
 
 A collection panel keeps the footprint authored in the legacy layout instead
 of growing to fit its members. When the members overflow that footprint, the
@@ -120,8 +125,19 @@ popup (`collection_popup.rs`) with every member, a search field and a
 six-column icon grid, and the chosen entry is opened through the regular
 `DesktopAction::Open` path. The dock uses the same rule with its authored
 width: nine entries plus the 游戏 tile for the imported layout. Panels, the
-dock and their eight-row grid do not reserve the clock row, matching the
-legacy layout.
+bottom collection and their eight-row grid do not reserve the clock row,
+matching the legacy layout.
+
+Every collection is drawn as the legacy widget frame: a 12 DIP rounded glass
+rectangle with the authored grid span, expanded to the neighbouring cell gaps.
+Its bottom bar is the move handle and the bar's right end is the resize handle
+(`WidgetContainer::GetMoveHandleRect` / `GetResizeHandleRect`). Dragging the bar
+snaps the top-left cell and emits `DesktopAction::MoveCollection`; dragging the
+right end snaps the span and emits `DesktopAction::ResizeCollection`. Both
+reflow the visible members onto the new cells, persist `collections.json` and
+re-save placements. Items themselves are drawn bare (the legacy
+`iconBeautifyEnabled` default is off); only selection and hover paint an accent
+card.
 
 Legacy Lua widgets are replayed through `WidgetDraw` display lists: `draw.rect`,
 `strokeRect`, `circle`, `line`, `text` and `measureText` become primitives that
