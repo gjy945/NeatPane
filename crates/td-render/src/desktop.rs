@@ -22,18 +22,17 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_N,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    DispatchMessageW, GetClassNameW, GetCursorPos, GetMessageW, GetWindowRect, GetWindowTextW,
-    GetWindowThreadProcessId, IsDialogMessageW, KillTimer, PostQuitMessage, RegisterClassW,
-    SendMessageW, SetForegroundWindow, SetTimer, SetWindowTextW, ShowWindow, TrackPopupMenu,
-    TranslateMessage, WindowFromPoint, HMENU, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR,
-    MF_STRING, MSG, SW_SHOW, TPM_RETURNCMD, TPM_RIGHTBUTTON, WINDOW_EX_STYLE, WINDOW_STYLE,
-    WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_HOTKEY, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONUP, WM_SETFONT, WM_TIMER, WNDCLASSW, WS_CAPTION,
-    WS_CHILD, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP,
-    WS_VISIBLE,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClassNameW, GetCursorPos,
+    GetMessageW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsDialogMessageW,
+    KillTimer, PostQuitMessage, RegisterClassW, SendMessageW, SetForegroundWindow, SetTimer,
+    SetWindowTextW, ShowWindow, TranslateMessage, WindowFromPoint, HMENU, MSG, SW_SHOW,
+    WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_HOTKEY, WM_LBUTTONDBLCLK,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONUP, WM_SETFONT, WM_TIMER,
+    WNDCLASSW, WS_CAPTION, WS_CHILD, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_OVERLAPPED,
+    WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
 };
 
+use crate::menu::MenuItem;
 use crate::tray::{TrayIcon, TRAY_SETTINGS_MESSAGE};
 use crate::windows::{WindowsDesktopHost, WindowsRenderBackend};
 use crate::{
@@ -955,340 +954,194 @@ impl DesktopSession {
     }
 
     fn show_context_menu(&self, hwnd: HWND, point: POINT) -> Option<DesktopUpdate> {
-        let Ok(menu) = (unsafe { CreatePopupMenu() }) else {
-            return None;
-        };
         let hit = self
             .item_at(Point::new(point.x, point.y))
             .map(|item| item.id.clone())
             .filter(|id| !id.starts_with("dock::"));
         let virtual_item = hit.as_deref().is_some_and(|id| id.starts_with('{'));
 
-        let style = td_core::DesktopStyle::load();
         let owner = hwnd.0 as isize;
-        // SAFETY: `menu` and every submenu are live popup menus, and all
-        // strings either live in static data or stay alive until the call
-        // returns.
-        unsafe {
-            if hit.is_some() {
-                let _ = AppendMenuW(menu, MF_STRING, MENU_OPEN, w!("打开"));
-                let _ = AppendMenuW(
-                    menu,
-                    if virtual_item {
-                        MF_STRING | MF_GRAYED
-                    } else {
-                        MF_STRING
-                    },
-                    MENU_COPY_PATH,
-                    w!("复制路径"),
-                );
-                let _ = AppendMenuW(
-                    menu,
-                    if virtual_item {
-                        MF_STRING | MF_GRAYED
-                    } else {
-                        MF_STRING
-                    },
-                    MENU_SHOW_IN_FOLDER,
-                    w!("打开文件所在位置"),
-                );
-                let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-                let _ = AppendMenuW(
-                    menu,
-                    if virtual_item {
-                        MF_STRING | MF_GRAYED
-                    } else {
-                        MF_STRING
-                    },
-                    MENU_RUN_ADMIN,
-                    w!("以管理员身份运行"),
-                );
-                let _ = AppendMenuW(
-                    menu,
-                    if virtual_item {
-                        MF_STRING | MF_GRAYED
-                    } else {
-                        MF_STRING
-                    },
-                    MENU_PROPERTIES,
-                    w!("属性"),
-                );
-                let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-                let _ = AppendMenuW(
-                    menu,
-                    if virtual_item {
-                        MF_STRING | MF_GRAYED
-                    } else {
-                        MF_STRING
-                    },
-                    MENU_RENAME,
-                    w!("重命名"),
-                );
-                let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-                let _ = AppendMenuW(
-                    menu,
-                    if virtual_item {
-                        MF_STRING | MF_GRAYED
-                    } else {
-                        MF_STRING
-                    },
-                    MENU_CUT,
-                    w!("剪切"),
-                );
-                let _ = AppendMenuW(
-                    menu,
-                    if virtual_item {
-                        MF_STRING | MF_GRAYED
-                    } else {
-                        MF_STRING
-                    },
-                    MENU_COPY,
-                    w!("复制"),
-                );
-                let _ = AppendMenuW(
-                    menu,
-                    if virtual_item {
-                        MF_STRING | MF_GRAYED
-                    } else {
-                        MF_STRING
-                    },
-                    MENU_DELETE,
-                    w!("删除"),
-                );
-                let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-                let _ = AppendMenuW(menu, MF_STRING, MENU_MORE, w!("展开更多选项"));
-            } else {
-                let pasteable = IsClipboardFormatAvailable(CF_HDROP.0 as u32).is_ok();
-                let _ = AppendMenuW(
-                    menu,
-                    if pasteable {
-                        MF_STRING
-                    } else {
-                        MF_STRING | MF_GRAYED
-                    },
-                    MENU_PASTE,
-                    w!("粘贴"),
-                );
-                // The legacy app opens the shell "New" menu directly from
-                // this entry; a second one opens the shell background menu.
-                let _ = AppendMenuW(menu, MF_STRING, MENU_NEW_SHELL, w!("新建"));
-                let _ = AppendMenuW(menu, MF_STRING, MENU_REFRESH, w!("刷新"));
-                let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-                let _ = AppendMenuW(menu, MF_STRING, MENU_MORE, w!("展开更多选项"));
-                let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+        let style = td_core::DesktopStyle::load();
 
-                if let Ok(sort_menu) = CreatePopupMenu() {
-                    if let Ok(name_menu) = CreatePopupMenu() {
-                        let _ = AppendMenuW(name_menu, MF_STRING, MENU_SORT_NAME_ASC, w!("正序"));
-                        let _ = AppendMenuW(name_menu, MF_STRING, MENU_SORT_NAME_DESC, w!("反序"));
-                        let _ = AppendMenuW(sort_menu, MF_POPUP, name_menu.0 as usize, w!("名称"));
-                    }
-                    if let Ok(type_menu) = CreatePopupMenu() {
-                        let _ = AppendMenuW(type_menu, MF_STRING, MENU_SORT_TYPE_ASC, w!("正序"));
-                        let _ = AppendMenuW(type_menu, MF_STRING, MENU_SORT_TYPE_DESC, w!("反序"));
-                        let _ = AppendMenuW(sort_menu, MF_POPUP, type_menu.0 as usize, w!("类型"));
-                    }
-                    let _ = AppendMenuW(menu, MF_POPUP, sort_menu.0 as usize, w!("排序方式"));
-                }
+        let mut items = Vec::new();
+        if hit.is_some() {
+            items.push(
+                MenuItem::new("重命名", Some('\u{E8AC}'), MENU_RENAME)
+                    .quick()
+                    .enabled(!virtual_item),
+            );
+            items.push(
+                MenuItem::new("剪切", Some('\u{E8C6}'), MENU_CUT)
+                    .quick()
+                    .enabled(!virtual_item),
+            );
+            items.push(
+                MenuItem::new("复制", Some('\u{E8C8}'), MENU_COPY)
+                    .quick()
+                    .enabled(!virtual_item),
+            );
+            items.push(
+                MenuItem::new("删除", Some('\u{E74D}'), MENU_DELETE)
+                    .quick()
+                    .enabled(!virtual_item),
+            );
+            items.push(MenuItem::separator());
+            items.push(MenuItem::new("打开", Some('\u{E8E5}'), MENU_OPEN));
+            items.push(
+                MenuItem::new("复制路径", Some('\u{E8C8}'), MENU_COPY_PATH).enabled(!virtual_item),
+            );
+            items.push(
+                MenuItem::new("打开文件所在位置", Some('\u{E838}'), MENU_SHOW_IN_FOLDER)
+                    .enabled(!virtual_item),
+            );
+            items.push(MenuItem::separator());
+            items.push(
+                MenuItem::new("以管理员身份运行", Some('\u{E7EF}'), MENU_RUN_ADMIN)
+                    .enabled(!virtual_item),
+            );
+            items.push(
+                MenuItem::new("属性", Some('\u{E946}'), MENU_PROPERTIES).enabled(!virtual_item),
+            );
+            items.push(MenuItem::separator());
+            items.push(MenuItem::new("展开更多选项", Some('\u{E712}'), MENU_MORE));
+        } else {
+            let pasteable =
+                // SAFETY: the clipboard query takes only a format id.
+                unsafe { IsClipboardFormatAvailable(CF_HDROP.0 as u32) }.is_ok();
+            items.push(
+                MenuItem::new("粘贴", Some('\u{E77F}'), MENU_PASTE)
+                    .quick()
+                    .enabled(pasteable),
+            );
+            items.push(MenuItem::new("新建", Some('\u{E710}'), MENU_NEW_SHELL).quick());
+            items.push(MenuItem::new("刷新", Some('\u{E72C}'), MENU_REFRESH).quick());
+            items.push(MenuItem::separator());
+            items.push(MenuItem::new("展开更多选项", Some('\u{E712}'), MENU_MORE));
+            items.push(MenuItem::separator());
 
-                if let Ok(display_menu) = CreatePopupMenu() {
-                    let (columns, rows) = self
-                        .grids
-                        .first()
-                        .map(|grid| (grid.metrics.columns, grid.metrics.rows))
-                        .unwrap_or((0, 0));
-                    let label: Vec<u16> = format!("行列调整（{columns}列 × {rows}行）")
-                        .encode_utf16()
-                        .chain([0])
-                        .collect();
-                    let _ = AppendMenuW(
-                        display_menu,
-                        MF_STRING | MF_GRAYED,
-                        MENU_GRID_ADJUST,
-                        PCWSTR(label.as_ptr()),
-                    );
+            let name_menu = vec![
+                MenuItem::new("正序", Some('\u{E74A}'), MENU_SORT_NAME_ASC),
+                MenuItem::new("反序", Some('\u{E74B}'), MENU_SORT_NAME_DESC),
+            ];
+            let type_menu = vec![
+                MenuItem::new("正序", Some('\u{E74A}'), MENU_SORT_TYPE_ASC),
+                MenuItem::new("反序", Some('\u{E74B}'), MENU_SORT_TYPE_DESC),
+            ];
+            items.push(MenuItem::submenu(
+                "排序方式",
+                Some('\u{E8CB}'),
+                vec![
+                    MenuItem::submenu("名称", None, name_menu),
+                    MenuItem::submenu("类型", None, type_menu),
+                ],
+            ));
 
-                    if let Ok(spacing_menu) = CreatePopupMenu() {
-                        for percent in [50u32, 70, 80, 90, 100, 110, 120, 130, 150, 200] {
-                            let label: Vec<u16> =
-                                format!("{percent}%").encode_utf16().chain([0]).collect();
-                            let flags = if style.icon_spacing == percent {
-                                MF_STRING | MF_CHECKED
-                            } else {
-                                MF_STRING
-                            };
-                            let _ = AppendMenuW(
-                                spacing_menu,
-                                flags,
-                                MENU_SPACING_BASE + percent as usize,
-                                PCWSTR(label.as_ptr()),
-                            );
-                        }
-                        let _ = AppendMenuW(spacing_menu, MF_SEPARATOR, 0, None);
-                        let _ = AppendMenuW(
-                            spacing_menu,
-                            MF_STRING,
-                            MENU_SPACING_INC,
-                            w!("增加间距 (+10%)"),
-                        );
-                        let _ = AppendMenuW(
-                            spacing_menu,
-                            MF_STRING,
-                            MENU_SPACING_DEC,
-                            w!("减少间距 (-10%)"),
-                        );
-                        let label: Vec<u16> = format!("图标间距：{}%", style.icon_spacing)
-                            .encode_utf16()
-                            .chain([0])
-                            .collect();
-                        let _ = AppendMenuW(
-                            display_menu,
-                            MF_POPUP,
-                            spacing_menu.0 as usize,
-                            PCWSTR(label.as_ptr()),
-                        );
-                    }
-
-                    if let Ok(font_menu) = CreatePopupMenu() {
-                        let items = [
-                            (MENU_FONT_SMALL, "小 (12pt)", FONT_SMALL),
-                            (MENU_FONT_MEDIUM, "中 (15pt)", FONT_MEDIUM),
-                            (MENU_FONT_LARGE, "大 (16pt)", FONT_LARGE),
-                        ];
-                        for (id, text, size) in items {
-                            let flags = if (style.font_size - size).abs() < 0.01 {
-                                MF_STRING | MF_CHECKED
-                            } else {
-                                MF_STRING
-                            };
-                            let label: Vec<u16> = text.encode_utf16().chain([0]).collect();
-                            let _ = AppendMenuW(font_menu, flags, id, PCWSTR(label.as_ptr()));
-                        }
-                        let points = if (style.font_size - FONT_SMALL).abs() < 0.01 {
-                            12
-                        } else if (style.font_size - FONT_LARGE).abs() < 0.01 {
-                            16
-                        } else {
-                            15
-                        };
-                        let label: Vec<u16> = format!("标题字号：{points}pt")
-                            .encode_utf16()
-                            .chain([0])
-                            .collect();
-                        let _ = AppendMenuW(
-                            display_menu,
-                            MF_POPUP,
-                            font_menu.0 as usize,
-                            PCWSTR(label.as_ptr()),
-                        );
-                    }
-
-                    if let Ok(weight_menu) = CreatePopupMenu() {
-                        let items = [
-                            (MENU_WEIGHT_BOLD, "粗", 700u32),
-                            (MENU_WEIGHT_MEDIUM, "中", 600),
-                            (MENU_WEIGHT_LIGHT, "细", 400),
-                        ];
-                        for (id, text, weight) in items {
-                            let flags = if style.font_weight == weight {
-                                MF_STRING | MF_CHECKED
-                            } else {
-                                MF_STRING
-                            };
-                            let label: Vec<u16> = text.encode_utf16().chain([0]).collect();
-                            let _ = AppendMenuW(weight_menu, flags, id, PCWSTR(label.as_ptr()));
-                        }
-                        let label = match style.font_weight {
-                            700 => "标题粗细：粗",
-                            400 => "标题粗细：细",
-                            _ => "标题粗细：中",
-                        };
-                        let label: Vec<u16> = label.encode_utf16().chain([0]).collect();
-                        let _ = AppendMenuW(
-                            display_menu,
-                            MF_POPUP,
-                            weight_menu.0 as usize,
-                            PCWSTR(label.as_ptr()),
-                        );
-                    }
-
-                    let _ = AppendMenuW(display_menu, MF_SEPARATOR, 0, None);
-                    let _ = AppendMenuW(
-                        display_menu,
-                        MF_STRING,
-                        MENU_MORE_APPEARANCE,
-                        w!("更多外观选项"),
-                    );
-                    let _ = AppendMenuW(menu, MF_POPUP, display_menu.0 as usize, w!("显示设置"));
-                }
-
-                if !self.widget_menu.is_empty() {
-                    if let Ok(widget_menu) = CreatePopupMenu() {
-                        for (index, (_, title)) in self.widget_menu.iter().enumerate() {
-                            let label: Vec<u16> = title.encode_utf16().chain([0]).collect();
-                            let _ = AppendMenuW(
-                                widget_menu,
-                                MF_STRING,
-                                MENU_WIDGET_BASE + index,
-                                PCWSTR(label.as_ptr()),
-                            );
-                        }
-                        let _ = AppendMenuW(menu, MF_POPUP, widget_menu.0 as usize, w!("添加组件"));
-                    }
-                }
-
-                let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-                if self.page_count > 1 {
-                    if self.page > 0 {
-                        let _ = AppendMenuW(menu, MF_STRING, MENU_PAGE_PREV, w!("上一页"));
-                    }
-                    if self.page + 1 < self.page_count {
-                        let _ = AppendMenuW(menu, MF_STRING, MENU_PAGE_NEXT, w!("下一页"));
-                    }
-                    if let Ok(jump_menu) = CreatePopupMenu() {
-                        for page in 0..self.page_count.min(32) {
-                            let label: Vec<u16> = format!("第{}页", page + 1)
-                                .encode_utf16()
-                                .chain([0])
-                                .collect();
-                            let flags = if page == self.page {
-                                MF_STRING | MF_CHECKED | MF_GRAYED
-                            } else {
-                                MF_STRING
-                            };
-                            let _ = AppendMenuW(
-                                jump_menu,
-                                flags,
-                                MENU_GOTO_BASE + page,
-                                PCWSTR(label.as_ptr()),
-                            );
-                        }
-                        let _ = AppendMenuW(menu, MF_POPUP, jump_menu.0 as usize, w!("跳转到"));
-                    }
-                    let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-                }
-                let _ = AppendMenuW(menu, MF_STRING, MENU_ADD_PAGE, w!("新增页"));
-                let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-                let _ = AppendMenuW(menu, MF_STRING, MENU_SETTINGS, w!("设置"));
-            }
-        }
-
-        // SAFETY: the owner window is live; the menu is destroyed below.
-        let _ = unsafe { SetForegroundWindow(hwnd) };
-        let command = unsafe {
-            TrackPopupMenu(
-                menu,
-                TPM_RETURNCMD | TPM_RIGHTBUTTON,
-                point.x,
-                point.y,
-                None,
-                hwnd,
-                None,
+            let (columns, rows) = self
+                .grids
+                .first()
+                .map(|grid| (grid.metrics.columns, grid.metrics.rows))
+                .unwrap_or((0, 0));
+            let mut display = vec![MenuItem::new(
+                format!("行列调整（{columns}列 × {rows}行）"),
+                Some('\u{E80A}'),
+                MENU_GRID_ADJUST,
             )
+            .enabled(false)];
+            let mut spacing = Vec::new();
+            for percent in [50u32, 70, 80, 90, 100, 110, 120, 130, 150, 200] {
+                spacing.push(
+                    MenuItem::new(
+                        format!("{percent}%"),
+                        None,
+                        MENU_SPACING_BASE + percent as usize,
+                    )
+                    .checked(style.icon_spacing == percent),
+                );
+            }
+            spacing.push(MenuItem::separator());
+            spacing.push(MenuItem::new(
+                "增加间距 (+10%)",
+                Some('\u{E710}'),
+                MENU_SPACING_INC,
+            ));
+            spacing.push(MenuItem::new(
+                "减少间距 (-10%)",
+                Some('\u{E738}'),
+                MENU_SPACING_DEC,
+            ));
+            display.push(MenuItem::submenu(
+                format!("图标间距：{}%", style.icon_spacing),
+                Some('\u{E80A}'),
+                spacing,
+            ));
+            display.push(MenuItem::submenu(
+                format!("标题字号：{}pt", font_points(style.font_size)),
+                Some('\u{E8D2}'),
+                vec![
+                    MenuItem::new("小 (12pt)", None, MENU_FONT_SMALL)
+                        .checked((style.font_size - FONT_SMALL).abs() < 0.01),
+                    MenuItem::new("中 (15pt)", None, MENU_FONT_MEDIUM)
+                        .checked((style.font_size - FONT_MEDIUM).abs() < 0.01),
+                    MenuItem::new("大 (16pt)", None, MENU_FONT_LARGE)
+                        .checked((style.font_size - FONT_LARGE).abs() < 0.01),
+                ],
+            ));
+            display.push(MenuItem::submenu(
+                match style.font_weight {
+                    700 => "标题粗细：粗",
+                    400 => "标题粗细：细",
+                    _ => "标题粗细：中",
+                },
+                Some('\u{E8D2}'),
+                vec![
+                    MenuItem::new("粗", None, MENU_WEIGHT_BOLD).checked(style.font_weight == 700),
+                    MenuItem::new("中", None, MENU_WEIGHT_MEDIUM).checked(style.font_weight == 600),
+                    MenuItem::new("细", None, MENU_WEIGHT_LIGHT).checked(style.font_weight == 400),
+                ],
+            ));
+            display.push(MenuItem::separator());
+            display.push(MenuItem::new(
+                "更多外观选项",
+                Some('\u{E713}'),
+                MENU_MORE_APPEARANCE,
+            ));
+            items.push(MenuItem::submenu("显示设置", Some('\u{E7F4}'), display));
+
+            if !self.widget_menu.is_empty() {
+                let widgets = self
+                    .widget_menu
+                    .iter()
+                    .enumerate()
+                    .map(|(index, (_, title))| {
+                        MenuItem::new(title.clone(), Some('\u{F122}'), MENU_WIDGET_BASE + index)
+                    })
+                    .collect();
+                items.push(MenuItem::submenu("添加组件", Some('\u{F10C}'), widgets));
+            }
+
+            items.push(MenuItem::separator());
+            if self.page_count > 1 {
+                if self.page > 0 {
+                    items.push(MenuItem::new("上一页", Some('\u{E76B}'), MENU_PAGE_PREV));
+                }
+                if self.page + 1 < self.page_count {
+                    items.push(MenuItem::new("下一页", Some('\u{E76C}'), MENU_PAGE_NEXT));
+                }
+                let pages = (0..self.page_count.min(32))
+                    .map(|page| {
+                        MenuItem::new(format!("第{}页", page + 1), None, MENU_GOTO_BASE + page)
+                            .checked(page == self.page)
+                    })
+                    .collect();
+                items.push(MenuItem::submenu("跳转到", Some('\u{E8A7}'), pages));
+                items.push(MenuItem::separator());
+            }
+            items.push(MenuItem::new("新增页", Some('\u{E710}'), MENU_ADD_PAGE));
+            items.push(MenuItem::separator());
+            items.push(MenuItem::new("设置", Some('\u{E713}'), MENU_SETTINGS));
         }
-        .0 as usize;
-        // SAFETY: `menu` is no longer used after this call.
-        let _ = unsafe { DestroyMenu(menu) };
+
+        let command = crate::menu::show_menu(hwnd, point.x, point.y, items).unwrap_or(0);
 
         match command {
             MENU_OPEN => hit.and_then(|id| self.open(id)),
@@ -1377,6 +1230,17 @@ impl DesktopSession {
                 }),
             _ => None,
         }
+    }
+}
+
+/// Legacy point size label for the stored label size in DIPs.
+fn font_points(size: f32) -> u32 {
+    if (size - FONT_SMALL).abs() < 0.01 {
+        12
+    } else if (size - FONT_LARGE).abs() < 0.01 {
+        16
+    } else {
+        15
     }
 }
 

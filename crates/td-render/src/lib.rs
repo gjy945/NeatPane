@@ -15,6 +15,8 @@ mod contract;
 #[cfg(windows)]
 mod desktop;
 #[cfg(windows)]
+mod menu;
+#[cfg(windows)]
 mod surface;
 #[cfg(windows)]
 mod tray;

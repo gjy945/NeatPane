@@ -74,7 +74,9 @@ the wallpaper lives elsewhere, so it stays visible. The layer is restored by
 (`neatpane --restore-icons`) after a forced termination. While taken over, the
 surface receives mouse input: a left click selects an item, a double click emits
 `DesktopAction::Open` to the application handler, and a right click opens the
-legacy context menu, in the legacy order and wording. On an item it offers
+legacy context menu, in the legacy order and wording, drawn by
+`td-render::menu` (GDI popup windows) so it can show Segoe MDL2 icons, the
+horizontal quick-action row and check marks like the old custom menu. On an item it offers
 打开, 复制路径, 打开文件所在位置, 以管理员身份运行, 属性, 重命名, 剪切, 复制,
 删除 and 展开更多选项 (the shell's own `IContextMenu`); file actions are
 disabled for This PC and the Recycle Bin. On the background it offers 粘贴
