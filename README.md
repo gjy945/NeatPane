@@ -26,7 +26,9 @@ The scene refreshes every three seconds: files created or deleted on the desktop
 appear or disappear without restarting NeatPane, and saved positions are kept.
 Desktop folders are resolved through the shell, so redirected profiles and
 OneDrive desktops are enumerated correctly. `--search` ranks desktop items,
-Start-menu applications and optional Everything results.
+Start-menu applications and optional Everything results. The Lua sandbox can
+run first-party widget packages (`--widget widgets/clock`). A portable package
+with the host, hook DLL and widgets is produced by `scripts/package.ps1`.
 
 ## Build
 
@@ -47,6 +49,7 @@ cargo run -p td-app -- --once        # attach, present one frame, exit
 cargo run -p td-app -- --seconds 10  # bounded takeover, restores icons on exit
 cargo run -p td-app -- --restore-icons # recover after a forced termination
 cargo run -p td-app -- --search code # search desktop items, apps and Everything
+cargo run -p td-app -- --widget widgets/clock # render one widget frame
 ```
 
 ## Workspace

@@ -11,9 +11,11 @@
 #![forbid(unsafe_code)]
 
 mod package;
+mod runtime;
 mod sandbox;
 
 pub use package::{
     PackageError, WidgetManifest, WidgetPackage, WidgetPackageStore, WidgetPermission,
 };
+pub use runtime::{WidgetRender, WidgetRuntime, WidgetRuntimeError};
 pub use sandbox::{LuaSandbox, LuaSandboxError, NullHost, SandboxLimits, WidgetHost};

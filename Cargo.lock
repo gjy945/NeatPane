@@ -4354,6 +4354,7 @@ name = "td-app"
 version = "0.1.0"
 dependencies = [
  "td-core",
+ "td-lua",
  "td-render",
  "td-search",
  "td-settings-ui",

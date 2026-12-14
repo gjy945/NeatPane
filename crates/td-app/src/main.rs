@@ -14,6 +14,7 @@ mod desktop_layout;
 mod desktop_open;
 mod layout_store;
 mod quick_search;
+mod widget_preview;
 
 use std::process::ExitCode;
 use std::time::Duration;
@@ -30,6 +31,7 @@ Usage:
   neatpane --seconds N     Take over for N seconds, then exit and restore
   neatpane --restore-icons Show Explorer desktop icons again
   neatpane --search TEXT   Search desktop items, apps and Everything
+  neatpane --widget DIR    Render one widget package frame
   neatpane --help          Show this help
 ";
 
@@ -58,6 +60,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         Some("--search") => {
             let query = args.next().ok_or("--search needs a query")?;
             quick_search::run(&query)
+        }
+        Some("--widget") => {
+            let directory = args.next().ok_or("--widget needs a package directory")?;
+            let now = args.next();
+            widget_preview::run(&directory, now.as_deref())
         }
         Some("--help" | "-h") => {
             print!("{HELP}");

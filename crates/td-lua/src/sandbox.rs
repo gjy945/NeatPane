@@ -3,7 +3,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-use mlua::{FromLua, HookTriggers, Lua, LuaOptions, StdLib, Value, VmState};
+use mlua::{FromLua, HookTriggers, IntoLuaMulti, Lua, LuaOptions, StdLib, Value, VmState};
 use thiserror::Error;
 
 /// Per-script resource limits.
@@ -148,6 +148,21 @@ impl LuaSandbox {
         map_result(result)
     }
 
+    /// Calls a global Lua function and converts its return value.
+    pub fn call<R: FromLua, A: IntoLuaMulti>(
+        &self,
+        name: &str,
+        args: A,
+    ) -> Result<R, LuaSandboxError> {
+        self.install_hook()?;
+        let result = (|| {
+            let function: mlua::Function = self.lua.globals().get(name)?;
+            function.call::<R>(args)
+        })();
+        self.lua.remove_hook();
+        map_result(result)
+    }
+
     fn install_hook(&self) -> Result<(), LuaSandboxError> {
         let executed = Arc::new(AtomicU64::new(0));
         let limit = self.limits.max_instructions;
@@ -263,6 +278,17 @@ mod tests {
             .eval(r#"return neatpane.storage_get("k")"#)
             .expect("eval");
         assert_eq!(value, "v");
+    }
+
+    #[test]
+    fn calls_global_functions_with_arguments() {
+        let (sandbox, _) = sandbox(SandboxLimits::default());
+        sandbox
+            .run(r#"function greet(name) return "hello " .. name end"#)
+            .expect("run");
+        let greeting: String = sandbox.call("greet", "widget").expect("call");
+        assert_eq!(greeting, "hello widget");
+        assert!(sandbox.call::<String, _>("missing", ()).is_err());
     }
 
     #[test]

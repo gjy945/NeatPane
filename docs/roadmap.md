@@ -190,14 +190,17 @@ Delivered so far:
 - `LuaSandbox` with `StdLib::ALL_SAFE`, dangerous globals removed, memory cap
   and instruction budget;
 - `neatpane` host API (`log`, `storage_get`, `storage_set`);
-- `WidgetPackage` validation and a package store with path/symlink checks.
+- `WidgetPackage` validation and a package store with path/symlink checks;
+- `WidgetRuntime` per-instance Lua state, `render(now)` frames with line caps,
+  host storage, and a first-party clock package;
+- `neatpane --widget DIR` development preview.
 
 Next:
 
-- per-widget runtime instances and host permissions;
-- built-in widgets: analog/digital clock, month calendar, agenda, reminders,
-  system monitor, media controls, sticky note, Pomodoro, RSS reader, quick
-  launcher;
+- host permission checks and per-widget storage backing;
+- desktop widget cards and add/remove/resize interaction;
+- built-in widgets: calendar, agenda, reminders, system monitor, media
+  controls, sticky note, Pomodoro, RSS reader, quick launcher;
 - development hot reload and a compatibility layer for existing packages.
 
 Exit criteria: existing widget packages load through the compatibility layer;
@@ -269,12 +272,18 @@ cannot.
 
 ### Phase 9 — Packaging and release
 
-Deliverables:
+Delivered so far:
 
-- portable ZIP, MSIX, symbols and release notes;
-- versioned artifacts and checksums;
-- Microsoft Store identity and display names;
-- license and third-party notices for libmpv, WebView2 loader, Slint and mlua.
+- `scripts/package.ps1` builds the release host and hook DLL, stages the
+  executable, readme, licenses and built-in widgets, writes `version.json`,
+  and produces a ZIP with a SHA-256 file under `artifacts/`;
+- a tag-triggered release workflow publishes the archive and checksum.
+
+Next:
+
+- MSIX package and Microsoft Store identity;
+- symbols, release notes and richer checksums;
+- final license and third-party notice review for libmpv, Slint and mlua.
 
 Exit criteria: portable and MSIX builds start on a clean machine; Store updates
 preserve the package identity.

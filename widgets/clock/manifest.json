@@ -1,0 +1,7 @@
+{
+  "id": "clock",
+  "name": "时钟 / Clock",
+  "version": "1.0.0",
+  "entry": "main.lua",
+  "permissions": []
+}

@@ -156,6 +156,14 @@ The only host surface is the `neatpane` table:
 `WidgetHost` is the Rust side of that table. `NullHost` is the test/default
 implementation.
 
+`WidgetRuntime` loads a validated package once, keeps its Lua state, and calls
+the global `render(now)` on demand. The function returns
+`{ lines = { "..." } }`; the runtime trims the frame to 20 lines of 200
+characters, so a widget cannot flood the renderer. The first-party
+`widgets/clock` package renders the local time the host supplies — the sandbox
+has no clock of its own. `td-app --widget DIR [TIME]` renders one frame for
+development.
+
 `WidgetPackage::open` parses `manifest.json`, validates the widget id, rejects
 absolute or parent-directory entries, canonicalizes the entry and verifies it
 stays under the package root. `WidgetPackageStore` copies packages into
