@@ -177,8 +177,8 @@
 - [x] `src/wallpaper/local_folder_wallpaper_source.h`（声明，并入对应 `.rs`）
 - [x] `src/wallpaper/set_desktop_wallpaper.cpp` → `crates/np-app/src/wallpaper/set_desktop_wallpaper.rs`
 - [x] `src/wallpaper/set_desktop_wallpaper.h`（声明，并入对应 `.rs`）
-- [ ] `src/wallpaper/sucrose_store_wallpaper_source.cpp` → `crates/np-app/src/wallpaper/sucrose_store_wallpaper_source.rs`
-- [ ] `src/wallpaper/sucrose_store_wallpaper_source.h`（声明，并入对应 `.rs`）
+- [x] `src/wallpaper/sucrose_store_wallpaper_source.cpp` → `crates/np-app/src/wallpaper/sucrose_store_wallpaper_source.rs`
+- [x] `src/wallpaper/sucrose_store_wallpaper_source.h`（声明，并入对应 `.rs`）
 - [x] `src/wallpaper/thumbnail_cache_service.cpp` → `crates/np-app/src/wallpaper/thumbnail_cache_service.rs`
 - [x] `src/wallpaper/thumbnail_cache_service.h`（声明，并入对应 `.rs`）
 - [ ] `src/wallpaper/video_wallpaper_player.cpp` → `crates/np-app/src/wallpaper/video_wallpaper_player.rs`
