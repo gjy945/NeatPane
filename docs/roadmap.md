@@ -248,7 +248,8 @@ Delivered so far:
   substring, fuzzy and path matches) with a `--search` CLI;
 - optional Everything results through its `es.exe` client;
 - notification-area icon with Settings/Exit and double-click Settings;
-- single-instance guard for the desktop takeover.
+- single-instance guard for the desktop takeover;
+- `Ctrl+Alt+N` global hotkey for Settings.
 
 Deliverables:
 
