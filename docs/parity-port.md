@@ -243,7 +243,7 @@
 - [x] `src/dock_drop_rules.h`（声明，并入对应 `.rs`）
 - [x] `src/dock_folder_rules.h`（声明，并入对应 `.rs`）
 - [x] `src/dock_launch_animation.h`（声明，并入对应 `.rs`）
-- [ ] `src/dock_magnification.h`（声明，并入对应 `.rs`）
+- [x] `src/dock_magnification.h`（声明，并入对应 `.rs`）
 - [x] `src/dock_rename_layout.h`（声明，并入对应 `.rs`）
 - [x] `src/dock_settings.cpp` → `crates/np-app/src/dock_settings.rs`
 - [x] `src/dock_settings.h`（声明，并入对应 `.rs`）
@@ -255,7 +255,7 @@
 - [ ] `src/dock_window_transition.h`（声明，并入对应 `.rs`）
 - [ ] `src/everything_search.cpp` → `crates/np-app/src/everything_search.rs`
 - [ ] `src/everything_search.h`（声明，并入对应 `.rs`）
-- [ ] `src/floating_dock_rules.h`（声明，并入对应 `.rs`）
+- [x] `src/floating_dock_rules.h`（声明，并入对应 `.rs`）
 - [x] `src/folder_self_drop_rules.h`（声明，并入对应 `.rs`）
 - [x] `src/folder_sort_rules.h` → `crates/np-app/src/folder_sort_rules.rs`
 - [ ] `src/full_data_backup.cpp` → `crates/np-app/src/full_data_backup.rs`
