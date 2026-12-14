@@ -700,7 +700,11 @@ impl DesktopController {
             return;
         };
         let rows = group.height.max(1);
-        let capacity = (group.width.max(1) * rows) as usize;
+        let capacity = if group.kind == collection_store::GroupKind::Dock {
+            dock_capacity(&group)
+        } else {
+            (group.width.max(1) * rows) as usize
+        };
         let visible = if group.item_ids.len() > capacity {
             capacity.saturating_sub(1)
         } else {
