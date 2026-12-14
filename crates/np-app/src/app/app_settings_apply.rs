@@ -449,6 +449,44 @@ impl DesktopApp {
         }
     }
 
+    /// Legacy `IsRetainedContainer`.
+    #[must_use]
+    pub(crate) fn is_retained_container(
+        &self,
+        container: crate::core::container::ContainerPtr,
+    ) -> bool {
+        if container.is_null() {
+            return false;
+        }
+        if !self.desktop_icons_hidden {
+            return true;
+        }
+        if self
+            .dock_container_ptrs
+            .iter()
+            .any(|&dock| std::ptr::addr_eq(dock, container))
+        {
+            // The floating dock container lands with its suite.
+            return self.dock_settings.keep_when_desktop_hidden;
+        }
+        // The Dock folder popup container lands with the Dock suite.
+        let Some(&data) = self
+            .container_widget_data
+            .get(&((container as *mut ()) as usize))
+        else {
+            return false;
+        };
+        if self.popup_anchored_to_dock
+            && self.dock_settings.keep_when_desktop_hidden
+            && self.popup_widget_index < self.widgets.len()
+            && std::ptr::addr_eq(&self.widgets[self.popup_widget_index], data)
+        {
+            return true;
+        }
+        // SAFETY: widget data outlives the runtime container tree.
+        unsafe { (*data).keep_when_desktop_hidden }
+    }
+
     /// Legacy `HasRetainedElements`.
     #[must_use]
     pub(crate) fn has_retained_elements(&self) -> bool {

@@ -8,6 +8,7 @@ pub mod app_desktop_layout;
 pub mod app_desktop_reload;
 pub mod app_bitmap_cache;
 pub mod app_drag_lifecycle;
+pub mod app_drag_target_update;
 pub mod app_dock_launch;
 pub mod app_dock_layout;
 pub mod app_floating_dock_lifecycle;

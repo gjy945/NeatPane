@@ -346,7 +346,8 @@ impl DesktopApp {
         self.collection_group_tab_dwell_widget_index = usize::MAX;
         self.collection_group_tab_dwell_id.clear();
         self.collection_group_tab_dwell_tick = 0;
-        self.refresh_drag_after_scroll(self.last_mouse_point);
+        let mods = crate::app::app_drag_target_update::current_drag_mods();
+        self.refresh_drag_after_scroll(self.last_mouse_point, mods);
         true
     }
 

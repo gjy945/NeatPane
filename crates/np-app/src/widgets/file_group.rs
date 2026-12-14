@@ -231,7 +231,7 @@ impl HostedSource {
         self.scrolling_mut().container.widget.set_render_options(options);
     }
 
-    fn container_ptr(&mut self) -> ContainerPtr {
+    pub fn container_ptr(&mut self) -> ContainerPtr {
         match self {
             Self::Categories(widget) => {
                 let container: &mut dyn Container = widget;
@@ -610,7 +610,7 @@ impl FileGroup {
         self.app()?.widget_ptr_by_id(id)
     }
 
-    fn get_source_container_by_id(&self, child_id: &str) -> Option<*mut HostedSource> {
+    pub fn get_source_container_by_id(&self, child_id: &str) -> Option<*mut HostedSource> {
         if child_id.is_empty() || self.app().is_none() {
             return None;
         }

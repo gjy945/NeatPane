@@ -4,15 +4,12 @@
 
 use windows::Win32::Foundation::{LPARAM, POINT, RECT};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_CONTROL, VK_LBUTTON,
-    VK_MENU, VK_SHIFT,
+    TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_LBUTTON,
 };
 
 use crate::app::desktop_app::{DesktopApp, WidgetAction};
 use crate::core::desktop::DesktopHost;
 use crate::core::item::Item;
-use crate::core::slot::HitRegion;
-use crate::types::GridCell;
 
 fn point_from_lparam(lp: LPARAM) -> POINT {
     POINT {
@@ -316,27 +313,18 @@ impl DesktopApp {
         // Active internal drag.
         if self.drag_session.is_active() && !self.drag_session.items().is_empty() {
             self.drag_session.update_point(current);
-            let mut mods = 0;
-            // SAFETY: reads the current keyboard state.
-            unsafe {
-                if (GetAsyncKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0 {
-                    mods |= 0x0008;
-                }
-                if (GetAsyncKeyState(VK_MENU.0 as i32) as u16 & 0x8000) != 0 {
-                    mods |= 0x0001;
-                }
-                if (GetAsyncKeyState(VK_SHIFT.0 as i32) as u16 & 0x8000) != 0 {
-                    mods |= 0x0004;
-                }
-            }
+            let mods = crate::app::app_drag_target_update::current_drag_mods();
             self.drag_session.update_action_from_mods(mods, crate::core::drop_model::DropAction::Move);
 
-            let resolved = self.resolve_drag_target_at(current);
-            self.drag_session.update_target(
-                resolved.map(|(container, _, _)| container),
-                resolved.and_then(|(_, slot, _)| slot),
-                resolved.map_or(HitRegion::None, |(_, _, region)| region),
-            );
+            if self.suppress_desktop_widget_drag_targets() {
+                self.nav_hover_side = 0;
+                self.nav_auto_flip_dir = 0;
+                self.nav_auto_flip_tick = 0;
+            } else if !self.update_drag_page_navigation(current) {
+                return;
+            }
+
+            self.refresh_drag_target_at(current, mods);
             if !self.hwnd.0.is_null() {
                 // SAFETY: plain invalidation of the overlay window.
                 unsafe {
@@ -388,57 +376,4 @@ impl DesktopApp {
         }
     }
 
-    /// Resolves the topmost container, slot and region under the drag point.
-    pub(crate) fn resolve_drag_target_at(
-        &self,
-        point: POINT,
-    ) -> Option<(crate::core::container::ContainerPtr, Option<*mut crate::core::slot::Slot>, HitRegion)> {
-        let pt = point;
-        for container in self.widget_container_ptrs.iter().rev() {
-            if container.is_null() {
-                continue;
-            }
-            // SAFETY: widget containers live in the app-owned runtime tree.
-            let container_ref = unsafe { &mut **container };
-            let (slot, region) = container_ref.hit_test_drag(pt);
-            if region != HitRegion::None {
-                return Some((
-                    *container,
-                    if slot.is_null() { None } else { Some(slot) },
-                    region,
-                ));
-            }
-        }
-        for container in self.dock_container_ptrs.iter().rev() {
-            if container.is_null() {
-                continue;
-            }
-            // SAFETY: dock containers live in the app-owned runtime tree.
-            let container_ref = unsafe { &mut **container };
-            let (slot, region) = container_ref.hit_test_drag(pt);
-            if region != HitRegion::None {
-                return Some((
-                    *container,
-                    if slot.is_null() { None } else { Some(slot) },
-                    region,
-                ));
-            }
-        }
-        if !self.desktop_grid_ptr.is_null() {
-            // SAFETY: the desktop grid lives in the app-owned runtime tree.
-            let container_ref = unsafe { &mut *self.desktop_grid_ptr };
-            let (slot, region) = container_ref.hit_test_drag(pt);
-            if region != HitRegion::None {
-                return Some((
-                    self.desktop_grid_ptr,
-                    if slot.is_null() { None } else { Some(slot) },
-                    region,
-                ));
-            }
-        }
-        None
-    }
-
-    /// Keeps the grid-cell helper referenced until popup targeting lands.
-    const GRID_CELL_MARKER: Option<GridCell> = None;
 }

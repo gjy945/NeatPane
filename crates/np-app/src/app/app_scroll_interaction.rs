@@ -81,16 +81,11 @@ impl DesktopApp {
     }
 
     /// Refreshes the drag target after a scroll (legacy `refreshDragAfterScroll`).
-    pub(crate) fn refresh_drag_after_scroll(&mut self, point: POINT) {
+    pub(crate) fn refresh_drag_after_scroll(&mut self, point: POINT, mods: i32) {
         if !self.drag_session.is_active() {
             return;
         }
-        let resolved = self.resolve_drag_target_at(point);
-        self.drag_session.update_target(
-            resolved.map(|(container, _, _)| container),
-            resolved.and_then(|(_, slot, _)| slot),
-            resolved.map_or(crate::core::slot::HitRegion::None, |(_, _, region)| region),
-        );
+        self.refresh_drag_target_at(point, mods);
         self.invalidate_drag_static_scene();
     }
 
@@ -133,7 +128,7 @@ impl DesktopApp {
                 // SAFETY: dock containers live in the app-owned runtime tree.
                 let dock_ref = unsafe { &mut *dock };
                 if dock_ref.scroll_by_wheel_delta(point, delta) {
-                    self.refresh_drag_after_scroll(point);
+                    self.refresh_drag_after_scroll(point, mods);
                     self.invalidate_scroll_window();
                     return;
                 }
@@ -157,7 +152,7 @@ impl DesktopApp {
                     {
                         self.update_marquee_selection(point);
                     }
-                    self.refresh_drag_after_scroll(point);
+                    self.refresh_drag_after_scroll(point, mods);
                     self.invalidate_scroll_window();
                     return;
                 }
@@ -210,7 +205,7 @@ impl DesktopApp {
                     | DesktopWidgetType::FileGroup
             ) && self.widget_try_scroll_tabs(widget_index, point, delta)
             {
-                self.refresh_drag_after_scroll(point);
+                self.refresh_drag_after_scroll(point, mods);
                 self.save_layout_slots();
                 self.invalidate_scroll_window();
                 return;
@@ -232,7 +227,7 @@ impl DesktopApp {
             {
                 self.mouse_down_hit_container = None;
             }
-            self.refresh_drag_after_scroll(point);
+            self.refresh_drag_after_scroll(point, mods);
             self.save_layout_slots();
             self.invalidate_scroll_window();
             return;

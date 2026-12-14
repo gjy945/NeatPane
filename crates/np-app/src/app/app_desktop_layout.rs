@@ -311,8 +311,11 @@ impl DesktopApp {
             }
         }
 
+        self.rebind_drag_source_after_rebuild();
         if was_dragging && !self.drag_session.is_active() {
             self.mouse_down = false;
+            self.mouse_down_widget_index = usize::MAX;
+            // The drag hint window hide lands with `app_drag_hint_window.cpp`.
             // SAFETY: releases the capture owned by the overlay window.
             unsafe {
                 let _ = windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture();
