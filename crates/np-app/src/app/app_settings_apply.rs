@@ -139,6 +139,10 @@ impl DesktopApp {
         }
 
         if self.is_desktop_passthrough_pointer_down()
+            || self.mouse_down
+            || self.marquee_active
+            || self.drag_session.is_active()
+            || self.drag_drop_controller.is_transport_active()
             || unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetCapture() }
                 != HWND::default()
         {

@@ -82,7 +82,7 @@ impl DesktopApp {
 
     /// Legacy `RefreshDragHintFromKeyboard`.
     pub(crate) fn refresh_drag_hint_from_keyboard(&mut self) {
-        if !self.drag_session.is_active() {
+        if !self.drag_session.is_active() && !self.drag_drop_controller.is_transport_active() {
             return;
         }
 
@@ -97,12 +97,42 @@ impl DesktopApp {
         if (unsafe { GetAsyncKeyState(VK_SHIFT.0 as i32) } as u16 & 0x8000) != 0 {
             mods |= 0x0004;
         }
-        self.drag_session
-            .update_action_from_mods(mods, DropAction::Move);
+        if self.drag_session.is_active() {
+            let default_action = if self.drag_drop_controller.is_external_drag_active() {
+                DropAction::Copy
+            } else {
+                DropAction::Move
+            };
+            self.drag_session
+                .update_action_from_mods(mods, default_action);
+        }
 
-        // The drag hint window and dock drag-out hint are ported with
-        // `app_drag_hint_window.cpp` / `app_dock_menu.cpp`.
-        self.invalidate_navigation_window();
+        let current_point = self.drag_session.current_point();
+        let mut hint = self.get_dock_drag_out_removal_hint(current_point);
+        if hint.is_empty() {
+            hint = self.ole_drag_hint(
+                self.drag_session.target_container(),
+                self.drag_session.target_slot(),
+                self.drag_session.target_region(),
+                true,
+                mods,
+            );
+        }
+
+        if self.drag_drop_controller.is_transport_active() {
+            let mut screen_point = current_point;
+            // SAFETY: plain client-to-screen mapping.
+            let _ = unsafe {
+                windows::Win32::Graphics::Gdi::ClientToScreen(self.hwnd, &mut screen_point)
+            };
+            self.show_drag_hint_window_screen(screen_point, &hint);
+            // SAFETY: synchronous repaint of the current frame.
+            unsafe { self.on_paint(None) };
+            // The floating-dock invalidation lands with its suite.
+        } else {
+            self.show_drag_hint_window(current_point, &hint);
+            self.invalidate_navigation_window();
+        }
     }
 
     /// Legacy `InvokeSelectedShellVerb`.

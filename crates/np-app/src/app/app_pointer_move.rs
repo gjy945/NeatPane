@@ -10,6 +10,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use crate::app::desktop_app::{DesktopApp, WidgetAction};
 use crate::core::desktop::DesktopHost;
 use crate::core::item::Item;
+use crate::shell_file_operation_worker::ShellFileOperationStep;
 
 fn point_from_lparam(lp: LPARAM) -> POINT {
     POINT {
@@ -438,6 +439,167 @@ impl DesktopApp {
             self.drag_session.update_point(current);
             let mods = crate::app::app_drag_target_update::current_drag_mods();
             self.drag_session.update_action_from_mods(mods, crate::core::drop_model::DropAction::Move);
+
+            // Hand the drag to the system once the pointer leaves the desktop.
+            if self.is_external_drop_window_at(current) {
+                let source_items = self.drag_session.items().to_vec();
+                if let Some(data_object) = self.create_data_object_for_items(&source_items) {
+                    let source_widget_data = self
+                        .drag_session
+                        .source()
+                        .and_then(|source| self.widget_data_for_container(source));
+                    self.hide_drag_hint_window();
+                    // SAFETY: releases the capture held by the drag.
+                    let _ = unsafe {
+                        windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture()
+                    };
+                    self.mouse_down = false;
+                    self.mouse_down_hit = None;
+                    self.nav_hover_side = 0;
+                    self.nav_auto_flip_dir = 0;
+                    self.nav_auto_flip_tick = 0;
+
+                    self.drag_drop_controller.begin_self_drag();
+                    self.invalidate_after_drop(false);
+                    if !self.hwnd.0.is_null() {
+                        // SAFETY: synchronous repaint of the overlay window.
+                        let _ = unsafe {
+                            windows::Win32::Graphics::Gdi::UpdateWindow(self.hwnd)
+                        };
+                    }
+                    // `FlushPendingCompositionCommit` lands with the
+                    // composition suite.
+                    let ui_pump_started = !self.hwnd.0.is_null()
+                        && unsafe {
+                            windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(self.hwnd))
+                                .as_bool()
+                        }
+                        && unsafe {
+                            windows::Win32::UI::WindowsAndMessaging::SetTimer(
+                                Some(self.hwnd),
+                                crate::constants::OLE_DRAG_UI_PUMP_TIMER_ID,
+                                crate::constants::OLE_DRAG_UI_PUMP_INTERVAL_MS,
+                                None,
+                            )
+                        } != 0;
+
+                    let mut ole_effect =
+                        windows::Win32::System::Ole::DROPEFFECT_COPY
+                            | windows::Win32::System::Ole::DROPEFFECT_MOVE
+                            | windows::Win32::System::Ole::DROPEFFECT_LINK;
+                    let drop_source = self.ole_drop_source();
+                    let result = drop_source.map_or_else(
+                        || windows::Win32::Foundation::E_OUTOFMEMORY,
+                        |drop_source| {
+                            // SAFETY: OLE drag loop over the app-owned adapter.
+                            unsafe {
+                                windows::Win32::System::Ole::DoDragDrop(
+                                    &data_object,
+                                    &drop_source,
+                                    ole_effect,
+                                    &mut ole_effect,
+                                )
+                            }
+                        },
+                    );
+                    if ui_pump_started
+                        && !self.hwnd.0.is_null()
+                        && unsafe {
+                            windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(self.hwnd))
+                                .as_bool()
+                        }
+                    {
+                        // SAFETY: kills the drag-owned pump timer.
+                        unsafe {
+                            let _ = windows::Win32::UI::WindowsAndMessaging::KillTimer(
+                                Some(self.hwnd),
+                                crate::constants::OLE_DRAG_UI_PUMP_TIMER_ID,
+                            );
+                        }
+                    }
+                    self.drag_drop_controller.end_self_drag();
+
+                    let payload = crate::core::drop_model::DropPayload::from(&source_items);
+                    if result == windows::Win32::Foundation::DRAGDROP_S_DROP
+                        && ole_effect == windows::Win32::System::Ole::DROPEFFECT_MOVE
+                        && !self.drag_drop_controller.self_drag_returned()
+                        && payload.has_desktop_icons
+                    {
+                        for index in (0..self.items.len()).rev() {
+                            if self.items[index].selected
+                                && !self.items[index].desktop_icon_clsid.is_empty()
+                            {
+                                continue;
+                            }
+                            if !self.items[index].selected {
+                                continue;
+                            }
+                            let mut path = [0u16; 260];
+                            let pidl = self.items[index].absolute_pidl.get();
+                            if pidl.is_null() {
+                                continue;
+                            }
+                            // SAFETY: the PIDL belongs to the desktop item.
+                            let copied = unsafe {
+                                windows::Win32::UI::Shell::SHGetPathFromIDListW(
+                                    pidl.cast_const(),
+                                    &mut path,
+                                )
+                            };
+                            if !copied.as_bool() {
+                                continue;
+                            }
+                            let length =
+                                path.iter().position(|unit| *unit == 0).unwrap_or(path.len());
+                            let source_path = String::from_utf16_lossy(&path[..length]);
+                            let steps = vec![ShellFileOperationStep {
+                                function: windows::Win32::UI::Shell::FO_DELETE,
+                                sources: vec![source_path],
+                                destination: String::new(),
+                                flags: (windows::Win32::UI::Shell::FOF_ALLOWUNDO
+                                    | windows::Win32::UI::Shell::FOF_NOCONFIRMATION)
+                                    .0 as u16,
+                            }];
+                            self.queue_shell_file_operation(
+                                steps,
+                                Some(Box::new(|app, succeeded| {
+                                    if succeeded {
+                                        app.reload_items_with_layout(false);
+                                    }
+                                })),
+                            );
+                        }
+                        self.save_layout_slots();
+                    }
+
+                    if !self.drag_drop_controller.self_drag_returned() {
+                        if let Some(data) = source_widget_data {
+                            // SAFETY: widget data lives in the app-owned model.
+                            if unsafe { (*data).widget_type }
+                                == crate::types::DesktopWidgetType::FolderMapping
+                            {
+                                if let Some(widget_index) = self.widget_index_for_data_ptr(data) {
+                                    self.refresh_folder_mapping_widget(widget_index);
+                                }
+                            }
+                        }
+                    }
+
+                    if !self.drag_drop_controller.self_drag_returned() {
+                        self.clear_selection();
+                        self.end_drag_session();
+                        self.reload_items_with_layout(true);
+                        // The Dock folder popup refresh lands with the Dock
+                        // suite.
+                    } else {
+                        self.save_layout_slots();
+                        self.clear_selection();
+                        self.end_drag_session();
+                        self.invalidate_after_drop(false);
+                    }
+                    return;
+                }
+            }
 
             if self.suppress_desktop_widget_drag_targets() {
                 self.nav_hover_side = 0;

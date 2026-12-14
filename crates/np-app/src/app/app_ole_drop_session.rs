@@ -109,7 +109,7 @@ impl DesktopApp {
     }
 
     /// Drag hint of a target container, or an empty string.
-    fn ole_drag_hint(
+    pub(crate) fn ole_drag_hint(
         &self,
         target_container: Option<ContainerPtr>,
         target_slot: Option<*mut crate::core::slot::Slot>,

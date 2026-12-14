@@ -148,7 +148,7 @@ impl DesktopApp {
             if !should_render_widget(
                 self.widgets[index].show_on_hover_only,
                 self.drag_session.is_active(),
-                false,
+                self.drag_drop_controller.is_external_drag_active(),
                 self.widget_action == WidgetAction::Move,
                 self.widgets[index].selected,
                 interaction_retained,
@@ -286,8 +286,9 @@ impl DesktopApp {
         };
         let target_slot = self.drag_session.target_slot();
         let target_region = self.drag_session.target_region();
-        // OLE external drags join this check with `app_ole_drop_session`.
-        if !self.drag_session.is_active()
+        // OLE external drags join the activity check through the controller.
+        if !(self.drag_session.is_active()
+            || self.drag_drop_controller.is_external_drag_active())
             || (hidden_mode && !self.is_retained_container(target_container))
             || target_region == HitRegion::None
         {

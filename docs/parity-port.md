@@ -77,7 +77,7 @@
 - [ ] `src/app/app_paint.cpp` → `crates/np-app/src/app/app_paint.rs`
 - [~] `src/app/app_pointer_context.cpp` → `crates/np-app/src/app/app_pointer_context.rs`（翻页点击、Dock 命中、组件右键与集合弹窗右键分发已移；Dock 菜单与文件组标签分支待移）
 - [~] `src/app/app_pointer_down.cpp` → `crates/np-app/src/app/app_pointer_down.rs`（桌面/组件/Dock/集合弹窗按下已移，Dock 文件夹弹窗与 Lua 分支待移）
-- [~] `src/app/app_pointer_move.cpp` → `crates/np-app/src/app/app_pointer_move.rs`（拖拽/组件移动缩放/集合与文件组目标/Dock 投放目标/框选/翻页悬停已移，OLE 外拖分支待移）
+- [~] `src/app/app_pointer_move.cpp` → `crates/np-app/src/app/app_pointer_move.rs`（拖拽/组件移动缩放/集合与文件组目标/Dock 投放目标/框选/翻页悬停/OLE 自拖外移已移；浮动 Dock 悬停尾段待对应套件）
 - [~] `src/app/app_pointer_release.cpp` → `crates/np-app/src/app/app_pointer_release.rs`（组件提交/拖拽结束/离开已移，drop 执行待移）
 - [~] `src/app/app_popup_dwell_interaction.cpp` → `crates/np-app/src/app/app_popup_dwell_interaction.rs`（集合弹窗悬停开启、集合/文件组标签停留切换完成；Dock 文件夹弹窗右键菜单待 Dock 套件）
 - [~] `src/app/app_popup_geometry.cpp` → `crates/np-app/src/app/app_popup_geometry.rs`（集合弹窗模型/几何/命中完成；Dock 文件夹弹窗模型与选中项、离屏动画缓存与合成叠加层待对应套件）
@@ -106,7 +106,7 @@
 - [~] `src/app/app_shell_menu.cpp` → `crates/np-app/src/app/app_shell_menu.rs`（背景/路径 Shell 菜单、新建菜单与受保护图标已移，浮 Dock 层级待移）
 - [ ] `src/app/app_taskbar_integration.cpp` → `crates/np-app/src/app/app_taskbar_integration.rs`
 - [~] `src/app/app_text_render.cpp` → `crates/np-app/src/app/app_text_render.rs`（文字布局缓存/双行截断已移，高斯阴影简化为偏移阴影）
-- [~] `src/app/app_timer_dispatch.cpp` → `crates/np-app/src/app/app_timer_dispatch.rs`（提示/Shell/拓扑/宿主监视分支已移，弹窗与 OLE 计时器待移）
+- [~] `src/app/app_timer_dispatch.cpp` → `crates/np-app/src/app/app_timer_dispatch.rs`（提示/Shell/拓扑/宿主监视与 OLE 拖拽泵分支已移，弹窗与 Dock 计时器待对应套件）
 - [~] `src/app/app_tray.cpp` → `crates/np-app/src/app/app_tray.rs`
 - [~] `src/app/app_widget_context_menu.cpp` → `crates/np-app/src/app/app_widget_context_menu.rs`（菜单构建/开关/排序/删除/集合弹窗打开完成；Lua 脚本菜单与设置页编辑器待对应套件，成员槽位右键待 right_click_contract）
 - [~] `src/app/app_widget_grouping.cpp` → `crates/np-app/src/app/app_widget_grouping.rs`（组件创建/分组增删/释放/集合弹窗关闭完成；Lua 引擎加载待对应套件）

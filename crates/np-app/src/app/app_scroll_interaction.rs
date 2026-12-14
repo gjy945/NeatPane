@@ -113,7 +113,13 @@ impl DesktopApp {
             }
         }
         if self.drag_session.is_active() {
-            self.drag_session.update_action_from_mods(mods, DropAction::Move);
+            let default_action = if self.drag_drop_controller.is_external_drag_active() {
+                DropAction::Copy
+            } else {
+                DropAction::Move
+            };
+            self.drag_session
+                .update_action_from_mods(mods, default_action);
         }
 
         // Lua widget panel and quick navigation wheel routing is ported with

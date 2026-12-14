@@ -142,10 +142,32 @@ impl DesktopApp {
                     );
                 }
             }
+        } else if timer_id == crate::constants::OLE_DRAG_UI_PUMP_TIMER_ID {
+            if !self.drag_drop_controller.is_self_drag_active() {
+                if !self.hwnd.0.is_null()
+                    && unsafe {
+                        windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(self.hwnd))
+                            .as_bool()
+                    }
+                {
+                    // SAFETY: kills the pump timer owned by the overlay window.
+                    unsafe {
+                        let _ = KillTimer(Some(self.hwnd), crate::constants::OLE_DRAG_UI_PUMP_TIMER_ID);
+                    }
+                }
+                return;
+            }
+            // `DoDragDrop` dispatches window messages but does not return
+            // control to the app loop. Bridge its nested loop to the waitable
+            // scheduler so popup/hit animations keep advancing.
+            if self.scheduler.has_scheduled_work() {
+                self.scheduler.dispatch_due();
+            }
+            // `FlushPendingCompositionCommit` lands with the composition suite.
         } else {
             let _ = DESKTOP_HOST_WATCH_TIMER_ID;
-            // Remaining timers (dock handoff, OLE pump, quick navigation
-            // animation) land with their owning subsystems.
+            // Remaining timers (dock handoff, quick navigation animation)
+            // land with their owning subsystems.
         }
     }
 }
