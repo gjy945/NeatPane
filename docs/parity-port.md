@@ -258,8 +258,8 @@
 - [x] `src/floating_dock_rules.h`（声明，并入对应 `.rs`）
 - [x] `src/folder_self_drop_rules.h`（声明，并入对应 `.rs`）
 - [x] `src/folder_sort_rules.h` → `crates/np-app/src/folder_sort_rules.rs`
-- [ ] `src/full_data_backup.cpp` → `crates/np-app/src/full_data_backup.rs`
-- [ ] `src/full_data_backup.h`（声明，并入对应 `.rs`）
+- [x] `src/full_data_backup.cpp` → `crates/np-app/src/full_data_backup.rs`
+- [x] `src/full_data_backup.h`（声明，并入对应 `.rs`）
 - [x] `src/general_settings.cpp` → `crates/np-app/src/general_settings.rs`
 - [x] `src/general_settings.h`（声明，并入对应 `.rs`）
 - [x] `src/hotkey_utils.cpp` → `crates/np-app/src/hotkey_utils.rs`

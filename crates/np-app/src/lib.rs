@@ -35,6 +35,7 @@ pub mod everything_search;
 pub mod floating_dock_rules;
 pub mod folder_self_drop_rules;
 pub mod folder_sort_rules;
+pub mod full_data_backup;
 pub mod general_settings;
 pub mod hotkey_utils;
 pub mod http_runtime;
