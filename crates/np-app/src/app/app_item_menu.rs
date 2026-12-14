@@ -63,7 +63,7 @@ impl DesktopApp {
         item_index: i32,
         dock_frequent_item: bool,
         keep_quick_navigation_open: bool,
-        _dock_rename_anchor: Option<RECT>,
+        dock_rename_anchor: Option<RECT>,
         _dock_mapping_entry_index: Option<usize>,
         _dock_application_item: bool,
     ) {
@@ -255,7 +255,7 @@ impl DesktopApp {
                 }
             }
             CONTEXT_RENAME_COMMAND => {
-                // `BeginRenameSelected` lands with the rename suite.
+                self.begin_rename_selected(dock_rename_anchor);
             }
             CONTEXT_CUT_COMMAND | CONTEXT_COPY_COMMAND => {
                 // The OLE clipboard payload is ported with

@@ -59,7 +59,7 @@
 - [~] `src/app/app_icon_loader.cpp` → `crates/np-app/src/app/app_icon_loader.rs`（异步图标线程已移）
 - [~] `src/app/app_icon_render.cpp` → `crates/np-app/src/app/app_icon_render.rs`（占位图/快捷箭头/美化图标已移，美化边缘分支待移）
 - [~] `src/app/app_item_menu.cpp` → `crates/np-app/src/app/app_item_menu.rs`（项目右键菜单/复制路径/管理员运行/属性/删除已移，剪切复制与 Dock 关闭待移）
-- [ ] `src/app/app_item_sorting.cpp` → `crates/np-app/src/app/app_item_sorting.rs`
+- [~] `src/app/app_item_sorting.cpp` → `crates/np-app/src/app/app_item_sorting.rs`（桌面/组件排序与剪切状态完成；dock 弹窗条目剪切态待弹窗移植）
 - [~] `src/app/app_keyboard_input.cpp` → `crates/np-app/src/app/app_keyboard_input.rs`（按键/搜索框/IME/选择与打开已移，重命名/剪贴板/删除待移）
 - [~] `src/app/app_keyboard_navigation.cpp` → `crates/np-app/src/app/app_keyboard_navigation.rs`（桌面 2D 导航、组件成员与滚动已移，集合弹窗跟随待移）
 - [~] `src/app/app_layout.cpp` → `crates/np-app/src/app/app_layout.rs`
@@ -90,10 +90,10 @@
 - [ ] `src/app/app_quick_navigation_model.cpp` → `crates/np-app/src/app/app_quick_navigation_model.rs`
 - [ ] `src/app/app_quick_navigation_render.cpp` → `crates/np-app/src/app/app_quick_navigation_render.rs`
 - [~] `src/app/app_quick_navigation_window.cpp` → `crates/np-app/src/app/app_quick_navigation_window.rs`
-- [ ] `src/app/app_rename_begin.cpp` → `crates/np-app/src/app/app_rename_begin.rs`
-- [ ] `src/app/app_rename_commit.cpp` → `crates/np-app/src/app/app_rename_commit.rs`
-- [ ] `src/app/app_rename_editor.cpp` → `crates/np-app/src/app/app_rename_editor.rs`
-- [ ] `src/app/app_rename_target.cpp` → `crates/np-app/src/app/app_rename_target.rs`
+- [~] `src/app/app_rename_begin.cpp` → `crates/np-app/src/app/app_rename_begin.rs`（桌面项/组件/文件夹条目与 dock 锚定重命名完成；dock 弹窗分支待弹窗移植）
+- [~] `src/app/app_rename_commit.cpp` → `crates/np-app/src/app/app_rename_commit.rs`（组件/文件夹条目/桌面项提交与布局键迁移完成；dock 弹窗条目待弹窗移植）
+- [~] `src/app/app_rename_editor.cpp` → `crates/np-app/src/app/app_rename_editor.rs`（编辑框创建/字体/子类与 dock 锚定布局完成；dock 弹窗条目编辑框待弹窗移植）
+- [~] `src/app/app_rename_target.cpp` → `crates/np-app/src/app/app_rename_target.rs`（可见项边界弹窗分支待 `app_popup_geometry`）
 - [~] `src/app/app_render_geometry.cpp` → `crates/np-app/src/app/app_render_geometry.rs`（图标/文字/选中框几何已移）
 - [~] `src/app/app_render_primitives.cpp` → `crates/np-app/src/app/app_render_primitives.rs`
 - [~] `src/app/app_run.cpp` → `crates/np-app/src/app/app_run.rs`

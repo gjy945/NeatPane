@@ -558,6 +558,10 @@ pub struct DesktopApp {
     pub(crate) mouse_down_widget_index: usize,
     pub(crate) popup_widget_index: usize,
     pub(crate) interaction_pinned_widget_id: String,
+    pub(crate) rename_edit: HWND,
+    pub(crate) rename_font: windows::Win32::Graphics::Gdi::HFONT,
+    pub(crate) rename_commit_pending: bool,
+    pub(crate) rename_controller: crate::app::rename_controller::RenameController,
     pub(crate) marquee_active: bool,
     pub(crate) marquee_rect: RECT,
     pub(crate) marquee_anchor_point: POINT,
@@ -766,6 +770,10 @@ impl DesktopApp {
             mouse_down_widget_index: usize::MAX,
             popup_widget_index: usize::MAX,
             interaction_pinned_widget_id: String::new(),
+            rename_edit: HWND::default(),
+            rename_font: windows::Win32::Graphics::Gdi::HFONT::default(),
+            rename_commit_pending: false,
+            rename_controller: crate::app::rename_controller::RenameController::new(),
             marquee_active: false,
             marquee_rect: RECT::default(),
             marquee_anchor_point: POINT { x: 0, y: 0 },
@@ -1107,6 +1115,11 @@ impl DesktopApp {
             }
             crate::constants::SHELL_FILE_OPERATION_COMPLETED_MESSAGE => {
                 self.on_shell_file_operation_completed(lparam.0);
+                LRESULT(0)
+            }
+            crate::constants::COMMIT_RENAME_MESSAGE => {
+                self.rename_commit_pending = false;
+                self.commit_rename(wparam.0 != 0);
                 LRESULT(0)
             }
             crate::constants::SHELL_CHANGE_MESSAGE => {

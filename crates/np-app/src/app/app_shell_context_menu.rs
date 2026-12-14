@@ -326,7 +326,7 @@ impl DesktopApp {
             }
 
             if rename_command {
-                // `BeginRenameSelected` is ported with the rename suite.
+                self.begin_rename_selected(None);
             } else if delete_command {
                 self.queue_selected_desktop_delete(item_index);
             } else {

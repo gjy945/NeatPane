@@ -230,8 +230,9 @@ impl DesktopApp {
             return;
         }
 
-        // `renameEdit_` blocks keyboard commands while the rename editor runs;
-        // the rename suite adds that check together with the editor window.
+        if !self.rename_edit.is_invalid() {
+            return;
+        }
 
         if self.handle_focused_search_key(key) {
             return;
@@ -246,11 +247,11 @@ impl DesktopApp {
 
         match key {
             k if k == VK_F2.0 as usize => {
-                // `BeginRenameSelected` is ported with the rename suite.
+                self.begin_rename_selected(None);
             }
             k if k == b'R' as usize => {
                 if ctrl {
-                    // Ctrl+R keeps the same rename entry point.
+                    self.begin_rename_selected(None);
                 }
             }
             k if k == VK_F5.0 as usize => {
