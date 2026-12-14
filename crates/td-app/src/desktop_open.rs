@@ -6,8 +6,19 @@ use std::sync::Arc;
 
 use td_core::SavedPlacement;
 use td_render::{DesktopAction, DesktopTarget, DesktopUpdate, IconImage};
+use windows::core::{implement, BOOL, HRESULT};
 use windows::core::{w, PCWSTR};
+use windows::Win32::Foundation::{
+    DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS,
+};
+use windows::Win32::System::Com::{IBindCtx, IDataObject};
+use windows::Win32::System::Ole::{
+    DoDragDrop, IDropSource, IDropSource_Impl, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_LINK,
+    DROPEFFECT_MOVE, DROPEFFECT_NONE,
+};
 use windows::Win32::System::SystemInformation::GetLocalTime;
+use windows::Win32::System::SystemServices::{MK_LBUTTON, MODIFIERKEYS_FLAGS};
+use windows::Win32::UI::Shell::{BHID_DataObject, IShellItem, SHCreateItemFromParsingName};
 use windows::Win32::UI::Shell::{
     SHFileOperationW, SHObjectProperties, ShellExecuteW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION,
     FOF_NOERRORUI, FO_DELETE, SHFILEOPSTRUCTW, SHOP_FILEPATH,
@@ -183,6 +194,13 @@ impl DesktopController {
                 let targets = self.last_targets.clone();
                 Some(self.refresh(&targets))
             }
+            DesktopAction::ShellDrag { id } => {
+                if let Some(source) = self.sources.get(&id) {
+                    shell_drag(source);
+                }
+                let targets = self.last_targets.clone();
+                Some(self.refresh(&targets))
+            }
             DesktopAction::OpenWith { id } => {
                 if let Some(source) = self.sources.get(&id) {
                     open_with(source);
@@ -284,6 +302,55 @@ fn delete_to_recycle_bin(source: &str) {
     // SAFETY: `pFrom` is a double-NUL-terminated path and the operation is
     // synchronous; failures leave the file in place.
     let _ = unsafe { SHFileOperationW(&mut operation) };
+}
+
+/// Minimal drop source: the shell supplies the drag image and cursors.
+#[implement(IDropSource)]
+struct ShellDropSource;
+
+impl IDropSource_Impl for ShellDropSource_Impl {
+    fn QueryContinueDrag(&self, escape: BOOL, keys: MODIFIERKEYS_FLAGS) -> HRESULT {
+        if escape.as_bool() {
+            DRAGDROP_S_CANCEL
+        } else if keys.contains(MK_LBUTTON) {
+            HRESULT(0)
+        } else {
+            DRAGDROP_S_DROP
+        }
+    }
+
+    fn GiveFeedback(&self, _effect: DROPEFFECT) -> HRESULT {
+        DRAGDROP_S_USEDEFAULTCURSORS
+    }
+}
+
+/// Starts an OLE drag for `source`, letting Explorer or another application
+/// accept the drop. Blocks until the user releases the mouse or cancels.
+fn shell_drag(source: &str) {
+    let path: Vec<u16> = source.encode_utf16().chain(std::iter::once(0)).collect();
+    // SAFETY: the path is NUL-terminated, COM is initialized on this thread,
+    // and the data object keeps its own reference to the item.
+    unsafe {
+        let Ok(item) = SHCreateItemFromParsingName::<_, Option<&IBindCtx>, IShellItem>(
+            PCWSTR(path.as_ptr()),
+            None,
+        ) else {
+            return;
+        };
+        let Ok(object) =
+            item.BindToHandler::<Option<&IBindCtx>, IDataObject>(None, &BHID_DataObject)
+        else {
+            return;
+        };
+        let source: IDropSource = ShellDropSource.into();
+        let mut effect = DROPEFFECT_NONE;
+        let _ = DoDragDrop(
+            &object,
+            &source,
+            DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK,
+            &mut effect,
+        );
+    }
 }
 
 fn open_with(source: &str) {

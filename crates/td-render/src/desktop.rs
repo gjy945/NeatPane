@@ -11,6 +11,7 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{ClientToScreen, GetStockObject, DEFAULT_GUI_FONT, HBRUSH};
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::HiDpi::{
     GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
@@ -20,13 +21,14 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    DispatchMessageW, GetCursorPos, GetMessageW, GetWindowRect, GetWindowTextW, IsDialogMessageW,
-    KillTimer, PostQuitMessage, RegisterClassW, SendMessageW, SetForegroundWindow, SetTimer,
-    SetWindowTextW, ShowWindow, TrackPopupMenu, TranslateMessage, HMENU, MF_SEPARATOR, MF_STRING,
-    MSG, SW_SHOW, TPM_RETURNCMD, TPM_RIGHTBUTTON, WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE,
-    WM_COMMAND, WM_DESTROY, WM_HOTKEY, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEMOVE, WM_RBUTTONUP, WM_SETFONT, WM_TIMER, WNDCLASSW, WS_CAPTION, WS_CHILD,
-    WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
+    DispatchMessageW, GetClassNameW, GetCursorPos, GetMessageW, GetWindowRect, GetWindowTextW,
+    GetWindowThreadProcessId, IsDialogMessageW, KillTimer, PostQuitMessage, RegisterClassW,
+    SendMessageW, SetForegroundWindow, SetTimer, SetWindowTextW, ShowWindow, TrackPopupMenu,
+    TranslateMessage, WindowFromPoint, HMENU, MF_SEPARATOR, MF_STRING, MSG, SW_SHOW, TPM_RETURNCMD,
+    TPM_RIGHTBUTTON, WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_HOTKEY,
+    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONUP, WM_SETFONT,
+    WM_TIMER, WNDCLASSW, WS_CAPTION, WS_CHILD, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME,
+    WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
 };
 
 use crate::tray::{TrayIcon, TRAY_SETTINGS_MESSAGE};
@@ -681,10 +683,7 @@ impl DesktopSession {
                 .item_at(point)
                 .map(|item| item.id.clone())
                 .and_then(|id| self.open(id)),
-            WM_MOUSEMOVE => {
-                self.drag_to(point);
-                None
-            }
+            WM_MOUSEMOVE => self.drag_to(point),
             WM_LBUTTONUP => self.finish_drag(point),
             WM_RBUTTONUP => self.show_context_menu(hwnd, screen),
             _ => None,
@@ -715,20 +714,32 @@ impl DesktopSession {
         });
     }
 
-    fn drag_to(&mut self, point: Point) {
-        let Some(drag) = self.drag.as_mut() else {
-            return;
-        };
+    fn drag_to(&mut self, point: Point) -> Option<DesktopUpdate> {
+        let drag = self.drag.as_mut()?;
 
         if !drag.active {
             let dx = point.x - drag.start.x;
             let dy = point.y - drag.start.y;
             if dx * dx + dy * dy < 16 {
-                return;
+                return None;
             }
             drag.active = true;
             // SAFETY: the surface window is live while it owns the mouse.
             let _ = unsafe { SetCapture(drag.hwnd) };
+        }
+
+        // Once the pointer is over another application the gesture becomes a
+        // shell drag so the item can be dropped in Explorer.
+        if over_foreign_window(point) {
+            let drag = self.drag.take()?;
+            // SAFETY: balances `SetCapture` above.
+            let _ = unsafe { ReleaseCapture() };
+            if let Some(item) = self.items.iter_mut().find(|item| item.id == drag.id) {
+                item.bounds = drag.original_bounds;
+                item.slot = drag.original_slot;
+            }
+            self.apply_items();
+            return self.emit(DesktopAction::ShellDrag { id: drag.id });
         }
 
         let id = drag.id.clone();
@@ -744,6 +755,7 @@ impl DesktopSession {
             );
         }
         self.apply_items();
+        None
     }
 
     fn finish_drag(&mut self, point: Point) -> Option<DesktopUpdate> {
@@ -793,9 +805,11 @@ impl DesktopSession {
     }
 
     fn emit(&self, action: DesktopAction) -> Option<DesktopUpdate> {
-        self.action_handler
-            .as_ref()
-            .and_then(|handler| (handler.borrow_mut())(action))
+        // A shell drag pumps messages, so a timer tick can re-enter while the
+        // handler is already borrowed; skip those nested actions.
+        let handler = self.action_handler.as_ref()?;
+        let mut handler = handler.try_borrow_mut().ok()?;
+        handler(action)
     }
 
     fn show_context_menu(&self, hwnd: HWND, point: POINT) -> Option<DesktopUpdate> {
@@ -927,6 +941,37 @@ impl Drop for DesktopSession {
             let _ = crate::windows::set_explorer_icons_visible(true);
         }
     }
+}
+
+/// Whether the window under `point` belongs to another process and is not one
+/// of Explorer's desktop containers.
+fn over_foreign_window(point: Point) -> bool {
+    // SAFETY: reading the window under a screen point has no preconditions.
+    let found = unsafe {
+        WindowFromPoint(POINT {
+            x: point.x,
+            y: point.y,
+        })
+    };
+    if found.0.is_null() {
+        return false;
+    }
+    let mut process = 0u32;
+    // SAFETY: `found` is a live window and `process` is a valid out pointer.
+    unsafe { GetWindowThreadProcessId(found, Some(&mut process)) };
+    // SAFETY: trivially safe.
+    if process == unsafe { GetCurrentProcessId() } {
+        return false;
+    }
+    let mut class = [0u16; 64];
+    // SAFETY: the buffer is valid for the call and the returned length is
+    // bounded by the buffer size.
+    let length = unsafe { GetClassNameW(found, &mut class) }.max(0) as usize;
+    let class = String::from_utf16_lossy(&class[..length.min(class.len())]);
+    !matches!(
+        class.as_str(),
+        "WorkerW" | "Progman" | "SHELLDLL_DefView" | "SysListView32"
+    )
 }
 
 #[cfg(test)]

@@ -4359,6 +4359,7 @@ dependencies = [
  "td-search",
  "td-settings-ui",
  "windows",
+ "windows-core",
 ]
 
 [[package]]

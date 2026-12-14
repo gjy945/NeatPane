@@ -229,6 +229,12 @@ pub enum DesktopAction {
         /// Item identity.
         id: String,
     },
+    /// Hand the item to the shell drag-and-drop pipeline so it can be
+    /// dropped on Explorer or another application.
+    ShellDrag {
+        /// Item identity.
+        id: String,
+    },
     /// Move the item to the Recycle Bin after confirmation.
     Delete {
         /// Item identity.
