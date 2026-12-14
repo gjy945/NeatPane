@@ -23,7 +23,7 @@
 
 - [~] `src/app/app.h`（声明，并入对应 `.rs`）
 - [~] `src/app/app_animation_scheduler.cpp` → `crates/np-app/src/app/app_animation_scheduler.rs`（弹窗动画帧轨已移；Lua 面板/快速导航/Dock 弹跳/翻页提示/指针恢复轨待对应套件）
-- [ ] `src/app/app_background_menu.cpp` → `crates/np-app/src/app/app_background_menu.rs`
+- [~] `src/app/app_background_menu.cpp` → `crates/np-app/src/app/app_background_menu.rs`（背景右键菜单/显示设置/字符与间距/添加组件子菜单/网格调整/分页已移；组件预览浮窗待 component_preview 窗口套件）
 - [~] `src/app/app_bitmap_cache.cpp` → `crates/np-app/src/app/app_bitmap_cache.rs`（HBITMAP→D2D 位图缓存与美化入口已移）
 - [~] `src/app/app_clipboard_interaction.cpp` → `crates/np-app/src/app/app_clipboard_interaction.rs`（剪贴板复制/剪切/粘贴/删除完成；dock 弹窗与浮动 dock 分支待对应套件）
 - [ ] `src/app/app_composition_animation_overlay.cpp` → `crates/np-app/src/app/app_composition_animation_overlay.rs`
@@ -73,7 +73,7 @@
 - [ ] `src/app/app_ole_drop_routing.cpp` → `crates/np-app/src/app/app_ole_drop_routing.rs`
 - [ ] `src/app/app_ole_drop_session.cpp` → `crates/np-app/src/app/app_ole_drop_session.rs`
 - [~] `src/app/app_overlay_render.cpp` → 并入 `app_navigation_render.rs`（翻页提示、隐藏图标/新增组件提示已移，动画缓存待移）
-- [~] `src/app/app_page_grid.cpp` → `crates/np-app/src/app/app_page_grid.rs`（页面映射/翻页/网格尺寸/首末屏锁定/引导组件已移）
+- [~] `src/app/app_page_grid.cpp` → `crates/np-app/src/app/app_page_grid.rs`（页面映射/翻页/网格尺寸/首末屏锁定/引导组件/图标间距与字号字重设置已移）
 - [ ] `src/app/app_paint.cpp` → `crates/np-app/src/app/app_paint.rs`
 - [~] `src/app/app_pointer_context.cpp` → `crates/np-app/src/app/app_pointer_context.rs`（翻页点击、Dock 命中、组件右键与集合弹窗右键分发已移；Dock 菜单与文件组标签分支待移）
 - [~] `src/app/app_pointer_down.cpp` → `crates/np-app/src/app/app_pointer_down.rs`（桌面/组件/Dock/集合弹窗按下已移，Dock 文件夹弹窗与 Lua 分支待移）

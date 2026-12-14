@@ -1,6 +1,7 @@
 //! Ports of the legacy `src/app/` modules.
 
 pub mod app_animation_scheduler;
+pub mod app_background_menu;
 pub mod app_container_navigation;
 pub mod app_desktop_enumeration;
 pub mod app_desktop_layout;

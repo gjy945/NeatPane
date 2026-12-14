@@ -436,6 +436,133 @@ impl DesktopApp {
         }
     }
 
+    /// Legacy `SetIconSpacing`.
+    pub(crate) fn set_icon_spacing(&mut self, value: f32) {
+        let clamped = value.clamp(
+            crate::widget_spacing_rules::MINIMUM_SCALE,
+            crate::widget_spacing_rules::MAXIMUM_SCALE,
+        );
+        let maximum_component = self.get_maximum_component_spacing_scale();
+        let icon_spacing_changed = clamped != self.icon_spacing_scale;
+        if !icon_spacing_changed
+            && crate::widget_spacing_rules::clamp_component_scale(
+                self.component_spacing_scale,
+                maximum_component,
+            ) == self.component_spacing_scale
+        {
+            return;
+        }
+        self.icon_spacing_scale = clamped;
+        for page in &mut self.grid_pages {
+            Self::apply_icon_spacing_to_page(page, self.icon_spacing_scale);
+        }
+        self.component_spacing_scale = crate::widget_spacing_rules::clamp_component_scale(
+            self.component_spacing_scale,
+            self.get_maximum_component_spacing_scale(),
+        );
+        self.apply_dock_work_area_reservation();
+        self.layout_items();
+        self.save_layout_slots();
+        if !self.hwnd.0.is_null() {
+            // SAFETY: plain invalidation of the overlay window.
+            unsafe {
+                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, true);
+            }
+        }
+    }
+
+    /// Legacy `AdjustIconSpacing`.
+    pub(crate) fn adjust_icon_spacing(&mut self, delta: f32) {
+        let new_value = (self.icon_spacing_scale + delta).clamp(
+            crate::widget_spacing_rules::MINIMUM_SCALE,
+            crate::widget_spacing_rules::MAXIMUM_SCALE,
+        );
+        self.set_icon_spacing(new_value);
+    }
+
+    /// Legacy `GetMaximumComponentSpacingScale`.
+    #[must_use]
+    pub(crate) fn get_maximum_component_spacing_scale(&self) -> f32 {
+        if self.grid_pages.is_empty() {
+            return crate::widget_spacing_rules::MAXIMUM_COMPONENT_SCALE;
+        }
+        let mut maximum = crate::widget_spacing_rules::MAXIMUM_COMPONENT_SCALE;
+        for page in &self.grid_pages {
+            maximum = maximum.min(crate::widget_spacing_rules::maximum_component_scale_for_page(
+                page.cell_width,
+                page.cell_height,
+                page.gap_x,
+                page.gap_y,
+                crate::utils::calculate_widget_cell_scale(page.cell_width, page.cell_height),
+            ));
+        }
+        // Large Collection slots retain the complete desktop item cell, so
+        // only inter-row gaps may be compressed.
+        for widget in &self.widgets {
+            if widget.widget_type != crate::types::DesktopWidgetType::Collection
+                || widget.scroll_container_mode
+                || (widget.grid_span.columns <= 1 && widget.grid_span.rows <= 1)
+            {
+                continue;
+            }
+            let Some(page) = self
+                .grid_pages
+                .iter()
+                .find(|candidate| candidate.id == widget.grid_cell.page_id)
+            else {
+                continue;
+            };
+            let cell_scale =
+                crate::utils::calculate_widget_cell_scale(page.cell_width, page.cell_height);
+            let rows = widget.grid_span.rows.max(1);
+            maximum = maximum.min(
+                crate::widget_spacing_rules::maximum_component_scale_for_collection_rows(
+                    rows, page.gap_y, cell_scale,
+                ),
+            );
+        }
+        maximum
+    }
+
+    /// Legacy `SetItemFontSize`.
+    pub(crate) fn set_item_font_size(&mut self, value: f32) {
+        if value == self.item_font_size {
+            return;
+        }
+        self.item_font_size = value;
+        self.recreate_item_text_format();
+        // Dock icon geometry is derived from the grid icon size, which in
+        // turn reserves space for the current two-line title height.
+        self.apply_dock_work_area_reservation();
+        self.layout_items();
+        self.invalidate_dock_containers();
+        self.invalidate_drag_static_scene();
+        self.save_layout_slots();
+        if !self.hwnd.0.is_null() {
+            // SAFETY: plain invalidation of the overlay window.
+            unsafe {
+                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, true);
+            }
+        }
+    }
+
+    /// Legacy `SetItemFontWeight`.
+    pub(crate) fn set_item_font_weight(&mut self, weight: i32) {
+        if weight == self.item_font_weight {
+            return;
+        }
+        self.item_font_weight = weight;
+        self.recreate_item_text_format();
+        self.invalidate_drag_static_scene();
+        self.save_layout_slots();
+        if !self.hwnd.0.is_null() {
+            // SAFETY: plain invalidation of the overlay window.
+            unsafe {
+                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, true);
+            }
+        }
+    }
+
     /// Legacy `CalculateRecommendedGridDimensions`.
     #[must_use]
     pub(crate) fn calculate_recommended_grid_dimensions(

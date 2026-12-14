@@ -405,6 +405,6 @@ impl DesktopApp {
             return;
         }
 
-        self.show_desktop_background_context_menu(screen_point);
+        self.show_background_context_menu(screen_point);
     }
 }
