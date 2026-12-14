@@ -503,6 +503,7 @@ impl DesktopController {
             lines: Vec::new(),
             bounds,
             draws,
+            collection: None,
         });
         Some(bounds)
     }
@@ -685,6 +686,52 @@ impl DesktopController {
     }
 
     /// Reorders every collection panel's members in place.
+    /// Rewrites member placements after a collection frame moved or resized.
+    ///
+    /// Members beyond the new capacity keep their saved placement but stay
+    /// hidden behind the "all items" tile, matching the legacy widget.
+    fn reflow_collection_members(&mut self, title: &str) {
+        let Some(group) = self
+            .groups
+            .iter()
+            .find(|group| group.title == title)
+            .cloned()
+        else {
+            return;
+        };
+        let rows = group.height.max(1);
+        let capacity = (group.width.max(1) * rows) as usize;
+        let visible = if group.item_ids.len() > capacity {
+            capacity.saturating_sub(1)
+        } else {
+            group.item_ids.len()
+        };
+        for (index, id) in group.item_ids.iter().take(visible).enumerate() {
+            let cell = td_core::GridCell::new(
+                group.column + index as u32 / rows,
+                group.row + index as u32 % rows,
+            );
+            if let Some(placement) = self
+                .placements
+                .iter_mut()
+                .find(|placement| placement.item_id == *id)
+            {
+                placement.cell = cell;
+                placement.monitor_id.clone_from(&group.monitor_id);
+            } else {
+                self.placements.push(SavedPlacement {
+                    item_id: id.clone(),
+                    monitor_id: group.monitor_id.clone(),
+                    cell,
+                });
+            }
+        }
+        if self.persist {
+            layout_store::save(&self.placements);
+            let _ = collection_store::save(&self.groups);
+        }
+    }
+
     fn sort_groups(&mut self, key: SortKey, descending: bool) {
         let Some(target) = self.last_targets.iter().find(|target| target.primary) else {
             return;
@@ -813,6 +860,7 @@ impl DesktopController {
                 lines: Vec::new(),
                 bounds,
                 draws: draws.into_iter().map(convert_draw).collect(),
+                collection: None,
             });
         }
     }
@@ -941,22 +989,36 @@ impl DesktopController {
             if width == 0 {
                 continue;
             }
+            if group.row >= metrics.rows {
+                continue;
+            }
+            let height = group.height.max(1);
             let left = grid.area.left
                 + metrics.margin_x as i32
                 + group.column as i32 * metrics.pitch_x() as i32;
-            let top = grid.area.top + metrics.margin_y as i32;
+            let top = grid.area.top
+                + metrics.margin_y as i32
+                + group.row as i32 * metrics.pitch_y() as i32;
             let right = left + width as i32 * metrics.pitch_x() as i32 - metrics.gap_x as i32;
-            let height = group.height.max(1);
             let bottom = top + height as i32 * metrics.pitch_y() as i32 - metrics.gap_y as i32;
             widgets.push(td_render::WidgetVisual {
                 id: format!("group-{}", group.title),
-                // The legacy collection panels only print a title when an
-                // "all items" tile overflows; the imported layouts fit every
-                // member, so the panel stays title-free.
-                title: String::new(),
+                title: if group.show_title {
+                    group.title.clone()
+                } else {
+                    String::new()
+                },
                 lines: Vec::new(),
                 bounds: td_core::Rect::new(left, top, right, bottom),
                 draws: Vec::new(),
+                collection: Some(td_render::CollectionFrame {
+                    title: group.title.clone(),
+                    column: group.column,
+                    row: group.row,
+                    width,
+                    height,
+                    show_title: group.show_title,
+                }),
             });
         }
     }
@@ -994,6 +1056,42 @@ impl DesktopController {
                     layout_store::save(&self.placements);
                 }
                 None
+            }
+            DesktopAction::MoveCollection { title, column, row } => {
+                let mut changed = false;
+                if let Some(group) = self.groups.iter_mut().find(|group| group.title == title) {
+                    group.column = column;
+                    group.row = row;
+                    changed = true;
+                }
+                if changed {
+                    self.reflow_collection_members(&title);
+                    let targets = self.last_targets.clone();
+                    Some(self.refresh(&targets))
+                } else {
+                    None
+                }
+            }
+            DesktopAction::ResizeCollection {
+                title,
+                width,
+                height,
+            } => {
+                let width = width.max(1);
+                let height = height.max(1);
+                let mut changed = false;
+                if let Some(group) = self.groups.iter_mut().find(|group| group.title == title) {
+                    group.width = width;
+                    group.height = height;
+                    changed = true;
+                }
+                if changed {
+                    self.reflow_collection_members(&title);
+                    let targets = self.last_targets.clone();
+                    Some(self.refresh(&targets))
+                } else {
+                    None
+                }
             }
             DesktopAction::Refresh { targets } => Some(self.refresh(&targets)),
             DesktopAction::NewFolder => {
@@ -1523,10 +1621,19 @@ fn dock_visuals(
         let capacity = dock_capacity(group).max(1);
         let visible = dock_visible_count(group).min(members.len());
         let metrics = &grid.metrics;
+        if group.row >= metrics.rows {
+            continue;
+        }
+        let height = group.height.max(1);
         let bar_width = (capacity as i32 * metrics.pitch_x() as i32 - metrics.gap_x as i32).max(1);
-        let height = 104.min(grid.area.height() as i32).max(1);
-        let left = grid.area.left + (grid.area.width() as i32 - bar_width) / 2;
-        let top = grid.area.bottom - height;
+        let height = (height as i32 * metrics.pitch_y() as i32 - metrics.gap_y as i32)
+            .min(grid.area.height() as i32)
+            .max(1);
+        let left = grid.area.left
+            + metrics.margin_x as i32
+            + group.column as i32 * metrics.pitch_x() as i32;
+        let top =
+            grid.area.top + metrics.margin_y as i32 + group.row as i32 * metrics.pitch_y() as i32;
         let slot = (bar_width / capacity as i32).max(1);
         for (index, item) in members.iter().take(visible).enumerate() {
             let dock_id = format!("dock::{}", item.id);
@@ -1573,10 +1680,22 @@ fn dock_visuals(
         }
         panels.push(WidgetVisual {
             id: format!("dock-panel-{}", group.title),
-            title: String::new(),
+            title: if group.show_title {
+                group.title.clone()
+            } else {
+                String::new()
+            },
             lines: Vec::new(),
             bounds: Rect::new(left, top, left + bar_width, top + height),
             draws: Vec::new(),
+            collection: Some(td_render::CollectionFrame {
+                title: group.title.clone(),
+                column: group.column,
+                row: group.row,
+                width: capacity as u32,
+                height: group.height.max(1),
+                show_title: group.show_title,
+            }),
         });
     }
     (visuals, panels)
@@ -2091,8 +2210,10 @@ mod tests {
             monitor_id: "m1".into(),
             kind: GroupKind::Dock,
             column: 0,
+            row: 0,
             width: 10,
             height: 1,
+            show_title: false,
             item_ids: (0..24).map(|index| format!("g{index}")).collect(),
         };
         assert_eq!(super::dock_visible_count(&dock), 9);
@@ -2102,8 +2223,10 @@ mod tests {
             monitor_id: "m1".into(),
             kind: GroupKind::Panel,
             column: 17,
+            row: 0,
             width: 3,
             height: 8,
+            show_title: false,
             item_ids: (0..30).map(|index| format!("p{index}")).collect(),
         };
         let tiles = super::all_tile_items(&[panel]);
@@ -2125,8 +2248,10 @@ mod tests {
             monitor_id: "m1".into(),
             kind: crate::collection_store::GroupKind::Panel,
             column: 0,
+            row: 0,
             width: 3,
             height: 8,
+            show_title: false,
             item_ids: Vec::new(),
         }]);
         let grid = PageGrid {

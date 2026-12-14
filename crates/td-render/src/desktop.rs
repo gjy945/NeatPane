@@ -6,40 +6,34 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use td_core::{GridCell, Point, Rect};
-use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{ClientToScreen, GetStockObject, DEFAULT_GUI_FONT, HBRUSH};
+use windows::Win32::Foundation::{HWND, POINT, RECT};
+use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::DataExchange::IsClipboardFormatAvailable;
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Ole::CF_HDROP;
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::HiDpi::{
     GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    RegisterHotKey, ReleaseCapture, SetCapture, SetFocus, UnregisterHotKey, MOD_ALT, MOD_CONTROL,
-    VK_N,
+    RegisterHotKey, ReleaseCapture, SetCapture, UnregisterHotKey, MOD_ALT, MOD_CONTROL, VK_N,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClassNameW, GetCursorPos,
-    GetMessageW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsDialogMessageW,
-    KillTimer, PostQuitMessage, RegisterClassW, SendMessageW, SetForegroundWindow, SetTimer,
-    SetWindowTextW, ShowWindow, TranslateMessage, WindowFromPoint, HMENU, MSG, SW_SHOW,
-    WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_HOTKEY, WM_KEYDOWN,
+    DispatchMessageW, GetClassNameW, GetCursorPos, GetMessageW, GetWindowThreadProcessId,
+    KillTimer, SetTimer, TranslateMessage, WindowFromPoint, MSG, WM_HOTKEY, WM_KEYDOWN,
     WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONUP,
-    WM_SETFONT, WM_TIMER, WNDCLASSW, WS_CAPTION, WS_CHILD, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME,
-    WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
+    WM_TIMER,
 };
 
 use crate::collection_popup;
 use crate::inline_search::{self, InlineSearch};
 use crate::menu::MenuItem;
+use crate::rename_editor;
 use crate::tray::{TrayIcon, TRAY_SETTINGS_MESSAGE};
 use crate::windows::{WindowsDesktopHost, WindowsRenderBackend};
 use crate::{
     CollectionView, DesktopAction, DesktopHost, DesktopSurface, DesktopTarget, DesktopUpdate,
-    ItemSlot, ItemVisual, PageGrid, RenderBackend, RenderError, SortKey, SurfaceConfig,
+    ItemKind, ItemSlot, ItemVisual, PageGrid, RenderBackend, RenderError, SortKey, SurfaceConfig,
     WidgetVisual,
 };
 
@@ -92,21 +86,6 @@ const MENU_SPACING_BASE: usize = 300;
 const FONT_SMALL: f32 = 10.5;
 const FONT_MEDIUM: f32 = 12.5;
 const FONT_LARGE: f32 = 13.5;
-const DIALOG_OK: usize = 1;
-const DIALOG_CANCEL: usize = 2;
-const ES_AUTOHSCROLL: u32 = 0x0080;
-const BS_DEFPUSHBUTTON: u32 = 0x0000_0001;
-/// `EM_SETSEL` from the edit control message set.
-const EM_SETSEL: u32 = 0x00B1;
-
-struct RenameDialogState {
-    edit: HWND,
-    result: Option<String>,
-}
-
-thread_local! {
-    static RENAME_DIALOG: RefCell<Option<RenameDialogState>> = const { RefCell::new(None) };
-}
 
 /// Enables Per-Monitor V2 DPI awareness once per process.
 ///
@@ -120,203 +99,6 @@ fn ensure_dpi_awareness() {
         let _ =
             unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     });
-}
-
-/// Reads the current text of a window, trimmed to a reasonable file name.
-fn window_text(hwnd: HWND) -> Option<String> {
-    let mut buffer = vec![0u16; 512];
-    // SAFETY: `buffer` is a valid mutable slice for the call.
-    let length = unsafe { GetWindowTextW(hwnd, &mut buffer) }.max(0) as usize;
-    (length > 0).then(|| String::from_utf16_lossy(&buffer[..length]))
-}
-
-unsafe extern "system" fn rename_dialog_proc(
-    hwnd: HWND,
-    message: u32,
-    wparam: WPARAM,
-    lparam: LPARAM,
-) -> LRESULT {
-    match message {
-        WM_COMMAND => {
-            let command = wparam.0 & 0xFFFF;
-            if command == DIALOG_OK {
-                let text = RENAME_DIALOG.with(|state| {
-                    state
-                        .borrow()
-                        .as_ref()
-                        .and_then(|state| window_text(state.edit))
-                });
-                RENAME_DIALOG.with(|state| {
-                    if let Some(state) = state.borrow_mut().as_mut() {
-                        state.result = text;
-                    }
-                });
-                // SAFETY: destroys this dialog; `WM_DESTROY` ends the loop.
-                let _ = unsafe { DestroyWindow(hwnd) };
-                LRESULT(0)
-            } else if command == DIALOG_CANCEL {
-                // SAFETY: destroys this dialog; `WM_DESTROY` ends the loop.
-                let _ = unsafe { DestroyWindow(hwnd) };
-                LRESULT(0)
-            } else {
-                // SAFETY: forwards unhandled messages to the default procedure.
-                unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
-            }
-        }
-        WM_CLOSE => {
-            // SAFETY: destroys this dialog; `WM_DESTROY` ends the loop.
-            let _ = unsafe { DestroyWindow(hwnd) };
-            LRESULT(0)
-        }
-        WM_DESTROY => {
-            // SAFETY: ends only the nested rename message loop.
-            unsafe { PostQuitMessage(0) };
-            LRESULT(0)
-        }
-        // SAFETY: forwards unhandled messages to the default procedure.
-        _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
-    }
-}
-
-/// Shows a small modal rename box and returns the accepted name.
-///
-/// Runs a nested message loop on the calling (STA) thread and consumes the
-/// `WM_QUIT` posted by the dialog's `WM_DESTROY`, so the desktop loop is not
-/// affected.
-fn prompt_text(parent: HWND, title_text: &str, initial: &str) -> Option<String> {
-    // SAFETY: every window is created and destroyed on this thread; the class
-    // and the wide strings outlive the calls that use them.
-    unsafe {
-        let scale = GetDpiForWindow(parent).max(96) as f32 / 96.0;
-        let px = |value: i32| (value as f32 * scale).round() as i32;
-        let width = px(420);
-        let height = px(150);
-
-        let mut parent_rect = RECT::default();
-        let (left, top) = if GetWindowRect(parent, &mut parent_rect).is_ok() {
-            (
-                parent_rect.left + (parent_rect.right - parent_rect.left - width) / 2,
-                parent_rect.top + (parent_rect.bottom - parent_rect.top - height) / 2,
-            )
-        } else {
-            (px(320), px(320))
-        };
-
-        let instance = GetModuleHandleW(None).ok()?;
-        let class_name = w!("NeatPaneRenameDialog");
-        let class = WNDCLASSW {
-            lpfnWndProc: Some(rename_dialog_proc),
-            hInstance: instance.into(),
-            hbrBackground: HBRUSH(6usize as *mut core::ffi::c_void),
-            lpszClassName: class_name,
-            ..Default::default()
-        };
-        RegisterClassW(&class);
-
-        let title: Vec<u16> = format!("{title_text}\0").encode_utf16().collect();
-        let hwnd = CreateWindowExW(
-            WS_EX_DLGMODALFRAME,
-            class_name,
-            PCWSTR(title.as_ptr()),
-            WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU,
-            left,
-            top,
-            width,
-            height,
-            Some(parent),
-            None,
-            Some(instance.into()),
-            None,
-        )
-        .ok()?;
-
-        let empty: Vec<u16> = "\0".encode_utf16().collect();
-        let edit = CreateWindowExW(
-            WS_EX_CLIENTEDGE,
-            w!("EDIT"),
-            PCWSTR(empty.as_ptr()),
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(ES_AUTOHSCROLL),
-            px(16),
-            px(16),
-            width - px(32),
-            px(30),
-            Some(hwnd),
-            None,
-            Some(instance.into()),
-            None,
-        )
-        .ok()?;
-        let ok = CreateWindowExW(
-            WINDOW_EX_STYLE(0),
-            w!("BUTTON"),
-            w!("确定"),
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_DEFPUSHBUTTON),
-            width - px(16) - px(90) * 2 - px(8),
-            height - px(46),
-            px(90),
-            px(30),
-            Some(hwnd),
-            Some(HMENU(DIALOG_OK as *mut core::ffi::c_void)),
-            Some(instance.into()),
-            None,
-        )
-        .ok()?;
-        let cancel = CreateWindowExW(
-            WINDOW_EX_STYLE(0),
-            w!("BUTTON"),
-            w!("取消"),
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP,
-            width - px(16) - px(90),
-            height - px(46),
-            px(90),
-            px(30),
-            Some(hwnd),
-            Some(HMENU(DIALOG_CANCEL as *mut core::ffi::c_void)),
-            Some(instance.into()),
-            None,
-        )
-        .ok()?;
-
-        let font = GetStockObject(DEFAULT_GUI_FONT);
-        for control in [edit, ok, cancel] {
-            SendMessageW(
-                control,
-                WM_SETFONT,
-                Some(WPARAM(font.0 as usize)),
-                Some(LPARAM(1)),
-            );
-        }
-
-        let initial: Vec<u16> = initial.encode_utf16().chain(std::iter::once(0)).collect();
-        let _ = SetWindowTextW(edit, PCWSTR(initial.as_ptr()));
-        SendMessageW(edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
-        let _ = SetFocus(Some(edit));
-
-        RENAME_DIALOG.with(|state| {
-            *state.borrow_mut() = Some(RenameDialogState { edit, result: None });
-        });
-        let _ = ShowWindow(hwnd, SW_SHOW);
-        let _ = SetForegroundWindow(hwnd);
-
-        let mut message = MSG::default();
-        loop {
-            let status = GetMessageW(&mut message, None, 0, 0);
-            if status.0 <= 0 {
-                break;
-            }
-            if IsDialogMessageW(hwnd, &message).as_bool() {
-                continue;
-            }
-            let _ = TranslateMessage(&message);
-            DispatchMessageW(&message);
-        }
-        RENAME_DIALOG.with(|state| state.borrow_mut().take().and_then(|state| state.result))
-    }
-}
-
-/// Shows the legacy rename box.
-fn prompt_rename(parent: HWND, initial: &str) -> Option<String> {
-    prompt_text(parent, "重命名 / Rename", initial)
 }
 
 /// Keeps the thread in a single-threaded COM apartment while the session lives.
@@ -357,6 +139,28 @@ struct DragState {
     active: bool,
 }
 
+/// An in-place rename field that is currently open.
+struct PendingRename {
+    id: String,
+    initial: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CollectionDragMode {
+    Move,
+    Resize,
+}
+
+/// A collection frame being moved or resized by its bottom bar.
+struct CollectionDrag {
+    title: String,
+    grid: PageGrid,
+    mode: CollectionDragMode,
+    start: Point,
+    origin: (u32, u32, u32, u32),
+    preview: (u32, u32, u32, u32),
+}
+
 type ActionHandler = RefCell<Box<dyn FnMut(DesktopAction) -> Option<DesktopUpdate>>>;
 
 /// Owns the desktop host, one surface per monitor, the item scene and input.
@@ -378,6 +182,8 @@ pub struct DesktopSession {
     page: usize,
     page_count: usize,
     drag: Option<DragState>,
+    collection_drag: Option<CollectionDrag>,
+    rename: Option<PendingRename>,
     action_handler: Option<ActionHandler>,
     ticks: u32,
     tray: Option<TrayIcon>,
@@ -408,6 +214,8 @@ impl DesktopSession {
             page: 0,
             page_count: 1,
             drag: None,
+            collection_drag: None,
+            rename: None,
             action_handler: None,
             ticks: 0,
             tray: TrayIcon::create(),
@@ -421,6 +229,7 @@ impl DesktopSession {
     /// (Re)attaches to `Progman`/`WorkerW` and rebuilds every surface.
     pub fn attach(&mut self) -> Result<(), RenderError> {
         self.close_search_edit();
+        self.close_rename();
         self.surfaces.clear();
         self.backend = None;
 
@@ -544,6 +353,10 @@ impl DesktopSession {
     /// One recovery tick: re-attach after Explorer restarts, follow topology
     /// changes, otherwise present.
     pub fn tick(&mut self) -> Result<(), RenderError> {
+        // The commit notification can be dispatched by a nested menu loop
+        // whose default window procedure discards it; drain the queue on
+        // every tick as the fallback.
+        self.finish_rename();
         if !self.host.is_attached() || !self.host.is_host_alive() {
             self.attach()?;
             return Ok(());
@@ -679,6 +492,8 @@ impl DesktopSession {
                 }
             } else if message.message == inline_search::CHANGED_MESSAGE {
                 self.sync_inline_search();
+            } else if message.message == rename_editor::COMMITTED_MESSAGE {
+                self.finish_rename();
             } else if message.message == WM_KEYDOWN
                 && self
                     .search_edit
@@ -804,6 +619,7 @@ impl DesktopSession {
     }
 
     fn handle_input(&mut self, message: &MSG) {
+        self.finish_rename();
         let Some(hwnd) = self.surface_hwnd(message.hwnd) else {
             return;
         };
@@ -820,7 +636,11 @@ impl DesktopSession {
 
         let update = match message.message {
             WM_LBUTTONDOWN => {
-                self.begin_drag(hwnd, point);
+                if self.collection_handle_at(point).is_some() {
+                    self.begin_collection_drag(hwnd, point);
+                } else {
+                    self.begin_drag(hwnd, point);
+                }
                 None
             }
             WM_LBUTTONDBLCLK => {
@@ -836,14 +656,19 @@ impl DesktopSession {
                 }
             }
             WM_MOUSEMOVE => {
-                let update = self.drag_to(point);
-                if self.drag.is_none() {
+                let update = if self.collection_drag.is_some() {
+                    self.drag_collection(point)
+                } else {
+                    self.drag_to(point)
+                };
+                if self.drag.is_none() && self.collection_drag.is_none() {
                     self.update_hover();
                 }
                 update
             }
             WM_LBUTTONUP => self
-                .finish_drag(point)
+                .finish_collection_drag(point)
+                .or_else(|| self.finish_drag(point))
                 .or_else(|| self.file_panel_click(hwnd, point)),
             WM_RBUTTONUP => self.show_context_menu(hwnd, screen),
             WM_MOUSEWHEEL => {
@@ -876,6 +701,165 @@ impl DesktopSession {
         if message.message == WM_MOUSEMOVE {
             let _ = self.present();
         }
+    }
+
+    /// Returns the collection frame under `point` and which bar zone it hit.
+    ///
+    /// Mirrors `WidgetContainer::HitTestWidget`: the bottom bar moves the
+    /// widget and its right end resizes it.
+    fn collection_handle_at(&self, point: Point) -> Option<(String, PageGrid, CollectionDragMode)> {
+        let grid = self
+            .grids
+            .iter()
+            .find(|grid| grid.area.contains(point))?
+            .clone();
+        let dpi = self
+            .surfaces
+            .iter()
+            .find(|surface| surface.target.monitor_id == grid.monitor_id)
+            .map_or(96, |surface| surface.target.dpi.y);
+        let scale = f32::from(dpi.max(96) as u16) / 96.0;
+        let bar_height = (24.0 * scale).round() as i32;
+        for widget in self.widgets.iter().rev() {
+            let Some(frame) = &widget.collection else {
+                continue;
+            };
+            let bounds = widget.bounds;
+            if !bounds.contains(point) {
+                continue;
+            }
+            let inset = (4.0 * scale).round() as i32;
+            let bar = Rect::new(
+                bounds.left + inset,
+                (bounds.bottom - bar_height - 2).max(bounds.top),
+                bounds.right - inset,
+                bounds.bottom - 2,
+            );
+            if !bar.contains(point) {
+                continue;
+            }
+            let handle = (24.0 * scale).round() as i32;
+            let mode = if point.x >= bar.right - handle {
+                CollectionDragMode::Resize
+            } else {
+                CollectionDragMode::Move
+            };
+            return Some((frame.title.clone(), grid, mode));
+        }
+        None
+    }
+
+    /// Starts moving or resizing a collection widget from its bottom bar.
+    fn begin_collection_drag(&mut self, hwnd: HWND, point: Point) {
+        let Some((title, grid, mode)) = self.collection_handle_at(point) else {
+            return;
+        };
+        let Some(frame) = self
+            .widgets
+            .iter()
+            .find(|widget| {
+                widget
+                    .collection
+                    .as_ref()
+                    .is_some_and(|frame| frame.title == title)
+            })
+            .and_then(|widget| widget.collection.clone())
+        else {
+            return;
+        };
+        self.collection_drag = Some(CollectionDrag {
+            title,
+            grid,
+            mode,
+            start: point,
+            origin: (frame.column, frame.row, frame.width, frame.height),
+            preview: (frame.column, frame.row, frame.width, frame.height),
+        });
+        // SAFETY: the session owns the surface window and captures the
+        // pointer for the duration of the frame drag.
+        let _ = unsafe { SetCapture(hwnd) };
+    }
+
+    /// Updates the frame preview while the pointer moves.
+    fn drag_collection(&mut self, point: Point) -> Option<DesktopUpdate> {
+        let drag = self.collection_drag.as_mut()?;
+        let metrics = &drag.grid.metrics;
+        let dx = point.x - drag.start.x;
+        let dy = point.y - drag.start.y;
+        let (column, row, width, height) = drag.origin;
+        let preview = match drag.mode {
+            CollectionDragMode::Move => {
+                let dcolumn = (f64::from(dx) / f64::from(metrics.pitch_x())).round() as i32;
+                let drow = (f64::from(dy) / f64::from(metrics.pitch_y())).round() as i32;
+                let column = (i32::try_from(column).unwrap_or(0) + dcolumn).clamp(
+                    0,
+                    i32::try_from(metrics.columns.saturating_sub(width)).unwrap_or(0),
+                ) as u32;
+                let row = (i32::try_from(row).unwrap_or(0) + drow).clamp(
+                    0,
+                    i32::try_from(metrics.rows.saturating_sub(height)).unwrap_or(0),
+                ) as u32;
+                (column, row, width, height)
+            }
+            CollectionDragMode::Resize => {
+                let dwidth = (f64::from(dx) / f64::from(metrics.pitch_x())).round() as i32;
+                let dheight = (f64::from(dy) / f64::from(metrics.pitch_y())).round() as i32;
+                let width = (i32::try_from(width).unwrap_or(1) + dwidth).clamp(
+                    1,
+                    i32::try_from(metrics.columns.saturating_sub(column)).unwrap_or(1),
+                ) as u32;
+                let height = (i32::try_from(height).unwrap_or(1) + dheight).clamp(
+                    1,
+                    i32::try_from(metrics.rows.saturating_sub(row)).unwrap_or(1),
+                ) as u32;
+                (column, row, width, height)
+            }
+        };
+        drag.preview = preview;
+        let grid = drag.grid.clone();
+        let title = drag.title.clone();
+        let (column, row, width, height) = preview;
+        let bounds = collection_span_rect(&grid, column, row, width, height);
+        if let Some(widget) = self.widgets.iter_mut().find(|widget| {
+            widget
+                .collection
+                .as_ref()
+                .is_some_and(|frame| frame.title == title)
+        }) {
+            widget.bounds = bounds;
+            if let Some(frame) = widget.collection.as_mut() {
+                frame.column = column;
+                frame.row = row;
+                frame.width = width;
+                frame.height = height;
+            }
+        }
+        self.apply_items();
+        None
+    }
+
+    /// Commits the frame preview on pointer release.
+    fn finish_collection_drag(&mut self, _point: Point) -> Option<DesktopUpdate> {
+        let drag = self.collection_drag.take()?;
+        // SAFETY: balances `SetCapture` in `begin_collection_drag`.
+        let _ = unsafe { ReleaseCapture() };
+        if drag.preview == drag.origin {
+            return None;
+        }
+        let (column, row, width, height) = drag.preview;
+        let action = match drag.mode {
+            CollectionDragMode::Move => DesktopAction::MoveCollection {
+                title: drag.title,
+                column,
+                row,
+            },
+            CollectionDragMode::Resize => DesktopAction::ResizeCollection {
+                title: drag.title,
+                width,
+                height,
+            },
+        };
+        self.emit(action)
     }
 
     fn begin_drag(&mut self, hwnd: HWND, point: Point) {
@@ -1074,6 +1058,31 @@ impl DesktopSession {
         }
     }
 
+    /// Drops the in-place rename field without committing.
+    fn close_rename(&mut self) {
+        self.rename = None;
+        rename_editor::close();
+    }
+
+    /// Applies the name typed into the in-place editor.
+    fn finish_rename(&mut self) {
+        let Some(pending) = self.rename.take() else {
+            return;
+        };
+        let Some((cancel, name)) = rename_editor::take_commit() else {
+            return;
+        };
+        if cancel || name.is_empty() || name == pending.initial {
+            return;
+        }
+        if let Some(update) = self.emit(DesktopAction::Rename {
+            id: pending.id,
+            name,
+        }) {
+            self.apply_update(update);
+        }
+    }
+
     fn open(&self, id: String) -> Option<DesktopUpdate> {
         self.emit(DesktopAction::Open { id })
     }
@@ -1099,6 +1108,58 @@ impl DesktopSession {
         let handler = self.action_handler.as_ref()?;
         let mut handler = handler.try_borrow_mut().ok()?;
         handler(action)
+    }
+
+    /// Starts the in-place rename editor over the item's label.
+    ///
+    /// Ports `BeginDesktopItemRename` / `BeginDockAnchoredRename`: the field
+    /// sits on the label for desktop items and beside the entry for dock
+    /// items, uses the item label font and selects the file stem.
+    fn begin_rename(&mut self, hwnd: HWND, id: &str) {
+        if rename_editor::is_active() {
+            return;
+        }
+        let Some(item) = self.items.iter().find(|item| item.id == id) else {
+            return;
+        };
+        let Some(initial) = Path::new(id)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+        else {
+            return;
+        };
+        let is_directory = item.kind == ItemKind::Folder;
+        // SAFETY: `hwnd` is a live desktop surface window.
+        let scale = unsafe { GetDpiForWindow(hwnd) }.max(96) as f32 / 96.0;
+        let font_size = td_core::DesktopStyle::load().font_size;
+        let opened = if item.dock {
+            rename_editor::begin_dock(
+                hwnd,
+                &initial,
+                native_rect(item.bounds),
+                scale,
+                font_size,
+                is_directory,
+            )
+        } else {
+            rename_editor::begin(
+                hwnd,
+                &initial,
+                label_rect(item),
+                scale,
+                font_size,
+                is_directory,
+            )
+        };
+        if opened.is_none() {
+            return;
+        }
+        self.rename = Some(PendingRename {
+            id: id.to_owned(),
+            initial,
+        });
     }
 
     fn show_context_menu(&mut self, hwnd: HWND, point: POINT) -> Option<DesktopUpdate> {
@@ -1306,12 +1367,8 @@ impl DesktopSession {
             MENU_DELETE => hit.and_then(|id| self.emit(DesktopAction::Delete { id })),
             MENU_RENAME => {
                 let id = hit?;
-                let initial = Path::new(&id)
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .unwrap_or_default();
-                let name = prompt_rename(hwnd, initial)?;
-                self.emit(DesktopAction::Rename { id, name })
+                self.begin_rename(hwnd, &id);
+                None
             }
             MENU_PASTE => self.emit(DesktopAction::Paste),
             MENU_MORE => self.emit(DesktopAction::ShellMenu {
@@ -1380,6 +1437,50 @@ impl DesktopSession {
                 }),
             _ => None,
         }
+    }
+}
+
+/// Pixel frame of a collection grid span, matching the legacy widget frame.
+fn collection_span_rect(grid: &PageGrid, column: u32, row: u32, width: u32, height: u32) -> Rect {
+    let metrics = &grid.metrics;
+    let left = grid.area.left + metrics.margin_x as i32 + column as i32 * metrics.pitch_x() as i32;
+    let top = grid.area.top + metrics.margin_y as i32 + row as i32 * metrics.pitch_y() as i32;
+    Rect::new(
+        left,
+        top,
+        left + width as i32 * metrics.pitch_x() as i32 - metrics.gap_x as i32,
+        top + height as i32 * metrics.pitch_y() as i32 - metrics.gap_y as i32,
+    )
+}
+
+/// Converts the session rectangle type to the Win32 one.
+fn native_rect(rect: Rect) -> RECT {
+    RECT {
+        left: rect.left,
+        top: rect.top,
+        right: rect.right,
+        bottom: rect.bottom,
+    }
+}
+
+/// The label rectangle the surface draws, in screen pixels.
+///
+/// Matches `GetItemTextRect`: the text starts under the icon with a 4 px gap
+/// and is inset 2 px on all sides. The editor is inflated another 2 px by
+/// [`rename_editor::begin`], exactly like the legacy implementation.
+fn label_rect(item: &ItemVisual) -> RECT {
+    let width = f64::from(item.bounds.right - item.bounds.left);
+    let icon_size = if item.dock {
+        (width * 0.7).clamp(40.0, 64.0)
+    } else {
+        (width * 0.42).clamp(20.0, 40.0)
+    };
+    let top = f64::from(item.bounds.top) + 10.0 + icon_size + 4.0;
+    RECT {
+        left: item.bounds.left + 2,
+        top: top as i32,
+        right: item.bounds.right - 2,
+        bottom: item.bounds.bottom - 2,
     }
 }
 

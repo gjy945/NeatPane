@@ -29,8 +29,12 @@ pub struct LegacyCollection {
     pub height: i64,
     /// Old grid column of the widget.
     pub x: u32,
+    /// Old grid row of the widget.
+    pub y: u32,
     /// Old grid width of the widget.
     pub width: u32,
+    /// Whether the old widget printed its title.
+    pub show_title: bool,
 }
 
 /// Result of an import, used for the console summary.
@@ -68,7 +72,9 @@ pub fn parse_collections(text: &str) -> Result<Vec<LegacyCollection>, serde_json
             items,
             height,
             x: widget["x"].as_u64().unwrap_or(0) as u32,
+            y: widget["y"].as_u64().unwrap_or(0) as u32,
             width: widget["w"].as_u64().unwrap_or(3) as u32,
+            show_title: widget["showTitle"].as_bool().unwrap_or(false),
         });
     }
     Ok(collections)
@@ -228,6 +234,18 @@ pub fn parse_old_columns(text: &str) -> Option<u32> {
         .map(|columns| columns as u32)
 }
 
+/// Parses the old page row count, used to map widget rows to the new grid.
+pub fn parse_old_rows(text: &str) -> Option<u32> {
+    let text = text.trim_start_matches('\u{feff}');
+    let value: Value = serde_json::from_str(text).ok()?;
+    value["pages"]
+        .as_array()?
+        .first()?
+        .get("rows")?
+        .as_u64()
+        .map(|rows| rows as u32)
+}
+
 /// Builds saved placements for every collection, packed left to right.
 ///
 /// A collection uses `ceil(count / rows)` columns and is skipped when the grid
@@ -236,6 +254,7 @@ pub fn plan_placements(
     items: &[DesktopItem],
     collections: &[LegacyCollection],
     old_columns: u32,
+    old_rows: u32,
     metrics: &GridMetrics,
     monitor_id: &str,
 ) -> (Vec<SavedPlacement>, Vec<CollectionGroup>, ImportReport) {
@@ -266,13 +285,24 @@ pub fn plan_placements(
             continue;
         }
         if collection.height == 1 {
+            let old_columns = old_columns.max(1);
+            let wanted = ((collection.x as u64 * metrics.columns as u64 + old_columns as u64 / 2)
+                / old_columns as u64) as u32;
+            let width = collection.width.max(1).min(metrics.columns);
+            let column = wanted.min(metrics.columns.saturating_sub(width));
+            let old_rows = old_rows.max(1);
+            let row = ((collection.y as u64 * metrics.rows as u64 + old_rows as u64 / 2)
+                / old_rows as u64) as u32;
+            let row = row.min(metrics.rows.saturating_sub(1));
             groups.push(CollectionGroup {
                 title: collection.title.clone(),
                 monitor_id: monitor_id.to_owned(),
                 kind: GroupKind::Dock,
-                column: 0,
-                width: collection.width.max(1),
+                column,
+                row,
+                width,
                 height: 1,
+                show_title: collection.show_title,
                 item_ids: members.clone(),
             });
             report.placed += members.len();
@@ -307,11 +337,15 @@ pub fn plan_placements(
         } else {
             cursor.min(metrics.columns - width)
         };
+        let old_rows = old_rows.max(1);
+        let wanted_row = ((collection.y as u64 * metrics.rows as u64 + old_rows as u64 / 2)
+            / old_rows as u64) as u32;
+        let row = wanted_row.min(metrics.rows.saturating_sub(height));
         for (index, id) in members.iter().take(visible).enumerate() {
             placements.push(SavedPlacement {
                 item_id: id.clone(),
                 monitor_id: monitor_id.to_owned(),
-                cell: GridCell::new(column + index as u32 / height, index as u32 % height),
+                cell: GridCell::new(column + index as u32 / height, row + index as u32 % height),
             });
         }
         groups.push(CollectionGroup {
@@ -319,8 +353,10 @@ pub fn plan_placements(
             monitor_id: monitor_id.to_owned(),
             kind: GroupKind::Panel,
             column,
+            row,
             width,
             height,
+            show_title: collection.show_title,
             item_ids: members.clone(),
         });
         report.placed += members.len();
@@ -390,10 +426,12 @@ pub fn run(source: &str) -> Result<ImportReport, Box<dyn Error>> {
     // bottom row instead of reserving it.
     let metrics = desktop_layout::grid_metrics_with_reserved(targets.work_area, targets.dpi, 0);
     let old_columns = parse_old_columns(&layout_text).unwrap_or(20);
+    let old_rows = parse_old_rows(&layout_text).unwrap_or(8);
     let (mut placements, groups, mut report) = plan_placements(
         &items,
         &collections,
         old_columns,
+        old_rows,
         &metrics,
         &targets.monitor_id,
     );
@@ -548,7 +586,9 @@ mod tests {
                 items: vec!["A".into(), "B".into()],
                 height: 8,
                 x: 0,
-                width: 3
+                y: 0,
+                width: 3,
+                show_title: false,
             }]
         );
     }
@@ -568,6 +608,8 @@ mod tests {
                 height: 2,
                 x: 0,
                 width: 3,
+                y: 0,
+                show_title: false,
             },
             LegacyCollection {
                 title: "two".into(),
@@ -575,6 +617,8 @@ mod tests {
                 height: 2,
                 x: 3,
                 width: 3,
+                y: 0,
+                show_title: false,
             },
             LegacyCollection {
                 title: "gone".into(),
@@ -582,9 +626,12 @@ mod tests {
                 height: 2,
                 x: 6,
                 width: 3,
+                y: 0,
+                show_title: false,
             },
         ];
-        let (placements, groups, report) = plan_placements(&items, &collections, 20, &metrics, "m");
+        let (placements, groups, report) =
+            plan_placements(&items, &collections, 20, 8, &metrics, "m");
         assert_eq!(groups.len(), 2);
         assert_eq!(groups[0].column, 0);
         assert_eq!(groups[1].column, 1);
@@ -615,8 +662,11 @@ mod tests {
             height: 8,
             x: 17,
             width: 3,
+            y: 0,
+            show_title: false,
         }];
-        let (placements, groups, report) = plan_placements(&items, &collections, 20, &metrics, "m");
+        let (placements, groups, report) =
+            plan_placements(&items, &collections, 20, 8, &metrics, "m");
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0].width, 3);
         assert_eq!(groups[0].height, 8);
@@ -641,8 +691,11 @@ mod tests {
             height: 2,
             x: 0,
             width: 3,
+            y: 0,
+            show_title: false,
         }];
-        let (placements, groups, report) = plan_placements(&items, &collections, 20, &metrics, "m");
+        let (placements, groups, report) =
+            plan_placements(&items, &collections, 20, 8, &metrics, "m");
         assert!(placements.is_empty());
         assert!(groups.is_empty());
         assert_eq!(report.placed, 0);

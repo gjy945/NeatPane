@@ -782,12 +782,6 @@ impl WindowsSurface {
             b: 1.0,
             a: 0.32,
         };
-        let card_color = D2D1_COLOR_F {
-            r: 1.0,
-            g: 1.0,
-            b: 1.0,
-            a: 0.06,
-        };
         let label_color = D2D1_COLOR_F {
             r: 1.0,
             g: 1.0,
@@ -834,18 +828,7 @@ impl WindowsSurface {
         // Create brushes before BeginDraw so a failure cannot leave the target
         // inside a draw block.
         // SAFETY: the render target is live and used on the creating thread.
-        let (
-            bar,
-            card,
-            edge,
-            label,
-            file,
-            folder,
-            shortcut,
-            other,
-            selected_card,
-            selected_outline,
-        ) = unsafe {
+        let (bar, edge, label, file, folder, shortcut, other, selected_card, selected_outline) = unsafe {
             let bar = self
                 .d2d_target
                 .CreateSolidColorBrush(&bar_color, None)
@@ -853,10 +836,6 @@ impl WindowsSurface {
             let edge = self
                 .d2d_target
                 .CreateSolidColorBrush(&edge_color, None)
-                .map_err(platform)?;
-            let card = self
-                .d2d_target
-                .CreateSolidColorBrush(&card_color, None)
                 .map_err(platform)?;
             let label = self
                 .d2d_target
@@ -888,7 +867,6 @@ impl WindowsSurface {
                 .map_err(platform)?;
             (
                 bar,
-                card,
                 edge,
                 label,
                 file,
@@ -1162,21 +1140,23 @@ impl WindowsSurface {
                     continue;
                 }
 
-                let card_rect = D2D_RECT_F {
-                    left: left + 2.0,
-                    top: top + 2.0,
-                    right: right - 2.0,
-                    bottom: bottom - 2.0,
-                };
-                let card_shape = D2D1_ROUNDED_RECT {
-                    rect: card_rect,
-                    radiusX: 10.0,
-                    radiusY: 10.0,
-                };
-                let card_brush = if item.selected { &selected_card } else { &card };
-                self.d2d_target
-                    .FillRoundedRectangle(&card_shape, card_brush);
+                // The legacy desktop draws bare icons and labels unless "图标美化"
+                // is enabled in personalization, so no card is painted for a
+                // resting item. Selection/hover keeps an accent frame.
                 if item.selected {
+                    let card_rect = D2D_RECT_F {
+                        left: left + 2.0,
+                        top: top + 2.0,
+                        right: right - 2.0,
+                        bottom: bottom - 2.0,
+                    };
+                    let card_shape = D2D1_ROUNDED_RECT {
+                        rect: card_rect,
+                        radiusX: 10.0,
+                        radiusY: 10.0,
+                    };
+                    self.d2d_target
+                        .FillRoundedRectangle(&card_shape, &selected_card);
                     self.d2d_target
                         .DrawRoundedRectangle(&card_shape, &selected_outline, 1.5, None);
                 }

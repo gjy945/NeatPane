@@ -289,6 +289,27 @@ pub enum WidgetDraw {
     },
 }
 
+/// Grid geometry of a collection widget.
+///
+/// The legacy widget is a framed grid span with a bottom bar: the bar moves
+/// the widget and its right end resizes it. Keeping the span here lets the
+/// session drag the frame without repeating the layout model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CollectionFrame {
+    /// Collection title, also the stable identity.
+    pub title: String,
+    /// First grid column.
+    pub column: u32,
+    /// First grid row.
+    pub row: u32,
+    /// Columns covered by the widget.
+    pub width: u32,
+    /// Rows covered by the widget.
+    pub height: u32,
+    /// Whether the title is printed in the bottom bar.
+    pub show_title: bool,
+}
+
 /// A widget card on the desktop.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WidgetVisual {
@@ -302,6 +323,8 @@ pub struct WidgetVisual {
     pub bounds: Rect,
     /// Drawing primitives replayed on top of the card.
     pub draws: Vec<WidgetDraw>,
+    /// Set when this card is a collection widget's frame.
+    pub collection: Option<CollectionFrame>,
 }
 
 /// Ordering used when sorting a collection or the desktop grid.
@@ -333,6 +356,24 @@ pub enum DesktopAction {
         monitor_id: String,
         /// Target cell.
         cell: GridCell,
+    },
+    /// Drag a collection widget's frame to a new grid cell.
+    MoveCollection {
+        /// Collection title.
+        title: String,
+        /// Target top-left column.
+        column: u32,
+        /// Target top-left row.
+        row: u32,
+    },
+    /// Resize a collection widget's grid span.
+    ResizeCollection {
+        /// Collection title.
+        title: String,
+        /// New column count.
+        width: u32,
+        /// New row count.
+        height: u32,
     },
     /// The periodic refresh timer fired; rebuild the scene if needed.
     Refresh {

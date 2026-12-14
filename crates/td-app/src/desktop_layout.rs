@@ -129,6 +129,7 @@ pub fn build_scene_with_widgets(
                 lines: widget_lines.to_vec(),
                 bounds: widget_bounds(grid.area, &grid.metrics, span),
                 draws: Vec::new(),
+                collection: None,
             });
         }
     }

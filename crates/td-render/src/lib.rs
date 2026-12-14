@@ -21,6 +21,8 @@ mod inline_search;
 #[cfg(windows)]
 mod menu;
 #[cfg(windows)]
+mod rename_editor;
+#[cfg(windows)]
 mod surface;
 #[cfg(windows)]
 mod tray;
@@ -30,9 +32,9 @@ mod unsupported;
 mod windows;
 
 pub use contract::{
-    CollectionEntry, CollectionView, DesktopAction, DesktopHost, DesktopSurface, DesktopTarget,
-    DesktopUpdate, IconImage, ItemKind, ItemSlot, ItemVisual, PageGrid, RenderBackend, RenderError,
-    SortKey, SurfaceConfig, WidgetDraw, WidgetVisual,
+    CollectionEntry, CollectionFrame, CollectionView, DesktopAction, DesktopHost, DesktopSurface,
+    DesktopTarget, DesktopUpdate, IconImage, ItemKind, ItemSlot, ItemVisual, PageGrid,
+    RenderBackend, RenderError, SortKey, SurfaceConfig, WidgetDraw, WidgetVisual,
 };
 
 #[cfg(windows)]

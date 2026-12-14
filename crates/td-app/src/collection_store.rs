@@ -37,12 +37,18 @@ pub struct CollectionGroup {
     /// First grid column of a panel.
     #[serde(default)]
     pub column: u32,
+    /// First grid row of a panel.
+    #[serde(default)]
+    pub row: u32,
     /// Number of grid columns covered by a panel.
     #[serde(default)]
     pub width: u32,
     /// Number of grid rows covered by a panel.
     #[serde(default = "default_panel_height")]
     pub height: u32,
+    /// Whether the widget prints its title in the bottom bar.
+    #[serde(default)]
+    pub show_title: bool,
     /// Member item identities, used by dock groups.
     #[serde(default)]
     pub item_ids: Vec<String>,
