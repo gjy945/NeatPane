@@ -601,7 +601,7 @@ impl DesktopHost for DesktopApp {
 
     fn build_drag_source_list(
         &self,
-        _items: &[*mut dyn Item],
+        _items: &[crate::core::item::ItemPtr],
         origin: ContainerPtr,
     ) -> DragSourceList {
         DragSourceList {

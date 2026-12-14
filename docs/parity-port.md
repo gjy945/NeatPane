@@ -75,10 +75,10 @@
 - [ ] `src/app/app_overlay_render.cpp` → `crates/np-app/src/app/app_overlay_render.rs`
 - [~] `src/app/app_page_grid.cpp` → `crates/np-app/src/app/app_page_grid.rs`（页面映射/翻页/网格尺寸/首末屏锁定/引导组件已移）
 - [ ] `src/app/app_paint.cpp` → `crates/np-app/src/app/app_paint.rs`
-- [ ] `src/app/app_pointer_context.cpp` → `crates/np-app/src/app/app_pointer_context.rs`
-- [ ] `src/app/app_pointer_down.cpp` → `crates/np-app/src/app/app_pointer_down.rs`
-- [ ] `src/app/app_pointer_move.cpp` → `crates/np-app/src/app/app_pointer_move.rs`
-- [ ] `src/app/app_pointer_release.cpp` → `crates/np-app/src/app/app_pointer_release.rs`
+- [~] `src/app/app_pointer_context.cpp` → `crates/np-app/src/app/app_pointer_context.rs`（翻页点击与 Dock 命中已移，右键菜单分发待移）
+- [~] `src/app/app_pointer_down.cpp` → `crates/np-app/src/app/app_pointer_down.rs`（桌面/组件/Dock 按下已移，弹窗与 Lua 分支待移）
+- [~] `src/app/app_pointer_move.cpp` → `crates/np-app/src/app/app_pointer_move.rs`（拖拽/组件移动缩放/框选/翻页悬停已移，OLE 外拖分支待移）
+- [~] `src/app/app_pointer_release.cpp` → `crates/np-app/src/app/app_pointer_release.rs`（组件提交/拖拽结束/离开已移，drop 执行待移）
 - [ ] `src/app/app_popup_dwell_interaction.cpp` → `crates/np-app/src/app/app_popup_dwell_interaction.rs`
 - [ ] `src/app/app_popup_geometry.cpp` → `crates/np-app/src/app/app_popup_geometry.rs`
 - [ ] `src/app/app_popup_lifecycle.cpp` → `crates/np-app/src/app/app_popup_lifecycle.rs`
@@ -110,7 +110,7 @@
 - [~] `src/app/app_tray.cpp` → `crates/np-app/src/app/app_tray.rs`
 - [ ] `src/app/app_widget_context_menu.cpp` → `crates/np-app/src/app/app_widget_context_menu.rs`
 - [ ] `src/app/app_widget_grouping.cpp` → `crates/np-app/src/app/app_widget_grouping.rs`
-- [ ] `src/app/app_widget_placement.cpp` → `crates/np-app/src/app/app_widget_placement.rs`
+- [~] `src/app/app_widget_placement.cpp` → `crates/np-app/src/app/app_widget_placement.rs`（占位与挤出已移）
 - [~] `src/app/app_widget_refresh.cpp` → `crates/np-app/src/app/app_widget_refresh.rs`（文件夹枚举已移，自动收集待移）
 - [ ] `src/app/app_window_dispatch.cpp` → `crates/np-app/src/app/app_window_dispatch.rs`
 - [ ] `src/app/desktop_backdrop_compositor.cpp` → `crates/np-app/src/app/desktop_backdrop_compositor.rs`

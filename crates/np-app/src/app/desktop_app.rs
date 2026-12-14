@@ -45,6 +45,10 @@ pub enum WidgetAction {
     /// No widget gesture.
     #[default]
     None,
+    /// Mouse is down on a move handle; the gesture starts after the threshold.
+    PendingMove,
+    /// Mouse is down on a resize handle; the gesture starts after the threshold.
+    PendingResize,
     /// Moving a widget.
     Move,
     /// Resizing a widget.
@@ -542,6 +546,23 @@ pub struct DesktopApp {
     pub(crate) marquee_rect: RECT,
     pub(crate) marquee_anchor_point: POINT,
     pub(crate) marquee_initial_scroll_offset: i32,
+    pub(crate) mouse_down_point: POINT,
+    pub(crate) mouse_down_hit: Option<*mut dyn crate::core::item::Item>,
+    pub(crate) mouse_down_hit_container: Option<crate::core::container::ContainerPtr>,
+    pub(crate) mouse_down_dock_entry_index: usize,
+    pub(crate) pending_ctrl_toggle_desktop_index: usize,
+    pub(crate) widget_drag_original_cell: crate::types::GridCell,
+    pub(crate) widget_drag_original_span: crate::types::GridSpan,
+    pub(crate) widget_preview_cell: crate::types::GridCell,
+    pub(crate) widget_preview_span: crate::types::GridSpan,
+    pub(crate) widget_collection_group_target_index: usize,
+    pub(crate) widget_collection_group_insert_index: usize,
+    pub(crate) widget_dock_target: bool,
+    pub(crate) widget_dock_target_container: usize,
+    pub(crate) widget_dock_insert_index: usize,
+    pub(crate) nav_auto_flip_dir: i32,
+    pub(crate) nav_auto_flip_tick: u32,
+    pub(crate) middle_button_widget_move: bool,
     pub(crate) marquee_widget_index: usize,
     pub(crate) marquee_dock_folder_popup: bool,
     pub(crate) page_notify_text: String,
@@ -724,6 +745,23 @@ impl DesktopApp {
             marquee_rect: RECT::default(),
             marquee_anchor_point: POINT { x: 0, y: 0 },
             marquee_initial_scroll_offset: 0,
+            mouse_down_point: POINT { x: 0, y: 0 },
+            mouse_down_hit: None,
+            mouse_down_hit_container: None,
+            mouse_down_dock_entry_index: usize::MAX,
+            pending_ctrl_toggle_desktop_index: usize::MAX,
+            widget_drag_original_cell: crate::types::GridCell::default(),
+            widget_drag_original_span: crate::types::GridSpan::default(),
+            widget_preview_cell: crate::types::GridCell::default(),
+            widget_preview_span: crate::types::GridSpan::default(),
+            widget_collection_group_target_index: usize::MAX,
+            widget_collection_group_insert_index: usize::MAX,
+            widget_dock_target: false,
+            widget_dock_target_container: 0,
+            widget_dock_insert_index: 0,
+            nav_auto_flip_dir: 0,
+            nav_auto_flip_tick: 0,
+            middle_button_widget_move: false,
             marquee_widget_index: usize::MAX,
             marquee_dock_folder_popup: false,
             page_notify_text: String::new(),
@@ -857,6 +895,36 @@ impl DesktopApp {
             }
             crate::constants::ICON_LOADED_MESSAGE => {
                 self.on_icon_loaded(lparam);
+                LRESULT(0)
+            }
+            0x0200 => {
+                // WM_MOUSEMOVE
+                unsafe { self.on_mouse_move(wparam, lparam) };
+                LRESULT(0)
+            }
+            0x0201 | 0x0203 => {
+                // WM_LBUTTONDOWN / WM_LBUTTONDBLCLK
+                unsafe { self.on_left_button_down(wparam, lparam) };
+                LRESULT(0)
+            }
+            0x0202 => {
+                // WM_LBUTTONUP
+                unsafe { self.on_left_button_up(wparam, lparam) };
+                LRESULT(0)
+            }
+            0x0207 => {
+                // WM_MBUTTONDOWN
+                unsafe { self.on_middle_button_down(wparam, lparam) };
+                LRESULT(0)
+            }
+            0x0208 => {
+                // WM_MBUTTONUP
+                unsafe { self.on_middle_button_up(wparam, lparam) };
+                LRESULT(0)
+            }
+            0x02A3 => {
+                // WM_MOUSELEAVE
+                unsafe { self.on_mouse_leave() };
                 LRESULT(0)
             }
             crate::constants::SHELL_CHANGE_MESSAGE => {

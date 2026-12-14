@@ -15,6 +15,7 @@ use crate::app::grid_geometry::{
 };
 use crate::constants::DOCK_PAGE_ID;
 use crate::core::container::{BarStyle, Container, ContainerPtr, SlotCache};
+use crate::core::item::ItemPtr;
 use crate::core::drop_model::{
     drop_action_to_mods, DragSourceList, DropAction, DropPreviewList, DropSourceKind, MK_CONTROL,
     MK_SHIFT,
@@ -97,7 +98,7 @@ pub trait DesktopHost {
     /// Reloads the desktop shell items.
     fn reload_items(&self);
     /// Builds the drag source list for a drop.
-    fn build_drag_source_list(&self, items: &[*mut dyn Item], origin: ContainerPtr)
+    fn build_drag_source_list(&self, items: &[ItemPtr], origin: ContainerPtr)
         -> DragSourceList;
     /// Builds the drop preview for a target.
     #[allow(clippy::too_many_arguments)]
@@ -648,7 +649,11 @@ impl DesktopGrid {
             return;
         }
 
-        let source_list = host.build_drag_source_list(source_items, origin);
+        let source_items_static: Vec<ItemPtr> = source_items
+            .iter()
+            .map(|item| unsafe { std::mem::transmute::<*mut dyn Item, ItemPtr>(*item) })
+            .collect();
+        let source_list = host.build_drag_source_list(&source_items_static, origin);
         let preview = host.build_drop_preview_list(
             &source_list,
             self.self_ptr(),

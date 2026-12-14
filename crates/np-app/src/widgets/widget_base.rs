@@ -3108,6 +3108,33 @@ impl WidgetInstance {
         }
     }
 
+    /// Shared widget-container view, or `None` for `LuaScript`.
+    #[must_use]
+    pub fn widget_container_ref(&self) -> Option<&WidgetContainer> {
+        match self {
+            Self::Collection(widget) => Some(&widget.scrolling.container),
+            Self::CollectionGroup(widget) => Some(&widget.scrolling.container),
+            Self::FileGroup(widget) => Some(&widget.scrolling.container),
+            Self::FileCategories(widget) => Some(&widget.scrolling.container),
+            Self::FolderMapping(widget) => Some(&widget.scrolling.container),
+            Self::Guide(widget) => Some(&widget.container),
+            Self::LuaScript(_) => None,
+        }
+    }
+
+    /// Mutable widget-container view, or `None` for `LuaScript`.
+    pub fn widget_container_mut(&mut self) -> Option<&mut WidgetContainer> {
+        match self {
+            Self::Collection(widget) => Some(&mut widget.scrolling.container),
+            Self::CollectionGroup(widget) => Some(&mut widget.scrolling.container),
+            Self::FileGroup(widget) => Some(&mut widget.scrolling.container),
+            Self::FileCategories(widget) => Some(&mut widget.scrolling.container),
+            Self::FolderMapping(widget) => Some(&mut widget.scrolling.container),
+            Self::Guide(widget) => Some(&mut widget.container),
+            Self::LuaScript(_) => None,
+        }
+    }
+
     /// Container view, or `None` for widgets that are not list containers.
     pub fn container_ptr(&mut self) -> Option<ContainerPtr> {
         match self {
