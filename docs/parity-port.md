@@ -165,7 +165,7 @@
 - [ ] `src/widgets/guide_widget_rules.h`（声明，并入对应 `.rs`）
 - [ ] `src/widgets/lua_script.cpp` → `crates/np-app/src/widgets/lua_script.rs`
 - [ ] `src/widgets/widget_base.cpp` → `crates/np-app/src/widgets/widget_base.rs`
-- [ ] `src/widgets/widget_chrome_rules.h`（声明，并入对应 `.rs`）
+- [x] `src/widgets/widget_chrome_rules.h`（声明，并入对应 `.rs`）
 
 ## wallpaper（29 个文件）
 
@@ -235,14 +235,14 @@
 - [x] `src/data_paths.h`（声明，并入对应 `.rs`）
 - [x] `src/deployment_context.cpp` → `crates/np-app/src/deployment_context.rs`
 - [x] `src/deployment_context.h`（声明，并入对应 `.rs`）
-- [ ] `src/desktop_hover_rules.h`（声明，并入对应 `.rs`）
+- [x] `src/desktop_hover_rules.h`（声明，并入对应 `.rs`）
 - [ ] `src/desktop_item_reference_migration.h`（声明，并入对应 `.rs`）
-- [ ] `src/desktop_window_discovery_rules.h`（声明，并入对应 `.rs`）
-- [ ] `src/display_topology_refresh.h`（声明，并入对应 `.rs`）
-- [ ] `src/dock_collection_icon_rules.h`（声明，并入对应 `.rs`）
+- [x] `src/desktop_window_discovery_rules.h`（声明，并入对应 `.rs`）
+- [x] `src/display_topology_refresh.h`（声明，并入对应 `.rs`）
+- [x] `src/dock_collection_icon_rules.h`（声明，并入对应 `.rs`）
 - [ ] `src/dock_drop_rules.h`（声明，并入对应 `.rs`）
-- [ ] `src/dock_folder_rules.h`（声明，并入对应 `.rs`）
-- [ ] `src/dock_launch_animation.h`（声明，并入对应 `.rs`）
+- [x] `src/dock_folder_rules.h`（声明，并入对应 `.rs`）
+- [x] `src/dock_launch_animation.h`（声明，并入对应 `.rs`）
 - [ ] `src/dock_magnification.h`（声明，并入对应 `.rs`）
 - [x] `src/dock_rename_layout.h`（声明，并入对应 `.rs`）
 - [x] `src/dock_settings.cpp` → `crates/np-app/src/dock_settings.rs`
@@ -256,7 +256,7 @@
 - [ ] `src/everything_search.cpp` → `crates/np-app/src/everything_search.rs`
 - [ ] `src/everything_search.h`（声明，并入对应 `.rs`）
 - [ ] `src/floating_dock_rules.h`（声明，并入对应 `.rs`）
-- [ ] `src/folder_self_drop_rules.h`（声明，并入对应 `.rs`）
+- [x] `src/folder_self_drop_rules.h`（声明，并入对应 `.rs`）
 - [x] `src/folder_sort_rules.h` → `crates/np-app/src/folder_sort_rules.rs`
 - [ ] `src/full_data_backup.cpp` → `crates/np-app/src/full_data_backup.rs`
 - [ ] `src/full_data_backup.h`（声明，并入对应 `.rs`）
@@ -289,7 +289,7 @@
 - [x] `src/personalization.cpp` → `crates/np-app/src/personalization.rs`
 - [x] `src/personalization.h`（声明，并入对应 `.rs`）
 - [ ] `src/popup_animation_rules.h`（声明，并入对应 `.rs`）
-- [ ] `src/popup_drag_rules.h`（声明，并入对应 `.rs`）
+- [x] `src/popup_drag_rules.h`（声明，并入对应 `.rs`）
 - [x] `src/portable_data_migration.cpp` → `crates/np-app/src/portable_data_migration.rs`
 - [x] `src/portable_data_migration.h`（声明，并入对应 `.rs`）
 - [ ] `src/quick_navigation_animation_rules.h`（声明，并入对应 `.rs`）
@@ -305,7 +305,7 @@
 - [ ] `src/shell_context_menu_site.h`（声明，并入对应 `.rs`）
 - [ ] `src/shell_file_operation_worker.cpp` → `crates/np-app/src/shell_file_operation_worker.rs`
 - [ ] `src/shell_file_operation_worker.h`（声明，并入对应 `.rs`）
-- [ ] `src/shell_item_visibility.h`（声明，并入对应 `.rs`）
+- [x] `src/shell_item_visibility.h`（声明，并入对应 `.rs`）
 - [ ] `src/shortcut_application_rules.h`（声明，并入对应 `.rs`）
 - [ ] `src/single_instance.cpp` → `crates/np-app/src/single_instance.rs`
 - [ ] `src/single_instance.h`（声明，并入对应 `.rs`）
@@ -318,7 +318,7 @@
 - [ ] `src/types.h`（声明，并入对应 `.rs`）
 - [ ] `src/ui_animation_scheduler.cpp` → `crates/np-app/src/ui_animation_scheduler.rs`
 - [ ] `src/ui_animation_scheduler.h`（声明，并入对应 `.rs`）
-- [ ] `src/ui_animation_scheduler_rules.h`（声明，并入对应 `.rs`）
+- [x] `src/ui_animation_scheduler_rules.h`（声明，并入对应 `.rs`）
 - [x] `src/ui_theme.cpp` → `crates/np-app/src/ui_theme.rs`
 - [x] `src/ui_theme.h`（声明，并入对应 `.rs`）
 - [ ] `src/utils.cpp` → `crates/np-app/src/utils.rs`
@@ -331,6 +331,6 @@
 - [ ] `src/widget_preview_scene.cpp` → `crates/np-app/src/widget_preview_scene.rs`
 - [ ] `src/widget_preview_scene.h`（声明，并入对应 `.rs`）
 - [ ] `src/widget_preview_scene_model.cpp` → `crates/np-app/src/widget_preview_scene_model.rs`
-- [ ] `src/widget_scroll_rules.h`（声明，并入对应 `.rs`）
-- [ ] `src/widget_spacing_rules.h`（声明，并入对应 `.rs`）
-- [ ] `src/widget_visibility_rules.h`（声明，并入对应 `.rs`）
+- [x] `src/widget_scroll_rules.h`（声明，并入对应 `.rs`）
+- [x] `src/widget_spacing_rules.h`（声明，并入对应 `.rs`）
+- [x] `src/widget_visibility_rules.h`（声明，并入对应 `.rs`）
