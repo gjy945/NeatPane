@@ -69,7 +69,7 @@ impl DesktopApp {
         }
     }
 
-    fn collection_group_mut(
+    pub(crate) fn collection_group_mut(
         &mut self,
         widget_index: usize,
     ) -> Option<&mut crate::widgets::collection_group::CollectionGroup> {

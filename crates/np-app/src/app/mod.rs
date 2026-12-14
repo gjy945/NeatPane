@@ -60,6 +60,7 @@ pub mod desktop_app;
 pub mod desktop_backdrop_update_rules;
 pub mod grid_geometry;
 pub mod native_menu_presentation_rules;
+pub mod app_popup_dwell_interaction;
 pub mod app_popup_geometry;
 pub mod app_popup_lifecycle;
 pub mod app_popup_render;

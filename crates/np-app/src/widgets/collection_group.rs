@@ -220,6 +220,12 @@ impl CollectionGroup {
         &self.scrolling.container.widget
     }
 
+    /// Desktop widget data owned by this group.
+    #[must_use]
+    pub fn widget_data_ptr(&self) -> Option<*mut DesktopWidget> {
+        self.widget().data()
+    }
+
     fn data(&self) -> Option<&DesktopWidget> {
         self.widget().data_ref()
     }

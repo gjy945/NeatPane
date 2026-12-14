@@ -68,10 +68,84 @@ impl DesktopApp {
                     }
                 }
             }
+        } else if timer_id == crate::constants::COLLECTION_POPUP_DWELL_TIMER_ID {
+            let candidate = self.popup_dwell_controller.candidate();
+            if !self.drag_session.is_active()
+                || candidate >= self.widgets.len()
+                || candidate == self.popup_widget_index
+            {
+                self.popup_dwell_controller.reset();
+                // SAFETY: kills the dwell timer owned by the overlay window.
+                unsafe {
+                    let _ = KillTimer(
+                        Some(hwnd),
+                        crate::constants::COLLECTION_POPUP_DWELL_TIMER_ID,
+                    );
+                }
+                return;
+            }
+
+            // SAFETY: reads the system tick counter.
+            let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount() };
+            if self.try_open_dwell_collection_popup(now) {
+                // SAFETY: kills the dwell timer owned by the overlay window.
+                unsafe {
+                    let _ = KillTimer(
+                        Some(hwnd),
+                        crate::constants::COLLECTION_POPUP_DWELL_TIMER_ID,
+                    );
+                }
+                let point = self.last_mouse_point;
+                let packed = i64::from(point.x & 0xFFFF) | (i64::from(point.y & 0xFFFF) << 16);
+                // SAFETY: refreshes hover/drag state against the new popup.
+                unsafe {
+                    self.on_mouse_move(
+                        windows::Win32::Foundation::WPARAM(0),
+                        windows::Win32::Foundation::LPARAM(packed as isize),
+                    );
+                }
+            }
+        } else if timer_id == crate::constants::COLLECTION_GROUP_TAB_DWELL_TIMER_ID {
+            if !self.drag_session.is_active()
+                || self.collection_group_tab_dwell_widget_index >= self.widgets.len()
+                || self.collection_group_tab_dwell_id.is_empty()
+            {
+                self.collection_group_tab_dwell_widget_index = usize::MAX;
+                self.collection_group_tab_dwell_id.clear();
+                // SAFETY: kills the dwell timer owned by the overlay window.
+                unsafe {
+                    let _ = KillTimer(
+                        Some(hwnd),
+                        crate::constants::COLLECTION_GROUP_TAB_DWELL_TIMER_ID,
+                    );
+                }
+                return;
+            }
+
+            // SAFETY: reads the system tick counter.
+            let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount() };
+            if self.try_activate_collection_group_tab(now) {
+                // SAFETY: kills the dwell timer owned by the overlay window.
+                unsafe {
+                    let _ = KillTimer(
+                        Some(hwnd),
+                        crate::constants::COLLECTION_GROUP_TAB_DWELL_TIMER_ID,
+                    );
+                }
+                let point = self.last_mouse_point;
+                let packed = i64::from(point.x & 0xFFFF) | (i64::from(point.y & 0xFFFF) << 16);
+                // SAFETY: refreshes hover/drag state against the new tab.
+                unsafe {
+                    self.on_mouse_move(
+                        windows::Win32::Foundation::WPARAM(0),
+                        windows::Win32::Foundation::LPARAM(packed as isize),
+                    );
+                }
+            }
         } else {
             let _ = DESKTOP_HOST_WATCH_TIMER_ID;
-            // Remaining timers (popup dwell, dock handoff, OLE pump, quick
-            // navigation animation) land with their owning subsystems.
+            // Remaining timers (dock handoff, OLE pump, quick navigation
+            // animation) land with their owning subsystems.
         }
     }
 }

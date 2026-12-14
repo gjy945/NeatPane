@@ -81,7 +81,7 @@ impl DesktopApp {
     }
 
     /// Refreshes the drag target after a scroll (legacy `refreshDragAfterScroll`).
-    fn refresh_drag_after_scroll(&mut self, point: POINT) {
+    pub(crate) fn refresh_drag_after_scroll(&mut self, point: POINT) {
         if !self.drag_session.is_active() {
             return;
         }

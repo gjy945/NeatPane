@@ -648,6 +648,20 @@ impl FileGroup {
         self.get_source_container_by_id(&self.active_source_id())
     }
 
+    /// Desktop widget data of the active hosted source.
+    #[must_use]
+    pub fn active_source_data_ptr(&self) -> Option<*mut DesktopWidget> {
+        let source = self.get_active_source_container()?;
+        // SAFETY: the hosted source lives in the cache.
+        unsafe { (*source).data_ptr() }
+    }
+
+    /// Desktop widget data owned by this group.
+    #[must_use]
+    pub fn widget_data_ptr(&self) -> Option<*mut DesktopWidget> {
+        self.widget().data()
+    }
+
     fn create_hosted_scope(&self, source: *mut ScrollingItemWidget) -> Option<HostedFileSourceScope> {
         let group_data = self.widget().data()?;
         // SAFETY: the source belongs to the app-owned hosted widget.
