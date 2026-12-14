@@ -47,7 +47,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows_numerics::{Matrix3x2, Vector2};
 
-use crate::core::container::{BarStyle, ContainerPtr, SlotCache};
+use crate::core::container::{BarStyle, Container, ContainerPtr, SlotCache};
 use crate::core::drop_model::{drop_action_from_mods, DropAction};
 use crate::core::item::{Item, ItemPtr, ItemRenderHost};
 use crate::core::slot::{HitRegion, Slot};
@@ -3072,6 +3072,261 @@ impl Item for ScrollingItemWidget {
     }
 }
 
+/// One concrete widget instance produced by [`create_widget`].
+///
+/// The legacy factory returned `std::unique_ptr<Widget>`; the Rust port keeps
+/// the same polymorphic role with an enum so `LuaScript` (which is not a
+/// container) can live alongside the list containers.
+pub enum WidgetInstance {
+    /// Collection widget.
+    Collection(crate::widgets::collection::Collection),
+    /// Collection group widget.
+    CollectionGroup(crate::widgets::collection_group::CollectionGroup),
+    /// File group widget.
+    FileGroup(crate::widgets::file_group::FileGroup),
+    /// File categories widget.
+    FileCategories(crate::widgets::file_categories::FileCategories),
+    /// Folder mapping widget.
+    FolderMapping(crate::widgets::folder_mapping::FolderMapping),
+    /// Lua script widget.
+    LuaScript(crate::widgets::lua_script::LuaScript),
+    /// Page guide widget.
+    Guide(crate::widgets::guide_widget::GuideWidget),
+}
+
+impl WidgetInstance {
+    /// Item view of this widget, at a stable address.
+    pub fn item_ptr(&mut self) -> *mut dyn Item {
+        match self {
+            Self::Collection(widget) => widget as *mut _ as *mut dyn Item,
+            Self::CollectionGroup(widget) => widget as *mut _ as *mut dyn Item,
+            Self::FileGroup(widget) => widget as *mut _ as *mut dyn Item,
+            Self::FileCategories(widget) => widget as *mut _ as *mut dyn Item,
+            Self::FolderMapping(widget) => widget as *mut _ as *mut dyn Item,
+            Self::LuaScript(widget) => widget as *mut _ as *mut dyn Item,
+            Self::Guide(widget) => widget as *mut _ as *mut dyn Item,
+        }
+    }
+
+    /// Container view, or `None` for widgets that are not list containers.
+    pub fn container_ptr(&mut self) -> Option<ContainerPtr> {
+        match self {
+            Self::Collection(widget) => {
+                let container: &mut dyn Container = widget;
+                Some(container as *mut dyn Container)
+            }
+            Self::CollectionGroup(widget) => {
+                let container: &mut dyn Container = widget;
+                Some(container as *mut dyn Container)
+            }
+            Self::FileGroup(widget) => {
+                let container: &mut dyn Container = widget;
+                Some(container as *mut dyn Container)
+            }
+            Self::FileCategories(widget) => {
+                let container: &mut dyn Container = widget;
+                Some(container as *mut dyn Container)
+            }
+            Self::FolderMapping(widget) => {
+                let container: &mut dyn Container = widget;
+                Some(container as *mut dyn Container)
+            }
+            Self::Guide(widget) => {
+                let container: &mut dyn Container = widget;
+                Some(container as *mut dyn Container)
+            }
+            Self::LuaScript(_) => None,
+        }
+    }
+}
+
+impl Item for WidgetInstance {
+    fn kind(&self) -> crate::core::item::ItemKind {
+        match self {
+            Self::Collection(widget) => Item::kind(widget),
+            Self::CollectionGroup(widget) => Item::kind(widget),
+            Self::FileGroup(widget) => Item::kind(widget),
+            Self::FileCategories(widget) => Item::kind(widget),
+            Self::FolderMapping(widget) => Item::kind(widget),
+            Self::LuaScript(widget) => Item::kind(widget),
+            Self::Guide(widget) => Item::kind(widget),
+        }
+    }
+
+    fn widget_data(&self) -> Option<*mut DesktopWidget> {
+        match self {
+            Self::Collection(widget) => Item::widget_data(widget),
+            Self::CollectionGroup(widget) => Item::widget_data(widget),
+            Self::FileGroup(widget) => Item::widget_data(widget),
+            Self::FileCategories(widget) => Item::widget_data(widget),
+            Self::FolderMapping(widget) => Item::widget_data(widget),
+            Self::LuaScript(widget) => Item::widget_data(widget),
+            Self::Guide(widget) => Item::widget_data(widget),
+        }
+    }
+
+    fn title(&self) -> String {
+        match self {
+            Self::Collection(widget) => Item::title(widget),
+            Self::CollectionGroup(widget) => Item::title(widget),
+            Self::FileGroup(widget) => Item::title(widget),
+            Self::FileCategories(widget) => Item::title(widget),
+            Self::FolderMapping(widget) => Item::title(widget),
+            Self::LuaScript(widget) => Item::title(widget),
+            Self::Guide(widget) => Item::title(widget),
+        }
+    }
+
+    fn path(&self) -> String {
+        match self {
+            Self::Collection(widget) => Item::path(widget),
+            Self::CollectionGroup(widget) => Item::path(widget),
+            Self::FileGroup(widget) => Item::path(widget),
+            Self::FileCategories(widget) => Item::path(widget),
+            Self::FolderMapping(widget) => Item::path(widget),
+            Self::LuaScript(widget) => Item::path(widget),
+            Self::Guide(widget) => Item::path(widget),
+        }
+    }
+
+    fn icon_bitmap(&self) -> Option<windows::Win32::Graphics::Gdi::HBITMAP> {
+        match self {
+            Self::Collection(widget) => Item::icon_bitmap(widget),
+            Self::CollectionGroup(widget) => Item::icon_bitmap(widget),
+            Self::FileGroup(widget) => Item::icon_bitmap(widget),
+            Self::FileCategories(widget) => Item::icon_bitmap(widget),
+            Self::FolderMapping(widget) => Item::icon_bitmap(widget),
+            Self::LuaScript(widget) => Item::icon_bitmap(widget),
+            Self::Guide(widget) => Item::icon_bitmap(widget),
+        }
+    }
+
+    fn bounds(&self) -> RECT {
+        match self {
+            Self::Collection(widget) => Item::bounds(widget),
+            Self::CollectionGroup(widget) => Item::bounds(widget),
+            Self::FileGroup(widget) => Item::bounds(widget),
+            Self::FileCategories(widget) => Item::bounds(widget),
+            Self::FolderMapping(widget) => Item::bounds(widget),
+            Self::LuaScript(widget) => Item::bounds(widget),
+            Self::Guide(widget) => Item::bounds(widget),
+        }
+    }
+
+    fn set_bounds(&mut self, bounds: RECT) {
+        match self {
+            Self::Collection(widget) => Item::set_bounds(widget, bounds),
+            Self::CollectionGroup(widget) => Item::set_bounds(widget, bounds),
+            Self::FileGroup(widget) => Item::set_bounds(widget, bounds),
+            Self::FileCategories(widget) => Item::set_bounds(widget, bounds),
+            Self::FolderMapping(widget) => Item::set_bounds(widget, bounds),
+            Self::LuaScript(widget) => Item::set_bounds(widget, bounds),
+            Self::Guide(widget) => Item::set_bounds(widget, bounds),
+        }
+    }
+
+    fn is_selected(&self) -> bool {
+        match self {
+            Self::Collection(widget) => Item::is_selected(widget),
+            Self::CollectionGroup(widget) => Item::is_selected(widget),
+            Self::FileGroup(widget) => Item::is_selected(widget),
+            Self::FileCategories(widget) => Item::is_selected(widget),
+            Self::FolderMapping(widget) => Item::is_selected(widget),
+            Self::LuaScript(widget) => Item::is_selected(widget),
+            Self::Guide(widget) => Item::is_selected(widget),
+        }
+    }
+
+    fn set_selected(&mut self, selected: bool) {
+        match self {
+            Self::Collection(widget) => Item::set_selected(widget, selected),
+            Self::CollectionGroup(widget) => Item::set_selected(widget, selected),
+            Self::FileGroup(widget) => Item::set_selected(widget, selected),
+            Self::FileCategories(widget) => Item::set_selected(widget, selected),
+            Self::FolderMapping(widget) => Item::set_selected(widget, selected),
+            Self::LuaScript(widget) => Item::set_selected(widget, selected),
+            Self::Guide(widget) => Item::set_selected(widget, selected),
+        }
+    }
+
+    fn container(&self) -> Option<ContainerPtr> {
+        match self {
+            Self::Collection(widget) => Item::container(widget),
+            Self::CollectionGroup(widget) => Item::container(widget),
+            Self::FileGroup(widget) => Item::container(widget),
+            Self::FileCategories(widget) => Item::container(widget),
+            Self::FolderMapping(widget) => Item::container(widget),
+            Self::LuaScript(widget) => Item::container(widget),
+            Self::Guide(widget) => Item::container(widget),
+        }
+    }
+
+    fn draw(
+        &mut self,
+        context: &windows::Win32::Graphics::Direct2D::ID2D1RenderTarget,
+        rect: RECT,
+        state: i32,
+    ) {
+        match self {
+            Self::Collection(widget) => Item::draw(widget, context, rect, state),
+            Self::CollectionGroup(widget) => Item::draw(widget, context, rect, state),
+            Self::FileGroup(widget) => Item::draw(widget, context, rect, state),
+            Self::FileCategories(widget) => Item::draw(widget, context, rect, state),
+            Self::FolderMapping(widget) => Item::draw(widget, context, rect, state),
+            Self::LuaScript(widget) => Item::draw(widget, context, rect, state),
+            Self::Guide(widget) => Item::draw(widget, context, rect, state),
+        }
+    }
+
+    fn create_data_object(&mut self) -> Option<windows::Win32::System::Com::IDataObject> {
+        match self {
+            Self::Collection(widget) => Item::create_data_object(widget),
+            Self::CollectionGroup(widget) => Item::create_data_object(widget),
+            Self::FileGroup(widget) => Item::create_data_object(widget),
+            Self::FileCategories(widget) => Item::create_data_object(widget),
+            Self::FolderMapping(widget) => Item::create_data_object(widget),
+            Self::LuaScript(widget) => Item::create_data_object(widget),
+            Self::Guide(widget) => Item::create_data_object(widget),
+        }
+    }
+}
+
+/// Legacy `CreateWidget` factory.
+#[must_use]
+pub fn create_widget(
+    data: Option<*mut DesktopWidget>,
+    app: Option<WidgetAppPtr>,
+) -> Option<Box<WidgetInstance>> {
+    let data = data?;
+    // SAFETY: the desktop model owns the widget data.
+    let widget_type = unsafe { (*data).widget_type };
+    let instance = match widget_type {
+        DesktopWidgetType::Collection => {
+            WidgetInstance::Collection(crate::widgets::collection::Collection::new(Some(data), app))
+        }
+        DesktopWidgetType::CollectionGroup => WidgetInstance::CollectionGroup(
+            crate::widgets::collection_group::CollectionGroup::new(Some(data), app),
+        ),
+        DesktopWidgetType::FileGroup => {
+            WidgetInstance::FileGroup(crate::widgets::file_group::FileGroup::new(Some(data), app))
+        }
+        DesktopWidgetType::FileCategories => WidgetInstance::FileCategories(
+            crate::widgets::file_categories::FileCategories::new(Some(data), app),
+        ),
+        DesktopWidgetType::FolderMapping => WidgetInstance::FolderMapping(
+            crate::widgets::folder_mapping::FolderMapping::new(Some(data), app),
+        ),
+        DesktopWidgetType::LuaScript => {
+            WidgetInstance::LuaScript(crate::widgets::lua_script::LuaScript::new(Some(data), app))
+        }
+        DesktopWidgetType::Guide => {
+            WidgetInstance::Guide(crate::widgets::guide_widget::GuideWidget::new(Some(data), app))
+        }
+        DesktopWidgetType::Count => return None,
+    };
+    Some(Box::new(instance))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3210,6 +3465,36 @@ mod tests {
             1
         );
         assert_eq!(WidgetContainer::drop_insert_index(None, HitRegion::None, 4), 4);
+    }
+
+    #[test]
+    fn create_widget_maps_every_widget_type() {
+        use crate::types::DesktopWidgetType;
+        assert!(create_widget(None, None).is_none());
+        let mut data = test_widget();
+        data.widget_type = DesktopWidgetType::Count;
+        assert!(create_widget(data_ptr(&mut data), None).is_none());
+
+        let mut container_types = [
+            DesktopWidgetType::Collection,
+            DesktopWidgetType::CollectionGroup,
+            DesktopWidgetType::FileGroup,
+            DesktopWidgetType::FileCategories,
+            DesktopWidgetType::FolderMapping,
+            DesktopWidgetType::Guide,
+        ];
+        let mut data = test_widget();
+        for widget_type in &mut container_types {
+            data.widget_type = *widget_type;
+            let mut widget = create_widget(data_ptr(&mut data), None).expect("created");
+            assert!(widget.container_ptr().is_some());
+            assert_eq!(Item::title(&*widget), data.title);
+        }
+
+        let mut data = test_widget();
+        data.widget_type = DesktopWidgetType::LuaScript;
+        let mut widget = create_widget(data_ptr(&mut data), None).expect("created");
+        assert!(widget.container_ptr().is_none());
     }
 
     #[test]
