@@ -262,8 +262,8 @@
 - [ ] `src/full_data_backup.h`（声明，并入对应 `.rs`）
 - [x] `src/general_settings.cpp` → `crates/np-app/src/general_settings.rs`
 - [x] `src/general_settings.h`（声明，并入对应 `.rs`）
-- [ ] `src/hotkey_utils.cpp` → `crates/np-app/src/hotkey_utils.rs`
-- [ ] `src/hotkey_utils.h`（声明，并入对应 `.rs`）
+- [x] `src/hotkey_utils.cpp` → `crates/np-app/src/hotkey_utils.rs`
+- [x] `src/hotkey_utils.h`（声明，并入对应 `.rs`）
 - [ ] `src/http_runtime.cpp` → `crates/np-app/src/http_runtime.rs`
 - [ ] `src/http_runtime.h`（声明，并入对应 `.rs`）
 - [x] `src/item_layout_rules.h` → `crates/np-app/src/item_layout_rules.rs`
@@ -307,8 +307,8 @@
 - [ ] `src/shell_file_operation_worker.h`（声明，并入对应 `.rs`）
 - [x] `src/shell_item_visibility.h`（声明，并入对应 `.rs`）
 - [x] `src/shortcut_application_rules.h`（声明，并入对应 `.rs`）
-- [ ] `src/single_instance.cpp` → `crates/np-app/src/single_instance.rs`
-- [ ] `src/single_instance.h`（声明，并入对应 `.rs`）
+- [x] `src/single_instance.cpp` → `crates/np-app/src/single_instance.rs`
+- [x] `src/single_instance.h`（声明，并入对应 `.rs`）
 - [ ] `src/steam_workshop_source.cpp` → `crates/np-app/src/steam_workshop_source.rs`
 - [ ] `src/steam_workshop_source.h`（声明，并入对应 `.rs`）
 - [ ] `src/steam_workshop_sync.cpp` → `crates/np-app/src/steam_workshop_sync.rs`
