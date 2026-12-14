@@ -218,7 +218,7 @@
 
 ## src 根目录（116 个文件）
 
-- [ ] `src/atomic_file.cpp` → `crates/np-app/src/atomic_file.rs`
+- [x] `src/atomic_file.cpp` → `crates/np-app/src/atomic_file.rs`
 - [ ] `src/atomic_file.h`（声明，并入对应 `.rs`）
 - [ ] `src/autostart_task.cpp` → `crates/np-app/src/autostart_task.rs`
 - [ ] `src/autostart_task.h`（声明，并入对应 `.rs`）
