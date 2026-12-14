@@ -1,0 +1,511 @@
+//! Port of the legacy `src/app/app_run.cpp`.
+//!
+//! Application bootstrap and top-level message loop.
+
+use windows::core::PCWSTR;
+use windows::Win32::Foundation::{
+    LocalFree, HINSTANCE, HLOCAL, HWND, LPARAM, LRESULT, WAIT_FAILED, WAIT_OBJECT_0, WPARAM,
+};
+use windows::Win32::Graphics::Gdi::UpdateWindow;
+use windows::Win32::System::Environment::GetCommandLineW;
+use windows::Win32::System::Ole::{OleInitialize, OleUninitialize};
+use windows::Win32::System::Threading::INFINITE;
+use windows::Win32::UI::Controls::{InitCommonControlsEx, ICC_WIN95_CLASSES, INITCOMMONCONTROLSEX};
+use windows::Win32::UI::HiDpi::{
+    SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+};
+use windows::Win32::UI::Shell::CommandLineToArgvW;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetDesktopWindow, GetSystemMetrics,
+    LoadCursorW, MsgWaitForMultipleObjectsEx, PeekMessageW, RegisterClassExW,
+    RegisterWindowMessageW, SetTimer, TranslateMessage, CS_DBLCLKS, IDC_ARROW, MSG,
+    MWMO_INPUTAVAILABLE, PM_REMOVE, QS_ALLINPUT, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
+    SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_POPUP,
+};
+
+use crate::app::desktop_app::DesktopApp;
+use crate::constants::{
+    CONTROL_WINDOW_CLASS_NAME, DESKTOP_HOST_WATCH_INTERVAL_MS, DESKTOP_HOST_WATCH_TIMER_ID,
+    FLOATING_DOCK_WINDOW_CLASS_NAME, HINT_WINDOW_CLASS_NAME, INPUT_WINDOW_CLASS_NAME,
+    QUICK_NAVIGATION_WINDOW_CLASS_NAME, RECYCLE_BIN_POLL_INTERVAL_MS, RECYCLE_BIN_POLL_TIMER_ID,
+    TASKBAR_REVEAL_GUARD_INTERVAL_MS, TASKBAR_REVEAL_GUARD_TIMER_ID, WIDGET_REFRESH_INTERVAL_MS,
+    WIDGET_REFRESH_TIMER_ID,
+};
+use crate::data_paths::{get_executable_directory_path, migrate_legacy_data_paths};
+use crate::utils::{find_desktop_windows, write_diagnostic_log_entry, DiagnosticLogLevel};
+use crate::widget_engine::WidgetEngine;
+
+fn wide_z(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+fn pcwstr(text: &[u16]) -> PCWSTR {
+    PCWSTR(text.as_ptr())
+}
+
+unsafe extern "system" fn default_wnd_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+}
+
+impl DesktopApp {
+    /// Legacy `Run`.
+    ///
+    /// # Safety
+    /// Must be called on the thread that owns the application window classes;
+    /// the `DesktopApp` must stay boxed for the whole message loop because the
+    /// window procedure and core containers hold raw pointers to it.
+    pub unsafe fn run(&mut self, instance: HINSTANCE, _show_command: i32) -> i32 {
+        migrate_legacy_data_paths();
+        write_diagnostic_log_entry("Run start", DiagnosticLogLevel::Info);
+
+        // `--open-settings` opens the settings window after startup.
+        {
+            let mut argc = 0;
+            let arguments = unsafe { CommandLineToArgvW(PCWSTR(GetCommandLineW().0), &mut argc) };
+            if !arguments.is_null() {
+                for index in 1..argc {
+                    let argument = unsafe { *arguments.add(index as usize) };
+                    let text = unsafe { argument.to_string().unwrap_or_default() };
+                    if text == "--open-settings" {
+                        self.show_settings_pending = true;
+                        write_diagnostic_log_entry(
+                            "--open-settings: settings will open on startup",
+                            DiagnosticLogLevel::Info,
+                        );
+                        break;
+                    }
+                }
+                unsafe {
+                    let _ = LocalFree(Some(HLOCAL(arguments as *mut std::ffi::c_void)));
+                }
+            }
+        }
+
+        {
+            let language_directory = get_executable_directory_path().join("lang");
+            crate::l10n::init(&language_directory.to_string_lossy());
+        }
+
+        unsafe {
+            let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        }
+
+        let controls = INITCOMMONCONTROLSEX {
+            dwSize: std::mem::size_of::<INITCOMMONCONTROLSEX>() as u32,
+            dwICC: ICC_WIN95_CLASSES,
+        };
+        unsafe {
+            let _ = InitCommonControlsEx(&controls);
+        }
+
+        let ole_initialized = unsafe { OleInitialize(None) }.is_ok();
+        write_diagnostic_log_entry(
+            if ole_initialized {
+                "OleInit ok"
+            } else {
+                "OleInit FAILED"
+            },
+            DiagnosticLogLevel::Info,
+        );
+
+        if !self.scheduler.initialize() {
+            write_diagnostic_log_entry(
+                "UiAnimationScheduler initialization failed",
+                DiagnosticLogLevel::Error,
+            );
+            unsafe { OleUninitialize() };
+            return line!() as i32;
+        }
+
+        self.instance = instance;
+
+        // Resolve the persisted desktop mode before touching Explorer's icons.
+        self.load_general_settings_and_apply();
+
+        self.desktop_windows = find_desktop_windows();
+        if !self.desktop_windows.host.0.is_null()
+            && unsafe {
+                windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(self.desktop_windows.host))
+                    .as_bool()
+            }
+        {
+            unsafe {
+                windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(
+                    self.desktop_windows.host,
+                    Some(&mut self.desktop_host_explorer_process_id),
+                );
+            }
+        }
+        write_diagnostic_log_entry(
+            &format!(
+                "Desktop: progman={:?} defView={:?} listView={:?} host={:?}",
+                self.desktop_windows.progman,
+                self.desktop_windows.def_view,
+                self.desktop_windows.list_view,
+                self.desktop_windows.host
+            ),
+            DiagnosticLogLevel::Info,
+        );
+        if self.custom_desktop_visible {
+            unsafe { self.hide_explorer_icons() };
+            if !self.desktop_windows.list_view.0.is_null()
+                && self.desktop_windows.list_view_was_visible
+            {
+                write_diagnostic_log_entry("Explorer icon layer hidden", DiagnosticLogLevel::Info);
+            } else {
+                write_diagnostic_log_entry(
+                    "Explorer icon layer not found or already hidden",
+                    DiagnosticLogLevel::Info,
+                );
+            }
+        } else {
+            write_diagnostic_log_entry(
+                "Native desktop selected by persisted setting",
+                DiagnosticLogLevel::Info,
+            );
+        }
+
+        self.virtual_left = unsafe { GetSystemMetrics(SM_XVIRTUALSCREEN) };
+        self.virtual_top = unsafe { GetSystemMetrics(SM_YVIRTUALSCREEN) };
+        self.virtual_width = unsafe { GetSystemMetrics(SM_CXVIRTUALSCREEN) };
+        self.virtual_height = unsafe { GetSystemMetrics(SM_CYVIRTUALSCREEN) };
+        self.begin_icon_load_generation();
+        unsafe { self.load_dock_settings_and_apply(true) };
+        self.load_layout_slots();
+        self.update_layout_work_area(true);
+
+        let parent = if !self.desktop_windows.host.0.is_null() {
+            self.desktop_windows.host
+        } else {
+            unsafe { GetDesktopWindow() }
+        };
+        let mut origin = windows::Win32::Foundation::POINT {
+            x: self.virtual_left,
+            y: self.virtual_top,
+        };
+        unsafe {
+            let _ = windows::Win32::Graphics::Gdi::ScreenToClient(parent, &mut origin);
+        }
+
+        self.register_window_classes();
+        let main_class = wide_z("NeatPaneWindow");
+        let main_title = wide_z("NeatPane");
+        let created = unsafe {
+            CreateWindowExW(
+                WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP | WS_EX_LAYERED,
+                pcwstr(&main_class),
+                pcwstr(&main_title),
+                WS_POPUP,
+                self.virtual_left,
+                self.virtual_top,
+                self.virtual_width,
+                self.virtual_height,
+                None,
+                None,
+                Some(instance),
+                Some(self as *mut Self as *const std::ffi::c_void),
+            )
+        };
+        let Ok(window) = created else {
+            write_diagnostic_log_entry("CreateWindow FAILED", DiagnosticLogLevel::Error);
+            return line!() as i32;
+        };
+        self.hwnd = window;
+        unsafe { self.attach_window_to_desktop_host(parent) };
+        if !unsafe { self.create_desktop_input_window(parent) } {
+            write_diagnostic_log_entry("CreateInputWindow FAILED", DiagnosticLogLevel::Error);
+            return line!() as i32;
+        }
+        write_diagnostic_log_entry("Window created", DiagnosticLogLevel::Info);
+        write_diagnostic_log_entry(
+            &format!(
+                "Parent={parent:?} origin=({},{}) size={}x{} exStyle=0x{:08X}",
+                origin.x,
+                origin.y,
+                self.virtual_width,
+                self.virtual_height,
+                unsafe {
+                    windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(
+                        self.hwnd,
+                        windows::Win32::UI::WindowsAndMessaging::GWL_EXSTYLE,
+                    )
+                } as u32
+            ),
+            DiagnosticLogLevel::Info,
+        );
+
+        if !unsafe { self.init_graphics() } {
+            write_diagnostic_log_entry("InitGraphics FAILED", DiagnosticLogLevel::Error);
+            return line!() as i32;
+        }
+        write_diagnostic_log_entry("InitGraphics ok", DiagnosticLogLevel::Info);
+
+        // Control window: owns the tray icon and the desktop-host watchdog.
+        let control_class = wide_z(CONTROL_WINDOW_CLASS_NAME);
+        let control_title = wide_z("NeatPaneControl");
+        let control = unsafe {
+            CreateWindowExW(
+                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                pcwstr(&control_class),
+                pcwstr(&control_title),
+                WS_POPUP,
+                0,
+                0,
+                1,
+                1,
+                None,
+                None,
+                Some(instance),
+                Some(self as *mut Self as *const std::ffi::c_void),
+            )
+        };
+        if let Ok(control) = control {
+            self.control_hwnd = control;
+        }
+        let restart_message = wide_z("TaskbarCreated");
+        self.taskbar_restart_message = unsafe { RegisterWindowMessageW(pcwstr(&restart_message)) };
+        let task_view_message = wide_z("NeatPane.Taskbar.Dynamic.TaskView.v1");
+        self.system_taskbar_task_view_state_message =
+            unsafe { RegisterWindowMessageW(pcwstr(&task_view_message)) };
+
+        // DComp target and initial surface.
+        {
+            let Some(device) = self.dcomp_device.as_ref() else {
+                write_diagnostic_log_entry(
+                    "CreateTargetForHwnd FAILED (no DComp device)",
+                    DiagnosticLogLevel::Error,
+                );
+                return line!() as i32;
+            };
+            let target = unsafe { device.CreateTargetForHwnd(self.hwnd, false) };
+            let visual = unsafe { device.CreateVisual() };
+            let (Ok(target), Ok(visual)) = (target, visual) else {
+                write_diagnostic_log_entry("CreateTargetForHwnd FAILED", DiagnosticLogLevel::Error);
+                return line!() as i32;
+            };
+            if let Err(error) = unsafe { target.SetRoot(&visual) } {
+                write_diagnostic_log_entry(
+                    &format!("CreateTargetForHwnd SetRoot FAILED {error}"),
+                    DiagnosticLogLevel::Error,
+                );
+                return line!() as i32;
+            }
+            self.dcomp_target = Some(target);
+            self.dcomp_visual = Some(visual);
+            if let Err(error) = unsafe { self.create_or_resize_composition_surface() } {
+                write_diagnostic_log_entry(
+                    &format!("CreateCompositionSurface FAILED {error}"),
+                    DiagnosticLogLevel::Error,
+                );
+                return line!() as i32;
+            }
+        }
+        write_diagnostic_log_entry("Composition target ready", DiagnosticLogLevel::Info);
+
+        self.load_category_settings_and_apply();
+        self.reload_items_with_layout(false);
+        self.start_icon_loader();
+        write_diagnostic_log_entry("LoadDesktopItems ok", DiagnosticLogLevel::Info);
+        write_diagnostic_log_entry("Layout done", DiagnosticLogLevel::Info);
+        write_diagnostic_log_entry("RebuildContainersAndItems ok", DiagnosticLogLevel::Info);
+
+        if let Some(icon) = crate::utils::load_app_icon() {
+            unsafe {
+                windows::Win32::UI::WindowsAndMessaging::SendMessageW(
+                    self.hwnd,
+                    windows::Win32::UI::WindowsAndMessaging::WM_SETICON,
+                    Some(WPARAM(
+                        windows::Win32::UI::WindowsAndMessaging::ICON_BIG as usize,
+                    )),
+                    Some(LPARAM(icon.0 as isize)),
+                );
+                windows::Win32::UI::WindowsAndMessaging::SendMessageW(
+                    self.hwnd,
+                    windows::Win32::UI::WindowsAndMessaging::WM_SETICON,
+                    Some(WPARAM(
+                        windows::Win32::UI::WindowsAndMessaging::ICON_SMALL as usize,
+                    )),
+                    Some(LPARAM(icon.0 as isize)),
+                );
+            }
+        }
+
+        self.load_navigation_settings_and_apply();
+        unsafe { self.apply_floating_dock_hotkey() };
+        unsafe { self.apply_desktop_passthrough_hotkey() };
+
+        unsafe {
+            SetTimer(
+                Some(self.hwnd),
+                RECYCLE_BIN_POLL_TIMER_ID,
+                RECYCLE_BIN_POLL_INTERVAL_MS,
+                None,
+            );
+            SetTimer(
+                Some(self.control_hwnd),
+                DESKTOP_HOST_WATCH_TIMER_ID,
+                DESKTOP_HOST_WATCH_INTERVAL_MS,
+                None,
+            );
+            SetTimer(
+                Some(self.hwnd),
+                WIDGET_REFRESH_TIMER_ID,
+                WIDGET_REFRESH_INTERVAL_MS,
+                None,
+            );
+            SetTimer(
+                Some(self.hwnd),
+                TASKBAR_REVEAL_GUARD_TIMER_ID,
+                TASKBAR_REVEAL_GUARD_INTERVAL_MS,
+                None,
+            );
+        }
+
+        // Settings window and the Lua widget engine follow with their
+        // translation units; the legacy ordering is kept here.
+        self.settings_window = None;
+        self.widget_engine = Some(Box::new(WidgetEngine::new()));
+
+        self.startup_initialization_complete = true;
+        self.add_tray_icon(false);
+        if self.show_settings_pending && self.settings_window.is_some() {
+            self.show_settings_pending = false;
+        }
+        unsafe { self.set_software_desktop_enabled(self.custom_desktop_visible, false) };
+        if self.custom_desktop_visible {
+            unsafe {
+                let _ = UpdateWindow(self.hwnd);
+            }
+            if let Err(error) = unsafe { self.commit_composition_frame() } {
+                write_diagnostic_log_entry(
+                    &format!("Startup commit FAILED {error}"),
+                    DiagnosticLogLevel::Error,
+                );
+            }
+        }
+        write_diagnostic_log_entry(
+            if self.custom_desktop_visible {
+                "Window shown, entering loop"
+            } else {
+                "Native desktop active, entering loop"
+            },
+            DiagnosticLogLevel::Info,
+        );
+
+        let mut message = MSG::default();
+        let mut running = true;
+        while running {
+            let animation_wait = self.scheduler.wait_handle();
+            let wait_handles = if animation_wait.0.is_null() {
+                None
+            } else {
+                Some([animation_wait])
+            };
+            let wait_result = unsafe {
+                MsgWaitForMultipleObjectsEx(
+                    wait_handles.as_ref().map(|handles| handles.as_slice()),
+                    INFINITE,
+                    QS_ALLINPUT,
+                    MWMO_INPUTAVAILABLE,
+                )
+            };
+            if wait_result == WAIT_FAILED {
+                break;
+            }
+            let animation_was_ready = wait_handles.is_some() && wait_result == WAIT_OBJECT_0;
+
+            let mut processed_messages = 0;
+            while processed_messages < 64
+                && unsafe { PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() }
+            {
+                if message.message == windows::Win32::UI::WindowsAndMessaging::WM_QUIT {
+                    running = false;
+                    break;
+                }
+                unsafe {
+                    let _ = TranslateMessage(&message);
+                    DispatchMessageW(&message);
+                }
+                processed_messages += 1;
+            }
+            if animation_was_ready
+                || (!animation_wait.0.is_null()
+                    && unsafe {
+                        windows::Win32::System::Threading::WaitForSingleObject(animation_wait, 0)
+                    } == WAIT_OBJECT_0)
+            {
+                self.scheduler.dispatch_due();
+            }
+        }
+        self.scheduler.shutdown();
+        unsafe { OleUninitialize() };
+        message.wParam.0 as i32
+    }
+
+    /// Registers the window classes used by the overlay and its helper
+    /// surfaces.
+    fn register_window_classes(&self) {
+        let arrow = unsafe { LoadCursorW(None, IDC_ARROW) }.unwrap_or_default();
+        let register = |class: &str,
+                        style: windows::Win32::UI::WindowsAndMessaging::WNDCLASS_STYLES,
+                        proc_: windows::Win32::UI::WindowsAndMessaging::WNDPROC,
+                        instance: HINSTANCE| {
+            let name = wide_z(class);
+            let window_class = WNDCLASSEXW {
+                cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+                style,
+                lpfnWndProc: proc_,
+                hInstance: instance,
+                hCursor: arrow,
+                lpszClassName: pcwstr(&name),
+                ..WNDCLASSEXW::default()
+            };
+            unsafe {
+                RegisterClassExW(&window_class);
+            }
+        };
+
+        register(
+            "NeatPaneWindow",
+            CS_DBLCLKS,
+            Some(Self::wnd_proc),
+            self.instance,
+        );
+        register(
+            INPUT_WINDOW_CLASS_NAME,
+            Default::default(),
+            Some(Self::input_wnd_proc),
+            self.instance,
+        );
+        register(
+            HINT_WINDOW_CLASS_NAME,
+            Default::default(),
+            Some(default_wnd_proc),
+            self.instance,
+        );
+        register(
+            QUICK_NAVIGATION_WINDOW_CLASS_NAME,
+            CS_DBLCLKS,
+            Some(default_wnd_proc),
+            self.instance,
+        );
+        register(
+            FLOATING_DOCK_WINDOW_CLASS_NAME,
+            CS_DBLCLKS,
+            Some(default_wnd_proc),
+            self.instance,
+        );
+        register(
+            CONTROL_WINDOW_CLASS_NAME,
+            Default::default(),
+            Some(default_wnd_proc),
+            self.instance,
+        );
+    }
+}

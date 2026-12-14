@@ -1,0 +1,668 @@
+//! Port of the legacy `src/app/app.h` declarations and the `DesktopApp`
+//! composition root.
+//!
+//! The C++ class declares every subsystem inline. The Rust port keeps the same
+//! member grouping and adds implementation files as their legacy translation
+//! units are translated, so each `app_*.rs` file can be checked against the
+//! matching `app_*.cpp`.
+
+use windows::core::PCWSTR;
+use windows::Win32::Foundation::{HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, RECT, SIZE, WPARAM};
+use windows::Win32::Graphics::Direct2D::{ID2D1Device, ID2D1DeviceContext, ID2D1Factory1};
+use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11DeviceContext};
+use windows::Win32::Graphics::DirectComposition::{
+    IDCompositionDesktopDevice, IDCompositionEffectGroup, IDCompositionScaleTransform,
+    IDCompositionSurface, IDCompositionTarget, IDCompositionVisual2,
+};
+use windows::Win32::Graphics::DirectWrite::{IDWriteFactory, IDWriteTextFormat};
+use windows::Win32::UI::WindowsAndMessaging::{
+    DefWindowProcW, GetWindowLongPtrW, PostQuitMessage, SetWindowLongPtrW, GWLP_USERDATA,
+    WM_CREATE, WM_DESTROY, WM_NCCREATE, WM_PAINT, WM_SIZE, WM_TIMER,
+};
+
+use crate::app::tray_icon_controller::TrayIconController;
+use crate::category_settings::CategorySettings;
+use crate::dock_settings::DockSettings;
+use crate::general_settings::GeneralSettings;
+use crate::navigation_settings::NavigationSettings;
+use crate::settings_window::SettingsWindow;
+use crate::types::{DesktopItem, DesktopWidget, GridPage, Pidl};
+use crate::ui_animation_scheduler::UiAnimationScheduler;
+use crate::utils::{write_diagnostic_log_entry, DiagnosticLogLevel};
+use crate::widget_engine::WidgetEngine;
+
+/// Legacy `IconLoadPhase`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum IconLoadPhase {
+    #[default]
+    Phase1,
+    Phase2,
+}
+
+/// Legacy `DockWindowVisualState`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DockWindowVisualState {
+    #[default]
+    Closed,
+    Running,
+    Foreground,
+    Minimized,
+}
+
+/// Legacy `FloatingDockCloseFocusPolicy`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FloatingDockCloseFocusPolicy {
+    #[default]
+    RestorePrevious,
+    PreserveCurrent,
+}
+
+/// Legacy `QuickNavigationInvocationSource`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum QuickNavigationInvocationSource {
+    #[default]
+    Pointer,
+    DockSearch,
+    Hotkey,
+}
+
+/// Legacy `DockAppIdentityKind`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DockAppIdentityKind {
+    #[default]
+    None,
+    Executable,
+    Applications,
+    Steam,
+}
+
+/// Legacy `DockAppIdentity`.
+#[derive(Debug, Clone, Default)]
+pub struct DockAppIdentity {
+    pub kind: DockAppIdentityKind,
+    pub source_parsing_name: String,
+    pub executable_path: String,
+    pub app_user_model_id: String,
+    pub steam_app_id: String,
+    pub steam_install_directory: String,
+}
+
+/// Legacy `DockWindowPreviewTarget`.
+#[derive(Debug, Clone, Default)]
+pub struct DockWindowPreviewTarget {
+    pub identity: DockAppIdentity,
+    pub identity_key: String,
+    pub target_token: String,
+    pub anchor_screen: RECT,
+    pub floating_layer: bool,
+}
+
+/// Legacy `DockWindowInfo`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DockWindowInfo {
+    pub window: HWND,
+    pub minimized: bool,
+    pub running: bool,
+    pub foreground: bool,
+}
+
+/// Legacy `DockRunningAppInfo`.
+#[derive(Debug, Clone, Default)]
+pub struct DockRunningAppInfo {
+    pub identity_key: String,
+    pub title: String,
+    pub executable_path: String,
+    pub app_user_model_id: String,
+    pub window: HWND,
+    pub icon_bitmap: Option<windows::Win32::Graphics::Gdi::HBITMAP>,
+    pub icon_bitmap_size: SIZE,
+    pub minimized: bool,
+    pub foreground: bool,
+    pub selected: bool,
+}
+
+/// Legacy `IconLoadResult`.
+#[derive(Debug, Default)]
+pub struct IconLoadResult {
+    pub serial: u64,
+    pub request_key: String,
+    pub layout_key: String,
+    pub widget_id: String,
+    pub bitmap: Option<windows::Win32::Graphics::Gdi::HBITMAP>,
+    pub bitmap_size: SIZE,
+    pub shortcut_arrow: bool,
+    pub is_shortcut: bool,
+    pub is_application_shortcut: bool,
+    pub phase: IconLoadPhase,
+    pub is_desktop_item: bool,
+    pub folder_path: String,
+}
+
+/// Legacy `UiCompositionAnimationOverlay`.
+#[derive(Default)]
+pub struct UiCompositionAnimationOverlay {
+    pub visual: Option<IDCompositionVisual2>,
+    pub effect: Option<IDCompositionEffectGroup>,
+    pub scale_transform: Option<IDCompositionScaleTransform>,
+    pub surface: Option<IDCompositionSurface>,
+    pub bounds: RECT,
+    pub active: bool,
+}
+
+/// One entry of the quick navigation model (`DesktopApp::QuickNavigationEntry`).
+#[derive(Debug, Clone, Default)]
+pub struct QuickNavigationEntry {
+    pub kind: QuickNavigationEntryKind,
+    pub item_index: usize,
+    pub widget_index: usize,
+    pub folder_entry_index: usize,
+    pub name: String,
+    pub path: String,
+    pub source: String,
+}
+
+/// Legacy nested `QuickNavigationEntry::Kind`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum QuickNavigationEntryKind {
+    #[default]
+    DesktopItem,
+    FolderEntry,
+}
+
+/// Legacy `QuickNavigationSection`.
+#[derive(Debug, Clone, Default)]
+pub struct QuickNavigationSection {
+    pub label: String,
+    pub first_entry_index: usize,
+    pub entry_count: usize,
+}
+
+/// Legacy `QuickNavigationContentModel`.
+#[derive(Debug, Clone, Default)]
+pub struct QuickNavigationContentModel {
+    pub entries: Vec<QuickNavigationEntry>,
+    pub sections: Vec<QuickNavigationSection>,
+}
+
+impl QuickNavigationContentModel {
+    #[must_use]
+    pub fn is_sectioned(&self) -> bool {
+        !self.sections.is_empty()
+    }
+}
+
+/// Legacy `QuickNavigationEverythingEntry`.
+#[derive(Debug, Clone, Default)]
+pub struct QuickNavigationEverythingEntry {
+    pub name: String,
+    pub path: String,
+    pub date_modified: windows::Win32::Foundation::FILETIME,
+    pub modified_text: String,
+    pub is_directory: bool,
+    pub system_icon_index: i32,
+}
+
+/// Legacy `QuickNavigationAppEntry`.
+#[derive(Debug, Default)]
+pub struct QuickNavigationAppEntry {
+    pub name: String,
+    pub parsing_name: String,
+    pub absolute_pidl: Pidl,
+    pub system_icon_index: i32,
+}
+
+/// Legacy `QuickNavigationAppIndexResult`.
+#[derive(Debug, Default)]
+pub struct QuickNavigationAppIndexResult {
+    pub serial: u64,
+    pub entries: Vec<QuickNavigationAppEntry>,
+    pub system_image_list_small: isize,
+}
+
+/// Legacy `QuickNavigationKeyboardTargetKind`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum QuickNavigationKeyboardTargetKind {
+    #[default]
+    None,
+    Item,
+    App,
+    Everything,
+    ExpandApps,
+    LoadMoreEverything,
+}
+
+/// Legacy `QuickNavigationKeyboardTarget`.
+#[derive(Debug, Clone, Default)]
+pub struct QuickNavigationKeyboardTarget {
+    pub kind: QuickNavigationKeyboardTargetKind,
+    pub index: usize,
+    pub rect: RECT,
+}
+
+/// Legacy `QuickNavigationPointerTargetKind`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum QuickNavigationPointerTargetKind {
+    #[default]
+    None,
+    Tab,
+    ViewMode,
+    InitialBack,
+    InitialBucket,
+    SectionHeader,
+    Item,
+    App,
+    ExpandApps,
+    Everything,
+    LoadMoreEverything,
+    Scrollbar,
+}
+
+/// Legacy `QuickNavigationPointerTarget`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct QuickNavigationPointerTarget {
+    pub kind: QuickNavigationPointerTargetKind,
+    pub index: usize,
+}
+
+/// Legacy `QuickNavigationHoverRegion`.
+#[derive(Debug, Clone, Default)]
+pub struct QuickNavigationHoverRegion {
+    pub bounds: RECT,
+    pub target: QuickNavigationPointerTarget,
+}
+
+/// Legacy `DockWindowActivationObservation`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DockWindowActivationObservation {
+    pub awaiting_restore: bool,
+    pub activation_retry_deadline: u64,
+}
+
+/// Legacy `DockLaunchBounceState`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DockLaunchBounceState {
+    pub start_time_ms: f64,
+    pub stop_requested: bool,
+    pub observed_foreground: HWND,
+}
+
+/// Legacy `SystemTaskbarWindowObservation`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SystemTaskbarWindowObservation {
+    pub monitor: isize,
+    pub maximized: bool,
+}
+
+/// Legacy `SystemTaskbarMonitorWindowState`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SystemTaskbarMonitorWindowState {
+    pub visible: bool,
+    pub maximized: bool,
+}
+
+/// Legacy `DesktopApp::MenuIconEntry`.
+#[derive(Debug, Clone, Default)]
+pub struct MenuIconEntry {
+    pub menu: isize,
+    pub position: u32,
+    pub glyph: String,
+    pub font_awesome: bool,
+    pub quick_action: bool,
+    pub inline_action: bool,
+    pub inline_group: u32,
+    pub compact_inline_action: bool,
+    pub horizontal_scroll_action: bool,
+    pub text_input: bool,
+    pub input_text: String,
+    pub quick_icon: crate::menu_quick_icon::MenuQuickIcon,
+}
+
+/// The application composition root.
+///
+/// The struct is boxed before `run` so the shell model vectors keep stable
+/// addresses for the raw pointers the core containers receive.
+pub struct DesktopApp {
+    pub(crate) instance: HINSTANCE,
+    pub(crate) scheduler: UiAnimationScheduler,
+
+    // ── Window ──────────────────────────────────────────────
+    pub(crate) hwnd: HWND,
+    pub(crate) control_hwnd: HWND,
+    pub(crate) input_hwnd: HWND,
+    pub(crate) virtual_left: i32,
+    pub(crate) virtual_top: i32,
+    pub(crate) virtual_width: i32,
+    pub(crate) virtual_height: i32,
+    pub(crate) desktop_windows: crate::types::DesktopWindows,
+    pub(crate) desktop_host_explorer_process_id: u32,
+    pub(crate) explorer_desktop_recreate_pending: bool,
+    pub(crate) custom_desktop_visible: bool,
+    pub(crate) startup_initialization_complete: bool,
+    pub(crate) exit_requested: bool,
+    pub(crate) show_settings_pending: bool,
+    pub(crate) taskbar_restart_message: u32,
+    pub(crate) system_taskbar_task_view_state_message: u32,
+
+    // ── Graphics ────────────────────────────────────────────
+    pub(crate) d3d_device: Option<ID3D11Device>,
+    pub(crate) d3d_immediate_context: Option<ID3D11DeviceContext>,
+    pub(crate) d2d_factory: Option<ID2D1Factory1>,
+    pub(crate) d2d_device: Option<ID2D1Device>,
+    pub(crate) d2d_context: Option<ID2D1DeviceContext>,
+    pub(crate) dcomp_device: Option<IDCompositionDesktopDevice>,
+    pub(crate) dcomp_target: Option<IDCompositionTarget>,
+    pub(crate) dcomp_visual: Option<IDCompositionVisual2>,
+    pub(crate) dcomp_surface: Option<IDCompositionSurface>,
+    pub(crate) composition_width: u32,
+    pub(crate) composition_height: u32,
+    pub(crate) composition_render_recovery_pending: bool,
+    pub(crate) composition_paint_in_progress: bool,
+    pub(crate) dwrite_factory: Option<IDWriteFactory>,
+    pub(crate) item_text_format: Option<IDWriteTextFormat>,
+    pub(crate) list_item_text_format: Option<IDWriteTextFormat>,
+    pub(crate) nav_tab_text_format: Option<IDWriteTextFormat>,
+    pub(crate) file_category_tab_text_format: Option<IDWriteTextFormat>,
+    pub(crate) fa_text_format: Option<IDWriteTextFormat>,
+    pub(crate) fluent_icon_text_format: Option<IDWriteTextFormat>,
+    pub(crate) fa_font_handle: HANDLE,
+    pub(crate) fluent_icon_font_handle: HANDLE,
+    pub(crate) item_font_size: f32,
+    pub(crate) item_font_weight: i32,
+
+    // ── Settings ────────────────────────────────────────────
+    pub(crate) general_settings: GeneralSettings,
+    pub(crate) navigation_settings: NavigationSettings,
+    pub(crate) dock_settings: DockSettings,
+    pub(crate) category_settings: CategorySettings,
+    pub(crate) system_taskbar_original_auto_hide: bool,
+    pub(crate) system_taskbar_original_edge_top: bool,
+    pub(crate) settings_window: Option<Box<SettingsWindow>>,
+    pub(crate) widget_engine: Option<Box<WidgetEngine>>,
+    pub(crate) quick_nav_light_theme: bool,
+    pub(crate) quick_nav_glass_theme: bool,
+    pub(crate) quick_nav_blur_radius: f32,
+    pub(crate) quick_nav_appearance: crate::personalization::PersonalizationSettings,
+
+    // ── Shell / model ───────────────────────────────────────
+    pub(crate) desktop_folder: Option<windows::Win32::UI::Shell::IShellFolder>,
+    pub(crate) desktop_pidl: Pidl,
+    pub(crate) recycle_bin_pidl: Pidl,
+    pub(crate) shell_change_registration_id: u32,
+    pub(crate) reloading: bool,
+    pub(crate) items: Vec<DesktopItem>,
+    pub(crate) grid_pages: Vec<GridPage>,
+    pub(crate) widgets: Vec<DesktopWidget>,
+
+    // ── Interaction / UI state used by the bootstrap ────────
+    pub(crate) desktop_icons_hidden: bool,
+    pub(crate) show_hidden_hint: bool,
+    pub(crate) hidden_hint_start_tick: u32,
+    pub(crate) show_widget_added_hint: bool,
+    pub(crate) widget_added_hint_start_tick: u32,
+    pub(crate) navigation_hotkey_registered: bool,
+    pub(crate) navigation_hotkey_hwnd: HWND,
+    pub(crate) floating_dock_hotkey_registered: bool,
+    pub(crate) floating_dock_hotkey_hwnd: HWND,
+    pub(crate) desktop_passthrough_hotkey_registered: bool,
+    pub(crate) desktop_passthrough_hotkey_hwnd: HWND,
+    pub(crate) desktop_passthrough_hold_active: bool,
+    pub(crate) tray_icon_controller: TrayIconController,
+}
+
+impl Default for DesktopApp {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl DesktopApp {
+    /// Creates the application with the legacy default member state.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            instance: HINSTANCE::default(),
+            scheduler: UiAnimationScheduler::new(),
+            hwnd: HWND::default(),
+            control_hwnd: HWND::default(),
+            input_hwnd: HWND::default(),
+            virtual_left: 0,
+            virtual_top: 0,
+            virtual_width: 0,
+            virtual_height: 0,
+            desktop_windows: crate::types::DesktopWindows::default(),
+            desktop_host_explorer_process_id: 0,
+            explorer_desktop_recreate_pending: false,
+            custom_desktop_visible: true,
+            startup_initialization_complete: false,
+            exit_requested: false,
+            show_settings_pending: false,
+            taskbar_restart_message: 0,
+            system_taskbar_task_view_state_message: 0,
+            d3d_device: None,
+            d3d_immediate_context: None,
+            d2d_factory: None,
+            d2d_device: None,
+            d2d_context: None,
+            dcomp_device: None,
+            dcomp_target: None,
+            dcomp_visual: None,
+            dcomp_surface: None,
+            composition_width: 0,
+            composition_height: 0,
+            composition_render_recovery_pending: false,
+            composition_paint_in_progress: false,
+            dwrite_factory: None,
+            item_text_format: None,
+            list_item_text_format: None,
+            nav_tab_text_format: None,
+            file_category_tab_text_format: None,
+            fa_text_format: None,
+            fluent_icon_text_format: None,
+            fa_font_handle: HANDLE::default(),
+            fluent_icon_font_handle: HANDLE::default(),
+            item_font_size: crate::constants::ITEM_FONT_SIZE,
+            item_font_weight: 600,
+            general_settings: GeneralSettings::default(),
+            navigation_settings: NavigationSettings::default(),
+            dock_settings: DockSettings::default(),
+            category_settings: CategorySettings::defaults(),
+            system_taskbar_original_auto_hide: false,
+            system_taskbar_original_edge_top: false,
+            settings_window: None,
+            widget_engine: None,
+            quick_nav_light_theme: false,
+            quick_nav_glass_theme: false,
+            quick_nav_blur_radius: 24.0,
+            quick_nav_appearance: crate::personalization::make_quick_navigation_appearance_preset(
+                crate::personalization::APPEARANCE_PRESET_LIGHT,
+            ),
+            desktop_folder: None,
+            desktop_pidl: Pidl::default(),
+            recycle_bin_pidl: Pidl::default(),
+            shell_change_registration_id: 0,
+            reloading: false,
+            items: Vec::new(),
+            grid_pages: Vec::new(),
+            widgets: Vec::new(),
+            desktop_icons_hidden: false,
+            show_hidden_hint: false,
+            hidden_hint_start_tick: 0,
+            show_widget_added_hint: false,
+            widget_added_hint_start_tick: 0,
+            navigation_hotkey_registered: false,
+            navigation_hotkey_hwnd: HWND::default(),
+            floating_dock_hotkey_registered: false,
+            floating_dock_hotkey_hwnd: HWND::default(),
+            desktop_passthrough_hotkey_registered: false,
+            desktop_passthrough_hotkey_hwnd: HWND::default(),
+            desktop_passthrough_hold_active: false,
+            tray_icon_controller: TrayIconController::new(),
+        }
+    }
+
+    /// Legacy static `WndProc` adapter.
+    pub(crate) unsafe extern "system" fn wnd_proc(
+        hwnd: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        let app = if message == WM_NCCREATE {
+            let create = lparam.0 as *const windows::Win32::UI::WindowsAndMessaging::CREATESTRUCTW;
+            let app = if let Some(create) = create.as_ref() {
+                create.lpCreateParams as *mut Self
+            } else {
+                std::ptr::null_mut()
+            };
+            unsafe {
+                SetWindowLongPtrW(hwnd, GWLP_USERDATA, app as isize);
+            }
+            app
+        } else {
+            unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut Self }
+        };
+
+        if message == WM_NCCREATE || message == WM_CREATE || message == WM_SIZE {
+            write_diagnostic_log_entry(
+                &format!("WndProc msg=0x{message:04X} app={app:p}"),
+                DiagnosticLogLevel::Info,
+            );
+        }
+
+        if let Some(app) = unsafe { app.as_mut() } {
+            return unsafe { app.handle_message(hwnd, message, wparam, lparam) };
+        }
+        unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+    }
+
+    /// Static input-window adapter, mirroring `DesktopApp::InputWndProc`.
+    pub(crate) unsafe extern "system" fn input_wnd_proc(
+        hwnd: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        if message == WM_NCCREATE {
+            let create = lparam.0 as *const windows::Win32::UI::WindowsAndMessaging::CREATESTRUCTW;
+            let app = if let Some(create) = create.as_ref() {
+                create.lpCreateParams as *mut Self
+            } else {
+                std::ptr::null_mut()
+            };
+            unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, app as isize) };
+        }
+        let app = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut Self };
+        if let Some(app) = unsafe { app.as_mut() } {
+            return unsafe { app.handle_input_message(hwnd, message, wparam, lparam) };
+        }
+        unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+    }
+
+    /// Dispatches the main overlay window messages.
+    ///
+    /// `app_message_dispatch.rs` extends this switch as each subsystem is
+    /// translated; the bootstrap messages below are already the final code.
+    pub(crate) unsafe fn handle_message(
+        &mut self,
+        hwnd: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        match message {
+            WM_PAINT => {
+                unsafe { self.on_paint(None) };
+                LRESULT(0)
+            }
+            WM_SIZE => {
+                if let Err(error) = unsafe { self.create_or_resize_composition_surface() } {
+                    write_diagnostic_log_entry(
+                        &format!("WM_SIZE CreateOrResizeCompositionSurface FAILED {error}"),
+                        DiagnosticLogLevel::Error,
+                    );
+                }
+                LRESULT(0)
+            }
+            WM_TIMER => {
+                let timer_id = wparam.0;
+                if timer_id == crate::constants::DESKTOP_HOST_WATCH_TIMER_ID {
+                    unsafe { self.watch_desktop_host() };
+                }
+                LRESULT(0)
+            }
+            WM_DESTROY => {
+                if self.input_hwnd == hwnd {
+                    self.input_hwnd = HWND::default();
+                }
+                self.on_destroy();
+                LRESULT(0)
+            }
+            _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
+        }
+    }
+
+    /// Dispatches the independent input window messages.
+    pub(crate) unsafe fn handle_input_message(
+        &mut self,
+        _hwnd: HWND,
+        _message: u32,
+        _wparam: WPARAM,
+        _lparam: LPARAM,
+    ) -> LRESULT {
+        LRESULT(0)
+    }
+
+    /// Handles `WM_DESTROY`: persist the layout, drop the tray icon and quit.
+    pub(crate) fn on_destroy(&mut self) {
+        self.save_layout_slots();
+        self.remove_tray_icon();
+        unsafe { self.reset_desktop_window_resources() };
+        if !self.control_hwnd.0.is_null() {
+            unsafe {
+                let _ = windows::Win32::UI::WindowsAndMessaging::DestroyWindow(self.control_hwnd);
+            }
+        } else {
+            unsafe { PostQuitMessage(0) };
+        }
+    }
+
+    /// Requests a clean exit (`DesktopApp::RequestExit`).
+    pub(crate) fn request_exit(&mut self) {
+        if self.exit_requested {
+            return;
+        }
+        self.exit_requested = true;
+        self.stop_icon_loader();
+        unsafe { self.restore_explorer_icons() };
+        if !self.hwnd.0.is_null()
+            && unsafe {
+                windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(self.hwnd)).as_bool()
+            }
+        {
+            unsafe {
+                let _ = windows::Win32::UI::WindowsAndMessaging::DestroyWindow(self.hwnd);
+            }
+            return;
+        }
+        self.save_layout_slots();
+        self.remove_tray_icon();
+        unsafe { self.reset_desktop_window_resources() };
+        if !self.control_hwnd.0.is_null() {
+            unsafe {
+                let _ = windows::Win32::UI::WindowsAndMessaging::DestroyWindow(self.control_hwnd);
+            }
+        } else {
+            unsafe { PostQuitMessage(0) };
+        }
+    }
+}
+
+/// Converts a Rust string to a NUL-terminated UTF-16 buffer.
+pub(crate) fn wide_z(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// Borrows `text` as a Win32 wide string.
+pub(crate) fn pcwstr(text: &[u16]) -> PCWSTR {
+    PCWSTR(text.as_ptr())
+}
