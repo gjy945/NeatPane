@@ -10,6 +10,7 @@
 pub mod app;
 pub mod atomic_file;
 pub mod autostart_task;
+pub mod calendar_service;
 pub mod category_settings;
 pub mod collection_popup_layout;
 pub mod constants;

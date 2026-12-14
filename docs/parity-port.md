@@ -222,8 +222,8 @@
 - [ ] `src/atomic_file.h`（声明，并入对应 `.rs`）
 - [x] `src/autostart_task.cpp` → `crates/np-app/src/autostart_task.rs`
 - [x] `src/autostart_task.h`（声明，并入对应 `.rs`）
-- [ ] `src/calendar_service.cpp` → `crates/np-app/src/calendar_service.rs`
-- [ ] `src/calendar_service.h`（声明，并入对应 `.rs`）
+- [x] `src/calendar_service.cpp` → `crates/np-app/src/calendar_service.rs`
+- [x] `src/calendar_service.h`（声明，并入对应 `.rs`）
 - [x] `src/category_settings.cpp` → `crates/np-app/src/category_settings.rs`
 - [x] `src/category_settings.h`（声明，并入对应 `.rs`）
 - [x] `src/collection_popup_layout.h`（声明，并入对应 `.rs`）
