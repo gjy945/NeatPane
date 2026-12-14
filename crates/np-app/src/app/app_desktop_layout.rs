@@ -186,5 +186,138 @@ impl DesktopApp {
             }
             widget.bounds = get_grid_rect(&self.grid_pages, &widget.grid_cell, widget.grid_span);
         }
+
+        self.rebuild_containers_and_items();
+    }
+}
+
+impl DesktopApp {
+    /// Legacy `RebuildContainersAndItems`.
+    pub(crate) fn rebuild_containers_and_items(&mut self) {
+        let was_dragging = self.drag_session.is_active();
+        if was_dragging {
+            self.drag_session.detach_runtime_bindings();
+        }
+
+        // Everything below points into the runtime tree that is about to be
+        // destroyed.
+        self.dock_container_ptrs.clear();
+        self.container_widget_data.clear();
+        self.widget_container_ptrs.clear();
+        self.containers.clear();
+        self.items_oo.clear();
+        self.widget_instances.clear();
+        self.desktop_grid_ptr = crate::app::app_host::null_container_ptr();
+
+        self.refresh_collected_keys_cache();
+        let collected_keys = self.collected_keys_cache.clone();
+
+        let app_ptr = self.self_ptr.get();
+        let host_ptr: Option<*mut dyn crate::core::desktop::DesktopHost> = if app_ptr.is_null() {
+            None
+        } else {
+            Some(app_ptr as *mut dyn crate::core::desktop::DesktopHost)
+        };
+        let render_host_ptr: Option<*mut dyn crate::core::item::ItemRenderHost> = if app_ptr.is_null() {
+            None
+        } else {
+            Some(app_ptr as *mut dyn crate::core::item::ItemRenderHost)
+        };
+        let widget_app_ptr: Option<crate::widgets::widget_base::WidgetAppPtr> = if app_ptr.is_null() {
+            None
+        } else {
+            Some(app_ptr as *mut dyn crate::widgets::widget_base::WidgetApp)
+        };
+
+        // DesktopGrid.
+        let pages_ptr: *mut Vec<crate::types::GridPage> = &mut self.grid_pages;
+        let items_ptr: *mut Vec<crate::types::DesktopItem> = &mut self.items;
+        let mut grid = Box::new(crate::core::desktop::DesktopGrid::new(
+            Some(pages_ptr),
+            Some(items_ptr),
+            host_ptr,
+        ));
+        let grid_ptr: crate::core::container::ContainerPtr =
+            &mut *grid as *mut crate::core::desktop::DesktopGrid
+                as crate::core::container::ContainerPtr;
+        self.desktop_grid_ptr = grid_ptr;
+        self.containers
+            .push(grid as Box<dyn crate::core::container::Container>);
+
+        // DesktopIcon for each non-collected desktop item.
+        for index in 0..self.items.len() {
+            let item = &mut self.items[index];
+            if item.name.is_empty() {
+                continue;
+            }
+            if collected_keys.contains(&to_upper_invariant(&item.layout_key)) {
+                continue;
+            }
+            self.items_oo.push(Box::new(crate::core::item::DesktopIcon::new(
+                item as *mut DesktopItem,
+                Some(grid_ptr),
+                render_host_ptr,
+            )));
+        }
+
+        // Widgets.
+        for index in 0..self.widgets.len() {
+            let widget_type = self.widgets[index].widget_type;
+            let widget_key = to_upper_invariant(&self.widgets[index].id);
+            let grouped = self.is_grouped_widget(&self.widgets[index]);
+            if grouped && widget_type != crate::types::DesktopWidgetType::Collection {
+                continue;
+            }
+            let dock_exclusive = self.is_dock_exclusive_widget_id(&widget_key);
+            let data_ptr = &mut self.widgets[index] as *mut DesktopWidget;
+            let Some(mut instance) = crate::widgets::widget_base::create_widget(Some(data_ptr), widget_app_ptr)
+            else {
+                continue;
+            };
+            if let Some(container_ptr) = instance.container_ptr() {
+                self.widget_container_ptrs.push(container_ptr);
+                self.container_widget_data
+                    .insert((container_ptr as *mut ()) as usize, data_ptr);
+            } else if dock_exclusive {
+                // Dock-exclusive non-container widgets stay model-only.
+            }
+            self.widget_instances.push(instance);
+        }
+
+        // Dock containers.
+        if self.general_settings.dock_enabled {
+            let dock_areas = self.dock_areas.clone();
+            for area in dock_areas {
+                if area.right <= area.left || area.bottom <= area.top {
+                    continue;
+                }
+                let dock_host_ptr: Option<crate::core::dock::DockHostPtr> = if app_ptr.is_null() {
+                    None
+                } else {
+                    Some(app_ptr as *mut dyn crate::core::dock::DockHost)
+                };
+                let entries_ptr: *mut Vec<crate::types::DockEntry> = &mut self.dock_entries;
+                let mut dock = Box::new(crate::core::dock::DockContainer::new(
+                    dock_host_ptr,
+                    Some(entries_ptr),
+                    area,
+                ));
+                let dock_ptr: crate::core::container::ContainerPtr =
+                    &mut *dock as *mut crate::core::dock::DockContainer
+                        as crate::core::container::ContainerPtr;
+                self.dock_container_ptrs.push(dock_ptr);
+                self.containers
+                    .push(dock as Box<dyn crate::core::container::Container>);
+            }
+        }
+
+        if was_dragging && !self.drag_session.is_active() {
+            self.mouse_down = false;
+            // SAFETY: releases the capture owned by the overlay window.
+            unsafe {
+                let _ = windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture();
+            }
+        }
+        self.invalidate_drag_static_scene();
     }
 }

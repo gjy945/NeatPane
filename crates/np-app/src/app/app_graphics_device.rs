@@ -471,12 +471,21 @@ impl DesktopApp {
         Ok(())
     }
 
-    /// Placeholder render pass; `app_scene_render.rs` replaces this body.
+    /// Legacy `RenderFrame`.
     pub(crate) unsafe fn render_frame(
         &mut self,
-        _context: &ID2D1DeviceContext,
-        _update_rect: Option<*const RECT>,
-        _hidden_mode: bool,
+        context: &ID2D1DeviceContext,
+        update_rect: Option<*const RECT>,
+        hidden_mode: bool,
     ) {
+        let context_key = context.as_raw() as usize;
+        if context_key != self.brush_cache_context.get()
+            || self.brush_cache.borrow().len() >= 512
+        {
+            self.brush_cache.borrow_mut().clear();
+            self.brush_cache_context.set(context_key);
+        }
+        unsafe { self.draw_static_background(context, update_rect, hidden_mode) };
+        unsafe { self.draw_dynamic_overlays(context, hidden_mode) };
     }
 }

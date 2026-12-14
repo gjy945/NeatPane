@@ -119,6 +119,7 @@ pub fn run_windows_app(instance: HINSTANCE, show_command: i32) -> i32 {
     install_crash_handler();
 
     let mut app = Box::new(DesktopApp::new());
+    unsafe { app.install_self_pointer() };
     let result = unsafe { app.run(instance, show_command) };
 
     if result == 0 {

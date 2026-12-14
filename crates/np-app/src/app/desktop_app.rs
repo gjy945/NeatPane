@@ -11,7 +11,9 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Condvar, Mutex};
 
 use windows::core::PCWSTR;
-use windows::Win32::Foundation::{HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, RECT, SIZE, WPARAM};
+use windows::Win32::Foundation::{
+    HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM,
+};
 use windows::Win32::Graphics::Direct2D::{
     ID2D1BitmapBrush1, ID2D1Device, ID2D1DeviceContext, ID2D1Factory1, ID2D1SolidColorBrush,
 };
@@ -36,6 +38,18 @@ use crate::types::{DesktopItem, DesktopWidget, GridPage, Pidl};
 use crate::ui_animation_scheduler::UiAnimationScheduler;
 use crate::utils::{write_diagnostic_log_entry, DiagnosticLogLevel};
 use crate::widget_engine::WidgetEngine;
+
+/// Legacy `WidgetAction`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WidgetAction {
+    /// No widget gesture.
+    #[default]
+    None,
+    /// Moving a widget.
+    Move,
+    /// Resizing a widget.
+    Resize,
+}
 
 /// Legacy `IconLoadPhase`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -388,6 +402,7 @@ pub struct MenuIconEntry {
 /// addresses for the raw pointers the core containers receive.
 pub struct DesktopApp {
     pub(crate) instance: HINSTANCE,
+    pub(crate) self_ptr: Cell<*mut DesktopApp>,
     pub(crate) scheduler: UiAnimationScheduler,
 
     // ── Window ──────────────────────────────────────────────
@@ -503,6 +518,30 @@ pub struct DesktopApp {
     pub(crate) display_topology_window_sync_pending: bool,
     pub(crate) updating_display_topology: bool,
     pub(crate) mouse_down: bool,
+    pub(crate) last_mouse_point: POINT,
+    pub(crate) drag_session: crate::core::drag_session::DragSession,
+    pub(crate) drag_group_origin_x: i32,
+    pub(crate) drag_group_origin_y: i32,
+    pub(crate) collected_keys_cache: HashSet<String>,
+    pub(crate) containers: Vec<Box<dyn crate::core::container::Container>>,
+    pub(crate) items_oo: Vec<Box<dyn crate::core::item::Item>>,
+    #[allow(clippy::vec_box)]
+    pub(crate) widget_instances: Vec<Box<crate::widgets::widget_base::WidgetInstance>>,
+    pub(crate) widget_container_ptrs: Vec<crate::core::container::ContainerPtr>,
+    pub(crate) desktop_grid_ptr: crate::core::container::ContainerPtr,
+    pub(crate) container_widget_data: HashMap<usize, *mut DesktopWidget>,
+    pub(crate) dock_container_ptrs: Vec<crate::core::container::ContainerPtr>,
+    pub(crate) dock_folder_target_cache:
+        RefCell<HashMap<String, crate::item_location::FolderTarget>>,
+    pub(crate) dock_usage_stats: HashMap<String, crate::types::DockUsageRecord>,
+    pub(crate) widget_action: WidgetAction,
+    pub(crate) mouse_down_widget_index: usize,
+    pub(crate) popup_widget_index: usize,
+    pub(crate) interaction_pinned_widget_id: String,
+    pub(crate) marquee_active: bool,
+    pub(crate) marquee_rect: RECT,
+    pub(crate) marquee_widget_index: usize,
+    pub(crate) marquee_dock_folder_popup: bool,
     pub(crate) primary_monitor_id: String,
     pub(crate) last_monitor_page_id: String,
     pub(crate) page_offset: i32,
@@ -538,6 +577,7 @@ impl DesktopApp {
     pub fn new() -> Self {
         Self {
             instance: HINSTANCE::default(),
+            self_ptr: Cell::new(std::ptr::null_mut()),
             scheduler: UiAnimationScheduler::new(),
             hwnd: HWND::default(),
             control_hwnd: HWND::default(),
@@ -646,6 +686,31 @@ impl DesktopApp {
             display_topology_window_sync_pending: false,
             updating_display_topology: false,
             mouse_down: false,
+            last_mouse_point: POINT {
+                x: i32::MIN,
+                y: i32::MIN,
+            },
+            drag_session: crate::core::drag_session::DragSession::new(),
+            drag_group_origin_x: 0,
+            drag_group_origin_y: 0,
+            collected_keys_cache: HashSet::new(),
+            containers: Vec::new(),
+            items_oo: Vec::new(),
+            widget_instances: Vec::new(),
+            widget_container_ptrs: Vec::new(),
+            desktop_grid_ptr: crate::app::app_host::null_container_ptr(),
+            container_widget_data: HashMap::new(),
+            dock_container_ptrs: Vec::new(),
+            dock_folder_target_cache: RefCell::new(HashMap::new()),
+            dock_usage_stats: HashMap::new(),
+            widget_action: WidgetAction::None,
+            mouse_down_widget_index: usize::MAX,
+            popup_widget_index: usize::MAX,
+            interaction_pinned_widget_id: String::new(),
+            marquee_active: false,
+            marquee_rect: RECT::default(),
+            marquee_widget_index: usize::MAX,
+            marquee_dock_folder_popup: false,
             primary_monitor_id: String::new(),
             last_monitor_page_id: String::new(),
             page_offset: 0,
@@ -666,6 +731,15 @@ impl DesktopApp {
             desktop_passthrough_hold_active: false,
             tray_icon_controller: TrayIconController::new(),
         }
+    }
+
+    /// Stores the stable self pointer used by the host-trait callbacks.
+    ///
+    /// # Safety
+    /// The caller must keep this `DesktopApp` boxed for the whole message loop.
+    pub unsafe fn install_self_pointer(&mut self) {
+        let pointer = self as *mut DesktopApp;
+        self.self_ptr.set(pointer);
     }
 
     /// Legacy static `WndProc` adapter.

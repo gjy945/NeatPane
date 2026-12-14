@@ -224,3 +224,24 @@ impl DesktopApp {
         }
     }
 }
+
+impl DesktopApp {
+    /// Legacy `InvalidateDockContainers`.
+    pub(crate) fn invalidate_dock_containers(&mut self) {
+        for container in &self.dock_container_ptrs {
+            if container.is_null() {
+                continue;
+            }
+            // SAFETY: dock containers live in the app-owned runtime tree.
+            let container: &mut dyn crate::core::container::Container = unsafe { &mut **container };
+            container.invalidate_slots();
+        }
+    }
+
+    /// Legacy `InvalidateDragStaticScene`.
+    pub(crate) fn invalidate_drag_static_scene(&mut self) {
+        self.drag_session.invalidate_static_scene();
+        // The drag render cache and backdrop recollect flag land with
+        // `app_drag_lifecycle.rs`.
+    }
+}

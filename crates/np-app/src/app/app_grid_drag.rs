@@ -3,13 +3,14 @@
 //! Monitor work-area rebuild, page dimensions and icon spacing. The drag
 //! planning half is ported alongside the drag session modules.
 
-use windows::Win32::Foundation::{LPARAM, RECT};
+use windows::Win32::Foundation::{LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::EnumDisplayMonitors;
 
 use crate::app::desktop_app::DesktopApp;
 use crate::constants::{
     CELL_WIDTH, GAP_PERCENT_X, GAP_PERCENT_Y, GRID_MARGIN_X, GRID_MARGIN_Y, MIN_CELL_HEIGHT,
 };
+use crate::app::grid_geometry::find_grid_page;
 use crate::types::{GridPage, MonitorEnumContext};
 
 impl DesktopApp {
@@ -196,5 +197,465 @@ impl DesktopApp {
             &mut page.cell_height,
             &mut page.gap_y,
         );
+    }
+}
+
+/// One planned item move inside [`DesktopApp::build_selected_move`].
+#[derive(Debug, Clone)]
+struct PendingGridMove {
+    index: usize,
+    cell: crate::types::GridCell,
+}
+
+impl DesktopApp {
+    /// Legacy `GridPageFromPoint`.
+    #[must_use]
+    pub(crate) fn grid_page_from_point(&self, point: POINT) -> Option<&GridPage> {
+        let found = self.grid_pages.iter().find(|page| {
+            let in_bounds = point.x >= page.bounds.left
+                && point.x < page.bounds.right
+                && point.y >= page.bounds.top
+                && point.y < page.bounds.bottom;
+            let in_work_area = point.x >= page.work_area.left
+                && point.x < page.work_area.right
+                && point.y >= page.work_area.top
+                && point.y < page.work_area.bottom;
+            in_bounds || in_work_area
+        });
+        found.or_else(|| self.get_first_page_grid_page())
+    }
+
+    /// Legacy `GetGridAxisIndexFromPoint`.
+    #[must_use]
+    pub(crate) fn get_grid_axis_index_from_point(
+        page: &GridPage,
+        coordinate: i32,
+        horizontal: bool,
+    ) -> i32 {
+        let count = if horizontal { page.columns } else { page.rows };
+        if count <= 1 {
+            return 0;
+        }
+        let mut best_index = 0;
+        let mut best_distance = i32::MAX;
+        for index in 0..count {
+            let origin = if horizontal {
+                page.work_area.left + page.margin_x
+            } else {
+                page.work_area.top + page.margin_y
+            };
+            let left = origin
+                + crate::app::grid_geometry::get_grid_axis_offset(page, index, horizontal);
+            let center = left
+                + if horizontal {
+                    page.cell_width
+                } else {
+                    page.cell_height
+                } / 2;
+            let distance = (coordinate - center).abs();
+            if distance < best_distance {
+                best_distance = distance;
+                best_index = index;
+            }
+        }
+        best_index
+    }
+
+    /// Legacy `CellFromPoint`.
+    #[must_use]
+    pub(crate) fn cell_from_point(&self, point: POINT) -> crate::types::GridCell {
+        let mut cell = crate::types::GridCell::default();
+        let Some(page) = self.grid_page_from_point(point) else {
+            return cell;
+        };
+        cell.page_id = page.id.clone();
+        cell.column = Self::get_grid_axis_index_from_point(page, point.x, true);
+        cell.row = Self::get_grid_axis_index_from_point(page, point.y, false);
+        cell
+    }
+
+    /// Legacy `CellFromPointForDrag`.
+    #[must_use]
+    pub(crate) fn cell_from_point_for_drag(&self, point: POINT) -> crate::types::GridCell {
+        let mut cell = crate::types::GridCell::default();
+        let Some(page) = self.grid_page_from_point(point) else {
+            return cell;
+        };
+        cell.page_id = page.id.clone();
+        let axis_index_for_drag = |horizontal: bool| -> i32 {
+            let count = if horizontal { page.columns } else { page.rows };
+            let coordinate = if horizontal { point.x } else { point.y };
+            let margin = if horizontal { page.margin_x } else { page.margin_y };
+            let cell_size = if horizontal {
+                page.cell_width
+            } else {
+                page.cell_height
+            };
+            let origin = if horizontal {
+                page.work_area.left + margin
+            } else {
+                page.work_area.top + margin
+            };
+            for index in 0..count {
+                let cell_left =
+                    origin + crate::app::grid_geometry::get_grid_axis_offset(page, index, horizontal);
+                let cell_right = cell_left + cell_size;
+                if coordinate < cell_right {
+                    return index;
+                }
+            }
+            count - 1
+        };
+        cell.column = axis_index_for_drag(true);
+        cell.row = axis_index_for_drag(false);
+        cell
+    }
+
+    /// Legacy `IsGridAreaOccupiedByUnselected`.
+    #[must_use]
+    pub(crate) fn is_grid_area_occupied_by_unselected(
+        &self,
+        cell: &crate::types::GridCell,
+        span: crate::types::GridSpan,
+    ) -> bool {
+        let overlaps = |other: &crate::types::GridCell, other_span: crate::types::GridSpan| {
+            let right1 = cell.column + span.columns.max(1);
+            let bottom1 = cell.row + span.rows.max(1);
+            let right2 = other.column + other_span.columns.max(1);
+            let bottom2 = other.row + other_span.rows.max(1);
+            cell.column < right2
+                && right1 > other.column
+                && cell.row < bottom2
+                && bottom1 > other.row
+        };
+        for item in &self.items {
+            if item.selected || item.name.is_empty() {
+                continue;
+            }
+            if self.is_item_in_any_widget(item) {
+                continue;
+            }
+            if item.grid_cell.page_id != cell.page_id {
+                continue;
+            }
+            if overlaps(&item.grid_cell, item.grid_span) {
+                return true;
+            }
+        }
+        for widget in &self.widgets {
+            if !crate::widgets::collection_group_rules::should_occupy_desktop_grid(
+                self.is_grouped_widget(widget),
+            ) {
+                continue;
+            }
+            if widget.grid_cell.page_id != cell.page_id {
+                continue;
+            }
+            if overlaps(&widget.grid_cell, widget.grid_span) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Legacy `IsGridAreaValid`.
+    #[must_use]
+    pub(crate) fn is_grid_area_valid(
+        cell: &crate::types::GridCell,
+        span: crate::types::GridSpan,
+    ) -> bool {
+        span.columns >= 1 && span.rows >= 1 && cell.column >= 0 && cell.row >= 0
+    }
+
+    /// Legacy `BuildSelectedMove`.
+    #[must_use]
+    pub(crate) fn build_selected_move(
+        &self,
+        mut target_cell: crate::types::GridCell,
+    ) -> Vec<(usize, crate::types::GridCell)> {
+        let mut selected_indexes = Vec::new();
+        let mut min_column = i32::MAX;
+        let mut min_row = i32::MAX;
+        let mut max_column = 0;
+        let mut max_row = 0;
+        for (index, item) in self.items.iter().enumerate() {
+            if item.selected {
+                selected_indexes.push(index);
+                min_column = min_column.min(item.grid_cell.column);
+                min_row = min_row.min(item.grid_cell.row);
+                max_column =
+                    max_column.max(item.grid_cell.column + item.grid_span.columns.max(1));
+                max_row = max_row.max(item.grid_cell.row + item.grid_span.rows.max(1));
+            }
+        }
+        if selected_indexes.is_empty() {
+            return Vec::new();
+        }
+        let Some(page) = find_grid_page(&self.grid_pages, &target_cell.page_id) else {
+            return Vec::new();
+        };
+        let group_columns = (max_column - min_column).max(1);
+        let group_rows = (max_row - min_row).max(1);
+        let stacked = group_columns == 1 && group_rows == 1 && selected_indexes.len() > 1;
+        let spread_columns = if stacked {
+            (selected_indexes.len() as i32).min(page.columns)
+        } else {
+            group_columns
+        };
+        target_cell.column =
+            target_cell.column.clamp(0, (page.columns - spread_columns).max(0));
+        target_cell.row = target_cell.row.clamp(0, (page.rows - group_rows).max(0));
+
+        let mut sequence_index = 0;
+        let mut used_slots: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut moves = Vec::new();
+        for item_index in selected_indexes {
+            let mut moved_cell = target_cell.clone();
+            if stacked {
+                for _attempt in 0..(page.columns * page.rows) {
+                    let column = sequence_index / page.rows;
+                    let row = sequence_index % page.rows;
+                    let mut probe = target_cell.clone();
+                    probe.column += column;
+                    probe.row += row;
+                    sequence_index += 1;
+                    let slot_key = format!(
+                        "{}:{}",
+                        probe.page_id,
+                        crate::app::grid_geometry::slot_from_cell(&self.grid_pages, &probe)
+                    );
+                    if probe.column < page.columns
+                        && probe.row < page.rows
+                        && !used_slots.contains(&slot_key)
+                        && !self.is_grid_area_occupied_by_unselected(
+                            &probe,
+                            self.items[item_index].grid_span,
+                        )
+                    {
+                        moved_cell = probe.clone();
+                        used_slots.insert(slot_key);
+                        break;
+                    }
+                }
+            } else {
+                moved_cell.column +=
+                    self.items[item_index].grid_cell.column - min_column;
+                moved_cell.row += self.items[item_index].grid_cell.row - min_row;
+            }
+
+            if !Self::is_grid_area_valid(&moved_cell, self.items[item_index].grid_span)
+                || self.is_grid_area_occupied_by_unselected(
+                    &moved_cell,
+                    self.items[item_index].grid_span,
+                )
+            {
+                moves.clear();
+                return moves;
+            }
+            moves.push((item_index, moved_cell));
+        }
+        moves
+    }
+
+    /// Legacy `FindBestDropCell`.
+    #[must_use]
+    pub(crate) fn find_best_drop_cell(
+        &self,
+        target_cell: crate::types::GridCell,
+    ) -> crate::types::GridCell {
+        if !self.build_selected_move(target_cell.clone()).is_empty() {
+            return target_cell;
+        }
+        let Some(page) = find_grid_page(&self.grid_pages, &target_cell.page_id) else {
+            return target_cell;
+        };
+        let max_column = page.columns - 1;
+        let max_row = page.rows - 1;
+
+        let current = self.drag_session.current_point();
+        let mouse_down = self.drag_session.mouse_down_point();
+        let dx = current.x - mouse_down.x;
+        let dy = current.y - mouse_down.y;
+        let mut primary_column: i32 = 0;
+        let mut primary_row: i32 = 0;
+        if dx.abs() >= dy.abs() {
+            primary_column = if dx >= 0 { 1 } else { -1 };
+        } else {
+            primary_row = if dy >= 0 { 1 } else { -1 };
+        }
+        if primary_column == 0 && primary_row == 0 {
+            primary_column = 1;
+        }
+
+        let probe_cell = |column: i32, row: i32| -> Option<crate::types::GridCell> {
+            if column < 0 || column > max_column || row < 0 || row > max_row {
+                return None;
+            }
+            let mut probe = target_cell.clone();
+            probe.column += column;
+            probe.row += row;
+            if !self.build_selected_move(probe.clone()).is_empty() {
+                Some(probe)
+            } else {
+                None
+            }
+        };
+
+        for distance in 1..=8 {
+            let column = target_cell.column + primary_column * distance;
+            let row = target_cell.row + primary_row * distance;
+            if column < 0 || column > max_column || row < 0 || row > max_row {
+                break;
+            }
+            if let Some(cell) = probe_cell(primary_column * distance, primary_row * distance) {
+                return cell;
+            }
+        }
+        for distance in 1..=8 {
+            let column = -primary_column * distance;
+            let row = -primary_row * distance;
+            if target_cell.column + column < 0
+                || target_cell.column + column > max_column
+                || target_cell.row + row < 0
+                || target_cell.row + row > max_row
+            {
+                break;
+            }
+            if let Some(cell) = probe_cell(column, row) {
+                return cell;
+            }
+        }
+        for distance in 1..=6i32 {
+            for dc in -distance..=distance {
+                for dr in -distance..=distance {
+                    if dc.abs() != distance && dr.abs() != distance {
+                        continue;
+                    }
+                    if let Some(cell) = probe_cell(dc, dr) {
+                        return cell;
+                    }
+                }
+            }
+        }
+        target_cell
+    }
+
+    /// Legacy `MoveSelectedItemsToCell`.
+    pub(crate) fn move_selected_items_to_cell(&mut self, target_cell: crate::types::GridCell) {
+        let moves = self.build_selected_move(target_cell);
+        if moves.is_empty() {
+            return;
+        }
+        for (index, cell) in moves {
+            self.items[index].slot =
+                crate::app::grid_geometry::slot_from_cell(&self.grid_pages, &cell);
+            self.items[index].grid_cell = cell;
+        }
+        self.layout_items();
+        self.save_layout_slots();
+    }
+
+    /// Legacy `UpdateDragGroupOrigin`.
+    pub(crate) fn update_drag_group_origin(&mut self) {
+        let mut min_column = i32::MAX;
+        let mut min_row = i32::MAX;
+        let mut anchor_page_id = String::new();
+        for item in &self.items {
+            if item.selected {
+                if anchor_page_id.is_empty() {
+                    anchor_page_id = item.grid_cell.page_id.clone();
+                }
+                min_column = min_column.min(item.grid_cell.column);
+                min_row = min_row.min(item.grid_cell.row);
+            }
+        }
+        let group_origin = crate::types::GridCell {
+            page_id: if anchor_page_id.is_empty() {
+                self.get_first_page_grid_page()
+                    .map(|page| page.id.clone())
+                    .unwrap_or_default()
+            } else {
+                anchor_page_id
+            },
+            column: if min_column != i32::MAX { min_column } else { 0 },
+            row: if min_row != i32::MAX { min_row } else { 0 },
+        };
+        let group_rect = crate::app::grid_geometry::get_grid_rect(
+            &self.grid_pages,
+            &group_origin,
+            crate::types::GridSpan::default(),
+        );
+        self.drag_group_origin_x = group_rect.left;
+        self.drag_group_origin_y = group_rect.top;
+    }
+
+    /// Legacy `MigrateSelectedItemsToLastMonitorPage`.
+    pub(crate) fn migrate_selected_items_to_last_monitor_page(&mut self) {
+        if self.grid_pages.is_empty() || self.last_monitor_page_id.is_empty() {
+            return;
+        }
+        let target_page_id = self.last_monitor_page_id.clone();
+        let Some(target_page) = find_grid_page(&self.grid_pages, &target_page_id) else {
+            return;
+        };
+        let target_page = target_page.clone();
+
+        let mut used_slots = std::collections::HashSet::new();
+        for item in &self.items {
+            if item.selected || item.name.is_empty() {
+                continue;
+            }
+            if item.grid_cell.page_id == target_page_id {
+                crate::app::app_desktop_reload::mark_grid_area(&mut used_slots, &item.grid_cell, item.grid_span);
+            }
+        }
+        for widget in &self.widgets {
+            if !self.is_grouped_widget(widget) {
+                crate::app::app_desktop_reload::mark_grid_area(&mut used_slots, &widget.grid_cell, widget.grid_span);
+            }
+        }
+
+        for item in &mut self.items {
+            if !item.selected || item.grid_cell.page_id == target_page_id {
+                continue;
+            }
+            let new_cell = crate::types::GridCell {
+                page_id: target_page_id.clone(),
+                column: item.grid_cell.column.min((target_page.columns - 1).max(0)),
+                row: item.grid_cell.row.min((target_page.rows - 1).max(0)),
+            };
+
+            let mut span = item.grid_span;
+            span.columns = span.columns.clamp(1, target_page.columns.max(1));
+            span.rows = span.rows.clamp(1, target_page.rows.max(1));
+
+            if !crate::app::app_desktop_reload::are_grid_slots_marked(&used_slots, &new_cell, span) {
+                crate::app::app_desktop_reload::mark_grid_area(&mut used_slots, &new_cell, span);
+                item.grid_cell = new_cell;
+                item.grid_span = span;
+                continue;
+            }
+
+            for row in 0..target_page.rows {
+                let mut found = false;
+                for column in 0..target_page.columns {
+                    let try_cell = crate::types::GridCell {
+                        page_id: target_page_id.clone(),
+                        column,
+                        row,
+                    };
+                    if !crate::app::app_desktop_reload::are_grid_slots_marked(&used_slots, &try_cell, span) {
+                        crate::app::app_desktop_reload::mark_grid_area(&mut used_slots, &try_cell, span);
+                        item.grid_cell = try_cell;
+                        item.grid_span = span;
+                        found = true;
+                        break;
+                    }
+                }
+                if found {
+                    break;
+                }
+            }
+        }
     }
 }

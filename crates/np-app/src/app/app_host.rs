@@ -1,13 +1,47 @@
 //! Host trait implementations that connect the runtime object tree to the app.
 
+use std::collections::HashSet;
+
 use windows::Win32::Foundation::{POINT, RECT};
 use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
-use windows::Win32::Graphics::Direct2D::{ID2D1Bitmap, ID2D1RenderTarget};
-use windows::Win32::Graphics::DirectWrite::IDWriteTextFormat;
+use windows::Win32::Graphics::Direct2D::{
+    ID2D1Bitmap, ID2D1DeviceContext, ID2D1RenderTarget, ID2D1SolidColorBrush,
+};
+use windows::Win32::Graphics::DirectWrite::{
+    IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout, DWRITE_WORD_WRAPPING,
+    DWRITE_WORD_WRAPPING_NO_WRAP,
+};
 
 use crate::app::desktop_app::DesktopApp;
-use crate::core::item::ItemRenderHost;
+use crate::core::container::ContainerPtr;
+use crate::core::desktop::{DesktopHost, DockEntryDragInfo};
+use crate::core::dock::{DockHost, DockWindowVisualState};
+use crate::core::drag_session::DragSession;
+use crate::core::drop_model::{DropAction, DropPreviewList, DragSourceList};
+use crate::core::item::{Item, ItemRenderHost};
+use crate::core::slot::{HitRegion, Slot};
 use crate::personalization::PersonalizationSettings;
+use crate::types::{
+    DesktopItem, DesktopWidget, DesktopWidgetType, DockEntry, GridCell, GridPage, GridSpan,
+};
+use crate::widgets::lua_script::LuaWidgetEngine;
+use crate::widgets::widget_base::{WidgetApp, WidgetHit};
+
+impl DesktopApp {
+    /// Mutable view of the app from a host callback.
+    ///
+    /// The app lives in a `Box` for the whole message loop, so the stored
+    /// self pointer stays stable, mirroring the legacy `DesktopApp*` member.
+    #[allow(clippy::mut_from_ref)]
+    fn host_mut(&self) -> Option<&mut DesktopApp> {
+        let pointer = self.self_ptr.get();
+        if pointer.is_null() {
+            return None;
+        }
+        // SAFETY: `self_ptr` is set once after boxing and never moves.
+        Some(unsafe { &mut *pointer })
+    }
+}
 
 impl ItemRenderHost for DesktopApp {
     fn resolved_personalization(&self) -> PersonalizationSettings {
@@ -96,6 +130,912 @@ impl ItemRenderHost for DesktopApp {
     }
 }
 
-/// Keeps the unused imports referenced while the widget host lands.
-const _: Option<POINT> = None;
-const _: Option<IDWriteTextFormat> = None;
+impl WidgetApp for DesktopApp {
+    fn dwrite_factory(&self) -> Option<IDWriteFactory> {
+        self.dwrite_factory.clone()
+    }
+
+    fn d2d_factory(&self) -> Option<windows::Win32::Graphics::Direct2D::ID2D1Factory1> {
+        self.d2d_factory.clone()
+    }
+
+    fn personalization(&self) -> Option<PersonalizationSettings> {
+        self.settings_window
+            .as_ref()
+            .map(|window| window.personalization_.clone())
+    }
+
+    fn component_spacing_scale(&self) -> f32 {
+        self.component_spacing_scale
+    }
+
+    fn categorized_widget_tab_font_size(&self) -> f32 {
+        DesktopApp::categorized_widget_tab_font_size(self)
+    }
+
+    fn is_grouped_widget(&self, widget: &DesktopWidget) -> bool {
+        DesktopApp::is_grouped_widget(self, widget)
+    }
+
+    fn widget_page_gap(&self, page_id: &str) -> Option<(i32, i32)> {
+        crate::app::grid_geometry::find_grid_page(&self.grid_pages, page_id)
+            .map(|page| (page.gap_x, page.gap_y))
+    }
+
+    fn desktop_grid_pages(&self) -> Vec<GridPage> {
+        self.grid_pages.clone()
+    }
+
+    fn item_font_weight(&self) -> i32 {
+        self.item_font_weight
+    }
+
+    fn item_font_size(&self) -> f32 {
+        self.item_font_size
+    }
+
+    fn item_text_format(&self) -> Option<IDWriteTextFormat> {
+        self.item_text_format.clone()
+    }
+
+    fn cached_item_text_layout(&self, key: &str) -> Option<IDWriteTextLayout> {
+        self.item_text_layout_cache.borrow().get(key).cloned()
+    }
+
+    fn store_item_text_layout(&self, key: String, layout: IDWriteTextLayout) {
+        self.item_text_layout_cache.borrow_mut().insert(key, layout);
+    }
+
+    fn draw_styled_item_text_layout(
+        &self,
+        context: &ID2D1RenderTarget,
+        layout: &IDWriteTextLayout,
+        shadow_key: &str,
+        origin: (f32, f32),
+        size: (f32, f32),
+        layout_scale: f32,
+        opacity: f32,
+        light_theme: bool,
+    ) {
+        DesktopApp::draw_styled_item_text_layout(
+            self,
+            context,
+            layout,
+            shadow_key,
+            origin,
+            size,
+            layout_scale,
+            opacity,
+            light_theme,
+        );
+    }
+
+    fn draw_d2d_text(
+        &self,
+        context: &ID2D1RenderTarget,
+        text: &str,
+        rect: RECT,
+        format: Option<&IDWriteTextFormat>,
+        color: D2D1_COLOR_F,
+        wrapping: DWRITE_WORD_WRAPPING,
+    ) {
+        DesktopApp::draw_d2d_text(self, context, text, rect, format, color, wrapping);
+    }
+
+    fn saved_page_ids(&self) -> Vec<String> {
+        self.saved_page_ids.clone()
+    }
+
+    fn grid_page_count(&self) -> usize {
+        self.grid_pages.len()
+    }
+
+    fn mouse_down(&self) -> bool {
+        self.mouse_down
+    }
+
+    fn pending_guide_action(&self) -> WidgetHit {
+        WidgetHit::None
+    }
+
+    fn standalone_widget_frame_rect(&self, data: &DesktopWidget) -> RECT {
+        self.get_standalone_widget_frame_rect(data)
+    }
+
+    fn standalone_widget_move_handle_rect(&self, data: &DesktopWidget) -> RECT {
+        self.get_standalone_widget_move_handle_rect(data)
+    }
+
+    fn standalone_widget_resize_handle_rect(&self, data: &DesktopWidget) -> RECT {
+        self.get_standalone_widget_resize_handle_rect(data)
+    }
+
+    fn to_d2d_rect(&self, rect: RECT) -> windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F {
+        DesktopApp::to_d2d_rect_impl(rect)
+    }
+
+    fn widget_engine(&self) -> Option<*mut dyn LuaWidgetEngine> {
+        None
+    }
+
+    fn item_render_host_ptr(&self) -> *mut dyn ItemRenderHost {
+        self as *const DesktopApp as *mut DesktopApp as *mut dyn ItemRenderHost
+    }
+
+    fn find_item_index_by_key(&self, key: &str) -> Option<usize> {
+        DesktopApp::find_item_index_by_key(self, key)
+    }
+
+    fn desktop_item_ptr(&self, index: usize) -> Option<*mut DesktopItem> {
+        self.items
+            .get(index)
+            .map(|item| item as *const DesktopItem as *mut DesktopItem)
+    }
+
+    fn desktop_item_count(&self) -> usize {
+        self.items.len()
+    }
+
+    fn is_item_in_any_widget(&self, index: usize) -> bool {
+        self.items
+            .get(index)
+            .is_some_and(|item| DesktopApp::is_item_in_any_widget(self, item))
+    }
+
+    fn visible_collection_item_bounds(&self, index: usize) -> RECT {
+        self.items.get(index).map_or(RECT::default(), |item| item.bounds)
+    }
+
+    fn drag_session_active(&self) -> bool {
+        self.drag_session.is_active()
+    }
+
+    fn execute_widget_drop(
+        &self,
+        _source_items: &[*mut dyn Item],
+        _origin: ContainerPtr,
+        _target: ContainerPtr,
+        _target_slot: *mut Slot,
+        _region: HitRegion,
+        _mods: i32,
+    ) {
+        // The widget drop pipelines land with `app_drop_execution.rs`.
+    }
+
+    fn fluent_icon_text_format(&self) -> Option<IDWriteTextFormat> {
+        self.fluent_icon_text_format.clone()
+    }
+
+    fn category_settings(&self) -> crate::category_settings::CategorySettings {
+        self.category_settings.clone()
+    }
+
+    fn draw_widget_panel_background(
+        &self,
+        context: &ID2D1DeviceContext,
+        frame: RECT,
+        radius: f32,
+        fill: D2D1_COLOR_F,
+        border: D2D1_COLOR_F,
+        selected: bool,
+        stroke_width: f32,
+        appearance_override: Option<&PersonalizationSettings>,
+        register_backdrop: bool,
+    ) {
+        DesktopApp::draw_widget_panel_background_impl(
+            self,
+            context,
+            frame,
+            radius,
+            fill,
+            border,
+            selected,
+            stroke_width,
+            appearance_override,
+            register_backdrop,
+        );
+    }
+
+    fn draw_privacy_fa_icon(&self, context: &ID2D1RenderTarget, rect: RECT, is_directory: bool) {
+        DesktopApp::draw_privacy_fa_icon(self, context, rect, is_directory);
+    }
+
+    fn fallback_list_item_text_format(&self) -> Option<IDWriteTextFormat> {
+        self.list_item_text_format.clone()
+    }
+
+    fn last_mouse_point(&self) -> POINT {
+        self.last_mouse_point
+    }
+
+    fn is_light_content_theme(&self) -> bool {
+        DesktopApp::is_light_content_theme(self)
+    }
+
+    fn solid_brush(
+        &self,
+        context: &ID2D1RenderTarget,
+        color: D2D1_COLOR_F,
+    ) -> Option<ID2D1SolidColorBrush> {
+        self.cached_brush(context, color)
+    }
+
+    fn external_drag_active(&self) -> bool {
+        false
+    }
+
+    fn external_drag_has_shortcut(&self) -> bool {
+        false
+    }
+
+    fn widget_ptr_by_id(&self, id: &str) -> Option<*mut DesktopWidget> {
+        self.find_widget_index_by_id(id).map(|index| {
+            // SAFETY: `index` comes from the model and stays in bounds.
+            unsafe { self.widgets.as_ptr().add(index) as *mut DesktopWidget }
+        })
+    }
+
+    fn widget_index_by_id(&self, id: &str) -> Option<usize> {
+        self.find_widget_index_by_id(id)
+    }
+
+    fn drag_session_source_uses_file_group_insertion(&self) -> bool {
+        self.drag_session
+            .source_list()
+            .uses_file_group_source_insertion()
+    }
+
+    fn drag_session_origin_matches(&self, container: ContainerPtr) -> bool {
+        self.drag_session.source() == Some(container)
+    }
+
+    fn drag_session_action_is_move(&self) -> bool {
+        self.drag_session.is_move_action()
+    }
+
+    fn execute_file_group_drop(
+        &self,
+        _source_items: &[*mut dyn Item],
+        _origin: ContainerPtr,
+        _target: ContainerPtr,
+        _target_slot: *mut Slot,
+        _region: HitRegion,
+        _mods: i32,
+        _force_append_labels: bool,
+    ) {
+        // Lands with `app_drop_execution.rs`.
+    }
+
+    fn execute_file_group_hosted_drop(
+        &self,
+        _source_items: &[*mut dyn Item],
+        _origin: ContainerPtr,
+        _hosted_target: ContainerPtr,
+        _target_slot: *mut Slot,
+        _region: HitRegion,
+        _mods: i32,
+        _search_active: bool,
+    ) {
+        // Lands with `app_drop_execution.rs`.
+    }
+
+    fn move_folder_mappings_to_file_group(
+        &self,
+        _source_items: &[*mut dyn Item],
+        _group_index: usize,
+        _insert_index: usize,
+    ) {
+        // Lands with `app_widget_grouping.rs`.
+    }
+
+    fn invalidate_window(&self) {
+        if self.hwnd.0.is_null() {
+            return;
+        }
+        // SAFETY: plain invalidation of the app-owned overlay window.
+        unsafe {
+            let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);
+        }
+    }
+
+    fn drag_session_source_has_collection_entries(&self) -> bool {
+        self.drag_session
+            .source_list()
+            .has_collection_group_entries
+    }
+
+    fn drag_session_current_point(&self) -> POINT {
+        self.drag_session.current_point()
+    }
+
+    fn execute_collection_group_drop(
+        &self,
+        _source_items: &[*mut dyn Item],
+        _origin: ContainerPtr,
+        _target: ContainerPtr,
+        _target_slot: *mut Slot,
+        _region: HitRegion,
+        _mods: i32,
+        _force_append: bool,
+    ) {
+        // Lands with `app_drop_execution.rs`.
+    }
+
+    fn draw_d2d_rounded_rectangle_stroke(
+        &self,
+        context: &ID2D1RenderTarget,
+        rect: RECT,
+        radius: f32,
+        fill: D2D1_COLOR_F,
+        stroke: D2D1_COLOR_F,
+        stroke_width: f32,
+    ) {
+        DesktopApp::draw_d2d_rounded_rectangle_stroke_impl(
+            self,
+            context,
+            rect,
+            radius,
+            fill,
+            stroke,
+            stroke_width,
+        );
+    }
+}
+
+impl DesktopHost for DesktopApp {
+    fn collected_keys_contains(&self, key: &str) -> bool {
+        self.collected_keys_cache.contains(key)
+    }
+
+    fn hit_test_item(&self, pt: POINT) -> Option<usize> {
+        self.hit_test_icon(pt)
+    }
+
+    fn cell_from_point_for_drag(&self, pt: POINT) -> GridCell {
+        DesktopApp::cell_from_point_for_drag(self, pt)
+    }
+
+    fn move_dock_items_to_desktop(&self, _items: &[*mut dyn Item], _target: GridCell) {
+        // Lands with `app_dock_drop.rs`.
+    }
+
+    fn is_dock_container(&self, container: ContainerPtr) -> bool {
+        self.dock_container_ptrs
+            .iter()
+            .any(|candidate| std::ptr::addr_eq(*candidate, container))
+    }
+
+    fn is_file_group_container(&self, container: ContainerPtr) -> bool {
+        self.widget_data_for_container(container)
+            .is_some_and(|data| {
+                // SAFETY: widget data lives in the app-owned model.
+                unsafe { (*data).widget_type == DesktopWidgetType::FileGroup }
+            })
+    }
+
+    fn drag_session_source_is_dock(&self) -> bool {
+        self.drag_session
+            .source()
+            .is_some_and(|source| self.is_dock_container(source))
+    }
+
+    fn dock_entry_info(&self, _item: *mut dyn Item) -> Option<DockEntryDragInfo> {
+        None
+    }
+
+    fn widget_type_by_id(&self, id: &str) -> Option<DesktopWidgetType> {
+        self.find_widget_index_by_id(id)
+            .map(|index| self.widgets[index].widget_type)
+    }
+
+    fn widget_index_by_id(&self, id: &str) -> Option<usize> {
+        self.find_widget_index_by_id(id)
+    }
+
+    fn widget_grid_span(&self, index: usize) -> Option<GridSpan> {
+        self.widgets.get(index).map(|widget| widget.grid_span)
+    }
+
+    fn widget_count(&self) -> usize {
+        self.widgets.len()
+    }
+
+    fn widget_ptr(&self, index: usize) -> Option<*mut DesktopWidget> {
+        self.widgets
+            .get(index)
+            .map(|widget| widget as *const DesktopWidget as *mut DesktopWidget)
+    }
+
+    fn is_grouped_widget(&self, widget: &DesktopWidget) -> bool {
+        DesktopApp::is_grouped_widget(self, widget)
+    }
+
+    fn item_count(&self) -> usize {
+        self.items.len()
+    }
+
+    fn item_ptr(&self, index: usize) -> Option<*mut DesktopItem> {
+        self.items
+            .get(index)
+            .map(|item| item as *const DesktopItem as *mut DesktopItem)
+    }
+
+    fn item_grid_span(&self, index: usize) -> Option<GridSpan> {
+        self.items.get(index).map(|item| item.grid_span)
+    }
+
+    fn is_item_in_any_widget(&self, item: &DesktopItem) -> bool {
+        DesktopApp::is_item_in_any_widget(self, item)
+    }
+
+    fn find_item_index_by_key(&self, key: &str) -> Option<usize> {
+        DesktopApp::find_item_index_by_key(self, key)
+    }
+
+    fn release_widget_from_file_group(&self, _id: &str, _target: GridCell) {
+        // Lands with `app_widget_grouping.rs`.
+    }
+
+    fn drop_selected_items_on_target(&self, _index: usize) {
+        // Lands with `app_drop_execution.rs`.
+    }
+
+    fn save_layout_slots(&self) {
+        if let Some(app) = self.host_mut() {
+            app.save_layout_slots();
+        }
+    }
+
+    fn clear_selection(&self) {
+        let Some(app) = self.host_mut() else {
+            return;
+        };
+        for item in &mut app.items {
+            item.selected = false;
+        }
+        for widget in &mut app.widgets {
+            widget.selected = false;
+        }
+    }
+
+    fn reload_items(&self) {
+        if let Some(app) = self.host_mut() {
+            app.reload_items_with_layout(false);
+        }
+    }
+
+    fn build_drag_source_list(
+        &self,
+        _items: &[*mut dyn Item],
+        origin: ContainerPtr,
+    ) -> DragSourceList {
+        DragSourceList {
+            origin: if origin.is_null() { None } else { Some(origin) },
+            ..DragSourceList::default()
+        }
+    }
+
+    fn build_drop_preview_list(
+        &self,
+        _source: &DragSourceList,
+        _target: ContainerPtr,
+        _slot: Option<*mut Slot>,
+        _region: HitRegion,
+        _mods: i32,
+        _point: POINT,
+    ) -> DropPreviewList {
+        DropPreviewList::default()
+    }
+
+    fn execute_drop_pipeline(&self, _source: DragSourceList, _preview: DropPreviewList) {
+        // Lands with `app_drop_execution.rs`.
+    }
+
+    fn drag_session_active(&self) -> bool {
+        self.drag_session.is_active()
+    }
+
+    fn drag_session_current_point(&self) -> POINT {
+        self.drag_session.current_point()
+    }
+
+    fn drag_session_items(&self) -> Vec<*mut dyn Item> {
+        self.drag_session.items().to_vec()
+    }
+
+    fn drag_session_source(&self) -> Option<ContainerPtr> {
+        self.drag_session.source()
+    }
+
+    fn drag_session_source_list(&self) -> DragSourceList {
+        self.drag_session.source_list().clone()
+    }
+
+    fn drag_session_action(&self) -> DropAction {
+        self.drag_session.action()
+    }
+
+    fn item_icon_rect(&self, bounds: RECT) -> RECT {
+        DesktopApp::get_item_icon_rect(self, bounds)
+    }
+
+    fn find_best_drop_cell(&self, requested: GridCell) -> GridCell {
+        DesktopApp::find_best_drop_cell(self, requested)
+    }
+
+    fn is_grid_area_occupied_by_unselected(&self, cell: GridCell, span: GridSpan) -> bool {
+        DesktopApp::is_grid_area_occupied_by_unselected(self, &cell, span)
+    }
+
+    fn has_selected_move(&self, cell: GridCell) -> bool {
+        !self.build_selected_move(cell).is_empty()
+    }
+
+    fn drag_target_point(&self, pt: POINT) -> POINT {
+        self.get_drag_target_point(pt)
+    }
+
+    fn desktop_grid_ptr(&self) -> ContainerPtr {
+        self.desktop_grid_ptr
+    }
+
+    fn widget_data_for_container(&self, container: ContainerPtr) -> Option<*mut DesktopWidget> {
+        self.container_widget_data
+            .get(&((container as *mut ()) as usize))
+            .copied()
+            .filter(|data| !data.is_null())
+    }
+
+    fn selected_desktop_icon_items(&self) -> Vec<*mut dyn Item> {
+        let Some(app) = self.host_mut() else {
+            return Vec::new();
+        };
+        app.items_oo
+            .iter_mut()
+            .filter(|item| {
+                item.kind() == crate::core::item::ItemKind::DesktopIcon && item.is_selected()
+            })
+            .map(|item| &mut **item as *mut dyn Item)
+            .collect()
+    }
+
+    fn mark_grid_area(&self, used: &mut HashSet<String>, cell: GridCell, span: GridSpan) {
+        crate::app::app_desktop_reload::mark_grid_area(used, &cell, span);
+    }
+
+    fn try_find_free_cell(
+        &self,
+        span: GridSpan,
+        used: &HashSet<String>,
+        landing: &mut GridCell,
+        page_id: &str,
+        start_slot: i32,
+    ) -> bool {
+        if let Some(cell) =
+            DesktopApp::try_find_free_cell(self, span, used, page_id, start_slot)
+        {
+            *landing = cell;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn find_file_group_release_landing(
+        &self,
+        _widget_index: usize,
+        _requested: GridCell,
+        _used: &mut HashSet<String>,
+    ) -> Option<(GridCell, GridSpan)> {
+        None
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn cached_desktop_drop_preview(
+        &self,
+        _has_item_drag: bool,
+        _source: &DragSourceList,
+        _target: ContainerPtr,
+        _slot: Option<*mut Slot>,
+        _region: HitRegion,
+        _mods: i32,
+        _point: POINT,
+    ) -> DropPreviewList {
+        DropPreviewList::default()
+    }
+
+    fn draw_desktop_drop_preview_list(
+        &self,
+        _ctx: &ID2D1DeviceContext,
+        _preview: &DropPreviewList,
+    ) {
+        // Lands with `app_drop_render.rs`.
+    }
+
+    fn draw_d2d_rounded_rectangle_stroke(
+        &self,
+        ctx: &ID2D1DeviceContext,
+        rect: RECT,
+        radius: f32,
+        fill: D2D1_COLOR_F,
+        stroke: D2D1_COLOR_F,
+        width: f32,
+    ) {
+        DesktopApp::draw_d2d_rounded_rectangle_stroke_impl(
+            self, ctx, rect, radius, fill, stroke, width,
+        );
+    }
+}
+
+impl DockHost for DesktopApp {
+    fn dock_settings(&self) -> &crate::dock_settings::DockSettings {
+        &self.dock_settings
+    }
+
+    fn dock_entry_count(&self) -> usize {
+        self.dock_entries.len()
+    }
+
+    fn dock_entry_at(&self, index: usize) -> Option<DockEntry> {
+        self.dock_entries.get(index).cloned()
+    }
+
+    fn set_dock_entry_selected(&self, index: usize, selected: bool) {
+        let Some(app) = self.host_mut() else {
+            return;
+        };
+        if let Some(entry) = app.dock_entries.get_mut(index) {
+            entry.selected = selected;
+        }
+    }
+
+    fn dock_main_entry_count(&self) -> usize {
+        DesktopApp::dock_main_entry_count(self)
+    }
+
+    fn dock_folder_entry_count(&self) -> usize {
+        DesktopApp::dock_folder_entry_count(self)
+    }
+
+    fn is_recycle_bin_dock_entry(&self, entry: &DockEntry) -> bool {
+        DesktopApp::is_recycle_bin_dock_entry(self, entry)
+    }
+
+    fn is_folder_dock_entry(&self, entry: &DockEntry) -> bool {
+        DesktopApp::is_folder_dock_entry(self, entry)
+    }
+
+    fn resolve_dock_folder_target(
+        &self,
+        entry: &DockEntry,
+    ) -> crate::item_location::FolderTarget {
+        DesktopApp::resolve_dock_folder_target(self, entry)
+    }
+
+    fn find_item_index_by_key(&self, key: &str) -> Option<usize> {
+        DesktopApp::find_item_index_by_key(self, key)
+    }
+
+    fn desktop_item_count(&self) -> usize {
+        self.items.len()
+    }
+
+    fn desktop_item_name(&self, index: usize) -> String {
+        self.items.get(index).map_or_else(String::new, |item| item.name.clone())
+    }
+
+    fn desktop_item_path(&self, index: usize) -> String {
+        self.items
+            .get(index)
+            .map_or_else(String::new, |item| item.parsing_name.clone())
+    }
+
+    fn desktop_item_icon(
+        &self,
+        index: usize,
+    ) -> Option<windows::Win32::Graphics::Gdi::HBITMAP> {
+        self.items
+            .get(index)
+            .and_then(|item| item.icon_bitmap.as_ref())
+            .map(crate::types::OwnedBitmap::handle)
+    }
+
+    fn desktop_item_layout_key(&self, index: usize) -> String {
+        self.items
+            .get(index)
+            .map_or_else(String::new, |item| item.layout_key.clone())
+    }
+
+    fn desktop_item_selected(&self, index: usize) -> bool {
+        self.items.get(index).is_some_and(|item| item.selected)
+    }
+
+    fn set_desktop_item_selected(&self, index: usize, selected: bool) {
+        let Some(app) = self.host_mut() else {
+            return;
+        };
+        if let Some(item) = app.items.get_mut(index) {
+            item.selected = selected;
+        }
+    }
+
+    fn widget_title(&self, id: &str) -> Option<String> {
+        self.find_widget_index_by_id(id)
+            .map(|index| self.widgets[index].title.clone())
+    }
+
+    fn find_widget_index_by_id(&self, id: &str) -> Option<usize> {
+        DesktopApp::find_widget_index_by_id(self, id)
+    }
+
+    fn widget_type(&self, index: usize) -> Option<DesktopWidgetType> {
+        self.widgets.get(index).map(|widget| widget.widget_type)
+    }
+
+    fn drag_session_active(&self) -> bool {
+        self.drag_session.is_active()
+    }
+
+    fn drag_session_items(&self) -> Vec<*mut dyn Item> {
+        self.drag_session.items().to_vec()
+    }
+
+    fn drag_session_source_is_dock(&self) -> bool {
+        self.drag_session
+            .source()
+            .is_some_and(|source| self.is_dock_container(source))
+    }
+
+    fn drag_session_source_list_has_widgets(&self) -> bool {
+        self.drag_session.source_list().has_widgets
+    }
+
+    fn widget_action_is_move(&self) -> bool {
+        false
+    }
+
+    fn mouse_down_widget_index(&self) -> Option<usize> {
+        None
+    }
+
+    fn grid_page_from_point(&self, pt: POINT) -> Option<GridPage> {
+        DesktopApp::grid_page_from_point(self, pt).cloned()
+    }
+
+    fn grid_page_item_icon_size(&self, page: &GridPage) -> i32 {
+        DesktopApp::get_grid_page_item_icon_size(self, page)
+    }
+
+    fn component_edge_margin(&self, page: &GridPage, vertical: bool) -> i32 {
+        DesktopApp::get_component_edge_margin(self, page, vertical)
+    }
+
+    fn component_spacing_scale(&self) -> f32 {
+        self.component_spacing_scale
+    }
+
+    fn grid_pages(&self) -> Vec<GridPage> {
+        self.grid_pages.clone()
+    }
+
+    fn dwrite_factory(&self) -> Option<IDWriteFactory> {
+        self.dwrite_factory.clone()
+    }
+
+    fn is_light_content_theme(&self) -> bool {
+        DesktopApp::is_light_content_theme(self)
+    }
+
+    fn last_mouse_point(&self) -> POINT {
+        self.last_mouse_point
+    }
+
+    fn settings_personalization(&self) -> Option<PersonalizationSettings> {
+        self.settings_window
+            .as_ref()
+            .map(|window| window.personalization_.clone())
+    }
+
+    fn is_rendering_floating_dock(&self) -> bool {
+        self.rendering_floating_dock
+    }
+
+    fn default_personalization(&self) -> PersonalizationSettings {
+        self.get_resolved_personalization()
+    }
+
+    fn resolved_personalization(&self) -> PersonalizationSettings {
+        DesktopApp::get_resolved_personalization(self)
+    }
+
+    fn draw_widget_panel_background(
+        &self,
+        context: &ID2D1DeviceContext,
+        frame: RECT,
+        radius: f32,
+        fill: D2D1_COLOR_F,
+        border: D2D1_COLOR_F,
+        selected: bool,
+        stroke_width: f32,
+        appearance: Option<&PersonalizationSettings>,
+        register_backdrop: bool,
+    ) {
+        DesktopApp::draw_widget_panel_background_impl(
+            self,
+            context,
+            frame,
+            radius,
+            fill,
+            border,
+            selected,
+            stroke_width,
+            appearance,
+            register_backdrop,
+        );
+    }
+
+    fn draw_d2d_rounded_rectangle(
+        &self,
+        context: &ID2D1DeviceContext,
+        rect: RECT,
+        radius: f32,
+        fill: D2D1_COLOR_F,
+        stroke: D2D1_COLOR_F,
+    ) {
+        DesktopApp::draw_d2d_rounded_rectangle_impl(self, context, rect, radius, fill, stroke);
+    }
+
+    fn draw_d2d_rounded_rectangle_stroke(
+        &self,
+        context: &ID2D1DeviceContext,
+        rect: RECT,
+        radius: f32,
+        fill: D2D1_COLOR_F,
+        stroke: D2D1_COLOR_F,
+        width: f32,
+    ) {
+        DesktopApp::draw_d2d_rounded_rectangle_stroke_impl(
+            self, context, rect, radius, fill, stroke, width,
+        );
+    }
+
+    fn draw_d2d_text_ellipsis(
+        &self,
+        context: &ID2D1DeviceContext,
+        text: &str,
+        rect: RECT,
+        format: Option<&IDWriteTextFormat>,
+        color: D2D1_COLOR_F,
+        _text_alignment: windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_ALIGNMENT,
+        _paragraph_alignment: windows::Win32::Graphics::DirectWrite::DWRITE_PARAGRAPH_ALIGNMENT,
+        _single_line: bool,
+    ) {
+        DesktopApp::draw_d2d_text(
+            self,
+            context,
+            text,
+            rect,
+            format,
+            color,
+            DWRITE_WORD_WRAPPING_NO_WRAP,
+        );
+    }
+}
+
+/// Axis-aligned rectangle intersection test.
+#[must_use]
+pub(crate) fn rect_intersects(a: &RECT, b: &RECT) -> bool {
+    a.left.max(b.left) < a.right.min(b.right) && a.top.max(b.top) < a.bottom.min(b.bottom)
+}
+
+/// Null pointer for a trait-object container slot.
+#[must_use]
+pub(crate) fn null_container_ptr() -> ContainerPtr {
+    // SAFETY: a null fat pointer is never dereferenced by the app.
+    unsafe { std::mem::transmute::<[usize; 2], ContainerPtr>([0, 0]) }
+}
+
+/// Keeps the unused imports referenced while the dock renderer lands.
+const _: Option<DragSession> = None;
+const _: Option<ID2D1Bitmap> = None;
+const _: Option<DockWindowVisualState> = None;
