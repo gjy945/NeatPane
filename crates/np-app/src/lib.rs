@@ -7,6 +7,7 @@
 #![cfg(windows)]
 #![allow(dead_code)]
 
+pub mod atomic_file;
 pub mod constants;
 pub mod core;
 pub mod folder_sort_rules;
