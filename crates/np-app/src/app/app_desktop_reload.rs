@@ -125,7 +125,7 @@ impl DesktopApp {
     }
 
     /// Legacy `FindDockReturnCell`.
-    fn find_dock_return_cell(
+    pub(crate) fn find_dock_return_cell(
         &mut self,
         used: &mut HashSet<String>,
         preferred_page_id: &str,

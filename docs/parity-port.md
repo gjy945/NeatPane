@@ -109,7 +109,7 @@
 - [~] `src/app/app_timer_dispatch.cpp` → `crates/np-app/src/app/app_timer_dispatch.rs`（提示/Shell/拓扑/宿主监视分支已移，弹窗与 OLE 计时器待移）
 - [~] `src/app/app_tray.cpp` → `crates/np-app/src/app/app_tray.rs`
 - [ ] `src/app/app_widget_context_menu.cpp` → `crates/np-app/src/app/app_widget_context_menu.rs`
-- [ ] `src/app/app_widget_grouping.cpp` → `crates/np-app/src/app/app_widget_grouping.rs`
+- [~] `src/app/app_widget_grouping.cpp` → `crates/np-app/src/app/app_widget_grouping.rs`（组件创建/分组增删/释放完成；Lua 引擎加载与弹窗关闭分支待对应套件）
 - [~] `src/app/app_widget_placement.cpp` → `crates/np-app/src/app/app_widget_placement.rs`（占位与挤出已移）
 - [~] `src/app/app_widget_refresh.cpp` → `crates/np-app/src/app/app_widget_refresh.rs`（文件夹枚举已移，自动收集待移）
 - [ ] `src/app/app_window_dispatch.cpp` → `crates/np-app/src/app/app_window_dispatch.rs`

@@ -421,11 +421,13 @@ impl WidgetApp for DesktopApp {
 
     fn move_folder_mappings_to_file_group(
         &self,
-        _source_items: &[*mut dyn Item],
-        _group_index: usize,
-        _insert_index: usize,
+        source_items: &[*mut dyn Item],
+        group_index: usize,
+        insert_index: usize,
     ) {
-        // Lands with `app_widget_grouping.rs`.
+        if let Some(app) = self.host_mut() {
+            app.move_folder_mappings_to_file_group(source_items, group_index, insert_index);
+        }
     }
 
     fn invalidate_window(&self) {
@@ -572,8 +574,10 @@ impl DesktopHost for DesktopApp {
         DesktopApp::find_item_index_by_key(self, key)
     }
 
-    fn release_widget_from_file_group(&self, _id: &str, _target: GridCell) {
-        // Lands with `app_widget_grouping.rs`.
+    fn release_widget_from_file_group(&self, id: &str, target: GridCell) {
+        if let Some(app) = self.host_mut() {
+            app.release_widget_from_file_group(id, target);
+        }
     }
 
     fn drop_selected_items_on_target(&self, _index: usize) {
@@ -718,11 +722,11 @@ impl DesktopHost for DesktopApp {
 
     fn find_file_group_release_landing(
         &self,
-        _widget_index: usize,
-        _requested: GridCell,
-        _used: &mut HashSet<String>,
+        widget_index: usize,
+        requested: GridCell,
+        used: &mut HashSet<String>,
     ) -> Option<(GridCell, GridSpan)> {
-        None
+        self.find_file_group_release_landing_impl(widget_index, requested, used)
     }
 
     #[allow(clippy::too_many_arguments)]
