@@ -73,7 +73,7 @@
 - [ ] `src/app/app_ole_drop_routing.cpp` → `crates/np-app/src/app/app_ole_drop_routing.rs`
 - [ ] `src/app/app_ole_drop_session.cpp` → `crates/np-app/src/app/app_ole_drop_session.rs`
 - [ ] `src/app/app_overlay_render.cpp` → `crates/np-app/src/app/app_overlay_render.rs`
-- [~] `src/app/app_page_grid.cpp` → `crates/np-app/src/app/app_page_grid.rs`（页面映射已完成，组件放置待移）
+- [~] `src/app/app_page_grid.cpp` → `crates/np-app/src/app/app_page_grid.rs`（页面映射/翻页/网格尺寸/首末屏锁定/引导组件已移）
 - [ ] `src/app/app_paint.cpp` → `crates/np-app/src/app/app_paint.rs`
 - [ ] `src/app/app_pointer_context.cpp` → `crates/np-app/src/app/app_pointer_context.rs`
 - [ ] `src/app/app_pointer_down.cpp` → `crates/np-app/src/app/app_pointer_down.rs`
