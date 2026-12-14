@@ -66,11 +66,15 @@ the wallpaper lives elsewhere, so it stays visible. The layer is restored by
 (`neatpane --restore-icons`) after a forced termination. While taken over, the
 surface receives mouse input: a left click selects an item, a double click emits
 `DesktopAction::Open` to the application handler, and a right click opens a
-menu with Open (on an item), New folder, Tidy icons, Refresh and Exit. New
-folder creates `新建文件夹`, `新建文件夹 (2)`, ... in the shell's user desktop
-folder; Tidy discards saved positions and re-places everything; Refresh emits
-`DesktopAction::Refresh` immediately. Mouse coordinates come from `lParam` and
-are mapped to virtual-desktop pixels with `ClientToScreen`.
+menu. On an item it offers Open, Show in folder, Rename and Properties; on the
+background it offers New folder, Tidy icons, Refresh and Exit. Rename shows a
+small modal edit box and emits `DesktopAction::Rename`; the application renames
+the file, carries the old grid placement to the new path and refreshes. Show in
+folder launches Explorer with `/select`, Properties uses `SHObjectProperties`.
+New folder creates `新建文件夹`, `新建文件夹 (2)`, ... in the shell's user
+desktop folder; Tidy discards saved positions and re-places everything; Refresh
+emits `DesktopAction::Refresh` immediately. Mouse coordinates come from `lParam`
+and are mapped to virtual-desktop pixels with `ClientToScreen`.
 
 `ItemVisual::slot` carries each item's page and cell, and `PageGrid` describes a
 page's work area and grid metrics. A left-button drag starts after a 4 px

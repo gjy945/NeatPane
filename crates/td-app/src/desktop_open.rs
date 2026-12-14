@@ -1,12 +1,13 @@
 //! Desktop state controller: opening items, persisting moves and live refresh.
 
 use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use td_core::SavedPlacement;
 use td_render::{DesktopAction, DesktopTarget, DesktopUpdate, IconImage};
 use windows::core::{w, PCWSTR};
-use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::Shell::{SHObjectProperties, ShellExecuteW, SHOP_FILEPATH};
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 use crate::{desktop_icons, desktop_items, desktop_layout, layout_store};
@@ -141,8 +142,108 @@ impl DesktopController {
                 let targets = self.last_targets.clone();
                 Some(self.refresh(&targets))
             }
+            DesktopAction::ShowInFolder { id } => {
+                if let Some(source) = self.sources.get(&id) {
+                    show_in_folder(source);
+                }
+                None
+            }
+            DesktopAction::Properties { id } => {
+                if let Some(source) = self.sources.get(&id) {
+                    show_properties(source);
+                }
+                None
+            }
+            DesktopAction::Rename { id, name } => {
+                let source = self.sources.get(&id).cloned()?;
+                match rename_source(&source, &name) {
+                    Ok(renamed) => {
+                        let new_id = renamed.to_string_lossy().into_owned();
+                        for placement in &mut self.placements {
+                            if placement.item_id == id {
+                                placement.item_id.clone_from(&new_id);
+                            }
+                        }
+                        self.icons.remove(&id);
+                        let targets = self.last_targets.clone();
+                        Some(self.refresh(&targets))
+                    }
+                    Err(error) => {
+                        eprintln!("neatpane: cannot rename {source}: {error}");
+                        None
+                    }
+                }
+            }
         }
     }
+}
+
+fn show_in_folder(source: &str) {
+    let params: Vec<u16> = format!("/select,\"{source}\"")
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    // SAFETY: the parameter string is NUL-terminated and stays alive.
+    unsafe {
+        ShellExecuteW(
+            None,
+            w!("open"),
+            w!("explorer.exe"),
+            PCWSTR(params.as_ptr()),
+            None,
+            SW_SHOWNORMAL,
+        );
+    }
+}
+
+fn show_properties(source: &str) {
+    let path: Vec<u16> = source.encode_utf16().chain(std::iter::once(0)).collect();
+    // SAFETY: the path is NUL-terminated and stays alive for the call.
+    unsafe {
+        let _ = SHObjectProperties(None, SHOP_FILEPATH, PCWSTR(path.as_ptr()), PCWSTR::null());
+    }
+}
+
+/// Renames `source` to `name` inside the same directory.
+fn rename_source(source: &str, name: &str) -> std::io::Result<PathBuf> {
+    let name = name.trim();
+    if name.is_empty()
+        || name == "."
+        || name == ".."
+        || name.ends_with('.')
+        || name.chars().any(|character| {
+            character.is_control()
+                || matches!(
+                    character,
+                    '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|'
+                )
+        })
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "invalid file name",
+        ));
+    }
+
+    let source = Path::new(source);
+    if source.file_name().and_then(|name| name.to_str()) == Some(name) {
+        return Ok(source.to_path_buf());
+    }
+    let parent = source.parent().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "source has no parent directory",
+        )
+    })?;
+    let target = parent.join(name);
+    if target.exists() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            "target already exists",
+        ));
+    }
+    std::fs::rename(source, &target)?;
+    Ok(target)
 }
 
 fn open(source: &str) {
@@ -169,5 +270,41 @@ mod tests {
         let controller = DesktopController::new(Vec::new(), false);
         assert_eq!(controller.item_count(), 0);
         assert_eq!(controller.icon_count(), 0);
+    }
+
+    #[test]
+    fn rename_moves_the_file_and_rejects_bad_names() {
+        let root =
+            std::env::temp_dir().join(format!("neatpane-rename-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("temp root");
+
+        let source = root.join("old.txt");
+        std::fs::write(&source, b"data").expect("source");
+        let source_text = source.to_str().expect("utf-8");
+
+        let renamed = super::rename_source(source_text, "new.txt").expect("rename should succeed");
+        assert!(!source.exists());
+        assert!(renamed.exists());
+        assert_eq!(
+            renamed.file_name().and_then(|name| name.to_str()),
+            Some("new.txt")
+        );
+
+        assert!(super::rename_source(source_text, "a/b.txt").is_err());
+        assert!(super::rename_source(source_text, "..").is_err());
+
+        let other = root.join("other.txt");
+        std::fs::write(&other, b"other").expect("other");
+        assert!(super::rename_source(
+            other.to_str().expect("utf-8"),
+            renamed
+                .file_name()
+                .and_then(|name| name.to_str())
+                .expect("name")
+        )
+        .is_err());
+
+        std::fs::remove_dir_all(&root).expect("cleanup");
     }
 }

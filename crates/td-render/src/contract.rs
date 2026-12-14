@@ -190,6 +190,23 @@ pub enum DesktopAction {
     NewFolder,
     /// Discard saved positions and re-place every item automatically.
     Tidy,
+    /// Reveal the item in an Explorer window.
+    ShowInFolder {
+        /// Item identity.
+        id: String,
+    },
+    /// Open the shell properties dialog for the item.
+    Properties {
+        /// Item identity.
+        id: String,
+    },
+    /// Rename the item; `name` is the new file name without a directory.
+    Rename {
+        /// Item identity.
+        id: String,
+        /// New file name.
+        name: String,
+    },
 }
 
 /// Attaches the renderer to the desktop host and enumerates monitors.

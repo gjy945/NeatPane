@@ -150,7 +150,8 @@ Delivered so far:
 - up to 24 grid columns so a 100+ item desktop fits on one 1920 px screen;
 - thread-timer handling fixed to use the id returned by `SetTimer`;
 - right-click menu actions: new folder with collision-free naming, tidy
-  (discard saved positions and re-place) and immediate refresh.
+  (discard saved positions and re-place), immediate refresh, show in folder,
+  properties and rename with a modal name prompt; rename keeps the grid cell.
 
 Next:
 

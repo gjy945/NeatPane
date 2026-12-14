@@ -1,23 +1,29 @@
 //! Long-running desktop session: host lifetime, item input and recovery.
 
 use std::cell::RefCell;
+use std::path::Path;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use td_core::{GridCell, Point, Rect};
-use windows::core::w;
-use windows::Win32::Foundation::{HWND, POINT};
-use windows::Win32::Graphics::Gdi::ClientToScreen;
+use windows::core::{w, PCWSTR};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{ClientToScreen, GetStockObject, DEFAULT_GUI_FONT, HBRUSH};
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{
-    SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+    GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
+use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, SetFocus};
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, DispatchMessageW, GetCursorPos, GetMessageW,
-    KillTimer, PostQuitMessage, SetForegroundWindow, SetTimer, TrackPopupMenu, TranslateMessage,
-    MF_STRING, MSG, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEMOVE, WM_RBUTTONUP, WM_TIMER,
+    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
+    DispatchMessageW, GetCursorPos, GetMessageW, GetWindowRect, GetWindowTextW, IsDialogMessageW,
+    KillTimer, PostQuitMessage, RegisterClassW, SendMessageW, SetForegroundWindow, SetTimer,
+    SetWindowTextW, ShowWindow, TrackPopupMenu, TranslateMessage, HMENU, MF_SEPARATOR, MF_STRING,
+    MSG, SW_SHOW, TPM_RETURNCMD, TPM_RIGHTBUTTON, WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE,
+    WM_COMMAND, WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_RBUTTONUP, WM_SETFONT, WM_TIMER, WNDCLASSW, WS_CAPTION, WS_CHILD, WS_EX_CLIENTEDGE,
+    WS_EX_DLGMODALFRAME, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
 };
 
 use crate::windows::{WindowsDesktopHost, WindowsRenderBackend};
@@ -34,7 +40,25 @@ const MENU_OPEN: usize = 1;
 const MENU_NEW_FOLDER: usize = 2;
 const MENU_TIDY: usize = 3;
 const MENU_REFRESH: usize = 4;
-const MENU_EXIT: usize = 5;
+const MENU_SHOW_IN_FOLDER: usize = 5;
+const MENU_PROPERTIES: usize = 6;
+const MENU_RENAME: usize = 7;
+const MENU_EXIT: usize = 8;
+const DIALOG_OK: usize = 1;
+const DIALOG_CANCEL: usize = 2;
+const ES_AUTOHSCROLL: u32 = 0x0080;
+const BS_DEFPUSHBUTTON: u32 = 0x0000_0001;
+/// `EM_SETSEL` from the edit control message set.
+const EM_SETSEL: u32 = 0x00B1;
+
+struct RenameDialogState {
+    edit: HWND,
+    result: Option<String>,
+}
+
+thread_local! {
+    static RENAME_DIALOG: RefCell<Option<RenameDialogState>> = const { RefCell::new(None) };
+}
 
 /// Enables Per-Monitor V2 DPI awareness once per process.
 ///
@@ -48,6 +72,198 @@ fn ensure_dpi_awareness() {
         let _ =
             unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     });
+}
+
+/// Reads the current text of a window, trimmed to a reasonable file name.
+fn window_text(hwnd: HWND) -> Option<String> {
+    let mut buffer = vec![0u16; 512];
+    // SAFETY: `buffer` is a valid mutable slice for the call.
+    let length = unsafe { GetWindowTextW(hwnd, &mut buffer) }.max(0) as usize;
+    (length > 0).then(|| String::from_utf16_lossy(&buffer[..length]))
+}
+
+unsafe extern "system" fn rename_dialog_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    match message {
+        WM_COMMAND => {
+            let command = wparam.0 & 0xFFFF;
+            if command == DIALOG_OK {
+                let text = RENAME_DIALOG.with(|state| {
+                    state
+                        .borrow()
+                        .as_ref()
+                        .and_then(|state| window_text(state.edit))
+                });
+                RENAME_DIALOG.with(|state| {
+                    if let Some(state) = state.borrow_mut().as_mut() {
+                        state.result = text;
+                    }
+                });
+                // SAFETY: destroys this dialog; `WM_DESTROY` ends the loop.
+                let _ = unsafe { DestroyWindow(hwnd) };
+                LRESULT(0)
+            } else if command == DIALOG_CANCEL {
+                // SAFETY: destroys this dialog; `WM_DESTROY` ends the loop.
+                let _ = unsafe { DestroyWindow(hwnd) };
+                LRESULT(0)
+            } else {
+                // SAFETY: forwards unhandled messages to the default procedure.
+                unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+            }
+        }
+        WM_CLOSE => {
+            // SAFETY: destroys this dialog; `WM_DESTROY` ends the loop.
+            let _ = unsafe { DestroyWindow(hwnd) };
+            LRESULT(0)
+        }
+        WM_DESTROY => {
+            // SAFETY: ends only the nested rename message loop.
+            unsafe { PostQuitMessage(0) };
+            LRESULT(0)
+        }
+        // SAFETY: forwards unhandled messages to the default procedure.
+        _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
+    }
+}
+
+/// Shows a small modal rename box and returns the accepted name.
+///
+/// Runs a nested message loop on the calling (STA) thread and consumes the
+/// `WM_QUIT` posted by the dialog's `WM_DESTROY`, so the desktop loop is not
+/// affected.
+fn prompt_rename(parent: HWND, initial: &str) -> Option<String> {
+    // SAFETY: every window is created and destroyed on this thread; the class
+    // and the wide strings outlive the calls that use them.
+    unsafe {
+        let scale = GetDpiForWindow(parent).max(96) as f32 / 96.0;
+        let px = |value: i32| (value as f32 * scale).round() as i32;
+        let width = px(420);
+        let height = px(150);
+
+        let mut parent_rect = RECT::default();
+        let (left, top) = if GetWindowRect(parent, &mut parent_rect).is_ok() {
+            (
+                parent_rect.left + (parent_rect.right - parent_rect.left - width) / 2,
+                parent_rect.top + (parent_rect.bottom - parent_rect.top - height) / 2,
+            )
+        } else {
+            (px(320), px(320))
+        };
+
+        let instance = GetModuleHandleW(None).ok()?;
+        let class_name = w!("NeatPaneRenameDialog");
+        let class = WNDCLASSW {
+            lpfnWndProc: Some(rename_dialog_proc),
+            hInstance: instance.into(),
+            hbrBackground: HBRUSH(6usize as *mut core::ffi::c_void),
+            lpszClassName: class_name,
+            ..Default::default()
+        };
+        RegisterClassW(&class);
+
+        let title: Vec<u16> = "重命名 / Rename\0".encode_utf16().collect();
+        let hwnd = CreateWindowExW(
+            WS_EX_DLGMODALFRAME,
+            class_name,
+            PCWSTR(title.as_ptr()),
+            WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU,
+            left,
+            top,
+            width,
+            height,
+            Some(parent),
+            None,
+            Some(instance.into()),
+            None,
+        )
+        .ok()?;
+
+        let empty: Vec<u16> = "\0".encode_utf16().collect();
+        let edit = CreateWindowExW(
+            WS_EX_CLIENTEDGE,
+            w!("EDIT"),
+            PCWSTR(empty.as_ptr()),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(ES_AUTOHSCROLL),
+            px(16),
+            px(16),
+            width - px(32),
+            px(30),
+            Some(hwnd),
+            None,
+            Some(instance.into()),
+            None,
+        )
+        .ok()?;
+        let ok = CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            w!("BUTTON"),
+            w!("确定"),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_DEFPUSHBUTTON),
+            width - px(16) - px(90) * 2 - px(8),
+            height - px(46),
+            px(90),
+            px(30),
+            Some(hwnd),
+            Some(HMENU(DIALOG_OK as *mut core::ffi::c_void)),
+            Some(instance.into()),
+            None,
+        )
+        .ok()?;
+        let cancel = CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            w!("BUTTON"),
+            w!("取消"),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP,
+            width - px(16) - px(90),
+            height - px(46),
+            px(90),
+            px(30),
+            Some(hwnd),
+            Some(HMENU(DIALOG_CANCEL as *mut core::ffi::c_void)),
+            Some(instance.into()),
+            None,
+        )
+        .ok()?;
+
+        let font = GetStockObject(DEFAULT_GUI_FONT);
+        for control in [edit, ok, cancel] {
+            SendMessageW(
+                control,
+                WM_SETFONT,
+                Some(WPARAM(font.0 as usize)),
+                Some(LPARAM(1)),
+            );
+        }
+
+        let initial: Vec<u16> = initial.encode_utf16().chain(std::iter::once(0)).collect();
+        let _ = SetWindowTextW(edit, PCWSTR(initial.as_ptr()));
+        SendMessageW(edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
+        let _ = SetFocus(Some(edit));
+
+        RENAME_DIALOG.with(|state| {
+            *state.borrow_mut() = Some(RenameDialogState { edit, result: None });
+        });
+        let _ = ShowWindow(hwnd, SW_SHOW);
+        let _ = SetForegroundWindow(hwnd);
+
+        let mut message = MSG::default();
+        loop {
+            let status = GetMessageW(&mut message, None, 0, 0);
+            if status.0 <= 0 {
+                break;
+            }
+            if IsDialogMessageW(hwnd, &message).as_bool() {
+                continue;
+            }
+            let _ = TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
+        RENAME_DIALOG.with(|state| state.borrow_mut().take().and_then(|state| state.result))
+    }
 }
 
 /// Keeps the thread in a single-threaded COM apartment while the session lives.
@@ -543,6 +759,15 @@ impl DesktopSession {
         unsafe {
             if hit.is_some() {
                 let _ = AppendMenuW(menu, MF_STRING, MENU_OPEN, w!("打开 / Open"));
+                let _ = AppendMenuW(
+                    menu,
+                    MF_STRING,
+                    MENU_SHOW_IN_FOLDER,
+                    w!("打开文件所在位置 / Show in folder"),
+                );
+                let _ = AppendMenuW(menu, MF_STRING, MENU_RENAME, w!("重命名 / Rename"));
+                let _ = AppendMenuW(menu, MF_STRING, MENU_PROPERTIES, w!("属性 / Properties"));
+                let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
             }
             let _ = AppendMenuW(
                 menu,
@@ -552,6 +777,7 @@ impl DesktopSession {
             );
             let _ = AppendMenuW(menu, MF_STRING, MENU_TIDY, w!("整理图标 / Tidy icons"));
             let _ = AppendMenuW(menu, MF_STRING, MENU_REFRESH, w!("刷新 / Refresh"));
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
             let _ = AppendMenuW(menu, MF_STRING, MENU_EXIT, w!("退出 NeatPane / Exit"));
         }
 
@@ -574,6 +800,17 @@ impl DesktopSession {
 
         match command {
             MENU_OPEN => hit.and_then(|id| self.open(id)),
+            MENU_SHOW_IN_FOLDER => hit.and_then(|id| self.emit(DesktopAction::ShowInFolder { id })),
+            MENU_PROPERTIES => hit.and_then(|id| self.emit(DesktopAction::Properties { id })),
+            MENU_RENAME => {
+                let id = hit?;
+                let initial = Path::new(&id)
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or_default();
+                let name = prompt_rename(hwnd, initial)?;
+                self.emit(DesktopAction::Rename { id, name })
+            }
             MENU_NEW_FOLDER => self.emit(DesktopAction::NewFolder),
             MENU_TIDY => self.emit(DesktopAction::Tidy),
             MENU_REFRESH => self.emit(DesktopAction::Refresh {
