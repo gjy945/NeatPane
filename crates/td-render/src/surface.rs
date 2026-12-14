@@ -33,9 +33,9 @@ use windows::Win32::Graphics::DirectComposition::{
     DCompositionCreateDevice, IDCompositionDevice, IDCompositionTarget, IDCompositionVisual,
 };
 use windows::Win32::Graphics::DirectWrite::{
-    DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED,
-    DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_NORMAL,
-    DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+    DWriteCreateFactory, IDWriteFactory, IDWriteInlineObject, IDWriteTextFormat,
+    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+    DWRITE_FONT_WEIGHT_NORMAL, DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
     DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
     DWRITE_WORD_WRAPPING_NO_WRAP,
 };
@@ -86,7 +86,6 @@ pub(crate) fn take_dropped_files() -> Vec<String> {
 }
 
 const SURFACE_CLASS: &str = "NeatPaneDesktopSurface";
-const GRID_STEP_DIP: f32 = 96.0;
 
 /// A composition surface covering one monitor.
 pub(crate) struct WindowsSurface {
@@ -113,6 +112,7 @@ pub(crate) struct WindowsSurface {
     _device: ID3D11Device,
     vsync: bool,
     drop_target: Option<IDropTarget>,
+    _ellipsis: IDWriteInlineObject,
 }
 
 struct CachedIcon {
@@ -326,6 +326,10 @@ fn build_surface(
     .map_err(platform)?;
     // SAFETY: the text format belongs to this factory and is not shared across
     // threads.
+    let ellipsis: IDWriteInlineObject =
+        unsafe { dwrite_factory.CreateEllipsisTrimmingSign(&text_format) }.map_err(platform)?;
+    // SAFETY: the text format and trimming sign are created above and live as
+    // long as the surface.
     unsafe {
         text_format
             .SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)
@@ -335,6 +339,17 @@ fn build_surface(
             .map_err(platform)?;
         text_format
             .SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)
+            .map_err(platform)?;
+        text_format
+            .SetTrimming(
+                &windows::Win32::Graphics::DirectWrite::DWRITE_TRIMMING {
+                    granularity:
+                        windows::Win32::Graphics::DirectWrite::DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                    delimiter: 0,
+                    delimiterCount: 0,
+                },
+                &ellipsis,
+            )
             .map_err(platform)?;
     }
 
@@ -401,6 +416,7 @@ fn build_surface(
         _bitmap: None,
         vsync: config.vsync,
         drop_target: None,
+        _ellipsis: ellipsis,
     };
     let drop_target: IDropTarget = SurfaceDropTarget.into();
     // SAFETY: `hwnd` is live and OLE is initialized on this thread; a failure
@@ -640,12 +656,6 @@ impl WindowsSurface {
             b: 0.03,
             a: 0.08,
         };
-        let grid_color = D2D1_COLOR_F {
-            r: 1.0,
-            g: 1.0,
-            b: 1.0,
-            a: 0.10,
-        };
         let card_color = D2D1_COLOR_F {
             r: 1.0,
             g: 1.0,
@@ -698,25 +708,10 @@ impl WindowsSurface {
         // Create brushes before BeginDraw so a failure cannot leave the target
         // inside a draw block.
         // SAFETY: the render target is live and used on the creating thread.
-        let (
-            panel,
-            grid,
-            card,
-            label,
-            file,
-            folder,
-            shortcut,
-            other,
-            selected_card,
-            selected_outline,
-        ) = unsafe {
+        let (panel, card, label, file, folder, shortcut, other, selected_card, selected_outline) = unsafe {
             let panel = self
                 .d2d_target
                 .CreateSolidColorBrush(&panel_color, None)
-                .map_err(platform)?;
-            let grid = self
-                .d2d_target
-                .CreateSolidColorBrush(&grid_color, None)
                 .map_err(platform)?;
             let card = self
                 .d2d_target
@@ -752,7 +747,6 @@ impl WindowsSurface {
                 .map_err(platform)?;
             (
                 panel,
-                grid,
                 card,
                 label,
                 file,
@@ -782,29 +776,6 @@ impl WindowsSurface {
             };
             self.d2d_target.FillRectangle(&full, &panel);
 
-            let mut x = GRID_STEP_DIP;
-            while x < width {
-                let line = D2D_RECT_F {
-                    left: x,
-                    top: 0.0,
-                    right: x + 1.0,
-                    bottom: height,
-                };
-                self.d2d_target.FillRectangle(&line, &grid);
-                x += GRID_STEP_DIP;
-            }
-            let mut y = GRID_STEP_DIP;
-            while y < height {
-                let line = D2D_RECT_F {
-                    left: 0.0,
-                    top: y,
-                    right: width,
-                    bottom: y + 1.0,
-                };
-                self.d2d_target.FillRectangle(&line, &grid);
-                y += GRID_STEP_DIP;
-            }
-
             let scale_x = 96.0 / self.dpi.x.max(1) as f32;
             let scale_y = 96.0 / self.dpi.y.max(1) as f32;
             for widget in &self.widgets {
@@ -829,21 +800,23 @@ impl WindowsSurface {
                 self.d2d_target
                     .DrawRoundedRectangle(&shape, &selected_outline, 1.0, None);
 
-                let title: Vec<u16> = widget.title.encode_utf16().collect();
-                let title_rect = D2D_RECT_F {
-                    left: left + 12.0,
-                    top: top + 8.0,
-                    right: right - 12.0,
-                    bottom: top + 30.0,
-                };
-                self.d2d_target.DrawText(
-                    &title,
-                    &self.text_format,
-                    &title_rect,
-                    &label,
-                    D2D1_DRAW_TEXT_OPTIONS_CLIP,
-                    DWRITE_MEASURING_MODE_NATURAL,
-                );
+                if !widget.lines.is_empty() {
+                    let title: Vec<u16> = widget.title.encode_utf16().collect();
+                    let title_rect = D2D_RECT_F {
+                        left: left + 12.0,
+                        top: top + 8.0,
+                        right: right - 12.0,
+                        bottom: top + 30.0,
+                    };
+                    self.d2d_target.DrawText(
+                        &title,
+                        &self.text_format,
+                        &title_rect,
+                        &label,
+                        D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                        DWRITE_MEASURING_MODE_NATURAL,
+                    );
+                }
 
                 let mut line_top = top + 36.0;
                 for line in &widget.lines {

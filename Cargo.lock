@@ -4353,6 +4353,8 @@ dependencies = [
 name = "td-app"
 version = "0.1.0"
 dependencies = [
+ "serde",
+ "serde_json",
  "td-core",
  "td-lua",
  "td-render",

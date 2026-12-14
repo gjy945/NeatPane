@@ -698,6 +698,11 @@ impl DesktopSession {
         if let Some(update) = update {
             self.apply_update(update);
         }
+        // Mouse movement updates item bounds; present right away instead of
+        // waiting for the half-second recovery tick.
+        if message.message == WM_MOUSEMOVE {
+            let _ = self.present();
+        }
     }
 
     fn begin_drag(&mut self, hwnd: HWND, point: Point) {

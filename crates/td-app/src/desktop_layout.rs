@@ -178,10 +178,10 @@ pub fn grid_metrics(area: Rect, dpi: Dpi) -> GridMetrics {
 pub fn grid_metrics_with_reserved(area: Rect, dpi: Dpi, reserved_rows: u32) -> GridMetrics {
     let scale_x = dpi.scale_x();
     let scale_y = dpi.scale_y();
-    let cell_width = (96.0 * scale_x).round().max(48.0) as u32;
-    let cell_height = (116.0 * scale_y).round().max(56.0) as u32;
-    let gap = (8.0 * scale_x).round().max(4.0) as u32;
-    let margin = (16.0 * scale_x).round() as u32;
+    let cell_width = (72.0 * scale_x).round().max(40.0) as u32;
+    let cell_height = (92.0 * scale_y).round().max(48.0) as u32;
+    let gap = (4.0 * scale_x).round().max(2.0) as u32;
+    let margin = (8.0 * scale_x).round() as u32;
 
     let usable_width = area.width().saturating_sub(margin.saturating_mul(2));
     let usable_height = area.height().saturating_sub(margin.saturating_mul(2));
@@ -262,8 +262,8 @@ mod tests {
     #[test]
     fn grid_metrics_fit_the_work_area() {
         let metrics = grid_metrics(Rect::from_xywh(0, 0, 1920, 1040), Dpi::default());
-        assert_eq!(metrics.cell_width, 96);
-        assert_eq!(metrics.cell_height, 116);
+        assert_eq!(metrics.cell_width, 72);
+        assert_eq!(metrics.cell_height, 92);
         assert!(metrics.columns >= 1 && metrics.columns <= 24);
         assert!(metrics.rows >= 1 && metrics.rows <= 10);
         assert!(metrics.margin_x * 2 + metrics.columns * metrics.pitch_x() <= 1920);
@@ -293,9 +293,9 @@ mod tests {
             .iter()
             .find(|visual| visual.id == "item-1")
             .expect("item-1");
-        // margin 16 + 2 * pitch 104, margin 16 + 1 * pitch 124.
-        assert_eq!(item_1.bounds.left, 224);
-        assert_eq!(item_1.bounds.top, 140);
+        // margin 8 + 2 * pitch 76, margin 8 + 1 * pitch 96.
+        assert_eq!(item_1.bounds.left, 160);
+        assert_eq!(item_1.bounds.top, 104);
         assert!(scene
             .placements
             .iter()
@@ -320,13 +320,13 @@ mod tests {
         let lines = ["12:00".to_owned()];
         let scene = build_scene_with_widgets(&items(20), &targets, &HashMap::new(), &[], &lines);
 
-        assert_eq!(scene.grids[0].metrics.rows, 7);
+        assert_eq!(scene.grids[0].metrics.rows, 9);
         assert_eq!(scene.widgets.len(), 1);
         let widget = &scene.widgets[0];
         assert_eq!(widget.title, "时钟 / Clock");
         assert_eq!(widget.lines, lines);
-        // The reserved row starts below seven 116 DIP cells and their gaps.
-        assert!(widget.bounds.top >= 16 + 7 * 124);
+        // The reserved row starts below nine 92 DIP cells and their gaps.
+        assert!(widget.bounds.top >= 8 + 9 * 96);
         assert!(scene
             .visuals
             .iter()

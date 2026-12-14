@@ -8,12 +8,14 @@
 //! for smoke tests and `--restore-icons` repairs a desktop left hidden by a
 //! forced termination.
 
+mod collection_store;
 mod desktop_icons;
 mod desktop_items;
 mod desktop_layout;
 mod desktop_open;
 mod instance;
 mod layout_store;
+mod legacy_import;
 mod quick_search;
 mod settings_store;
 mod widget_preview;
@@ -34,6 +36,8 @@ Usage:
   neatpane --restore-icons Show Explorer desktop icons again
   neatpane --search TEXT   Search desktop items, apps and Everything
   neatpane --widget DIR    Render one widget package frame
+  neatpane --import-legacy DIR
+                           Import layout and wallpaper rules from TidyDesktop
   neatpane --help          Show this help
 ";
 
@@ -62,6 +66,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         Some("--search") => {
             let query = args.next().ok_or("--search needs a query")?;
             quick_search::run(&query)
+        }
+        Some("--import-legacy") => {
+            let source = args.next().ok_or("--import-legacy needs a directory")?;
+            legacy_import::run(&source)?;
+            Ok(())
         }
         Some("--widget") => {
             let directory = args.next().ok_or("--widget needs a package directory")?;
@@ -118,8 +127,23 @@ fn open_session(
 
     let targets = session.targets();
     let mut controller = desktop_open::DesktopController::new(layout_store::load(), take_over);
+    controller.set_groups(collection_store::load());
     let initial = controller.refresh(&targets);
     let (items, icons) = (controller.item_count(), controller.icon_count());
+    if std::env::var_os("NEATPANE_DEBUG_LAYOUT").is_some() {
+        for grid in &initial.grids {
+            eprintln!(
+                "grid {:?} area {:?} metrics {:?}",
+                grid.monitor_id, grid.area, grid.metrics
+            );
+        }
+        for widget in &initial.widgets {
+            eprintln!("widget {:?} {:?}", widget.title, widget.bounds);
+        }
+        for item in initial.items.iter().take(3) {
+            eprintln!("item {:?} {:?}", item.label, item.bounds);
+        }
+    }
 
     session.set_grids(initial.grids);
     session.set_items(initial.items);

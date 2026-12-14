@@ -27,7 +27,7 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, IDYES, MB_ICONWARNING, MB_YESNO};
 
-use crate::{desktop_icons, desktop_items, desktop_layout, layout_store};
+use crate::{collection_store, desktop_icons, desktop_items, desktop_layout, layout_store};
 
 /// Owns the item identities, cached icons and saved positions for a session.
 ///
@@ -41,6 +41,7 @@ pub struct DesktopController {
     last_targets: Vec<DesktopTarget>,
     item_count: usize,
     persist: bool,
+    groups: Vec<collection_store::CollectionGroup>,
 }
 
 impl DesktopController {
@@ -57,7 +58,13 @@ impl DesktopController {
             last_targets: Vec::new(),
             item_count: 0,
             persist,
+            groups: Vec::new(),
         }
+    }
+
+    /// Sets the decorative collection panels drawn behind imported groups.
+    pub fn set_groups(&mut self, groups: Vec<collection_store::CollectionGroup>) {
+        self.groups = groups;
     }
 
     /// Number of desktop items in the last refresh.
@@ -98,14 +105,15 @@ impl DesktopController {
             .collect();
         self.item_count = items.len();
 
-        let lines = [local_time(), "清序桌面 · NeatPane".to_owned()];
-        let scene = desktop_layout::build_scene_with_widgets(
+        let lines = [local_time(), local_date()];
+        let mut scene = desktop_layout::build_scene_with_widgets(
             &items,
             targets,
             &self.icons,
             &self.placements,
             &lines,
         );
+        self.add_group_panels(&mut scene.widgets, &scene.grids);
         if scene.placements != self.placements {
             self.placements = scene.placements;
             if self.persist {
@@ -117,6 +125,42 @@ impl DesktopController {
             items: scene.visuals,
             grids: scene.grids,
             widgets: scene.widgets,
+        }
+    }
+
+    /// Adds one decorative panel per imported collection.
+    fn add_group_panels(
+        &self,
+        widgets: &mut Vec<td_render::WidgetVisual>,
+        grids: &[td_render::PageGrid],
+    ) {
+        for group in &self.groups {
+            let Some(grid) = grids
+                .iter()
+                .find(|grid| grid.monitor_id == group.monitor_id)
+            else {
+                continue;
+            };
+            let metrics = &grid.metrics;
+            let width = group
+                .width
+                .min(metrics.columns.saturating_sub(group.column));
+            if width == 0 {
+                continue;
+            }
+            let left = grid.area.left
+                + metrics.margin_x as i32
+                + group.column as i32 * metrics.pitch_x() as i32;
+            let top = grid.area.top + metrics.margin_y as i32;
+            let right = left + width as i32 * metrics.pitch_x() as i32 - metrics.gap_x as i32;
+            let bottom =
+                top + metrics.rows as i32 * metrics.pitch_y() as i32 - metrics.gap_y as i32;
+            widgets.push(td_render::WidgetVisual {
+                id: format!("group-{}", group.title),
+                title: group.title.clone(),
+                lines: Vec::new(),
+                bounds: td_core::Rect::new(left, top, right, bottom),
+            });
         }
     }
 
@@ -239,6 +283,12 @@ impl DesktopController {
             }
         }
     }
+}
+
+fn local_date() -> String {
+    // SAFETY: `GetLocalTime` only reads the current local time.
+    let now = unsafe { GetLocalTime() };
+    format!("{:04}/{:02}/{:02}", now.wYear, now.wMonth, now.wDay)
 }
 
 fn local_time() -> String {
@@ -485,6 +535,41 @@ mod tests {
         let controller = DesktopController::new(Vec::new(), false);
         assert_eq!(controller.item_count(), 0);
         assert_eq!(controller.icon_count(), 0);
+    }
+
+    #[test]
+    fn imported_groups_become_full_height_panels() {
+        use crate::collection_store::CollectionGroup;
+        use td_core::{GridMetrics, Rect};
+        use td_render::PageGrid;
+
+        let mut controller = DesktopController::new(Vec::new(), false);
+        controller.set_groups(vec![CollectionGroup {
+            title: "开发".into(),
+            monitor_id: "m1".into(),
+            column: 0,
+            width: 3,
+        }]);
+        let grid = PageGrid {
+            page_id: "page-0".into(),
+            monitor_id: "m1".into(),
+            area: Rect::from_xywh(0, 0, 1920, 1020),
+            metrics: GridMetrics {
+                columns: 20,
+                rows: 7,
+                cell_width: 90,
+                cell_height: 115,
+                gap_x: 5,
+                gap_y: 5,
+                margin_x: 10,
+                margin_y: 10,
+            },
+        };
+        let mut widgets = Vec::new();
+        controller.add_group_panels(&mut widgets, &[grid]);
+        assert_eq!(widgets.len(), 1);
+        assert!(widgets[0].lines.is_empty());
+        assert_eq!(widgets[0].bounds, Rect::new(10, 10, 290, 845));
     }
 
     #[test]
