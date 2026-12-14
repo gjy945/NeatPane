@@ -135,8 +135,8 @@
 
 ## core（17 个文件）
 
-- [ ] `src/core/container.cpp` → `crates/np-app/src/core/container.rs`
-- [ ] `src/core/container.h`（声明，并入对应 `.rs`）
+- [x] `src/core/container.cpp` → `crates/np-app/src/core/container.rs`
+- [x] `src/core/container.h`（声明，并入对应 `.rs`）
 - [ ] `src/core/desktop.cpp` → `crates/np-app/src/core/desktop.rs`
 - [ ] `src/core/desktop.h`（声明，并入对应 `.rs`）
 - [ ] `src/core/dock.cpp` → `crates/np-app/src/core/dock.rs`
@@ -146,10 +146,10 @@
 - [ ] `src/core/drag_target_resolver.cpp` → `crates/np-app/src/core/drag_target_resolver.rs`
 - [ ] `src/core/drag_target_resolver.h`（声明，并入对应 `.rs`）
 - [ ] `src/core/drop_model.h`（声明，并入对应 `.rs`）
-- [ ] `src/core/item.cpp` → `crates/np-app/src/core/item.rs`
-- [ ] `src/core/item.h`（声明，并入对应 `.rs`）
-- [ ] `src/core/slot.cpp` → `crates/np-app/src/core/slot.rs`
-- [ ] `src/core/slot.h`（声明，并入对应 `.rs`）
+- [x] `src/core/item.cpp` → `crates/np-app/src/core/item.rs`
+- [x] `src/core/item.h`（声明，并入对应 `.rs`）
+- [x] `src/core/slot.cpp` → `crates/np-app/src/core/slot.rs`
+- [x] `src/core/slot.h`（声明，并入对应 `.rs`）
 - [x] `src/core/slot_contract.h` → `crates/np-app/src/core/slot_contract.rs`
 - [ ] `src/core/widget.h`（声明，并入对应 `.rs`）
 
