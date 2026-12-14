@@ -16,6 +16,7 @@ pub mod app_render_primitives;
 pub mod app_run;
 pub mod app_settings_apply;
 pub mod app_tray;
+pub mod app_widget_refresh;
 pub mod desktop_app;
 pub mod desktop_backdrop_update_rules;
 pub mod grid_geometry;

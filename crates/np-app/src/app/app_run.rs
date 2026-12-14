@@ -310,6 +310,7 @@ impl DesktopApp {
 
         self.load_category_settings_and_apply();
         self.reload_items_with_layout(false);
+        self.register_shell_change_notifications();
         self.start_icon_loader();
         write_diagnostic_log_entry("LoadDesktopItems ok", DiagnosticLogLevel::Info);
         write_diagnostic_log_entry("Layout done", DiagnosticLogLevel::Info);

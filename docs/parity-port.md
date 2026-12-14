@@ -31,7 +31,7 @@
 - [ ] `src/app/app_data_object.cpp` → `crates/np-app/src/app/app_data_object.rs`
 - [~] `src/app/app_desktop_enumeration.cpp` → `crates/np-app/src/app/app_desktop_enumeration.rs`（枚举与显示拓扑已移，背包扫描待移）
 - [~] `src/app/app_desktop_layout.cpp` → `crates/np-app/src/app/app_desktop_layout.rs`（模型布局已移，运行时容器树待移）
-- [~] `src/app/app_desktop_reload.cpp` → `crates/np-app/src/app/app_desktop_reload.rs`
+- [~] `src/app/app_desktop_reload.cpp` → `crates/np-app/src/app/app_desktop_reload.rs`（重载/Shell 通知/图标完成已移，控制窗口分发待移）
 - [ ] `src/app/app_dock_drop.cpp` → `crates/np-app/src/app/app_dock_drop.rs`
 - [ ] `src/app/app_dock_launch.cpp` → `crates/np-app/src/app/app_dock_launch.rs`
 - [~] `src/app/app_dock_layout.cpp` → `crates/np-app/src/app/app_dock_layout.rs`（工作区预留已完成，容器绘制待移）
@@ -111,7 +111,7 @@
 - [ ] `src/app/app_widget_context_menu.cpp` → `crates/np-app/src/app/app_widget_context_menu.rs`
 - [ ] `src/app/app_widget_grouping.cpp` → `crates/np-app/src/app/app_widget_grouping.rs`
 - [ ] `src/app/app_widget_placement.cpp` → `crates/np-app/src/app/app_widget_placement.rs`
-- [ ] `src/app/app_widget_refresh.cpp` → `crates/np-app/src/app/app_widget_refresh.rs`
+- [~] `src/app/app_widget_refresh.cpp` → `crates/np-app/src/app/app_widget_refresh.rs`（文件夹枚举已移，自动收集待移）
 - [ ] `src/app/app_window_dispatch.cpp` → `crates/np-app/src/app/app_window_dispatch.rs`
 - [ ] `src/app/desktop_backdrop_compositor.cpp` → `crates/np-app/src/app/desktop_backdrop_compositor.rs`
 - [ ] `src/app/desktop_backdrop_compositor.h`（声明，并入对应 `.rs`）

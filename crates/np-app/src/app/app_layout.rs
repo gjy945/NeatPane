@@ -640,8 +640,9 @@ impl DesktopApp {
                         preserved_entries.remove(&key);
                     }
                 }
-                // Folder contents are re-enumerated by the folder-mapping
-                // refresh port; this keeps the saved structure intact.
+                if let Some(index) = self.find_widget_index_by_id(&widget_id) {
+                    self.enumerate_folder_mapping_entries(index, true);
+                }
             }
         }
 

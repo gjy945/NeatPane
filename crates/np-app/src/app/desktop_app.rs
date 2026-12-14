@@ -493,6 +493,7 @@ pub struct DesktopApp {
     pub(crate) display_topology_signature: String,
     pub(crate) display_topology_window_sync_pending: bool,
     pub(crate) updating_display_topology: bool,
+    pub(crate) mouse_down: bool,
     pub(crate) primary_monitor_id: String,
     pub(crate) last_monitor_page_id: String,
     pub(crate) page_offset: i32,
@@ -627,6 +628,7 @@ impl DesktopApp {
             display_topology_signature: String::new(),
             display_topology_window_sync_pending: false,
             updating_display_topology: false,
+            mouse_down: false,
             primary_monitor_id: String::new(),
             last_monitor_page_id: String::new(),
             page_offset: 0,
@@ -756,12 +758,48 @@ impl DesktopApp {
                         }
                     }
                     self.refresh_display_topology_if_changed();
+                } else if timer_id == crate::constants::SHELL_CHANGE_TIMER_ID {
+                    // SAFETY: kills the debounce timer owned by the overlay.
+                    unsafe {
+                        let _ = windows::Win32::UI::WindowsAndMessaging::KillTimer(
+                            Some(hwnd),
+                            crate::constants::SHELL_CHANGE_TIMER_ID,
+                        );
+                    }
+                    if !self.mouse_down && !self.reloading {
+                        self.reload_items_with_layout(false);
+                    }
                 }
                 LRESULT(0)
             }
             crate::constants::ICON_LOADED_MESSAGE => {
                 self.on_icon_loaded(lparam);
                 LRESULT(0)
+            }
+            crate::constants::SHELL_CHANGE_MESSAGE => {
+                // SAFETY: debounce timer owned by the overlay window.
+                unsafe {
+                    let _ = windows::Win32::UI::WindowsAndMessaging::SetTimer(
+                        Some(hwnd),
+                        crate::constants::SHELL_CHANGE_TIMER_ID,
+                        crate::constants::SHELL_CHANGE_DEBOUNCE_MS,
+                        None,
+                    );
+                }
+                LRESULT(0)
+            }
+            0x007E => {
+                // WM_DISPLAYCHANGE
+                self.schedule_display_topology_refresh();
+                LRESULT(0)
+            }
+            0x0219 => {
+                // WM_DEVICECHANGE
+                let event = wparam.0 as u32;
+                if matches!(event, 0x0007 | 0x0018 | 0x8000 | 0x8004) {
+                    self.schedule_display_topology_refresh();
+                }
+                LRESULT(1)
             }
             WM_DESTROY => {
                 if self.input_hwnd == hwnd {
