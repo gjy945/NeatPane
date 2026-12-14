@@ -24,8 +24,8 @@ use windows::Win32::Graphics::DirectComposition::{
 };
 use windows::Win32::Graphics::DirectWrite::{IDWriteFactory, IDWriteTextFormat};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, GetWindowLongPtrW, PostQuitMessage, SetWindowLongPtrW, GWLP_USERDATA,
-    WM_CREATE, WM_DESTROY, WM_NCCREATE, WM_PAINT, WM_SIZE, WM_TIMER,
+    DefWindowProcW, GetCursorPos, GetWindowLongPtrW, PostQuitMessage, SetWindowLongPtrW,
+    GWLP_USERDATA, WM_CREATE, WM_DESTROY, WM_NCCREATE, WM_PAINT, WM_SIZE, WM_TIMER,
 };
 
 use crate::app::tray_icon_controller::TrayIconController;
@@ -38,6 +38,13 @@ use crate::types::{DesktopItem, DesktopWidget, GridPage, Pidl};
 use crate::ui_animation_scheduler::UiAnimationScheduler;
 use crate::utils::{write_diagnostic_log_entry, DiagnosticLogLevel};
 use crate::widget_engine::WidgetEngine;
+
+/// Decodes the signed client coordinates of a mouse message.
+fn client_point_from_lparam(lparam: isize) -> POINT {
+    let x = (lparam as u32 & 0xFFFF) as u16 as i16 as i32;
+    let y = ((lparam as u32 >> 16) & 0xFFFF) as u16 as i16 as i32;
+    POINT { x, y }
+}
 
 /// Legacy `WidgetAction`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -476,6 +483,7 @@ pub struct DesktopApp {
     pub(crate) shell_file_operation_worker:
         crate::shell_file_operation_worker::ShellFileOperationWorker,
     pub(crate) shell_file_operation_in_flight: u32,
+    pub(crate) shell_popup_menu_layer_depth: i32,
     pub(crate) menu_dpi: u32,
     pub(crate) menu_appearance_style: i32,
     pub(crate) menu_light_theme: bool,
@@ -683,6 +691,7 @@ impl DesktopApp {
             shell_file_operation_worker:
                 crate::shell_file_operation_worker::ShellFileOperationWorker::new(),
             shell_file_operation_in_flight: 0,
+            shell_popup_menu_layer_depth: 0,
             menu_dpi: 96,
             menu_appearance_style: 0,
             menu_light_theme: true,
@@ -900,13 +909,57 @@ impl DesktopApp {
                 LRESULT(0)
             }
             WM_SIZE => {
+                let width = (lparam.0 as u32 & 0xFFFF) as u16 as i16 as i32;
+                let height = ((lparam.0 as u32 >> 16) & 0xFFFF) as u16 as i16 as i32;
+                if self.updating_display_topology {
+                    self.virtual_width = width;
+                    self.virtual_height = height;
+                    return LRESULT(0);
+                }
+                let was_dragging = self.drag_session.is_active();
+                self.virtual_width = width;
+                self.virtual_height = height;
+                self.dcomp_surface = None;
+                self.update_layout_work_area(false);
+                self.layout_items();
+                if was_dragging && !self.drag_session.is_active() {
+                    self.mouse_down_hit = None;
+                    self.mouse_down = false;
+                }
                 if let Err(error) = unsafe { self.create_or_resize_composition_surface() } {
                     write_diagnostic_log_entry(
                         &format!("WM_SIZE CreateOrResizeCompositionSurface FAILED {error}"),
                         DiagnosticLogLevel::Error,
                     );
                 }
+                // SAFETY: plain invalidation of the overlay window.
+                unsafe {
+                    let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(hwnd), None, true);
+                }
                 LRESULT(0)
+            }
+            0x0014 => {
+                // WM_ERASEBKGND
+                LRESULT(1)
+            }
+            0x0084 => {
+                // WM_NCHITTEST
+                LRESULT(0) // HTCLIENT
+            }
+            0x0021 => {
+                // WM_MOUSEACTIVATE
+                let mut point = POINT::default();
+                if unsafe { GetCursorPos(&mut point) }.is_ok() {
+                    unsafe {
+                        let _ = windows::Win32::Graphics::Gdi::ScreenToClient(self.hwnd, &mut point);
+                    }
+                    if let Some(dock) = self.get_dock_container_at_point(point) {
+                        if unsafe { (*dock).contains_interactive_point(point) } {
+                            return LRESULT(3); // MA_NOACTIVATE
+                        }
+                    }
+                }
+                unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
             }
             WM_TIMER => {
                 unsafe { self.on_timer(wparam.0, hwnd) };
@@ -918,27 +971,110 @@ impl DesktopApp {
             }
             0x0200 => {
                 // WM_MOUSEMOVE
+                let point = client_point_from_lparam(lparam.0);
+                if self.desktop_icons_hidden
+                    && !self.is_point_on_retained_element(point)
+                    && unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetCapture() }
+                        != self.hwnd
+                    && !self.mouse_down
+                    && !self.middle_button_widget_move
+                    && !self.drag_session.is_active()
+                    && self.widget_action == WidgetAction::None
+                {
+                    if self.is_point_on_retained_element(POINT {
+                        x: self.last_mouse_point.x,
+                        y: self.last_mouse_point.y,
+                    }) {
+                        unsafe { self.on_mouse_leave() };
+                    }
+                    return LRESULT(0);
+                }
                 unsafe { self.on_mouse_move(wparam, lparam) };
                 LRESULT(0)
             }
-            0x0201 | 0x0203 => {
-                // WM_LBUTTONDOWN / WM_LBUTTONDBLCLK
+            0x0201 => {
+                // WM_LBUTTONDOWN
+                let point = client_point_from_lparam(lparam.0);
+                if self.desktop_icons_hidden && !self.is_point_on_retained_element(point) {
+                    self.show_hidden_hint();
+                    return LRESULT(0);
+                }
+                unsafe { self.on_left_button_down(wparam, lparam) };
+                LRESULT(0)
+            }
+            0x0203 => {
+                // WM_LBUTTONDBLCLK
+                let point = client_point_from_lparam(lparam.0);
+                if self.desktop_icons_hidden && !self.is_point_on_retained_element(point) {
+                    self.toggle_desktop_icons_visibility();
+                    return LRESULT(0);
+                }
                 unsafe { self.on_left_button_down(wparam, lparam) };
                 LRESULT(0)
             }
             0x0202 => {
                 // WM_LBUTTONUP
+                let point = client_point_from_lparam(lparam.0);
+                if self.desktop_icons_hidden
+                    && !self.is_point_on_retained_element(point)
+                    && unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetCapture() }
+                        != self.hwnd
+                    && !self.mouse_down
+                    && !self.drag_session.is_active()
+                    && self.widget_action == WidgetAction::None
+                {
+                    return LRESULT(0);
+                }
                 unsafe { self.on_left_button_up(wparam, lparam) };
                 LRESULT(0)
             }
             0x0207 => {
                 // WM_MBUTTONDOWN
+                let point = client_point_from_lparam(lparam.0);
+                if self.desktop_icons_hidden && !self.is_point_on_retained_element(point) {
+                    return LRESULT(0);
+                }
                 unsafe { self.on_middle_button_down(wparam, lparam) };
                 LRESULT(0)
             }
             0x0208 => {
                 // WM_MBUTTONUP
+                let point = client_point_from_lparam(lparam.0);
+                if self.desktop_icons_hidden
+                    && !self.is_point_on_retained_element(point)
+                    && unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetCapture() }
+                        != self.hwnd
+                    && !self.mouse_down
+                    && !self.middle_button_widget_move
+                    && self.widget_action == WidgetAction::None
+                {
+                    return LRESULT(0);
+                }
                 unsafe { self.on_middle_button_up(wparam, lparam) };
+                LRESULT(0)
+            }
+            0x020A => {
+                // WM_MOUSEWHEEL
+                let mut point = client_point_from_lparam(lparam.0);
+                if self.desktop_icons_hidden {
+                    unsafe {
+                        let _ = windows::Win32::Graphics::Gdi::ScreenToClient(self.hwnd, &mut point);
+                    }
+                    if !self.is_point_on_retained_element(point) {
+                        return LRESULT(0);
+                    }
+                }
+                unsafe { self.on_mouse_wheel(wparam.0, lparam.0) };
+                LRESULT(0)
+            }
+            0x0205 => {
+                // WM_RBUTTONUP
+                let point = client_point_from_lparam(lparam.0);
+                if self.desktop_icons_hidden && !self.is_point_on_retained_element(point) {
+                    self.show_hidden_hint();
+                    return LRESULT(0);
+                }
+                self.on_right_button_up(lparam.0);
                 LRESULT(0)
             }
             0x02A3 => {

@@ -68,14 +68,14 @@
 - [ ] `src/app/app_lua_panel.cpp` → `crates/np-app/src/app/app_lua_panel.rs`
 - [ ] `src/app/app_lua_panel_render.cpp` → `crates/np-app/src/app/app_lua_panel_render.rs`
 - [~] `src/app/app_menu_icons.cpp` → `crates/np-app/src/app/app_menu_icons.rs`（改用 MenuItem 直建与现代菜单选项，HMENU 桥待移）
-- [ ] `src/app/app_message_dispatch.cpp` → `crates/np-app/src/app/app_message_dispatch.rs`
+- [~] `src/app/app_message_dispatch.cpp` → 并入 `desktop_app.rs` 的 `handle_message`（指针/键盘/滚轮/右键已移，Dock/Lua/快捷导航分支待移）
 - [~] `src/app/app_navigation_render.cpp` → `crates/np-app/src/app/app_navigation_render.rs`（翻页按钮与换页通知已移，动画叠加层待移）
 - [ ] `src/app/app_ole_drop_routing.cpp` → `crates/np-app/src/app/app_ole_drop_routing.rs`
 - [ ] `src/app/app_ole_drop_session.cpp` → `crates/np-app/src/app/app_ole_drop_session.rs`
 - [ ] `src/app/app_overlay_render.cpp` → `crates/np-app/src/app/app_overlay_render.rs`
 - [~] `src/app/app_page_grid.cpp` → `crates/np-app/src/app/app_page_grid.rs`（页面映射/翻页/网格尺寸/首末屏锁定/引导组件已移）
 - [ ] `src/app/app_paint.cpp` → `crates/np-app/src/app/app_paint.rs`
-- [~] `src/app/app_pointer_context.cpp` → `crates/np-app/src/app/app_pointer_context.rs`（翻页点击与 Dock 命中已移，右键菜单分发待移）
+- [~] `src/app/app_pointer_context.cpp` → `crates/np-app/src/app/app_pointer_context.rs`（翻页点击、Dock 命中与右键分发已移，组件/弹窗分支待移）
 - [~] `src/app/app_pointer_down.cpp` → `crates/np-app/src/app/app_pointer_down.rs`（桌面/组件/Dock 按下已移，弹窗与 Lua 分支待移）
 - [~] `src/app/app_pointer_move.cpp` → `crates/np-app/src/app/app_pointer_move.rs`（拖拽/组件移动缩放/框选/翻页悬停已移，OLE 外拖分支待移）
 - [~] `src/app/app_pointer_release.cpp` → `crates/np-app/src/app/app_pointer_release.rs`（组件提交/拖拽结束/离开已移，drop 执行待移）
@@ -103,7 +103,7 @@
 - [~] `src/app/app_settings_apply.cpp` → `crates/np-app/src/app/app_settings_apply.rs`（设置应用/保留元素/隐藏提示已移，Lua 面板联动待移）
 - [~] `src/app/app_shell_context_menu.cpp` → `crates/np-app/src/app/app_shell_context_menu.rs`（Shell 右键菜单/重命名删除识别已移，文件夹条目菜单待移）
 - [~] `src/app/app_shell_file_operation.cpp` → `crates/np-app/src/app/app_shell_file_operation.rs`（异步 Shell 文件操作队列与完成消息已移）
-- [ ] `src/app/app_shell_menu.cpp` → `crates/np-app/src/app/app_shell_menu.rs`
+- [~] `src/app/app_shell_menu.cpp` → `crates/np-app/src/app/app_shell_menu.rs`（背景/路径 Shell 菜单、新建菜单与受保护图标已移，浮 Dock 层级待移）
 - [ ] `src/app/app_taskbar_integration.cpp` → `crates/np-app/src/app/app_taskbar_integration.rs`
 - [~] `src/app/app_text_render.cpp` → `crates/np-app/src/app/app_text_render.rs`（文字布局缓存/双行截断已移，高斯阴影简化为偏移阴影）
 - [~] `src/app/app_timer_dispatch.cpp` → `crates/np-app/src/app/app_timer_dispatch.rs`（提示/Shell/拓扑/宿主监视分支已移，弹窗与 OLE 计时器待移）

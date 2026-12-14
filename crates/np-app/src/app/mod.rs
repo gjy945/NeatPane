@@ -38,6 +38,7 @@ pub mod app_run;
 pub mod app_context_commands;
 pub mod app_item_menu;
 pub mod app_settings_apply;
+pub mod app_shell_menu;
 pub mod app_shell_context_menu;
 pub mod app_shell_file_operation;
 pub mod app_text_render;

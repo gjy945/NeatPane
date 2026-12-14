@@ -125,7 +125,7 @@ impl DesktopApp {
     }
 
     /// Legacy `IsShellDeleteCommand`.
-    fn is_shell_delete_command(&self, context_menu: &IContextMenu, command_offset: u32) -> bool {
+    pub(crate) fn is_shell_delete_command(&self, context_menu: &IContextMenu, command_offset: u32) -> bool {
         let mut verb_wide = [0u16; 128];
         // SAFETY: the buffer matches the legacy command-string size.
         if unsafe {

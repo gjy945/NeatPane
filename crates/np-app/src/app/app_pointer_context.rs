@@ -102,3 +102,241 @@ impl DesktopApp {
         false
     }
 }
+
+fn point_from_lparam(lparam: isize) -> POINT {
+    let x = (lparam as u32 & 0xFFFF) as u16 as i16 as i32;
+    let y = ((lparam as u32 >> 16) & 0xFFFF) as u16 as i16 as i32;
+    POINT { x, y }
+}
+
+impl DesktopApp {
+    /// Legacy `OnRightButtonUp`.
+    pub(crate) fn on_right_button_up(&mut self, lparam: isize) {
+        use crate::core::item::Item;
+        use crate::types::DockEntryType;
+
+        let point = point_from_lparam(lparam);
+        let mut screen_point = point;
+        // SAFETY: the overlay window is owned by this thread.
+        unsafe {
+            let _ = windows::Win32::Graphics::Gdi::ClientToScreen(self.hwnd, &mut screen_point);
+        }
+
+        if let Some(dock_ptr) = self.get_dock_container_at_point(point) {
+            // SAFETY: dock containers live in the app-owned runtime tree.
+            let dock = unsafe { &mut *dock_ptr };
+            if let Some(entry_item) = dock.entry_at_point(point) {
+                // SAFETY: the entry item is cached by the dock container.
+                let entry_index = unsafe { (*entry_item).entry_index() };
+                if entry_index < self.dock_entries.len() {
+                    self.clear_selection();
+                    // SAFETY: the entry item lives in the dock container cache.
+                    unsafe {
+                        (*entry_item).set_selected(true);
+                    }
+                    let entry_bounds = dock
+                        .get_element_visual_rect(unsafe { (*entry_item).bounds() }, point);
+                    let entry_type = unsafe { (*entry_item).entry_type() };
+                    if entry_type == DockEntryType::DesktopItem {
+                        let reference = unsafe { (*entry_item).reference() };
+                        if let Some(item_index) = self.find_item_index_by_key(&reference) {
+                            let selected = unsafe { (*entry_item).is_selected() };
+                            self.items[item_index].selected = selected;
+                            self.items[item_index].bounds = entry_bounds;
+                            if !self.hwnd.0.is_null() {
+                                // SAFETY: plain invalidation of the overlay window.
+                                unsafe {
+                                    let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
+                                        Some(self.hwnd),
+                                        None,
+                                        false,
+                                    );
+                                }
+                            }
+                            if self.is_protected_desktop_icon(&self.items[item_index]) {
+                                self.show_shell_context_menu(
+                                    screen_point,
+                                    item_index as i32,
+                                    false,
+                                    Some(entry_bounds),
+                                    None,
+                                );
+                            } else {
+                                let keep_on_desktop =
+                                    self.dock_entries[entry_index].keep_on_desktop;
+                                self.show_item_context_menu(
+                                    screen_point,
+                                    item_index as i32,
+                                    false,
+                                    false,
+                                    Some(entry_bounds),
+                                    if keep_on_desktop { Some(entry_index) } else { None },
+                                    true,
+                                );
+                            }
+                        }
+                    } else {
+                        let reference = unsafe { (*entry_item).reference() };
+                        if let Some(widget_index) = self.find_widget_index_by_id(&reference) {
+                            let selected = unsafe { (*entry_item).is_selected() };
+                            self.widgets[widget_index].selected = selected;
+                            if !self.hwnd.0.is_null() {
+                                // SAFETY: plain invalidation of the overlay window.
+                                unsafe {
+                                    let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
+                                        Some(self.hwnd),
+                                        None,
+                                        false,
+                                    );
+                                }
+                            }
+                            // `ShowWidgetContextMenu` lands with
+                            // `app_widget_context_menu.cpp`.
+                        }
+                    }
+                    return;
+                }
+            }
+
+            if let Some(frequent_item) = dock.frequent_item_at_point(point) {
+                // SAFETY: the frequent item is cached by the dock container.
+                let item_index = unsafe { (*frequent_item).item_index() };
+                if item_index < self.items.len() {
+                    self.clear_selection();
+                    // SAFETY: the frequent item lives in the dock container cache.
+                    let bounds = unsafe {
+                        (*frequent_item).set_selected(true);
+                        (*frequent_item).bounds()
+                    };
+                    let visual = dock.get_element_visual_rect(bounds, point);
+                    self.items[item_index].bounds = visual;
+                    if !self.hwnd.0.is_null() {
+                        // SAFETY: plain invalidation of the overlay window.
+                        unsafe {
+                            let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
+                                Some(self.hwnd),
+                                None,
+                                false,
+                            );
+                        }
+                    }
+                    if self.is_protected_desktop_icon(&self.items[item_index]) {
+                        self.show_shell_context_menu(screen_point, item_index as i32, false, Some(visual), None);
+                    } else {
+                        self.show_item_context_menu(
+                            screen_point,
+                            item_index as i32,
+                            true,
+                            false,
+                            Some(visual),
+                            None,
+                            true,
+                        );
+                    }
+                    return;
+                }
+            }
+
+            if dock.running_item_at_point(point).is_some() {
+                // `ShowDockRunningAppContextMenu` lands with `app_dock_menu.cpp`.
+                return;
+            }
+            if dock.contains_interactive_point(point) {
+                self.clear_selection();
+                if !self.hwnd.0.is_null() {
+                    // SAFETY: plain invalidation of the overlay window.
+                    unsafe {
+                        let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);
+                    }
+                }
+                // `ShowDockContextMenu` lands with `app_dock_menu.cpp`.
+                return;
+            }
+        }
+
+        // A hover-only widget stays visible while its context menu is open.
+        let mut context_widget_index: Option<usize> = None;
+        if self.popup_widget_index < self.widgets.len() {
+            // Popup occlusion is ported with the popup geometry suite.
+        }
+        if context_widget_index.is_none() {
+            for container in self.widget_container_ptrs.iter().rev() {
+                if container.is_null() {
+                    continue;
+                }
+                let Some(widget_data) = self
+                    .container_widget_data
+                    .get(&((*container as *mut ()) as usize))
+                    .copied()
+                else {
+                    continue;
+                };
+                if widget_data.is_null() {
+                    continue;
+                }
+                if self.desktop_icons_hidden {
+                    let retained = unsafe { &*widget_data }.keep_when_desktop_hidden;
+                    if !retained {
+                        continue;
+                    }
+                }
+                let Some(widget_index) = self
+                    .widgets
+                    .iter()
+                    .position(|widget| std::ptr::eq(widget, widget_data))
+                else {
+                    continue;
+                };
+                let Some(instance_index) = self.widget_instance_index_for_data(widget_index) else {
+                    continue;
+                };
+                let frame = self.widget_instances[instance_index]
+                    .widget_container_ref()
+                    .map_or(windows::Win32::Foundation::RECT::default(), crate::widgets::widget_base::WidgetContainer::frame_rect);
+                if crate::utils::is_rect_empty_rect(&frame) || !pt_in_rect(&frame, point) {
+                    continue;
+                }
+                context_widget_index = Some(widget_index);
+                if context_widget_index.is_some() {
+                    break;
+                }
+            }
+        }
+        if context_widget_index.is_none() {
+            context_widget_index = self.hit_test_standalone_widget_index(point);
+        }
+        if let Some(widget_index) = context_widget_index {
+            self.interaction_pinned_widget_id = self.widgets[widget_index].id.clone();
+            if !self.hwnd.0.is_null() {
+                // SAFETY: plain invalidation of the overlay window.
+                unsafe {
+                    let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);
+                }
+            }
+            // Widget frame member menus and the widget menu itself land with
+            // `app_widget_context_menu.cpp`.
+        }
+
+        let item_index = self.hit_test_item(point);
+        if item_index >= 0 {
+            let index = item_index as usize;
+            if !self.items[index].selected {
+                self.select_only(item_index);
+            }
+            if !self.hwnd.0.is_null() {
+                // SAFETY: plain invalidation of the overlay window.
+                unsafe {
+                    let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);
+                }
+            }
+            if self.is_protected_desktop_icon(&self.items[index]) {
+                self.show_shell_context_menu(screen_point, item_index, false, None, None);
+            } else {
+                self.show_item_context_menu(screen_point, item_index, false, false, None, None, false);
+            }
+            return;
+        }
+
+        self.show_desktop_background_context_menu(screen_point);
+    }
+}
