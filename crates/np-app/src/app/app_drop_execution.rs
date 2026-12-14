@@ -1,13 +1,16 @@
-//! Port of the legacy `app_drop_execution.cpp` file-backed half.
+//! Port of the legacy `src/app/app_drop_execution.cpp`.
 //!
-//! The internal drop plan lands with the drag/drop suite; this module ports the
-//! pending-landing cache and the Shell-backed copy/move/link materialization
-//! used by clipboard paste and file drops.
+//! Internal and file-backed drop-plan execution: grid moves, widget member
+//! reorder, collection/file group label reorder, the pending-landing cache and
+//! the Shell-backed copy/move/link materialization used by file drops.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::rc::Rc;
 
 use windows::core::PCWSTR;
+use windows::Win32::Graphics::Gdi::InvalidateRect;
 use windows::Win32::Storage::FileSystem::{
     GetFileAttributesW, FILE_ATTRIBUTE_DIRECTORY, INVALID_FILE_ATTRIBUTES,
 };
@@ -22,12 +25,39 @@ use windows::Win32::UI::Shell::{
 
 use crate::app::app_shell_file_operation::ShellFileCompletion;
 use crate::app::desktop_app::{wide_z, DesktopApp};
+use crate::core::container::ContainerPtr;
+use crate::core::desktop::DesktopHost;
 use crate::core::drop_model::{
-    DragSourceList, DropAction, DropLandingKind, DropPreviewList, PendingLandingEntry,
+    DragSourceList, DropAction, DropLandingKind, DropPreviewList, DropSourceKind, DropTargetKind,
+    PendingLandingEntry,
 };
 use crate::folder_self_drop_rules;
 use crate::shell_file_operation_worker::ShellFileOperationStep;
-use crate::utils::{paths_equal_insensitive, trim_trailing_path_separators};
+use crate::types::{DesktopWidgetType, DockEntryType};
+use crate::utils::{paths_equal_insensitive, to_upper_invariant, trim_trailing_path_separators};
+use crate::widgets::widget_base::WidgetInstance;
+
+/// Ordinal of a dock entry kind, mirroring `static_cast<int>` of the C++ enum.
+fn dock_entry_type_ordinal(entry_type: DockEntryType) -> i32 {
+    match entry_type {
+        DockEntryType::DesktopItem => 0,
+        DockEntryType::Collection => 1,
+        DockEntryType::FolderMapping => 2,
+    }
+}
+
+/// Sorted, de-duplicated member indices of the dragged entries.
+fn source_member_indices(source_list: &DragSourceList) -> Vec<usize> {
+    let mut indices: Vec<usize> = source_list
+        .entries
+        .iter()
+        .filter(|entry| entry.member_index != usize::MAX)
+        .map(|entry| entry.member_index)
+        .collect();
+    indices.sort_unstable();
+    indices.dedup();
+    indices
+}
 
 /// `CLSID_ShellLink`.
 const CLSID_SHELL_LINK: windows::core::GUID =
@@ -418,4 +448,733 @@ impl DesktopApp {
     }
 }
 
-// The Shell-backed drop pipeline lands with the drag/drop suite.
+impl DesktopApp {
+    /// Repaints the desktop overlay when an internal drop changed the model.
+    fn invalidate_after_drop(&self, erase: bool) {
+        if !self.hwnd.0.is_null() {
+            // SAFETY: flag-only invalidation of the app-owned overlay window.
+            unsafe {
+                let _ = InvalidateRect(Some(self.hwnd), None, erase);
+            }
+        }
+    }
+
+    /// Resolves the runtime widget instance backing a container pointer.
+    fn widget_instance_index_for_container(&self, container: ContainerPtr) -> Option<usize> {
+        let data = self.widget_data_for_container(container)?;
+        let widget_index = self.widget_index_for_data_ptr(data)?;
+        self.widget_instance_index_for_data(widget_index)
+    }
+
+    /// Desktop widget pointer behind a runtime instance.
+    fn widget_instance_data_ptr(&self, instance_index: usize) -> Option<*mut crate::types::DesktopWidget> {
+        crate::core::item::Item::widget_data(&*self.widget_instances[instance_index])
+    }
+
+    /// Legacy `WidgetContainer::ReorderMembers` dispatch.
+    fn reorder_widget_members(
+        &mut self,
+        instance_index: usize,
+        indices: &[usize],
+        insert_before: usize,
+    ) {
+        match &mut *self.widget_instances[instance_index] {
+            WidgetInstance::Collection(widget) => widget.reorder_members(indices, insert_before),
+            WidgetInstance::CollectionGroup(widget) => widget.reorder_members(indices, insert_before),
+            WidgetInstance::FileGroup(widget) => widget.reorder_members(indices, insert_before),
+            WidgetInstance::FileCategories(widget) => widget.reorder_members(indices, insert_before),
+            WidgetInstance::FolderMapping(widget) => widget.reorder_members(indices, insert_before),
+            WidgetInstance::LuaScript(_) | WidgetInstance::Guide(_) => {}
+        }
+    }
+
+    /// Legacy `WidgetContainer::GetSelectedMemberIndices` dispatch.
+    fn selected_widget_member_indices(&self, instance_index: usize) -> Vec<usize> {
+        match &*self.widget_instances[instance_index] {
+            WidgetInstance::Collection(widget) => widget.selected_member_indices(),
+            WidgetInstance::CollectionGroup(widget) => widget.selected_member_indices(),
+            WidgetInstance::FileGroup(widget) => widget.selected_member_indices(),
+            WidgetInstance::FileCategories(widget) => widget.selected_member_indices(),
+            WidgetInstance::FolderMapping(widget) => widget.selected_member_indices(),
+            WidgetInstance::LuaScript(_) | WidgetInstance::Guide(_) => Vec::new(),
+        }
+    }
+
+    /// Legacy `WidgetContainer::InvalidateSlots` dispatch.
+    fn invalidate_widget_instance_slots(&mut self, instance_index: usize) {
+        if let Some(container) = self.widget_instances[instance_index].container_ptr() {
+            // SAFETY: the container lives in the runtime tree.
+            unsafe { (*container).invalidate_slots() };
+        }
+    }
+
+    /// Legacy `ExecuteDropPipeline`.
+    pub(crate) fn execute_drop_pipeline_full(
+        &mut self,
+        source_list: &DragSourceList,
+        preview: &DropPreviewList,
+        completion: Option<ShellFileCompletion>,
+    ) -> bool {
+        let source_from_dock = source_list.entries.iter().any(|entry| entry.from_dock);
+        if source_list.entries.is_empty() {
+            return false;
+        }
+        // A completely full desktop produces no visible landing preview. File
+        // drops must still be materialized; ReloadItems will allocate virtual
+        // overflow pages for the newly created desktop entries.
+        if preview.landings.is_empty()
+            && !(preview.file_backed && preview.target_kind == DropTargetKind::Desktop)
+        {
+            return false;
+        }
+        if preview.target_kind == DropTargetKind::Desktop
+            && preview.action == DropAction::Move
+            && self.is_auto_collect_file_category_source(source_list)
+        {
+            return false;
+        }
+
+        let mut moved_dock_entries: HashSet<String> = HashSet::new();
+        if (preview.action == DropAction::Move || preview.consume_dock_source) && source_from_dock
+        {
+            for entry in &source_list.entries {
+                if entry.from_dock && !entry.dock_reference.is_empty() {
+                    moved_dock_entries.insert(format!(
+                        "{}:{}",
+                        dock_entry_type_ordinal(entry.dock_entry_type),
+                        to_upper_invariant(&entry.dock_reference)
+                    ));
+                }
+            }
+        }
+
+        if preview.file_backed {
+            let moved = moved_dock_entries.clone();
+            let mut completion = completion;
+            let finish: ShellFileCompletion = Box::new(move |app, succeeded| {
+                app.finish_drop_pipeline(succeeded, &moved, completion.take());
+            });
+            return self.execute_file_backed_drop_plan(source_list, preview, Some(finish));
+        }
+
+        let executed = self.execute_internal_drop_plan(source_list, preview);
+        self.finish_drop_pipeline(executed, &moved_dock_entries, completion);
+        executed
+    }
+
+    /// Legacy `ExecuteDropPipeline` finish lambda: drop consumed dock entries.
+    fn finish_drop_pipeline(
+        &mut self,
+        succeeded: bool,
+        moved_dock_entries: &HashSet<String>,
+        completion: Option<ShellFileCompletion>,
+    ) {
+        if succeeded && !moved_dock_entries.is_empty() {
+            let previous_size = self.dock_entries.len();
+            self.dock_entries.retain(|entry| {
+                let key = format!(
+                    "{}:{}",
+                    dock_entry_type_ordinal(entry.entry_type),
+                    to_upper_invariant(&entry.reference)
+                );
+                !moved_dock_entries.contains(&key)
+            });
+            self.refresh_collected_keys_cache();
+            if self.dock_entries.len() != previous_size {
+                self.save_layout_slots();
+                self.rebuild_containers_and_items();
+                self.layout_items();
+                self.invalidate_after_drop(false);
+            }
+        }
+        if let Some(completion) = completion {
+            completion(self, succeeded);
+        }
+    }
+
+    /// Legacy `ExecuteInternalDropPlan`.
+    fn execute_internal_drop_plan(
+        &mut self,
+        source_list: &DragSourceList,
+        preview: &DropPreviewList,
+    ) -> bool {
+        if preview.target_kind == DropTargetKind::Desktop {
+            if source_list.has_collection_group_entries || source_list.has_file_group_entries {
+                let mut changed = false;
+                for landing in &preview.landings {
+                    let Some(entry) = source_list
+                        .entries
+                        .iter()
+                        .find(|entry| entry.source_index == landing.source_index)
+                    else {
+                        continue;
+                    };
+                    if entry.widget_id.is_empty() {
+                        continue;
+                    }
+                    let released = if source_list.has_collection_group_entries {
+                        self.release_collection_from_group(&entry.widget_id, landing.cell.clone())
+                    } else {
+                        self.release_widget_from_file_group(&entry.widget_id, landing.cell.clone())
+                    };
+                    changed = released || changed;
+                }
+                return changed;
+            }
+
+            self.remove_desktop_keys_from_widgets(&source_list.desktop_keys());
+            let mut changed = false;
+            for landing in &preview.landings {
+                let Some(entry) = source_list
+                    .entries
+                    .iter()
+                    .find(|entry| entry.source_index == landing.source_index)
+                else {
+                    continue;
+                };
+                if entry.desktop_index >= self.items.len() {
+                    continue;
+                }
+                self.items[entry.desktop_index].grid_cell = landing.cell.clone();
+                self.items[entry.desktop_index].slot =
+                    crate::app::grid_geometry::slot_from_cell(&self.grid_pages, &landing.cell);
+                changed = true;
+            }
+            if changed {
+                self.layout_items();
+                self.save_layout_slots();
+                self.invalidate_after_drop(true);
+            }
+            return changed;
+        }
+
+        if preview.target_kind == DropTargetKind::KeyedWidget {
+            let Some(preview_target) = preview.target_widget else {
+                return false;
+            };
+            // SAFETY: the target widget data lives in the app-owned model.
+            let target_widget_type = unsafe { (*preview_target).widget_type };
+            let target_widget_id = unsafe { (*preview_target).id.clone() };
+
+            let mut target_instance: Option<usize> = None;
+            if let Some(container) = preview.target_container {
+                if self
+                    .widget_data_for_container(container)
+                    .is_some_and(|data| std::ptr::eq(data, preview_target))
+                {
+                    target_instance = self.widget_instance_index_for_container(container);
+                }
+            }
+            if target_instance.is_none() {
+                target_instance = self
+                    .widget_container_ptrs
+                    .iter()
+                    .copied()
+                    .find(|&container| {
+                        self.widget_data_for_container(container)
+                            .is_some_and(|data| std::ptr::eq(data, preview_target))
+                    })
+                    .and_then(|container| self.widget_instance_index_for_container(container));
+            }
+            let mut collection_group_proxy = false;
+            if target_instance.is_none() {
+                if let Some(container) = preview.target_container {
+                    if let Some(group_data) = self.widget_data_for_container(container) {
+                        // SAFETY: widget data lives in the app-owned model.
+                        let group_is_collection_group = unsafe { (*group_data).widget_type }
+                            == DesktopWidgetType::CollectionGroup;
+                        let contains_target = unsafe {
+                            (*group_data)
+                                .child_widget_ids
+                                .contains(&target_widget_id)
+                        };
+                        if group_is_collection_group && contains_target {
+                            target_instance = self.widget_instance_index_for_container(container);
+                            collection_group_proxy = target_instance.is_some();
+                        }
+                    }
+                }
+            }
+            let Some(target_instance) = target_instance else {
+                return false;
+            };
+
+            if (source_list.has_collection_group_entries
+                && target_widget_type == DesktopWidgetType::CollectionGroup)
+                || (source_list.has_file_group_entries
+                    && target_widget_type == DesktopWidgetType::FileGroup)
+            {
+                let mut moving_ids: Vec<String> = Vec::new();
+                for entry in &source_list.entries {
+                    let matching_entry = if source_list.has_collection_group_entries {
+                        entry.kind == DropSourceKind::CollectionGroupEntry
+                    } else {
+                        entry.kind == DropSourceKind::FileGroupEntry
+                    };
+                    if matching_entry && !entry.widget_id.is_empty() {
+                        moving_ids.push(entry.widget_id.clone());
+                    }
+                }
+                if moving_ids.is_empty() {
+                    return false;
+                }
+
+                let Some(target_group_index) = self.widget_index_for_data_ptr(preview_target)
+                else {
+                    return false;
+                };
+                let previous_target_active =
+                    self.widgets[target_group_index].active_category_id.clone();
+                let mut removed_before = 0usize;
+                for id in &moving_ids {
+                    if let Some(position) = self.widgets[target_group_index]
+                        .child_widget_ids
+                        .iter()
+                        .position(|existing| existing == id)
+                    {
+                        if position < preview.insert_index {
+                            removed_before += 1;
+                        }
+                    }
+                }
+
+                for widget in &mut self.widgets {
+                    if widget.widget_type != target_widget_type {
+                        continue;
+                    }
+                    for id in &moving_ids {
+                        widget.child_widget_ids.retain(|existing| existing != id);
+                        if widget.active_category_id == *id {
+                            widget.active_category_id = widget
+                                .child_widget_ids
+                                .first()
+                                .cloned()
+                                .unwrap_or_default();
+                        }
+                    }
+                }
+                let insert_at = preview
+                    .insert_index
+                    .saturating_sub(removed_before)
+                    .min(self.widgets[target_group_index].child_widget_ids.len());
+                self.widgets[target_group_index]
+                    .child_widget_ids
+                    .splice(insert_at..insert_at, moving_ids.iter().cloned());
+                self.widgets[target_group_index].active_category_id =
+                    crate::widgets::collection_group_rules::resolve_active_item(
+                        &self.widgets[target_group_index].child_widget_ids,
+                        &previous_target_active,
+                    );
+                for instance in &mut self.widget_instances {
+                    match &mut **instance {
+                        WidgetInstance::CollectionGroup(group) => group.invalidate_filter_cache(),
+                        WidgetInstance::FileGroup(group) => group.invalidate_hosted_view(),
+                        _ => {}
+                    }
+                }
+                self.ensure_nav_tab_order();
+                self.layout_items();
+                self.save_layout_slots();
+                self.invalidate_after_drop(true);
+                return true;
+            }
+
+            let target_instance_data = self.widget_instance_data_ptr(target_instance);
+            let reorder_inside_collection_group = collection_group_proxy
+                && target_instance_data.is_some_and(|data| !std::ptr::eq(data, preview_target))
+                && match &*self.widget_instances[target_instance] {
+                    WidgetInstance::CollectionGroup(group) => {
+                        group.get_active_collection_id() == target_widget_id
+                    }
+                    _ => false,
+                };
+            if source_list.origin == preview.target_container
+                && preview.action == DropAction::Move
+                && (!collection_group_proxy || reorder_inside_collection_group)
+            {
+                if collection_group_proxy
+                    && target_instance_data.is_some_and(|data| !std::ptr::eq(data, preview_target))
+                {
+                    let moving_keys: HashSet<String> = source_list
+                        .desktop_keys()
+                        .iter()
+                        .map(|key| to_upper_invariant(key))
+                        .collect();
+                    if moving_keys.is_empty() {
+                        return false;
+                    }
+                    let Some(target_index) = self.widget_index_for_data_ptr(preview_target)
+                    else {
+                        return false;
+                    };
+
+                    let mut moving: Vec<String> = Vec::new();
+                    let mut removed_before = 0usize;
+                    let move_between_collections =
+                        source_list.entries.iter().any(|entry| {
+                            entry.kind == DropSourceKind::DesktopIcon
+                                && !entry.widget_id.is_empty()
+                                && entry.widget_id != target_widget_id
+                        });
+
+                    if move_between_collections {
+                        for entry in &source_list.entries {
+                            if entry.kind != DropSourceKind::DesktopIcon
+                                || entry.widget_id.is_empty()
+                                || entry.desktop_key.is_empty()
+                            {
+                                continue;
+                            }
+                            let Some(source_index) =
+                                self.find_widget_index_by_id(&entry.widget_id)
+                            else {
+                                continue;
+                            };
+                            if source_index >= self.widgets.len()
+                                || self.widgets[source_index].widget_type
+                                    != DesktopWidgetType::Collection
+                            {
+                                continue;
+                            }
+                            let normalized_key = to_upper_invariant(&entry.desktop_key);
+                            let source_keys = &mut self.widgets[source_index].item_keys;
+                            let Some(position) = source_keys
+                                .iter()
+                                .position(|key| to_upper_invariant(key) == normalized_key)
+                            else {
+                                continue;
+                            };
+                            moving.push(source_keys.remove(position));
+                        }
+                    } else {
+                        for (index, key) in self.widgets[target_index].item_keys.iter().enumerate() {
+                            if !moving_keys.contains(&to_upper_invariant(key)) {
+                                continue;
+                            }
+                            if index < preview.insert_index {
+                                removed_before += 1;
+                            }
+                            moving.push(key.clone());
+                        }
+                    }
+                    if moving.is_empty() {
+                        return false;
+                    }
+
+                    self.widgets[target_index].item_keys.retain(|key| {
+                        !moving_keys.contains(&to_upper_invariant(key))
+                    });
+                    let insert_at = preview
+                        .insert_index
+                        .saturating_sub(removed_before)
+                        .min(self.widgets[target_index].item_keys.len());
+                    self.widgets[target_index]
+                        .item_keys
+                        .splice(insert_at..insert_at, moving);
+                    if let WidgetInstance::CollectionGroup(group) =
+                        &mut *self.widget_instances[target_instance]
+                    {
+                        group.invalidate_filter_cache();
+                    }
+                    self.refresh_collected_keys_cache();
+                    self.refresh_open_collection_popup_geometry();
+                    self.save_layout_slots();
+                    self.invalidate_after_drop(true);
+                    return true;
+                }
+
+                let mut indices = source_member_indices(source_list);
+                if indices.is_empty() {
+                    indices = self.selected_widget_member_indices(target_instance);
+                }
+                self.reorder_widget_members(target_instance, &indices, preview.insert_index);
+                self.invalidate_widget_instance_slots(target_instance);
+                return true;
+            }
+
+            let origin_data = source_list
+                .origin
+                .and_then(|origin| self.widget_data_for_container(origin));
+            let target_container = self.widget_instances[target_instance].container_ptr();
+            let Some(target_index) = self.widget_index_for_data_ptr(preview_target) else {
+                return false;
+            };
+            let mut inserted = 0usize;
+            for landing in &preview.landings {
+                let Some(entry) = source_list
+                    .entries
+                    .iter()
+                    .find(|entry| entry.source_index == landing.source_index)
+                else {
+                    continue;
+                };
+                if entry.desktop_key.is_empty() {
+                    continue;
+                }
+                let key = to_upper_invariant(&entry.desktop_key);
+                if !self.widget_allows_desktop_key(target_container, &key) {
+                    continue;
+                }
+                if preview.action == DropAction::Move {
+                    self.remove_desktop_keys_from_widgets(std::slice::from_ref(&key));
+                }
+                let exists = self.widgets[target_index]
+                    .item_keys
+                    .iter()
+                    .any(|existing| to_upper_invariant(existing) == key);
+                if !exists {
+                    let insert_at = (preview.insert_index + inserted)
+                        .min(self.widgets[target_index].item_keys.len());
+                    self.widgets[target_index]
+                        .item_keys
+                        .insert(insert_at, key.clone());
+                    inserted += 1;
+                }
+                if let Some(item_index) = self.find_item_index_by_key(&key) {
+                    self.items[item_index].grid_cell =
+                        self.widgets[target_index].grid_cell.clone();
+                }
+            }
+            if origin_data.is_some() {
+                if let Some(origin) = source_list.origin {
+                    // SAFETY: the origin container lives in the runtime tree.
+                    unsafe { (*origin).invalidate_slots() };
+                }
+            }
+            if let Some(container) = target_container {
+                // SAFETY: the container lives in the runtime tree.
+                unsafe { (*container).invalidate_slots() };
+            }
+            if !self.desktop_grid_ptr.is_null() {
+                // SAFETY: the desktop grid lives in the runtime tree.
+                unsafe { (*self.desktop_grid_ptr).invalidate_slots() };
+            }
+            self.refresh_collected_keys_cache();
+            self.refresh_open_collection_popup_geometry();
+            self.save_layout_slots();
+            self.invalidate_after_drop(true);
+            return true;
+        }
+
+        if preview.target_kind == DropTargetKind::FolderMapping
+            && source_list.origin == preview.target_container
+            && preview.action == DropAction::Move
+        {
+            let Some(target_container) = preview.target_container else {
+                return false;
+            };
+            let Some(target_instance) =
+                self.widget_instance_index_for_container(target_container)
+            else {
+                return false;
+            };
+            let mut indices = source_member_indices(source_list);
+            if indices.is_empty() {
+                indices = self.selected_widget_member_indices(target_instance);
+            }
+            self.reorder_widget_members(target_instance, &indices, preview.insert_index);
+            return true;
+        }
+
+        false
+    }
+
+    /// Legacy `ExecuteFileBackedDropPlan`.
+    fn execute_file_backed_drop_plan(
+        &mut self,
+        source_list: &DragSourceList,
+        preview: &DropPreviewList,
+        completion: Option<ShellFileCompletion>,
+    ) -> bool {
+        let desktop_keys = source_list.desktop_keys();
+
+        if preview.target_kind == DropTargetKind::FolderMapping {
+            if let Some(target_widget) = preview.target_widget {
+                // SAFETY: the target widget data lives in the app-owned model.
+                let target_widget_id = unsafe { (*target_widget).id.clone() };
+                let target_existing_paths: HashSet<String> = unsafe {
+                    (*target_widget)
+                        .folder_entries
+                        .iter()
+                        .map(|entry| to_upper_invariant(&entry.full_path))
+                        .collect()
+                };
+                let source_folder_path = unsafe { (*target_widget).source_folder_path.clone() };
+                let target_insert_index = preview.insert_index;
+                let action = preview.action;
+
+                let completion_slot = RefCell::new(completion);
+                let operation_completion = Rc::new(move |app: &mut DesktopApp, succeeded: bool| {
+                    app.complete_folder_mapping_drop(
+                        succeeded,
+                        action,
+                        &desktop_keys,
+                        &target_widget_id,
+                        &target_existing_paths,
+                        target_insert_index,
+                    );
+                    if let Some(completion) = completion_slot.borrow_mut().take() {
+                        completion(app, succeeded);
+                    }
+                });
+
+                if action == DropAction::Link {
+                    let succeeded = self.materialize_files_to_folder(
+                        source_list,
+                        &source_folder_path,
+                        action,
+                        None,
+                    );
+                    operation_completion(self, succeeded);
+                    return succeeded;
+                }
+
+                let callback: ShellFileCompletion = {
+                    let operation_completion = Rc::clone(&operation_completion);
+                    Box::new(move |app, succeeded| operation_completion(app, succeeded))
+                };
+                let queued = self.materialize_files_to_folder(
+                    source_list,
+                    &source_folder_path,
+                    action,
+                    Some(callback),
+                );
+                if !queued {
+                    operation_completion(self, false);
+                }
+                return queued;
+            }
+        }
+
+        let duplicate_copy_names = preview.action == DropAction::Copy
+            && source_list.has_desktop_icons
+            && !source_list.has_external_files;
+        let existing_keys = self.snapshot_desktop_keys();
+        let mut created_paths_by_source: HashMap<usize, String> = HashMap::new();
+        let action = preview.action;
+
+        if action == DropAction::Link {
+            let succeeded = self.materialize_files_to_desktop(
+                source_list,
+                action,
+                duplicate_copy_names,
+                Some(&mut created_paths_by_source),
+                None,
+            );
+            if succeeded {
+                self.store_pending_landing_cache(
+                    source_list,
+                    preview,
+                    &existing_keys,
+                    Some(&created_paths_by_source),
+                );
+                // SAFETY: reads the system tick counter.
+                self.pending_landing_cache.tick = unsafe { GetTickCount() };
+                self.reload_items_with_layout(false);
+                // The dock folder popup refresh lands with the dock suite.
+            } else {
+                self.pending_landing_cache.clear();
+            }
+            if let Some(completion) = completion {
+                completion(self, succeeded);
+            }
+            return succeeded;
+        }
+
+        self.store_pending_landing_cache(source_list, preview, &existing_keys, None);
+        let landing_cache = std::mem::take(&mut self.pending_landing_cache);
+
+        let has_desktop_icons = source_list.has_desktop_icons;
+        let landing_cache_slot = RefCell::new(Some(landing_cache));
+        let completion_slot = RefCell::new(completion);
+        let operation_completion = Rc::new(move |app: &mut DesktopApp, succeeded: bool| {
+            if succeeded {
+                if let Some(mut landing_cache) = landing_cache_slot.borrow_mut().take() {
+                    // SAFETY: reads the system tick counter.
+                    landing_cache.tick = unsafe { GetTickCount() };
+                    app.pending_landing_cache = landing_cache;
+                }
+                if action == DropAction::Move && has_desktop_icons {
+                    app.remove_desktop_keys_from_widgets(&desktop_keys);
+                }
+                app.reload_items_with_layout(false);
+                // The dock folder popup refresh lands with the dock suite.
+            }
+            if let Some(completion) = completion_slot.borrow_mut().take() {
+                completion(app, succeeded);
+            }
+        });
+
+        let callback: ShellFileCompletion = {
+            let operation_completion = Rc::clone(&operation_completion);
+            Box::new(move |app, succeeded| operation_completion(app, succeeded))
+        };
+        let queued = self.materialize_files_to_desktop(
+            source_list,
+            action,
+            duplicate_copy_names,
+            None,
+            Some(callback),
+        );
+        if !queued {
+            self.pending_landing_cache.clear();
+            operation_completion(self, false);
+        }
+        queued
+    }
+
+    /// Folder-mapping drop completion: reconcile the target folder entries.
+    fn complete_folder_mapping_drop(
+        &mut self,
+        succeeded: bool,
+        action: DropAction,
+        desktop_keys: &[String],
+        target_widget_id: &str,
+        target_existing_paths: &HashSet<String>,
+        target_insert_index: usize,
+    ) {
+        if !succeeded {
+            return;
+        }
+        if action == DropAction::Move {
+            self.remove_desktop_keys_from_widgets(desktop_keys);
+        }
+        self.reload_items_with_layout(false);
+
+        let mut relayout = false;
+        if let Some(target_index) = self.find_widget_index_by_id(target_widget_id) {
+            {
+                let target = &mut self.widgets[target_index];
+                let mut inserted = Vec::new();
+                let mut remaining = Vec::with_capacity(target.folder_entries.len());
+                for entry in target.folder_entries.drain(..) {
+                    if target_existing_paths.contains(&to_upper_invariant(&entry.full_path)) {
+                        remaining.push(entry);
+                    } else {
+                        inserted.push(entry);
+                    }
+                }
+                target.folder_entries = remaining;
+                if !inserted.is_empty() {
+                    let insert_at = target_insert_index.min(target.folder_entries.len());
+                    for (offset, entry) in inserted.into_iter().enumerate() {
+                        target.folder_entries.insert(insert_at + offset, entry);
+                    }
+                    target.item_keys = target
+                        .folder_entries
+                        .iter()
+                        .map(|entry| entry.full_path.clone())
+                        .collect();
+                    relayout = true;
+                }
+            }
+            if relayout {
+                self.save_layout_slots();
+                self.rebuild_containers_and_items();
+                self.layout_items();
+                self.invalidate_after_drop(false);
+            }
+        }
+        // The dock folder popup refresh lands with the dock suite.
+    }
+}

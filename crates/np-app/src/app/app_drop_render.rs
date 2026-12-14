@@ -262,7 +262,7 @@ impl DesktopApp {
         })
     }
 
-    fn widget_allows_desktop_key(
+    pub(crate) fn widget_allows_desktop_key(
         &self,
         container: Option<crate::core::container::ContainerPtr>,
         key: &str,

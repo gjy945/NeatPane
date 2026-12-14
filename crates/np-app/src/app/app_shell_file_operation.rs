@@ -7,7 +7,7 @@ use crate::app::desktop_app::DesktopApp;
 use crate::shell_file_operation_worker::{ShellFileOperationRequest, ShellFileOperationStep};
 
 /// UI-thread callback executed after a queued Shell operation completes.
-pub(crate) type ShellFileCompletion = Box<dyn FnOnce(&mut DesktopApp)>;
+pub(crate) type ShellFileCompletion = Box<dyn FnOnce(&mut DesktopApp, bool)>;
 
 struct ShellFileOperationUiCompletion {
     succeeded: bool,
@@ -90,7 +90,7 @@ impl DesktopApp {
             return;
         }
         if let Some(callback) = result.callback {
-            callback(self);
+            callback(self, result.succeeded);
         }
         if self.shell_file_operation_in_flight > 0 {
             self.shell_file_operation_in_flight -= 1;

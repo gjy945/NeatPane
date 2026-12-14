@@ -359,7 +359,7 @@ impl DesktopApp {
             destination: String::new(),
             flags: flags.0 as u16,
         }];
-        let completion: ShellFileCompletion = Box::new(|app| {
+        let completion: ShellFileCompletion = Box::new(|app, _| {
             app.reload_items();
         });
         self.queue_shell_file_operation(steps, Some(completion));
@@ -489,7 +489,7 @@ impl DesktopApp {
             destination: String::new(),
             flags: flags.0 as u16,
         }];
-        let completion: ShellFileCompletion = Box::new(|app| {
+        let completion: ShellFileCompletion = Box::new(|app, _| {
             app.reload_items();
         });
         self.queue_shell_file_operation(steps, Some(completion));
@@ -565,8 +565,8 @@ impl DesktopApp {
             return true;
         }
 
-        let completion: ShellFileCompletion = Box::new(move |app| {
-            app.finish_clipboard_paste(action, true);
+        let completion: ShellFileCompletion = Box::new(move |app, succeeded| {
+            app.finish_clipboard_paste(action, succeeded);
         });
         let queued = self.materialize_files_to_folder(
             &source_list,

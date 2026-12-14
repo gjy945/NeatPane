@@ -623,8 +623,10 @@ impl DesktopHost for DesktopApp {
         DesktopApp::build_drop_preview_list_full(self, source, target, slot, region, mods, point)
     }
 
-    fn execute_drop_pipeline(&self, _source: DragSourceList, _preview: DropPreviewList) {
-        // Lands with `app_drop_execution.rs`.
+    fn execute_drop_pipeline(&self, source: DragSourceList, preview: DropPreviewList) {
+        if let Some(app) = self.host_mut() {
+            app.execute_drop_pipeline_full(&source, &preview, None);
+        }
     }
 
     fn drag_session_active(&self) -> bool {

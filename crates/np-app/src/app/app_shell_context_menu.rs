@@ -202,7 +202,7 @@ impl DesktopApp {
         }];
         self.queue_shell_file_operation(
             steps,
-            Some(Box::new(|app| {
+            Some(Box::new(|app, _| {
                 app.reload_items();
             })),
         );
