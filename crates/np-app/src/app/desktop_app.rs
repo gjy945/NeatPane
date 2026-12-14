@@ -7,7 +7,8 @@
 //! matching `app_*.cpp`.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::{Arc, Condvar, Mutex};
 
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, RECT, SIZE, WPARAM};
@@ -142,6 +143,65 @@ pub struct IconLoadResult {
     pub is_desktop_item: bool,
     pub folder_path: String,
 }
+
+/// One asynchronous icon request (`DesktopApp::IconLoadTask`).
+pub struct IconLoadTask {
+    pub serial: u64,
+    pub request_key: String,
+    pub layout_key: String,
+    pub widget_id: String,
+    pub absolute_pidl: SendPidl,
+    pub sys_icon_index: i32,
+    pub parsing_name: String,
+    pub is_desktop_item: bool,
+    pub folder_path: String,
+    pub phase: IconLoadPhase,
+}
+
+/// Owns a shell PIDL allocation shared with the icon-loader thread.
+pub struct SendPidl(pub usize);
+
+impl SendPidl {
+    #[must_use]
+    pub fn empty() -> Self {
+        Self(0)
+    }
+
+    #[must_use]
+    pub fn from_pidl(pidl: crate::types::PidlAbsolute) -> Self {
+        Self(pidl as usize)
+    }
+
+    #[must_use]
+    pub fn get(&self) -> crate::types::PidlAbsolute {
+        self.0 as crate::types::PidlAbsolute
+    }
+}
+
+impl Drop for SendPidl {
+    fn drop(&mut self) {
+        if self.0 != 0 {
+            // SAFETY: the allocation is owned by this wrapper.
+            unsafe {
+                windows::Win32::UI::Shell::ILFree(Some(
+                    self.0 as *const windows::Win32::UI::Shell::Common::ITEMIDLIST,
+                ));
+            }
+        }
+    }
+}
+
+/// Shared state of the asynchronous icon loader.
+#[derive(Default)]
+pub struct IconLoaderInner {
+    pub running: bool,
+    pub hwnd: usize,
+    pub queue: VecDeque<IconLoadTask>,
+    pub pending_keys: HashSet<String>,
+}
+
+/// Icon-loader queue and wake-up signal.
+pub type IconLoaderShared = Arc<(Mutex<IconLoaderInner>, Condvar)>;
 
 /// Legacy `UiCompositionAnimationOverlay`.
 #[derive(Default)]
@@ -427,6 +487,12 @@ pub struct DesktopApp {
     pub(crate) first_page_monitor_id: String,
     pub(crate) last_page_monitor_id: String,
     pub(crate) legacy_widget_layout_migration_pending: bool,
+    pub(crate) icon_loader: IconLoaderShared,
+    pub(crate) icon_loader_thread: Option<std::thread::JoinHandle<()>>,
+    pub(crate) icon_load_serial: u64,
+    pub(crate) display_topology_signature: String,
+    pub(crate) display_topology_window_sync_pending: bool,
+    pub(crate) updating_display_topology: bool,
     pub(crate) primary_monitor_id: String,
     pub(crate) last_monitor_page_id: String,
     pub(crate) page_offset: i32,
@@ -555,6 +621,12 @@ impl DesktopApp {
             first_page_monitor_id: String::new(),
             last_page_monitor_id: String::new(),
             legacy_widget_layout_migration_pending: false,
+            icon_loader: Arc::new((Mutex::new(IconLoaderInner::default()), Condvar::new())),
+            icon_loader_thread: None,
+            icon_load_serial: 0,
+            display_topology_signature: String::new(),
+            display_topology_window_sync_pending: false,
+            updating_display_topology: false,
             primary_monitor_id: String::new(),
             last_monitor_page_id: String::new(),
             page_offset: 0,
@@ -664,7 +736,31 @@ impl DesktopApp {
                 let timer_id = wparam.0;
                 if timer_id == crate::constants::DESKTOP_HOST_WATCH_TIMER_ID {
                     unsafe { self.watch_desktop_host() };
+                } else if timer_id == crate::constants::DISPLAY_TOPOLOGY_REFRESH_TIMER_ID {
+                    if !self.control_hwnd.0.is_null() {
+                        // SAFETY: kills the debounce timer owned by the app.
+                        unsafe {
+                            let _ = windows::Win32::UI::WindowsAndMessaging::KillTimer(
+                                Some(self.control_hwnd),
+                                crate::constants::DISPLAY_TOPOLOGY_REFRESH_TIMER_ID,
+                            );
+                        }
+                    }
+                    if !self.hwnd.0.is_null() {
+                        // SAFETY: kills the debounce timer owned by the app.
+                        unsafe {
+                            let _ = windows::Win32::UI::WindowsAndMessaging::KillTimer(
+                                Some(self.hwnd),
+                                crate::constants::DISPLAY_TOPOLOGY_REFRESH_TIMER_ID,
+                            );
+                        }
+                    }
+                    self.refresh_display_topology_if_changed();
                 }
+                LRESULT(0)
+            }
+            crate::constants::ICON_LOADED_MESSAGE => {
+                self.on_icon_loaded(lparam);
                 LRESULT(0)
             }
             WM_DESTROY => {

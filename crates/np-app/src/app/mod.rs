@@ -1,5 +1,7 @@
 //! Ports of the legacy `src/app/` modules.
 
+pub mod app_desktop_enumeration;
+pub mod app_desktop_layout;
 pub mod app_desktop_reload;
 pub mod app_dock_layout;
 pub mod app_floating_dock_lifecycle;
