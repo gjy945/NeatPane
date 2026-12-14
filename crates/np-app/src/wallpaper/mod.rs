@@ -1,5 +1,6 @@
 //! Port of the legacy `src/wallpaper/` directory.
 
+pub mod dynamic_wallpaper_host;
 pub mod folder_scan_rules;
 pub mod local_folder_wallpaper_source;
 pub mod set_desktop_wallpaper;
@@ -7,6 +8,7 @@ pub mod thumbnail_cache_service;
 pub mod wallpaper_engine_rules;
 pub mod wallpaper_folder_settings;
 pub mod wallpaper_playback_settings;
+pub mod wallpaper_rotator;
 pub mod wallpaper_engine_source;
 pub mod wallpaper_source;
 pub mod wallpaper_thumbnail_presenter;
