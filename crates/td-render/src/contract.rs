@@ -222,6 +222,11 @@ pub enum DesktopAction {
         /// New file name.
         name: String,
     },
+    /// Open the item with the shell's "Open with" chooser.
+    OpenWith {
+        /// Item identity.
+        id: String,
+    },
     /// Open the settings window.
     OpenSettings,
 }

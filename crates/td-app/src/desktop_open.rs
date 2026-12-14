@@ -163,6 +163,12 @@ impl DesktopController {
                 }
                 None
             }
+            DesktopAction::OpenWith { id } => {
+                if let Some(source) = self.sources.get(&id) {
+                    open_with(source);
+                }
+                None
+            }
             DesktopAction::OpenSettings => {
                 open_settings();
                 None
@@ -224,6 +230,21 @@ fn show_in_folder(source: &str) {
             w!("open"),
             w!("explorer.exe"),
             PCWSTR(params.as_ptr()),
+            None,
+            SW_SHOWNORMAL,
+        );
+    }
+}
+
+fn open_with(source: &str) {
+    let path: Vec<u16> = source.encode_utf16().chain(std::iter::once(0)).collect();
+    // SAFETY: the path is NUL-terminated and stays alive for the call.
+    unsafe {
+        ShellExecuteW(
+            None,
+            w!("openas"),
+            PCWSTR(path.as_ptr()),
+            None,
             None,
             SW_SHOWNORMAL,
         );
