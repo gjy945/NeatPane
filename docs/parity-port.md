@@ -120,15 +120,15 @@
 - [ ] `src/app/drag_drop_controller.cpp` → `crates/np-app/src/app/drag_drop_controller.rs`
 - [ ] `src/app/drag_drop_controller.h`（声明，并入对应 `.rs`）
 - [ ] `src/app/drag_render_cache.cpp` → `crates/np-app/src/app/drag_render_cache.rs`
-- [ ] `src/app/grid_geometry.h`（声明，并入对应 `.rs`）
+- [x] `src/app/grid_geometry.h`（声明，并入对应 `.rs`）
 - [x] `src/app/native_menu_presentation_rules.h`（声明，并入对应 `.rs`）
 - [ ] `src/app/ole_drag_drop_adapter.cpp` → `crates/np-app/src/app/ole_drag_drop_adapter.rs`
 - [ ] `src/app/ole_drag_drop_adapter.h`（声明，并入对应 `.rs`）
-- [ ] `src/app/popup_dwell_controller.h`（声明，并入对应 `.rs`）
-- [ ] `src/app/quick_navigation_helpers.h`（声明，并入对应 `.rs`）
-- [ ] `src/app/quick_navigation_theme.h`（声明，并入对应 `.rs`）
-- [ ] `src/app/rename_controller.h`（声明，并入对应 `.rs`）
-- [ ] `src/app/selection_controller.h`（声明，并入对应 `.rs`）
+- [x] `src/app/popup_dwell_controller.h`（声明，并入对应 `.rs`）
+- [x] `src/app/quick_navigation_helpers.h`（声明，并入对应 `.rs`）
+- [x] `src/app/quick_navigation_theme.h`（声明，并入对应 `.rs`）
+- [x] `src/app/rename_controller.h`（声明，并入对应 `.rs`）
+- [x] `src/app/selection_controller.h`（声明，并入对应 `.rs`）
 - [x] `src/app/shell_item_action_rules.h`（声明，并入对应 `.rs`）
 - [ ] `src/app/tray_icon_controller.cpp` → `crates/np-app/src/app/tray_icon_controller.rs`
 - [ ] `src/app/tray_icon_controller.h`（声明，并入对应 `.rs`）
