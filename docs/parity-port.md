@@ -231,10 +231,10 @@
 - [ ] `src/component_preview.h`（声明，并入对应 `.rs`）
 - [ ] `src/constants.h`（声明，并入对应 `.rs`）
 - [ ] `src/crashlog.h`（声明，并入对应 `.rs`）
-- [ ] `src/data_paths.cpp` → `crates/np-app/src/data_paths.rs`
-- [ ] `src/data_paths.h`（声明，并入对应 `.rs`）
-- [ ] `src/deployment_context.cpp` → `crates/np-app/src/deployment_context.rs`
-- [ ] `src/deployment_context.h`（声明，并入对应 `.rs`）
+- [x] `src/data_paths.cpp` → `crates/np-app/src/data_paths.rs`
+- [x] `src/data_paths.h`（声明，并入对应 `.rs`）
+- [x] `src/deployment_context.cpp` → `crates/np-app/src/deployment_context.rs`
+- [x] `src/deployment_context.h`（声明，并入对应 `.rs`）
 - [ ] `src/desktop_hover_rules.h`（声明，并入对应 `.rs`）
 - [ ] `src/desktop_item_reference_migration.h`（声明，并入对应 `.rs`）
 - [ ] `src/desktop_window_discovery_rules.h`（声明，并入对应 `.rs`）
@@ -290,8 +290,8 @@
 - [ ] `src/personalization.h`（声明，并入对应 `.rs`）
 - [ ] `src/popup_animation_rules.h`（声明，并入对应 `.rs`）
 - [ ] `src/popup_drag_rules.h`（声明，并入对应 `.rs`）
-- [ ] `src/portable_data_migration.cpp` → `crates/np-app/src/portable_data_migration.rs`
-- [ ] `src/portable_data_migration.h`（声明，并入对应 `.rs`）
+- [x] `src/portable_data_migration.cpp` → `crates/np-app/src/portable_data_migration.rs`
+- [x] `src/portable_data_migration.h`（声明，并入对应 `.rs`）
 - [ ] `src/quick_navigation_animation_rules.h`（声明，并入对应 `.rs`）
 - [ ] `src/quick_navigation_rules.h`（声明，并入对应 `.rs`）
 - [ ] `src/resource.h`（声明，并入对应 `.rs`）
