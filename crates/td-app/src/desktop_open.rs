@@ -5,39 +5,52 @@ use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use std::ffi::c_void;
+
 use td_core::dock::{DockEdge, DockItem, DockLayout, DockMetrics};
-use td_core::{Rect, SavedPlacement};
+use td_core::{DesktopStyle, Rect, SavedPlacement};
 use td_lua::{LegacyDraw, LegacyLayout, LegacyWidgetRuntime, NullHost, SandboxLimits};
 use td_render::{
     DesktopAction, DesktopTarget, DesktopUpdate, IconImage, ItemSlot, ItemVisual, SortKey,
     WidgetVisual,
 };
-use windows::core::{implement, BOOL, HRESULT};
+use windows::core::{implement, Interface as _, BOOL, HRESULT, PCSTR};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{
-    DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS,
+    DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS, HANDLE, HWND, POINT,
 };
-use windows::Win32::System::Com::{IBindCtx, IDataObject};
-use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
+use windows::Win32::System::Com::{CoCreateInstance, IBindCtx, IDataObject, CLSCTX_INPROC_SERVER};
+use windows::Win32::System::DataExchange::{
+    CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, RegisterClipboardFormatW,
+    SetClipboardData,
+};
+use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::Ole::{
-    DoDragDrop, IDropSource, IDropSource_Impl, CF_HDROP, DROPEFFECT, DROPEFFECT_COPY,
-    DROPEFFECT_LINK, DROPEFFECT_MOVE, DROPEFFECT_NONE,
+    DoDragDrop, IDropSource, IDropSource_Impl, CF_HDROP, CF_UNICODETEXT, DROPEFFECT,
+    DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE, DROPEFFECT_NONE,
 };
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::SystemServices::{MK_LBUTTON, MODIFIERKEYS_FLAGS};
-use windows::Win32::UI::Shell::{BHID_DataObject, IShellItem, SHCreateItemFromParsingName};
 use windows::Win32::UI::Shell::{
-    DragQueryFileW, SHFileOperationW, SHObjectProperties, ShellExecuteW, FOF_ALLOWUNDO,
-    FOF_NOCONFIRMATION, FOF_NOERRORUI, FO_COPY, FO_DELETE, FO_MOVE, HDROP, SHFILEOPSTRUCTW,
-    SHOP_FILEPATH,
+    BHID_DataObject, BHID_SFUIObject, CLSID_NewMenu, DragQueryFileW, IContextMenu, IShellExtInit,
+    IShellItem, SHCreateItemFromParsingName, SHFileOperationW, SHGetDesktopFolder,
+    SHObjectProperties, SHParseDisplayName, ShellExecuteExW, ShellExecuteW, CMF_NORMAL,
+    CMIC_MASK_PTINVOKE, CMINVOKECOMMANDINFO, CMINVOKECOMMANDINFOEX, DROPFILES, FOF_ALLOWUNDO,
+    FOF_NOCONFIRMATION, FOF_NOERRORUI, FO_COPY, FO_DELETE, FO_MOVE, HDROP, SEE_MASK_FLAG_NO_UI,
+    SHELLEXECUTEINFOW, SHFILEOPSTRUCTW, SHOP_FILEPATH,
 };
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, IDYES, MB_ICONWARNING, MB_YESNO};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreatePopupMenu, DestroyMenu, GetSubMenu, SetForegroundWindow, TrackPopupMenu, SW_SHOWNORMAL,
+    TPM_LEFTALIGN, TPM_LEFTBUTTON, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+};
 
 use crate::{collection_store, desktop_icons, desktop_items, desktop_layout, layout_store};
 
 /// Number of dock entries shown at once.
 const DOCK_PAGE_SIZE: usize = 12;
+
+/// `CMIC_MASK_UNICODE` from `shlobj.h` (missing from the windows crate).
+const CMIC_MASK_UNICODE: u32 = 0x0000_0040;
 
 /// Owns the item identities, cached icons and saved positions for a session.
 ///
@@ -51,6 +64,7 @@ pub struct DesktopController {
     last_targets: Vec<DesktopTarget>,
     item_count: usize,
     page: usize,
+    extra_pages: usize,
     dock_page: usize,
     persist: bool,
     groups: Vec<collection_store::CollectionGroup>,
@@ -72,6 +86,7 @@ impl DesktopController {
             last_targets: Vec::new(),
             item_count: 0,
             page: 0,
+            extra_pages: 0,
             dock_page: 0,
             persist,
             groups: Vec::new(),
@@ -176,9 +191,19 @@ impl DesktopController {
         let _ = collection_store::save_widgets(&self.legacy_widgets);
     }
 
-    /// Starts on the given zero-based page (clamped by the caller).
+    /// Number of pages currently available.
+    #[must_use]
+    pub fn page_count(&self) -> usize {
+        if self.groups.is_empty() {
+            1
+        } else {
+            2 + self.extra_pages
+        }
+    }
+
+    /// Starts on the given zero-based page (clamped to the page count).
     pub fn set_page(&mut self, page: usize) {
-        self.page = page.min(1);
+        self.page = page.min(self.page_count().saturating_sub(1));
     }
 
     /// Sets the legacy Lua widgets placed on the grid.
@@ -207,7 +232,14 @@ impl DesktopController {
     /// layout where documents lived inside a file widget on a second page.
     fn active_items(&self, items: &[td_core::DesktopItem]) -> Vec<td_core::DesktopItem> {
         if self.groups.is_empty() {
-            return items.to_vec();
+            return if self.page > 0 {
+                Vec::new()
+            } else {
+                items.to_vec()
+            };
+        }
+        if self.page >= 2 {
+            return Vec::new();
         }
         let panels: HashSet<&str> = self
             .groups
@@ -316,7 +348,9 @@ impl DesktopController {
             self.avoid_legacy_widgets(&mut scene);
         } else {
             scene.widgets.retain(|widget| widget.id != "clock");
-            self.add_files_panel(&mut scene.widgets, &scene.grids);
+            if self.page == 1 {
+                self.add_files_panel(&mut scene.widgets, &scene.grids);
+            }
         }
 
         let active_ids: HashSet<&str> = active.iter().map(|item| item.id.as_str()).collect();
@@ -343,11 +377,13 @@ impl DesktopController {
             items: scene.visuals,
             grids: scene.grids,
             widgets: scene.widgets,
+            page: self.page as u32,
+            page_count: self.page_count() as u32,
         }
     }
 
     /// Reorders every collection panel's members in place.
-    fn sort_groups(&mut self, key: SortKey) {
+    fn sort_groups(&mut self, key: SortKey, descending: bool) {
         let Some(target) = self.last_targets.iter().find(|target| target.primary) else {
             return;
         };
@@ -370,7 +406,12 @@ impl DesktopController {
             }
             let sources = self.sources.clone();
             members.sort_by(|left, right| {
-                compare_items(&sources[left.as_str()], &sources[right.as_str()], key)
+                let order = compare_items(&sources[left.as_str()], &sources[right.as_str()], key);
+                if descending {
+                    order.reverse()
+                } else {
+                    order
+                }
             });
             for (index, id) in members.iter().enumerate() {
                 let cell =
@@ -684,9 +725,7 @@ impl DesktopController {
             }
             DesktopAction::Delete { id } => {
                 if let Some(source) = self.sources.get(&id) {
-                    if confirm_delete(source) {
-                        delete_to_recycle_bin(source);
-                    }
+                    delete_to_recycle_bin(source);
                 }
                 let targets = self.last_targets.clone();
                 Some(self.refresh(&targets))
@@ -695,7 +734,7 @@ impl DesktopController {
                 if self.groups.is_empty() {
                     return None;
                 }
-                self.page = (page as usize).min(1);
+                self.page = (page as usize).min(self.page_count().saturating_sub(1));
                 let targets = self.last_targets.clone();
                 Some(self.refresh(&targets))
             }
@@ -726,15 +765,33 @@ impl DesktopController {
                 Some(self.refresh(&targets))
             }
             DesktopAction::SwitchPage { delta } => {
-                if self.groups.is_empty() {
+                let last = self.page_count().saturating_sub(1);
+                if last == 0 {
                     return None;
                 }
-                self.page = if delta > 0 { 1 } else { 0 };
+                let next = if delta > 0 {
+                    (self.page + 1).min(last)
+                } else {
+                    self.page.saturating_sub(1)
+                };
+                if next == self.page {
+                    return None;
+                }
+                self.page = next;
                 let targets = self.last_targets.clone();
                 Some(self.refresh(&targets))
             }
-            DesktopAction::Sort { key } => {
-                self.sort_groups(key);
+            DesktopAction::AddPage => {
+                if self.groups.is_empty() {
+                    return None;
+                }
+                self.extra_pages += 1;
+                self.page = self.page_count() - 1;
+                let targets = self.last_targets.clone();
+                Some(self.refresh(&targets))
+            }
+            DesktopAction::Sort { key, descending } => {
+                self.sort_groups(key, descending);
                 let targets = self.last_targets.clone();
                 Some(self.refresh(&targets))
             }
@@ -763,6 +820,71 @@ impl DesktopController {
                     open_with(source);
                 }
                 None
+            }
+            DesktopAction::SetIconSpacing { percent } => {
+                let mut style = DesktopStyle::load();
+                style.icon_spacing = percent;
+                style.normalize();
+                if let Err(error) = style.save() {
+                    eprintln!("neatpane: cannot save desktop style: {error}");
+                }
+                let targets = self.last_targets.clone();
+                Some(self.refresh(&targets))
+            }
+            DesktopAction::SetFontSize { size } => {
+                let mut style = DesktopStyle::load();
+                style.font_size = size;
+                style.normalize();
+                if let Err(error) = style.save() {
+                    eprintln!("neatpane: cannot save desktop style: {error}");
+                }
+                let targets = self.last_targets.clone();
+                Some(self.refresh(&targets))
+            }
+            DesktopAction::SetFontWeight { weight } => {
+                let mut style = DesktopStyle::load();
+                style.font_weight = weight;
+                style.normalize();
+                if let Err(error) = style.save() {
+                    eprintln!("neatpane: cannot save desktop style: {error}");
+                }
+                let targets = self.last_targets.clone();
+                Some(self.refresh(&targets))
+            }
+            DesktopAction::CopyPath { id } => {
+                if let Some(source) = self.sources.get(&id) {
+                    copy_text(source);
+                }
+                None
+            }
+            DesktopAction::Cut { id } => {
+                if let Some(source) = self.sources.get(&id).cloned() {
+                    put_files_on_clipboard(&[source], true);
+                }
+                None
+            }
+            DesktopAction::Copy { id } => {
+                if let Some(source) = self.sources.get(&id).cloned() {
+                    put_files_on_clipboard(&[source], false);
+                }
+                None
+            }
+            DesktopAction::RunAsAdministrator { id } => {
+                if let Some(source) = self.sources.get(&id) {
+                    run_as_administrator(source);
+                }
+                None
+            }
+            DesktopAction::ShellMenu { id, x, y, owner } => {
+                let source = id.as_deref().and_then(|id| self.sources.get(id)).cloned();
+                show_shell_menu(source.as_deref(), x, y, owner);
+                let targets = self.last_targets.clone();
+                Some(self.refresh(&targets))
+            }
+            DesktopAction::NewMenu { x, y, owner } => {
+                show_new_menu(x, y, owner);
+                let targets = self.last_targets.clone();
+                Some(self.refresh(&targets))
             }
             DesktopAction::OpenSettings => {
                 open_settings();
@@ -1100,23 +1222,6 @@ fn dock_visuals(
     (visuals, panels)
 }
 
-fn confirm_delete(source: &str) -> bool {
-    let message: Vec<u16> = format!("确定移到回收站？\n{source}")
-        .encode_utf16()
-        .chain(std::iter::once(0))
-        .collect();
-    // SAFETY: the strings are NUL-terminated and the dialog is modal.
-    let answer = unsafe {
-        MessageBoxW(
-            None,
-            PCWSTR(message.as_ptr()),
-            w!("删除 / Delete"),
-            MB_YESNO | MB_ICONWARNING,
-        )
-    };
-    answer == IDYES
-}
-
 fn delete_to_recycle_bin(source: &str) {
     let path: Vec<u16> = source.encode_utf16().chain([0u16, 0u16]).collect();
     let mut operation = SHFILEOPSTRUCTW {
@@ -1128,6 +1233,278 @@ fn delete_to_recycle_bin(source: &str) {
     // SAFETY: `pFrom` is a double-NUL-terminated path and the operation is
     // synchronous; failures leave the file in place.
     let _ = unsafe { SHFileOperationW(&mut operation) };
+}
+
+/// Puts plain text on the clipboard ("复制路径").
+fn copy_text(text: &str) {
+    // SAFETY: the clipboard is opened on this thread and the HGLOBAL is only
+    // handed over after the bytes are copied into it.
+    unsafe {
+        if OpenClipboard(None).is_err() {
+            return;
+        }
+        let _ = EmptyClipboard();
+        let bytes = (text.encode_utf16().count() + 1) * 2;
+        if let Ok(memory) = GlobalAlloc(GMEM_MOVEABLE, bytes) {
+            let target = GlobalLock(memory);
+            if !target.is_null() {
+                let buffer = std::slice::from_raw_parts_mut(target.cast::<u16>(), bytes / 2);
+                for (slot, unit) in buffer.iter_mut().zip(text.encode_utf16()) {
+                    *slot = unit;
+                }
+                buffer[bytes / 2 - 1] = 0;
+                let _ = GlobalUnlock(memory);
+                let _ = SetClipboardData(CF_UNICODETEXT.0 as u32, Some(HANDLE(memory.0)));
+            }
+        }
+        let _ = CloseClipboard();
+    }
+}
+
+/// Puts file paths on the clipboard as `CF_HDROP` plus the preferred drop
+/// effect so Explorer shows them as cut or copied.
+fn put_files_on_clipboard(paths: &[String], cut: bool) {
+    if paths.is_empty() {
+        return;
+    }
+    // SAFETY: the clipboard is opened on this thread; each HGLOBAL is filled
+    // completely before it is handed to `SetClipboardData`.
+    unsafe {
+        if OpenClipboard(None).is_err() {
+            return;
+        }
+        let _ = EmptyClipboard();
+        let header = std::mem::size_of::<DROPFILES>();
+        let mut bytes = vec![0u8; header];
+        let files = DROPFILES {
+            pFiles: header as u32,
+            pt: POINT::default(),
+            fNC: BOOL(0),
+            fWide: BOOL(1),
+        };
+        std::ptr::copy_nonoverlapping(
+            (&files as *const DROPFILES).cast::<u8>(),
+            bytes.as_mut_ptr(),
+            header,
+        );
+        for path in paths {
+            for unit in path.encode_utf16() {
+                bytes.extend_from_slice(&unit.to_le_bytes());
+            }
+            bytes.extend_from_slice(&0u16.to_le_bytes());
+        }
+        bytes.extend_from_slice(&0u16.to_le_bytes());
+
+        if let Ok(memory) = GlobalAlloc(GMEM_MOVEABLE, bytes.len()) {
+            let target = GlobalLock(memory);
+            if !target.is_null() {
+                std::ptr::copy_nonoverlapping(bytes.as_ptr(), target.cast::<u8>(), bytes.len());
+                let _ = GlobalUnlock(memory);
+                let _ = SetClipboardData(CF_HDROP.0 as u32, Some(HANDLE(memory.0)));
+            }
+        }
+
+        let format = RegisterClipboardFormatW(w!("Preferred DropEffect"));
+        if format != 0 {
+            if let Ok(memory) = GlobalAlloc(GMEM_MOVEABLE, 4) {
+                let target = GlobalLock(memory);
+                if !target.is_null() {
+                    let effect = if cut {
+                        DROPEFFECT_MOVE.0
+                    } else {
+                        DROPEFFECT_COPY.0
+                    };
+                    std::ptr::copy_nonoverlapping(
+                        (&effect as *const u32).cast::<u8>(),
+                        target.cast::<u8>(),
+                        4,
+                    );
+                    let _ = GlobalUnlock(memory);
+                    let _ = SetClipboardData(format, Some(HANDLE(memory.0)));
+                }
+            }
+        }
+        let _ = CloseClipboard();
+    }
+}
+
+/// Returns whether the extension is one the legacy menu offers "run as
+/// administrator" for.
+fn is_administrator_runnable(path: &Path) -> bool {
+    let extension = path
+        .extension()
+        .map(|value| value.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    matches!(
+        extension.as_str(),
+        "exe" | "com" | "bat" | "cmd" | "msi" | "msc" | "cpl" | "scr" | "lnk"
+    )
+}
+
+fn run_as_administrator(source: &str) {
+    let path = Path::new(source);
+    if !is_administrator_runnable(path) {
+        return;
+    }
+    let file: Vec<u16> = source.encode_utf16().chain(std::iter::once(0)).collect();
+    let verb: Vec<u16> = "runas".encode_utf16().chain(std::iter::once(0)).collect();
+    let mut execute = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_FLAG_NO_UI,
+        lpVerb: PCWSTR(verb.as_ptr()),
+        lpFile: PCWSTR(file.as_ptr()),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    // SAFETY: both strings are NUL-terminated and live for the call.
+    let _ = unsafe { ShellExecuteExW(&mut execute) };
+}
+
+/// Builds and shows the shell's own context menu for an item or for the
+/// desktop background.
+fn show_shell_menu(source: Option<&str>, x: i32, y: i32, owner: isize) {
+    let owner = HWND(owner as *mut c_void);
+    // SAFETY: COM is initialized on this thread; the context menu object and
+    // popup menu stay alive until after invocation.
+    unsafe {
+        let context: IContextMenu = if let Some(source) = source {
+            let path: Vec<u16> = source.encode_utf16().chain(std::iter::once(0)).collect();
+            let Ok(item) = SHCreateItemFromParsingName::<_, Option<&IBindCtx>, IShellItem>(
+                PCWSTR(path.as_ptr()),
+                None,
+            ) else {
+                eprintln!("neatpane: shell menu: cannot parse {source}");
+                return;
+            };
+            let Ok(context) =
+                item.BindToHandler::<Option<&IBindCtx>, IContextMenu>(None, &BHID_SFUIObject)
+            else {
+                eprintln!("neatpane: shell menu: no IContextMenu for {source}");
+                return;
+            };
+            context
+        } else {
+            let Ok(folder) = SHGetDesktopFolder() else {
+                return;
+            };
+            let Ok(context) = folder.CreateViewObject::<IContextMenu>(owner) else {
+                eprintln!("neatpane: shell menu: desktop view object failed");
+                return;
+            };
+            context
+        };
+        let Ok(menu) = CreatePopupMenu() else {
+            return;
+        };
+        if context
+            .QueryContextMenu(menu, 0, 1, 0x7FFF, CMF_NORMAL)
+            .is_err()
+        {
+            eprintln!("neatpane: shell menu: QueryContextMenu failed");
+            let _ = DestroyMenu(menu);
+            return;
+        }
+        let _ = SetForegroundWindow(owner);
+        let command = TrackPopupMenu(
+            menu,
+            TPM_RETURNCMD | TPM_RIGHTBUTTON,
+            x,
+            y,
+            None,
+            owner,
+            None,
+        )
+        .0 as usize;
+        if command > 0 {
+            invoke_shell_command(&context, command - 1, x, y, owner);
+        }
+        let _ = DestroyMenu(menu);
+    }
+}
+
+/// Shows `CLSID_NewMenu` (the shell's "新建" submenu) at the cursor.
+fn show_new_menu(x: i32, y: i32, owner: isize) {
+    let owner = HWND(owner as *mut c_void);
+    let Some(desktop) = desktop_items::user_desktop() else {
+        return;
+    };
+    let name: Vec<u16> = desktop
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    // SAFETY: COM is initialized on this thread; the PIDL is freed after the
+    // extension initializes and the popup menus are destroyed at the end.
+    unsafe {
+        let Ok(context) =
+            CoCreateInstance::<_, IContextMenu>(&CLSID_NewMenu, None, CLSCTX_INPROC_SERVER)
+        else {
+            return;
+        };
+        let Ok(initializer) = context.cast::<IShellExtInit>() else {
+            return;
+        };
+        let mut pidl: *mut windows::Win32::UI::Shell::Common::ITEMIDLIST = std::ptr::null_mut();
+        if SHParseDisplayName(PCWSTR(name.as_ptr()), None, &mut pidl, 0, None).is_err()
+            || pidl.is_null()
+        {
+            return;
+        }
+        let initialized = initializer.Initialize(Some(pidl), None::<&IDataObject>, None);
+        windows::Win32::UI::Shell::ILFree(Some(pidl));
+        if initialized.is_err() {
+            return;
+        }
+        let Ok(menu) = CreatePopupMenu() else {
+            return;
+        };
+        if context
+            .QueryContextMenu(menu, 0, 1, 0x7FFF, CMF_NORMAL)
+            .is_err()
+        {
+            let _ = DestroyMenu(menu);
+            return;
+        }
+        let submenu = GetSubMenu(menu, 0);
+        if submenu.0.is_null() {
+            let _ = DestroyMenu(menu);
+            return;
+        }
+        let _ = SetForegroundWindow(owner);
+        let command = TrackPopupMenu(
+            submenu,
+            TPM_RETURNCMD | TPM_LEFTALIGN | TPM_LEFTBUTTON,
+            x,
+            y,
+            None,
+            owner,
+            None,
+        )
+        .0 as usize;
+        if command > 0 {
+            invoke_shell_command(&context, command - 1, x, y, owner);
+        }
+        let _ = DestroyMenu(menu);
+    }
+}
+
+/// Invokes a shell context-menu command selected by `TrackPopupMenu`.
+fn invoke_shell_command(context: &IContextMenu, verb: usize, x: i32, y: i32, owner: HWND) {
+    let info = CMINVOKECOMMANDINFOEX {
+        cbSize: std::mem::size_of::<CMINVOKECOMMANDINFOEX>() as u32,
+        fMask: CMIC_MASK_UNICODE | CMIC_MASK_PTINVOKE,
+        hwnd: owner,
+        lpVerb: PCSTR(verb as *const u8),
+        lpVerbW: PCWSTR(verb as *const u16),
+        nShow: SW_SHOWNORMAL.0,
+        ptInvoke: POINT { x, y },
+        ..Default::default()
+    };
+    // SAFETY: the extended structure is valid for the call and `verb` is the
+    // command offset returned by the same context menu.
+    let _ = unsafe {
+        context.InvokeCommand((&info as *const CMINVOKECOMMANDINFOEX).cast::<CMINVOKECOMMANDINFO>())
+    };
 }
 
 /// Minimal drop source: the shell supplies the drag image and cursors.

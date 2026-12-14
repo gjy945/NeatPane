@@ -35,9 +35,10 @@ use windows::Win32::Graphics::DirectComposition::{
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteInlineObject, IDWriteTextFormat,
     DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-    DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_MEASURING_MODE_NATURAL,
-    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
-    DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP,
+    DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+    DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+    DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
+    DWRITE_WORD_WRAPPING_NO_WRAP,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC,
@@ -109,6 +110,8 @@ pub(crate) struct WindowsSurface {
     _dwrite_factory: IDWriteFactory,
     text_format: IDWriteTextFormat,
     item_text_format: IDWriteTextFormat,
+    item_ellipsis: IDWriteInlineObject,
+    style: td_core::DesktopStyle,
     panel_title_format: IDWriteTextFormat,
     widget_text_format: IDWriteTextFormat,
     draw_text_formats: RefCell<HashMap<(u32, bool, bool), IDWriteTextFormat>>,
@@ -221,6 +224,7 @@ impl DesktopSurface for WindowsSurface {
     }
 
     fn present(&mut self) -> Result<(), RenderError> {
+        self.refresh_style();
         self.render()?;
         let interval = if self.vsync { 1 } else { 0 };
         // SAFETY: the swap chain is live and owned by this surface.
@@ -357,44 +361,8 @@ fn build_surface(
             .map_err(platform)?;
     }
 
-    let item_text_format = unsafe {
-        dwrite_factory.CreateTextFormat(
-            windows::core::w!("Segoe UI"),
-            None::<&windows::Win32::Graphics::DirectWrite::IDWriteFontCollection>,
-            DWRITE_FONT_WEIGHT_SEMI_BOLD,
-            DWRITE_FONT_STYLE_NORMAL,
-            DWRITE_FONT_STRETCH_NORMAL,
-            12.5,
-            windows::core::w!("zh-CN"),
-        )
-    }
-    .map_err(platform)?;
-    let item_ellipsis: IDWriteInlineObject =
-        unsafe { dwrite_factory.CreateEllipsisTrimmingSign(&item_text_format) }
-            .map_err(platform)?;
-    // SAFETY: the format and trimming sign are created above and not shared.
-    unsafe {
-        item_text_format
-            .SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)
-            .map_err(platform)?;
-        item_text_format
-            .SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR)
-            .map_err(platform)?;
-        item_text_format
-            .SetWordWrapping(windows::Win32::Graphics::DirectWrite::DWRITE_WORD_WRAPPING_WRAP)
-            .map_err(platform)?;
-        item_text_format
-            .SetTrimming(
-                &windows::Win32::Graphics::DirectWrite::DWRITE_TRIMMING {
-                    granularity:
-                        windows::Win32::Graphics::DirectWrite::DWRITE_TRIMMING_GRANULARITY_CHARACTER,
-                    delimiter: 0,
-                    delimiterCount: 0,
-                },
-                &item_ellipsis,
-            )
-            .map_err(platform)?;
-    }
+    let style = td_core::DesktopStyle::load();
+    let (item_text_format, item_ellipsis) = create_item_format(&dwrite_factory, style)?;
 
     let panel_title_format = unsafe {
         dwrite_factory.CreateTextFormat(
@@ -479,6 +447,8 @@ fn build_surface(
         _dwrite_factory: dwrite_factory,
         text_format,
         item_text_format,
+        item_ellipsis,
+        style,
         panel_title_format,
         widget_text_format,
         draw_text_formats: RefCell::new(HashMap::new()),
@@ -627,6 +597,19 @@ fn hdrop_format() -> FORMATETC {
 }
 
 impl WindowsSurface {
+    /// Re-reads the label appearance store and rebuilds the text format when
+    /// the user changed it from the desktop menu.
+    fn refresh_style(&mut self) {
+        let style = td_core::DesktopStyle::load();
+        if style == self.style {
+            return;
+        }
+        if let Ok((format, ellipsis)) = create_item_format(&self._dwrite_factory, style) {
+            self.item_text_format = format;
+            self.item_ellipsis = ellipsis;
+            self.style = style;
+        }
+    }
     fn attach_back_buffer(&mut self) -> Result<(), RenderError> {
         // SAFETY: the swap chain is live and has at least one buffer.
         let surface: IDXGISurface = unsafe { self.swap_chain.GetBuffer(0) }.map_err(platform)?;
@@ -1261,6 +1244,57 @@ impl WindowsSurface {
             Err(error) if error.code() == D2DERR_RECREATE_TARGET => Err(RenderError::DeviceLost),
             Err(error) => Err(RenderError::Platform(error.to_string())),
         }
+    }
+}
+
+/// Builds the item label format for the stored appearance settings.
+fn create_item_format(
+    factory: &IDWriteFactory,
+    style: td_core::DesktopStyle,
+) -> Result<(IDWriteTextFormat, IDWriteInlineObject), RenderError> {
+    let weight = match style.font_weight {
+        700 => DWRITE_FONT_WEIGHT_BOLD,
+        400 => DWRITE_FONT_WEIGHT_NORMAL,
+        _ => DWRITE_FONT_WEIGHT_SEMI_BOLD,
+    };
+    // SAFETY: the factory is alive and the returned objects are used on the
+    // same thread that created them.
+    unsafe {
+        let format = factory
+            .CreateTextFormat(
+                windows::core::w!("Segoe UI"),
+                None::<&windows::Win32::Graphics::DirectWrite::IDWriteFontCollection>,
+                weight,
+                DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                style.font_size,
+                windows::core::w!("zh-CN"),
+            )
+            .map_err(platform)?;
+        let ellipsis: IDWriteInlineObject = factory
+            .CreateEllipsisTrimmingSign(&format)
+            .map_err(platform)?;
+        format
+            .SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)
+            .map_err(platform)?;
+        format
+            .SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR)
+            .map_err(platform)?;
+        format
+            .SetWordWrapping(windows::Win32::Graphics::DirectWrite::DWRITE_WORD_WRAPPING_WRAP)
+            .map_err(platform)?;
+        format
+            .SetTrimming(
+                &windows::Win32::Graphics::DirectWrite::DWRITE_TRIMMING {
+                    granularity:
+                        windows::Win32::Graphics::DirectWrite::DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                    delimiter: 0,
+                    delimiterCount: 0,
+                },
+                &ellipsis,
+            )
+            .map_err(platform)?;
+        Ok((format, ellipsis))
     }
 }
 

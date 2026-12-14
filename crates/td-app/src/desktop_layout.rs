@@ -180,9 +180,10 @@ pub fn grid_metrics(area: Rect, dpi: Dpi) -> GridMetrics {
 pub fn grid_metrics_with_reserved(area: Rect, dpi: Dpi, reserved_rows: u32) -> GridMetrics {
     let scale_x = dpi.scale_x();
     let scale_y = dpi.scale_y();
+    let spacing = td_core::DesktopStyle::load().spacing_scale();
     let cell_width = (72.0 * scale_x).round().max(40.0) as u32;
     let cell_height = (92.0 * scale_y).round().max(48.0) as u32;
-    let gap = (4.0 * scale_x).round().max(2.0) as u32;
+    let gap = (4.0 * scale_x * spacing).round().max(1.0) as u32;
     let margin = (8.0 * scale_x).round() as u32;
 
     let usable_width = area.width().saturating_sub(margin.saturating_mul(2));

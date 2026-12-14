@@ -10,7 +10,9 @@ use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{ClientToScreen, GetStockObject, DEFAULT_GUI_FONT, HBRUSH};
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+use windows::Win32::System::DataExchange::IsClipboardFormatAvailable;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Ole::CF_HDROP;
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::HiDpi::{
     GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
@@ -24,11 +26,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, GetClassNameW, GetCursorPos, GetMessageW, GetWindowRect, GetWindowTextW,
     GetWindowThreadProcessId, IsDialogMessageW, KillTimer, PostQuitMessage, RegisterClassW,
     SendMessageW, SetForegroundWindow, SetTimer, SetWindowTextW, ShowWindow, TrackPopupMenu,
-    TranslateMessage, WindowFromPoint, HMENU, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG, SW_SHOW,
-    TPM_RETURNCMD, TPM_RIGHTBUTTON, WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_COMMAND,
-    WM_DESTROY, WM_HOTKEY, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_RBUTTONUP, WM_SETFONT, WM_TIMER, WNDCLASSW, WS_CAPTION, WS_CHILD,
-    WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
+    TranslateMessage, WindowFromPoint, HMENU, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR,
+    MF_STRING, MSG, SW_SHOW, TPM_RETURNCMD, TPM_RIGHTBUTTON, WINDOW_EX_STYLE, WINDOW_STYLE,
+    WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_HOTKEY, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONUP, WM_SETFONT, WM_TIMER, WNDCLASSW, WS_CAPTION,
+    WS_CHILD, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP,
+    WS_VISIBLE,
 };
 
 use crate::tray::{TrayIcon, TRAY_SETTINGS_MESSAGE};
@@ -44,27 +47,44 @@ const TICK_INTERVAL_MS: u32 = 500;
 const REFRESH_TICKS: u32 = 2;
 const SETTINGS_HOTKEY_ID: i32 = 0x4E50;
 const MENU_OPEN: usize = 1;
-const MENU_NEW_FOLDER: usize = 2;
-const MENU_NEW_TEXT_FILE: usize = 10;
-const MENU_TIDY: usize = 3;
 const MENU_REFRESH: usize = 4;
 const MENU_SHOW_IN_FOLDER: usize = 5;
 const MENU_PROPERTIES: usize = 6;
 const MENU_RENAME: usize = 7;
-const MENU_OPEN_WITH: usize = 8;
 const MENU_DELETE: usize = 11;
-const MENU_EXIT: usize = 9;
 const MENU_PASTE: usize = 12;
 const MENU_SETTINGS: usize = 13;
 const MENU_PAGE_PREV: usize = 14;
 const MENU_PAGE_NEXT: usize = 15;
-const MENU_GOTO_FIRST: usize = 16;
-const MENU_GOTO_SECOND: usize = 17;
+const MENU_SORT_NAME_ASC: usize = 20;
+const MENU_SORT_TYPE_ASC: usize = 21;
+const MENU_SORT_NAME_DESC: usize = 24;
+const MENU_SORT_TYPE_DESC: usize = 25;
+const MENU_MORE: usize = 30;
+const MENU_SPACING_INC: usize = 31;
+const MENU_SPACING_DEC: usize = 32;
+const MENU_FONT_SMALL: usize = 33;
+const MENU_FONT_MEDIUM: usize = 34;
+const MENU_FONT_LARGE: usize = 35;
+const MENU_WEIGHT_BOLD: usize = 36;
+const MENU_WEIGHT_MEDIUM: usize = 37;
+const MENU_WEIGHT_LIGHT: usize = 38;
+const MENU_MORE_APPEARANCE: usize = 39;
+const MENU_GRID_ADJUST: usize = 40;
+const MENU_NEW_SHELL: usize = 41;
+const MENU_ADD_PAGE: usize = 42;
+const MENU_CUT: usize = 43;
+const MENU_COPY: usize = 44;
+const MENU_COPY_PATH: usize = 45;
+const MENU_RUN_ADMIN: usize = 46;
 const MENU_WIDGET_BASE: usize = 100;
-const MENU_SORT_NAME: usize = 20;
-const MENU_SORT_TYPE: usize = 21;
-const MENU_SORT_SIZE: usize = 22;
-const MENU_SORT_MODIFIED: usize = 23;
+const MENU_GOTO_BASE: usize = 200;
+const MENU_SPACING_BASE: usize = 300;
+
+/// Label sizes offered by 显示设置 > 标题字号, matching the legacy values.
+const FONT_SMALL: f32 = 10.5;
+const FONT_MEDIUM: f32 = 12.5;
+const FONT_LARGE: f32 = 13.5;
 const DIALOG_OK: usize = 1;
 const DIALOG_CANCEL: usize = 2;
 const ES_AUTOHSCROLL: u32 = 0x0080;
@@ -340,6 +360,8 @@ pub struct DesktopSession {
     dock_base: std::collections::HashMap<String, Rect>,
     hidden: bool,
     widget_menu: Vec<(String, String)>,
+    page: usize,
+    page_count: usize,
     drag: Option<DragState>,
     action_handler: Option<ActionHandler>,
     ticks: u32,
@@ -365,6 +387,8 @@ impl DesktopSession {
             dock_base: std::collections::HashMap::new(),
             hidden: false,
             widget_menu: Vec::new(),
+            page: 0,
+            page_count: 1,
             drag: None,
             action_handler: None,
             ticks: 0,
@@ -530,6 +554,8 @@ impl DesktopSession {
         self.items = update.items;
         self.widgets = update.widgets;
         self.grids = update.grids;
+        self.page = update.page as usize;
+        self.page_count = (update.page_count as usize).max(1);
         if self
             .selected
             .as_deref()
@@ -936,67 +962,315 @@ impl DesktopSession {
             .item_at(Point::new(point.x, point.y))
             .map(|item| item.id.clone())
             .filter(|id| !id.starts_with("dock::"));
+        let virtual_item = hit.as_deref().is_some_and(|id| id.starts_with('{'));
 
-        // SAFETY: `menu` is a live popup menu and the strings outlive the call.
+        let style = td_core::DesktopStyle::load();
+        let owner = hwnd.0 as isize;
+        // SAFETY: `menu` and every submenu are live popup menus, and all
+        // strings either live in static data or stay alive until the call
+        // returns.
         unsafe {
             if hit.is_some() {
-                let _ = AppendMenuW(menu, MF_STRING, MENU_OPEN, w!("打开 / Open"));
+                let _ = AppendMenuW(menu, MF_STRING, MENU_OPEN, w!("打开"));
                 let _ = AppendMenuW(
                     menu,
-                    MF_STRING,
+                    if virtual_item {
+                        MF_STRING | MF_GRAYED
+                    } else {
+                        MF_STRING
+                    },
+                    MENU_COPY_PATH,
+                    w!("复制路径"),
+                );
+                let _ = AppendMenuW(
+                    menu,
+                    if virtual_item {
+                        MF_STRING | MF_GRAYED
+                    } else {
+                        MF_STRING
+                    },
                     MENU_SHOW_IN_FOLDER,
-                    w!("打开文件所在位置 / Show in folder"),
+                    w!("打开文件所在位置"),
                 );
-                let _ = AppendMenuW(menu, MF_STRING, MENU_RENAME, w!("重命名 / Rename"));
-                let _ = AppendMenuW(menu, MF_STRING, MENU_OPEN_WITH, w!("打开方式 / Open with"));
-                let _ = AppendMenuW(menu, MF_STRING, MENU_PROPERTIES, w!("属性 / Properties"));
-                let _ = AppendMenuW(menu, MF_STRING, MENU_DELETE, w!("删除 / Delete"));
                 let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-            }
-            let _ = AppendMenuW(menu, MF_STRING, MENU_PASTE, w!("粘贴 / Paste"));
-            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-            let _ = AppendMenuW(
-                menu,
-                MF_STRING,
-                MENU_NEW_FOLDER,
-                w!("新建文件夹 / New folder"),
-            );
-            let _ = AppendMenuW(
-                menu,
-                MF_STRING,
-                MENU_NEW_TEXT_FILE,
-                w!("新建文本文档 / New text file"),
-            );
-            let _ = AppendMenuW(menu, MF_STRING, MENU_TIDY, w!("整理图标 / Tidy icons"));
-            if let Ok(sort_menu) = CreatePopupMenu() {
-                let _ = AppendMenuW(sort_menu, MF_STRING, MENU_SORT_NAME, w!("名称 / Name"));
-                let _ = AppendMenuW(sort_menu, MF_STRING, MENU_SORT_TYPE, w!("类型 / Type"));
-                let _ = AppendMenuW(sort_menu, MF_STRING, MENU_SORT_SIZE, w!("大小 / Size"));
                 let _ = AppendMenuW(
-                    sort_menu,
-                    MF_STRING,
-                    MENU_SORT_MODIFIED,
-                    w!("修改时间 / Date modified"),
+                    menu,
+                    if virtual_item {
+                        MF_STRING | MF_GRAYED
+                    } else {
+                        MF_STRING
+                    },
+                    MENU_RUN_ADMIN,
+                    w!("以管理员身份运行"),
                 );
                 let _ = AppendMenuW(
                     menu,
-                    MF_POPUP,
-                    sort_menu.0 as usize,
-                    w!("排序方式 / Sort by"),
+                    if virtual_item {
+                        MF_STRING | MF_GRAYED
+                    } else {
+                        MF_STRING
+                    },
+                    MENU_PROPERTIES,
+                    w!("属性"),
                 );
+                let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+                let _ = AppendMenuW(
+                    menu,
+                    if virtual_item {
+                        MF_STRING | MF_GRAYED
+                    } else {
+                        MF_STRING
+                    },
+                    MENU_RENAME,
+                    w!("重命名"),
+                );
+                let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+                let _ = AppendMenuW(
+                    menu,
+                    if virtual_item {
+                        MF_STRING | MF_GRAYED
+                    } else {
+                        MF_STRING
+                    },
+                    MENU_CUT,
+                    w!("剪切"),
+                );
+                let _ = AppendMenuW(
+                    menu,
+                    if virtual_item {
+                        MF_STRING | MF_GRAYED
+                    } else {
+                        MF_STRING
+                    },
+                    MENU_COPY,
+                    w!("复制"),
+                );
+                let _ = AppendMenuW(
+                    menu,
+                    if virtual_item {
+                        MF_STRING | MF_GRAYED
+                    } else {
+                        MF_STRING
+                    },
+                    MENU_DELETE,
+                    w!("删除"),
+                );
+                let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+                let _ = AppendMenuW(menu, MF_STRING, MENU_MORE, w!("展开更多选项"));
+            } else {
+                let pasteable = IsClipboardFormatAvailable(CF_HDROP.0 as u32).is_ok();
+                let _ = AppendMenuW(
+                    menu,
+                    if pasteable {
+                        MF_STRING
+                    } else {
+                        MF_STRING | MF_GRAYED
+                    },
+                    MENU_PASTE,
+                    w!("粘贴"),
+                );
+                // The legacy app opens the shell "New" menu directly from
+                // this entry; a second one opens the shell background menu.
+                let _ = AppendMenuW(menu, MF_STRING, MENU_NEW_SHELL, w!("新建"));
+                let _ = AppendMenuW(menu, MF_STRING, MENU_REFRESH, w!("刷新"));
+                let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+                let _ = AppendMenuW(menu, MF_STRING, MENU_MORE, w!("展开更多选项"));
+                let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+
+                if let Ok(sort_menu) = CreatePopupMenu() {
+                    if let Ok(name_menu) = CreatePopupMenu() {
+                        let _ = AppendMenuW(name_menu, MF_STRING, MENU_SORT_NAME_ASC, w!("正序"));
+                        let _ = AppendMenuW(name_menu, MF_STRING, MENU_SORT_NAME_DESC, w!("反序"));
+                        let _ = AppendMenuW(sort_menu, MF_POPUP, name_menu.0 as usize, w!("名称"));
+                    }
+                    if let Ok(type_menu) = CreatePopupMenu() {
+                        let _ = AppendMenuW(type_menu, MF_STRING, MENU_SORT_TYPE_ASC, w!("正序"));
+                        let _ = AppendMenuW(type_menu, MF_STRING, MENU_SORT_TYPE_DESC, w!("反序"));
+                        let _ = AppendMenuW(sort_menu, MF_POPUP, type_menu.0 as usize, w!("类型"));
+                    }
+                    let _ = AppendMenuW(menu, MF_POPUP, sort_menu.0 as usize, w!("排序方式"));
+                }
+
+                if let Ok(display_menu) = CreatePopupMenu() {
+                    let (columns, rows) = self
+                        .grids
+                        .first()
+                        .map(|grid| (grid.metrics.columns, grid.metrics.rows))
+                        .unwrap_or((0, 0));
+                    let label: Vec<u16> = format!("行列调整（{columns}列 × {rows}行）")
+                        .encode_utf16()
+                        .chain([0])
+                        .collect();
+                    let _ = AppendMenuW(
+                        display_menu,
+                        MF_STRING | MF_GRAYED,
+                        MENU_GRID_ADJUST,
+                        PCWSTR(label.as_ptr()),
+                    );
+
+                    if let Ok(spacing_menu) = CreatePopupMenu() {
+                        for percent in [50u32, 70, 80, 90, 100, 110, 120, 130, 150, 200] {
+                            let label: Vec<u16> =
+                                format!("{percent}%").encode_utf16().chain([0]).collect();
+                            let flags = if style.icon_spacing == percent {
+                                MF_STRING | MF_CHECKED
+                            } else {
+                                MF_STRING
+                            };
+                            let _ = AppendMenuW(
+                                spacing_menu,
+                                flags,
+                                MENU_SPACING_BASE + percent as usize,
+                                PCWSTR(label.as_ptr()),
+                            );
+                        }
+                        let _ = AppendMenuW(spacing_menu, MF_SEPARATOR, 0, None);
+                        let _ = AppendMenuW(
+                            spacing_menu,
+                            MF_STRING,
+                            MENU_SPACING_INC,
+                            w!("增加间距 (+10%)"),
+                        );
+                        let _ = AppendMenuW(
+                            spacing_menu,
+                            MF_STRING,
+                            MENU_SPACING_DEC,
+                            w!("减少间距 (-10%)"),
+                        );
+                        let label: Vec<u16> = format!("图标间距：{}%", style.icon_spacing)
+                            .encode_utf16()
+                            .chain([0])
+                            .collect();
+                        let _ = AppendMenuW(
+                            display_menu,
+                            MF_POPUP,
+                            spacing_menu.0 as usize,
+                            PCWSTR(label.as_ptr()),
+                        );
+                    }
+
+                    if let Ok(font_menu) = CreatePopupMenu() {
+                        let items = [
+                            (MENU_FONT_SMALL, "小 (12pt)", FONT_SMALL),
+                            (MENU_FONT_MEDIUM, "中 (15pt)", FONT_MEDIUM),
+                            (MENU_FONT_LARGE, "大 (16pt)", FONT_LARGE),
+                        ];
+                        for (id, text, size) in items {
+                            let flags = if (style.font_size - size).abs() < 0.01 {
+                                MF_STRING | MF_CHECKED
+                            } else {
+                                MF_STRING
+                            };
+                            let label: Vec<u16> = text.encode_utf16().chain([0]).collect();
+                            let _ = AppendMenuW(font_menu, flags, id, PCWSTR(label.as_ptr()));
+                        }
+                        let points = if (style.font_size - FONT_SMALL).abs() < 0.01 {
+                            12
+                        } else if (style.font_size - FONT_LARGE).abs() < 0.01 {
+                            16
+                        } else {
+                            15
+                        };
+                        let label: Vec<u16> = format!("标题字号：{points}pt")
+                            .encode_utf16()
+                            .chain([0])
+                            .collect();
+                        let _ = AppendMenuW(
+                            display_menu,
+                            MF_POPUP,
+                            font_menu.0 as usize,
+                            PCWSTR(label.as_ptr()),
+                        );
+                    }
+
+                    if let Ok(weight_menu) = CreatePopupMenu() {
+                        let items = [
+                            (MENU_WEIGHT_BOLD, "粗", 700u32),
+                            (MENU_WEIGHT_MEDIUM, "中", 600),
+                            (MENU_WEIGHT_LIGHT, "细", 400),
+                        ];
+                        for (id, text, weight) in items {
+                            let flags = if style.font_weight == weight {
+                                MF_STRING | MF_CHECKED
+                            } else {
+                                MF_STRING
+                            };
+                            let label: Vec<u16> = text.encode_utf16().chain([0]).collect();
+                            let _ = AppendMenuW(weight_menu, flags, id, PCWSTR(label.as_ptr()));
+                        }
+                        let label = match style.font_weight {
+                            700 => "标题粗细：粗",
+                            400 => "标题粗细：细",
+                            _ => "标题粗细：中",
+                        };
+                        let label: Vec<u16> = label.encode_utf16().chain([0]).collect();
+                        let _ = AppendMenuW(
+                            display_menu,
+                            MF_POPUP,
+                            weight_menu.0 as usize,
+                            PCWSTR(label.as_ptr()),
+                        );
+                    }
+
+                    let _ = AppendMenuW(display_menu, MF_SEPARATOR, 0, None);
+                    let _ = AppendMenuW(
+                        display_menu,
+                        MF_STRING,
+                        MENU_MORE_APPEARANCE,
+                        w!("更多外观选项"),
+                    );
+                    let _ = AppendMenuW(menu, MF_POPUP, display_menu.0 as usize, w!("显示设置"));
+                }
+
+                if !self.widget_menu.is_empty() {
+                    if let Ok(widget_menu) = CreatePopupMenu() {
+                        for (index, (_, title)) in self.widget_menu.iter().enumerate() {
+                            let label: Vec<u16> = title.encode_utf16().chain([0]).collect();
+                            let _ = AppendMenuW(
+                                widget_menu,
+                                MF_STRING,
+                                MENU_WIDGET_BASE + index,
+                                PCWSTR(label.as_ptr()),
+                            );
+                        }
+                        let _ = AppendMenuW(menu, MF_POPUP, widget_menu.0 as usize, w!("添加组件"));
+                    }
+                }
+
+                let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+                if self.page_count > 1 {
+                    if self.page > 0 {
+                        let _ = AppendMenuW(menu, MF_STRING, MENU_PAGE_PREV, w!("上一页"));
+                    }
+                    if self.page + 1 < self.page_count {
+                        let _ = AppendMenuW(menu, MF_STRING, MENU_PAGE_NEXT, w!("下一页"));
+                    }
+                    if let Ok(jump_menu) = CreatePopupMenu() {
+                        for page in 0..self.page_count.min(32) {
+                            let label: Vec<u16> = format!("第{}页", page + 1)
+                                .encode_utf16()
+                                .chain([0])
+                                .collect();
+                            let flags = if page == self.page {
+                                MF_STRING | MF_CHECKED | MF_GRAYED
+                            } else {
+                                MF_STRING
+                            };
+                            let _ = AppendMenuW(
+                                jump_menu,
+                                flags,
+                                MENU_GOTO_BASE + page,
+                                PCWSTR(label.as_ptr()),
+                            );
+                        }
+                        let _ = AppendMenuW(menu, MF_POPUP, jump_menu.0 as usize, w!("跳转到"));
+                    }
+                    let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+                }
+                let _ = AppendMenuW(menu, MF_STRING, MENU_ADD_PAGE, w!("新增页"));
+                let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+                let _ = AppendMenuW(menu, MF_STRING, MENU_SETTINGS, w!("设置"));
             }
-            let _ = AppendMenuW(menu, MF_STRING, MENU_REFRESH, w!("刷新 / Refresh"));
-            let _ = AppendMenuW(
-                menu,
-                MF_STRING,
-                MENU_PAGE_PREV,
-                w!("上一页 / Previous page"),
-            );
-            let _ = AppendMenuW(menu, MF_STRING, MENU_PAGE_NEXT, w!("下一页 / Next page"));
-            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-            let _ = AppendMenuW(menu, MF_STRING, MENU_SETTINGS, w!("设置 / Settings"));
-            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-            let _ = AppendMenuW(menu, MF_STRING, MENU_EXIT, w!("退出 NeatPane / Exit"));
         }
 
         // SAFETY: the owner window is live; the menu is destroyed below.
@@ -1018,9 +1292,14 @@ impl DesktopSession {
 
         match command {
             MENU_OPEN => hit.and_then(|id| self.open(id)),
+            MENU_COPY_PATH => hit.and_then(|id| self.emit(DesktopAction::CopyPath { id })),
             MENU_SHOW_IN_FOLDER => hit.and_then(|id| self.emit(DesktopAction::ShowInFolder { id })),
+            MENU_RUN_ADMIN => {
+                hit.and_then(|id| self.emit(DesktopAction::RunAsAdministrator { id }))
+            }
             MENU_PROPERTIES => hit.and_then(|id| self.emit(DesktopAction::Properties { id })),
-            MENU_OPEN_WITH => hit.and_then(|id| self.emit(DesktopAction::OpenWith { id })),
+            MENU_CUT => hit.and_then(|id| self.emit(DesktopAction::Cut { id })),
+            MENU_COPY => hit.and_then(|id| self.emit(DesktopAction::Copy { id })),
             MENU_DELETE => hit.and_then(|id| self.emit(DesktopAction::Delete { id })),
             MENU_RENAME => {
                 let id = hit?;
@@ -1032,13 +1311,59 @@ impl DesktopSession {
                 self.emit(DesktopAction::Rename { id, name })
             }
             MENU_PASTE => self.emit(DesktopAction::Paste),
+            MENU_MORE => self.emit(DesktopAction::ShellMenu {
+                id: hit,
+                x: point.x,
+                y: point.y,
+                owner,
+            }),
+            MENU_NEW_SHELL => self.emit(DesktopAction::NewMenu {
+                x: point.x,
+                y: point.y,
+                owner,
+            }),
             MENU_SETTINGS => self.emit(DesktopAction::OpenSettings),
-            MENU_NEW_FOLDER => self.emit(DesktopAction::NewFolder),
-            MENU_NEW_TEXT_FILE => self.emit(DesktopAction::NewTextFile),
-            MENU_TIDY => self.emit(DesktopAction::Tidy),
-            MENU_GOTO_FIRST => self.emit(DesktopAction::GoToPage { page: 0 }),
-            MENU_GOTO_SECOND => self.emit(DesktopAction::GoToPage { page: 1 }),
-            command if command >= MENU_WIDGET_BASE => self
+            MENU_REFRESH => self.emit(DesktopAction::Refresh {
+                targets: self.targets(),
+            }),
+            MENU_PAGE_PREV => self.emit(DesktopAction::SwitchPage { delta: -1 }),
+            MENU_PAGE_NEXT => self.emit(DesktopAction::SwitchPage { delta: 1 }),
+            MENU_ADD_PAGE => self.emit(DesktopAction::AddPage),
+            MENU_SORT_NAME_ASC => self.emit(DesktopAction::Sort {
+                key: SortKey::Name,
+                descending: false,
+            }),
+            MENU_SORT_NAME_DESC => self.emit(DesktopAction::Sort {
+                key: SortKey::Name,
+                descending: true,
+            }),
+            MENU_SORT_TYPE_ASC => self.emit(DesktopAction::Sort {
+                key: SortKey::Type,
+                descending: false,
+            }),
+            MENU_SORT_TYPE_DESC => self.emit(DesktopAction::Sort {
+                key: SortKey::Type,
+                descending: true,
+            }),
+            MENU_SPACING_INC => self.emit(DesktopAction::SetIconSpacing {
+                percent: (style.icon_spacing + 10).min(200),
+            }),
+            MENU_SPACING_DEC => self.emit(DesktopAction::SetIconSpacing {
+                percent: style.icon_spacing.saturating_sub(10).max(50),
+            }),
+            MENU_FONT_SMALL => self.emit(DesktopAction::SetFontSize { size: FONT_SMALL }),
+            MENU_FONT_MEDIUM => self.emit(DesktopAction::SetFontSize { size: FONT_MEDIUM }),
+            MENU_FONT_LARGE => self.emit(DesktopAction::SetFontSize { size: FONT_LARGE }),
+            MENU_WEIGHT_BOLD => self.emit(DesktopAction::SetFontWeight { weight: 700 }),
+            MENU_WEIGHT_MEDIUM => self.emit(DesktopAction::SetFontWeight { weight: 600 }),
+            MENU_WEIGHT_LIGHT => self.emit(DesktopAction::SetFontWeight { weight: 400 }),
+            MENU_MORE_APPEARANCE => self.emit(DesktopAction::OpenSettings),
+            command if (MENU_GOTO_BASE..MENU_GOTO_BASE + 32).contains(&command) => {
+                self.emit(DesktopAction::GoToPage {
+                    page: (command - MENU_GOTO_BASE) as u32,
+                })
+            }
+            command if (MENU_WIDGET_BASE..MENU_GOTO_BASE).contains(&command) => self
                 .widget_menu
                 .get(command - MENU_WIDGET_BASE)
                 .and_then(|(package, _)| {
@@ -1046,22 +1371,10 @@ impl DesktopSession {
                         package: package.clone(),
                     })
                 }),
-            MENU_PAGE_PREV => self.emit(DesktopAction::SwitchPage { delta: -1 }),
-            MENU_PAGE_NEXT => self.emit(DesktopAction::SwitchPage { delta: 1 }),
-            MENU_SORT_NAME => self.emit(DesktopAction::Sort { key: SortKey::Name }),
-            MENU_SORT_TYPE => self.emit(DesktopAction::Sort { key: SortKey::Type }),
-            MENU_SORT_SIZE => self.emit(DesktopAction::Sort { key: SortKey::Size }),
-            MENU_SORT_MODIFIED => self.emit(DesktopAction::Sort {
-                key: SortKey::Modified,
-            }),
-            MENU_REFRESH => self.emit(DesktopAction::Refresh {
-                targets: self.targets(),
-            }),
-            MENU_EXIT => {
-                // SAFETY: posting WM_QUIT to the current thread ends `run`.
-                unsafe { PostQuitMessage(0) };
-                None
-            }
+            command if (MENU_SPACING_BASE..MENU_SPACING_BASE + 256).contains(&command) => self
+                .emit(DesktopAction::SetIconSpacing {
+                    percent: (command - MENU_SPACING_BASE) as u32,
+                }),
             _ => None,
         }
     }

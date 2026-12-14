@@ -10,6 +10,7 @@ pub mod hook;
 pub mod items;
 pub mod layout;
 pub mod persistence;
+pub mod style;
 pub mod wallpaper;
 
 pub use dock::{DockEdge, DockItem, DockLayout, DockMetrics, DockPlacement};
@@ -28,6 +29,7 @@ pub use persistence::{
     to_json_pretty, ItemLayoutDocument, LayoutDocument, PersistenceError, SettingsDocument,
     ITEM_LAYOUT_SCHEMA_VERSION, LAYOUT_SCHEMA_VERSION, SETTINGS_SCHEMA_VERSION,
 };
+pub use style::DesktopStyle;
 pub use wallpaper::{
     clamp_volume, PlaybackDecision, RulePolicy, SystemState, WallpaperAction,
     WallpaperPlaybackSettings, WallpaperRule, WallpaperRules,

@@ -52,12 +52,13 @@ console window. The icon is re-added when Explorer broadcasts `TaskbarCreated`.
 Only one desktop process runs at a time: a named `Local\\NeatPane.Instance.v1`
 mutex makes a second takeover exit immediately.
 
-Every sixth tick (three seconds) the session emits
+Every second tick (one second) the session emits
 `DesktopAction::Refresh { targets }`. The handler may return a `DesktopUpdate`
 with replacement `ItemVisual`s and `PageGrid`s, which the session applies before
 the next frame; this is how files created or deleted on the desktop appear
 without a restart. Refresh is skipped while a drag is active so a rebuild cannot
-discard the live preview.
+discard the live preview. `DesktopUpdate` also carries the current page and the
+page count so the context menu can show the right navigation entries.
 
 The desktop scene is a `Vec<ItemVisual>` in virtual-desktop pixel coordinates.
 `DesktopSession::set_items` filters the scene per monitor and calls
@@ -72,19 +73,25 @@ the wallpaper lives elsewhere, so it stays visible. The layer is restored by
 `show_explorer_icons`, by `Drop`, and by `td_render::restore_explorer_icons`
 (`neatpane --restore-icons`) after a forced termination. While taken over, the
 surface receives mouse input: a left click selects an item, a double click emits
-`DesktopAction::Open` to the application handler, and a right click opens a
-menu. On an item it offers Open, Show in folder, Rename, Open with, Properties
-and Delete (to the Recycle Bin after confirmation); on the background it offers
-Paste, New folder, New text file, Tidy icons, Refresh, Sort by (name, type,
-size, date), previous/next page, Go to page 1/2, Add widget (legacy Lua
-packages), Settings and Exit. Rename shows a
-small modal edit box and emits `DesktopAction::Rename`; the application renames
-the file, carries the old grid placement to the new path and refreshes. Show in
-folder launches Explorer with `/select`, Properties uses `SHObjectProperties`.
-New folder creates `新建文件夹`, `新建文件夹 (2)`, ... in the shell's user
-desktop folder; Tidy discards saved positions and re-places everything; Refresh
-emits `DesktopAction::Refresh` immediately. Mouse coordinates come from `lParam`
-and are mapped to virtual-desktop pixels with `ClientToScreen`. Dragging an item
+`DesktopAction::Open` to the application handler, and a right click opens the
+legacy context menu, in the legacy order and wording. On an item it offers
+打开, 复制路径, 打开文件所在位置, 以管理员身份运行, 属性, 重命名, 剪切, 复制,
+删除 and 展开更多选项 (the shell's own `IContextMenu`); file actions are
+disabled for This PC and the Recycle Bin. On the background it offers 粘贴
+(disabled when the clipboard holds no files), 新建 (the shell's
+`CLSID_NewMenu`), 刷新, 展开更多选项 (the desktop's shell menu), 排序方式 with
+名称/类型 × 正序/反序, 显示设置 (行列调整, 图标间距 50–200 %, 标题字号,
+标题粗细, 更多外观选项), 添加组件 (legacy Lua packages), 上一页/下一页,
+跳转到, 新增页 and 设置. Rename shows a small modal edit box and emits
+`DesktopAction::Rename`; the application renames the file, carries the old grid
+placement to the new path and refreshes. Show in folder launches Explorer with
+`/select`, Properties uses `SHObjectProperties`. Delete moves the item to the
+Recycle Bin without the legacy extra prompt; Cut/Copy put `CF_HDROP` and the
+preferred drop effect on the clipboard, and Copy path writes `CF_UNICODETEXT`.
+Mouse coordinates come from `lParam` and are mapped to virtual-desktop pixels
+with `ClientToScreen`. Appearance settings live in
+`%APPDATA%\NeatPane\desktop_style.json`: spacing scales the grid gap, and font
+size/weight rebuild the DirectWrite item format. Dragging an item
 over another application starts a shell drag through `DoDragDrop`, and the
 surface registers an OLE drop target so files dragged from Explorer are moved
 into the desktop folder. A double click on empty background hides or restores

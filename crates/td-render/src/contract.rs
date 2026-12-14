@@ -167,6 +167,10 @@ pub struct DesktopUpdate {
     pub grids: Vec<PageGrid>,
     /// Replacement widget cards.
     pub widgets: Vec<WidgetVisual>,
+    /// Zero-based page currently shown.
+    pub page: u32,
+    /// Number of pages the desktop currently has.
+    pub page_count: u32,
 }
 
 /// One drawing primitive recorded by a legacy Lua widget.
@@ -288,7 +292,7 @@ pub enum SortKey {
 }
 
 /// Actions the desktop session forwards to the application.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum DesktopAction {
     /// Open the item with this id.
     Open {
@@ -363,6 +367,65 @@ pub enum DesktopAction {
     Sort {
         /// Ordering to apply.
         key: SortKey,
+        /// Whether to reverse the ordering.
+        descending: bool,
+    },
+    /// Change the icon spacing percentage (50 to 200).
+    SetIconSpacing {
+        /// New percentage.
+        percent: u32,
+    },
+    /// Change the label size in DIPs.
+    SetFontSize {
+        /// New size, e.g. `12.5`.
+        size: f32,
+    },
+    /// Change the label weight (400, 600 or 700).
+    SetFontWeight {
+        /// New DirectWrite weight.
+        weight: u32,
+    },
+    /// Add an empty desktop page.
+    AddPage,
+    /// Copy the item's path to the clipboard as text.
+    CopyPath {
+        /// Item identity.
+        id: String,
+    },
+    /// Put the item on the clipboard and mark it for moving.
+    Cut {
+        /// Item identity.
+        id: String,
+    },
+    /// Put the item on the clipboard.
+    Copy {
+        /// Item identity.
+        id: String,
+    },
+    /// Launch the item elevated.
+    RunAsAdministrator {
+        /// Item identity.
+        id: String,
+    },
+    /// Show the shell's own context menu ("展开更多选项").
+    ShellMenu {
+        /// Item identity, or `None` for the desktop background.
+        id: Option<String>,
+        /// Screen X of the menu.
+        x: i32,
+        /// Screen Y of the menu.
+        y: i32,
+        /// Owner window handle passed by the desktop session.
+        owner: isize,
+    },
+    /// Show the shell "新建" menu from `CLSID_NewMenu`.
+    NewMenu {
+        /// Screen X of the menu.
+        x: i32,
+        /// Screen Y of the menu.
+        y: i32,
+        /// Owner window handle passed by the desktop session.
+        owner: isize,
     },
     /// Import files dropped from Explorer onto the desktop.
     ImportFiles {
