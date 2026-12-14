@@ -309,8 +309,8 @@
 - [x] `src/shortcut_application_rules.h`（声明，并入对应 `.rs`）
 - [x] `src/single_instance.cpp` → `crates/np-app/src/single_instance.rs`
 - [x] `src/single_instance.h`（声明，并入对应 `.rs`）
-- [ ] `src/steam_workshop_source.cpp` → `crates/np-app/src/steam_workshop_source.rs`
-- [ ] `src/steam_workshop_source.h`（声明，并入对应 `.rs`）
+- [x] `src/steam_workshop_source.cpp` → `crates/np-app/src/steam_workshop_source.rs`
+- [x] `src/steam_workshop_source.h`（声明，并入对应 `.rs`）
 - [x] `src/steam_workshop_sync.cpp` → `crates/np-app/src/steam_workshop_sync.rs`
 - [x] `src/steam_workshop_sync.h`（声明，并入对应 `.rs`）
 - [x] `src/system_snapshot.cpp` → `crates/np-app/src/system_snapshot.rs`
@@ -325,8 +325,8 @@
 - [x] `src/utils.h`（声明，并入对应 `.rs`）
 - [ ] `src/widget_engine.cpp` → `crates/np-app/src/widget_engine.rs`
 - [ ] `src/widget_engine.h`（声明，并入对应 `.rs`）
-- [ ] `src/widget_package.cpp` → `crates/np-app/src/widget_package.rs`
-- [ ] `src/widget_package.h`（声明，并入对应 `.rs`）
+- [x] `src/widget_package.cpp` → `crates/np-app/src/widget_package.rs`
+- [x] `src/widget_package.h`（声明，并入对应 `.rs`）
 - [x] `src/widget_package_paths.cpp` → 并入 `crates/np-app/src/widget_package.rs`
 - [x] `src/widget_preview_scene.cpp` → `crates/np-app/src/widget_preview_scene.rs`
 - [x] `src/widget_preview_scene.h`（声明，并入对应 `.rs`）

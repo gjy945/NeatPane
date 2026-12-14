@@ -66,6 +66,7 @@ pub mod shell_file_operation_worker;
 pub mod shell_item_visibility;
 pub mod shortcut_application_rules;
 pub mod single_instance;
+pub mod steam_workshop_source;
 pub mod steam_workshop_sync;
 pub mod system_snapshot;
 pub mod taskbar_dynamic;
