@@ -46,6 +46,7 @@ pub mod l10n;
 pub mod language_fallback;
 pub mod layout_storage;
 pub mod menu_fluent_glyphs;
+pub mod menu_icon_render;
 pub mod menu_quick_icon;
 pub mod modern_menu;
 pub mod modern_menu_appearance_rules;

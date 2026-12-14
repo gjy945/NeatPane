@@ -277,8 +277,8 @@
 - [x] `src/layout_storage.h`（声明，并入对应 `.rs`）
 - [ ] `src/main.cpp` → `crates/np-app/src/main.rs`
 - [x] `src/menu_fluent_glyphs.h`（声明，并入对应 `.rs`）
-- [ ] `src/menu_icon_render.cpp` → `crates/np-app/src/menu_icon_render.rs`
-- [ ] `src/menu_icon_render.h`（声明，并入对应 `.rs`）
+- [x] `src/menu_icon_render.cpp` → `crates/np-app/src/menu_icon_render.rs`
+- [x] `src/menu_icon_render.h`（声明，并入对应 `.rs`）
 - [x] `src/menu_quick_icon.h`（声明，并入对应 `.rs`）
 - [ ] `src/modern_menu.cpp` → `crates/np-app/src/modern_menu.rs`
 - [ ] `src/modern_menu.h`（声明，并入对应 `.rs`）
