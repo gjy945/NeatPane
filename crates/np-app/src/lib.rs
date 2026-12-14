@@ -26,6 +26,7 @@ pub mod dock_collection_icon_rules;
 pub mod dock_drop_rules;
 pub mod dock_folder_rules;
 pub mod dock_launch_animation;
+pub mod dock_window_preview;
 pub mod dock_magnification;
 pub mod dock_rename_layout;
 pub mod dock_settings;
