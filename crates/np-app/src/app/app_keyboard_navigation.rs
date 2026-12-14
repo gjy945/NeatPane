@@ -58,7 +58,7 @@ impl DesktopApp {
             .position(|instance| Item::widget_data(&**instance) == Some(data))
     }
 
-    fn file_group_mut(
+    pub(crate) fn file_group_mut(
         &mut self,
         widget_index: usize,
     ) -> Option<&mut crate::widgets::file_group::FileGroup> {

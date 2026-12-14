@@ -185,8 +185,11 @@ impl DesktopApp {
                                     );
                                 }
                             }
-                            // `ShowWidgetContextMenu` lands with
-                            // `app_widget_context_menu.cpp`.
+                            self.show_widget_context_menu(
+                                screen_point,
+                                widget_index,
+                                Some(entry_bounds),
+                            );
                         }
                     }
                     return;
@@ -308,8 +311,7 @@ impl DesktopApp {
                     let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);
                 }
             }
-            // Widget frame member menus and the widget menu itself land with
-            // `app_widget_context_menu.cpp`.
+            self.show_widget_context_menu(screen_point, widget_index, None);
         }
 
         let item_index = self.hit_test_item(point);
