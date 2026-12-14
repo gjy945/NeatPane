@@ -81,6 +81,12 @@ pub enum ItemKind {
     CollectionGroupEntry,
     /// A file-group label.
     FileGroupEntry,
+    /// A shared Dock entry adapter.
+    DockEntry,
+    /// A Dock running-application adapter.
+    DockRunning,
+    /// A Dock frequent-item adapter.
+    DockFrequent,
     /// Anything else.
     Unknown,
 }
