@@ -473,6 +473,14 @@ pub struct DesktopApp {
     pub(crate) quick_nav_appearance: crate::personalization::PersonalizationSettings,
 
     // ── Shell / model ───────────────────────────────────────
+    pub(crate) shell_file_operation_worker:
+        crate::shell_file_operation_worker::ShellFileOperationWorker,
+    pub(crate) shell_file_operation_in_flight: u32,
+    pub(crate) menu_dpi: u32,
+    pub(crate) menu_appearance_style: i32,
+    pub(crate) menu_light_theme: bool,
+    pub(crate) active_context_menu2: Option<windows::Win32::UI::Shell::IContextMenu2>,
+    pub(crate) active_context_menu3: Option<windows::Win32::UI::Shell::IContextMenu3>,
     pub(crate) desktop_folder: Option<windows::Win32::UI::Shell::IShellFolder>,
     pub(crate) desktop_pidl: Pidl,
     pub(crate) recycle_bin_pidl: Pidl,
@@ -672,6 +680,14 @@ impl DesktopApp {
             quick_nav_appearance: crate::personalization::make_quick_navigation_appearance_preset(
                 crate::personalization::APPEARANCE_PRESET_LIGHT,
             ),
+            shell_file_operation_worker:
+                crate::shell_file_operation_worker::ShellFileOperationWorker::new(),
+            shell_file_operation_in_flight: 0,
+            menu_dpi: 96,
+            menu_appearance_style: 0,
+            menu_light_theme: true,
+            active_context_menu2: None,
+            active_context_menu3: None,
             desktop_folder: None,
             desktop_pidl: Pidl::default(),
             recycle_bin_pidl: Pidl::default(),
@@ -875,6 +891,9 @@ impl DesktopApp {
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> LRESULT {
+        if let Some(result) = self.handle_shell_context_menu_message(message, wparam, lparam) {
+            return result;
+        }
         match message {
             WM_PAINT => {
                 unsafe { self.on_paint(None) };
@@ -948,6 +967,10 @@ impl DesktopApp {
                         self.handle_search_char(character);
                     }
                 }
+                LRESULT(0)
+            }
+            crate::constants::SHELL_FILE_OPERATION_COMPLETED_MESSAGE => {
+                self.on_shell_file_operation_completed(lparam.0);
                 LRESULT(0)
             }
             crate::constants::SHELL_CHANGE_MESSAGE => {
@@ -1083,6 +1106,7 @@ impl DesktopApp {
 
     /// Handles `WM_DESTROY`: persist the layout, drop the tray icon and quit.
     pub(crate) fn on_destroy(&mut self) {
+        self.stop_shell_file_operation_worker();
         self.save_layout_slots();
         self.remove_tray_icon();
         unsafe { self.reset_desktop_window_resources() };

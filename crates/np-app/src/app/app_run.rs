@@ -505,7 +505,7 @@ impl DesktopApp {
         register(
             CONTROL_WINDOW_CLASS_NAME,
             Default::default(),
-            Some(default_wnd_proc),
+            Some(Self::wnd_proc),
             self.instance,
         );
     }

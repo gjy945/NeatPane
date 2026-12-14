@@ -58,7 +58,7 @@
 - [~] `src/app/app_hit_testing.cpp` → `crates/np-app/src/app/app_hit_testing.rs`（图标命中与独立组件几何已移）
 - [~] `src/app/app_icon_loader.cpp` → `crates/np-app/src/app/app_icon_loader.rs`（异步图标线程已移）
 - [~] `src/app/app_icon_render.cpp` → `crates/np-app/src/app/app_icon_render.rs`（占位图/快捷箭头/美化图标已移，美化边缘分支待移）
-- [ ] `src/app/app_item_menu.cpp` → `crates/np-app/src/app/app_item_menu.rs`
+- [~] `src/app/app_item_menu.cpp` → `crates/np-app/src/app/app_item_menu.rs`（项目右键菜单/复制路径/管理员运行/属性/删除已移，剪切复制与 Dock 关闭待移）
 - [ ] `src/app/app_item_sorting.cpp` → `crates/np-app/src/app/app_item_sorting.rs`
 - [~] `src/app/app_keyboard_input.cpp` → `crates/np-app/src/app/app_keyboard_input.rs`（按键/搜索框/IME/选择与打开已移，重命名/剪贴板/删除待移）
 - [~] `src/app/app_keyboard_navigation.cpp` → `crates/np-app/src/app/app_keyboard_navigation.rs`（桌面 2D 导航、组件成员与滚动已移，集合弹窗跟随待移）
@@ -67,7 +67,7 @@
 - [ ] `src/app/app_lua_bridge.cpp` → `crates/np-app/src/app/app_lua_bridge.rs`
 - [ ] `src/app/app_lua_panel.cpp` → `crates/np-app/src/app/app_lua_panel.rs`
 - [ ] `src/app/app_lua_panel_render.cpp` → `crates/np-app/src/app/app_lua_panel_render.rs`
-- [ ] `src/app/app_menu_icons.cpp` → `crates/np-app/src/app/app_menu_icons.rs`
+- [~] `src/app/app_menu_icons.cpp` → `crates/np-app/src/app/app_menu_icons.rs`（改用 MenuItem 直建与现代菜单选项，HMENU 桥待移）
 - [ ] `src/app/app_message_dispatch.cpp` → `crates/np-app/src/app/app_message_dispatch.rs`
 - [~] `src/app/app_navigation_render.cpp` → `crates/np-app/src/app/app_navigation_render.rs`（翻页按钮与换页通知已移，动画叠加层待移）
 - [ ] `src/app/app_ole_drop_routing.cpp` → `crates/np-app/src/app/app_ole_drop_routing.rs`
@@ -98,11 +98,11 @@
 - [~] `src/app/app_render_primitives.cpp` → `crates/np-app/src/app/app_render_primitives.rs`
 - [~] `src/app/app_run.cpp` → `crates/np-app/src/app/app_run.rs`
 - [~] `src/app/app_scene_render.cpp` → `crates/np-app/src/app/app_scene_render.rs`（图标/组件/Dock/拖拽/框选已移；弹窗、Lua 面板、页面导航待移）
-- [ ] `src/app/app_scroll_interaction.cpp` → `crates/np-app/src/app/app_scroll_interaction.rs`
+- [~] `src/app/app_scroll_interaction.cpp` → `crates/np-app/src/app/app_scroll_interaction.rs`（Dock/组件滚轮已移，Lua 面板/快捷导航/集合弹窗待移）
 - [~] `src/app/app_selection_interaction.cpp` → `crates/np-app/src/app/app_selection_interaction.rs`（选择/框选/键盘导航上下文已移，组件内框选选择细节待移）
-- [~] `src/app/app_settings_apply.cpp` → `crates/np-app/src/app/app_settings_apply.rs`
-- [ ] `src/app/app_shell_context_menu.cpp` → `crates/np-app/src/app/app_shell_context_menu.rs`
-- [ ] `src/app/app_shell_file_operation.cpp` → `crates/np-app/src/app/app_shell_file_operation.rs`
+- [~] `src/app/app_settings_apply.cpp` → `crates/np-app/src/app/app_settings_apply.rs`（设置应用/保留元素/隐藏提示已移，Lua 面板联动待移）
+- [~] `src/app/app_shell_context_menu.cpp` → `crates/np-app/src/app/app_shell_context_menu.rs`（Shell 右键菜单/重命名删除识别已移，文件夹条目菜单待移）
+- [~] `src/app/app_shell_file_operation.cpp` → `crates/np-app/src/app/app_shell_file_operation.rs`（异步 Shell 文件操作队列与完成消息已移）
 - [ ] `src/app/app_shell_menu.cpp` → `crates/np-app/src/app/app_shell_menu.rs`
 - [ ] `src/app/app_taskbar_integration.cpp` → `crates/np-app/src/app/app_taskbar_integration.rs`
 - [~] `src/app/app_text_render.cpp` → `crates/np-app/src/app/app_text_render.rs`（文字布局缓存/双行截断已移，高斯阴影简化为偏移阴影）

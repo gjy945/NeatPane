@@ -1,0 +1,360 @@
+//! Port of the legacy `src/app/app_shell_context_menu.cpp`.
+
+use windows::core::{Interface, PCSTR, PCWSTR, PSTR};
+use windows::Win32::Foundation::{LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::{CreatePopupMenu, DestroyMenu};
+use windows::Win32::UI::Shell::{
+    IContextMenu, IContextMenu2, IContextMenu3, CMF_CANRENAME,
+    CMF_NORMAL, CMF_SYNCCASCADEMENU, CMINVOKECOMMANDINFOEX, FOF_ALLOWUNDO, FOF_NOCONFIRMATION,
+    FO_DELETE, SHGetPathFromIDListW,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetMenuStringW, TrackPopupMenuEx, MF_BYCOMMAND, SW_SHOWNORMAL, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+};
+
+use crate::app::desktop_app::DesktopApp;
+use crate::shell_context_menu_invoke::{
+    set_shell_invocation_directory, ShellInvocationDirectoryStorage,
+};
+use crate::shell_context_menu_site::ShellContextMenuSite;
+use crate::shell_file_operation_worker::ShellFileOperationStep;
+
+const WM_DRAWITEM: u32 = 0x002B;
+const WM_MEASUREITEM: u32 = 0x002C;
+const WM_INITMENUPOPUP: u32 = 0x0117;
+const WM_MENUCHAR: u32 = 0x0120;
+
+const GCS_VERBW: u32 = 4;
+const GCS_VERBA: u32 = 0;
+
+/// Reads the filesystem path of a desktop item through its absolute PIDL.
+fn desktop_item_path(item: &crate::types::DesktopItem) -> Option<String> {
+    let mut buffer = [0u16; 260];
+    let pidl = item.absolute_pidl.get();
+    if pidl.is_null() {
+        return None;
+    }
+    // SAFETY: the PIDL belongs to the desktop item and the buffer is writable.
+    if !unsafe { SHGetPathFromIDListW(pidl.cast_const(), &mut buffer) }.as_bool() {
+        return None;
+    }
+    let length = buffer.iter().position(|unit| *unit == 0).unwrap_or(buffer.len());
+    Some(String::from_utf16_lossy(&buffer[..length]))
+}
+
+impl DesktopApp {
+    /// Legacy `HandleShellContextMenuMessage`.
+    pub(crate) fn handle_shell_context_menu_message(
+        &mut self,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> Option<LRESULT> {
+        let supports_context_menu2 =
+            message == WM_INITMENUPOPUP || message == WM_DRAWITEM || message == WM_MEASUREITEM;
+        let supports_context_menu3 = supports_context_menu2 || message == WM_MENUCHAR;
+        if !supports_context_menu3 {
+            return None;
+        }
+
+        if let Some(menu) = self.active_context_menu3.as_ref() {
+            let mut result = LRESULT(0);
+            // SAFETY: the menu is alive while the tracked menu is running.
+            if unsafe { menu.HandleMenuMsg2(message, wparam, lparam, Some(&mut result)) }.is_ok() {
+                return Some(result);
+            }
+        }
+        if supports_context_menu2 {
+            if let Some(menu) = self.active_context_menu2.as_ref() {
+                // SAFETY: the menu is alive while the tracked menu is running.
+                if unsafe { menu.HandleMenuMsg(message, wparam, lparam) }.is_ok() {
+                    return Some(LRESULT(0));
+                }
+            }
+        }
+        None
+    }
+
+    /// Legacy `IsShellRenameCommand`.
+    fn is_shell_rename_command(&self, context_menu: &IContextMenu, command_offset: u32) -> bool {
+        let mut verb_wide = [0u16; 128];
+        // SAFETY: the buffer matches the legacy command-string size.
+        if unsafe {
+            context_menu.GetCommandString(
+                command_offset as usize,
+                GCS_VERBW,
+                None,
+                PSTR(verb_wide.as_mut_ptr().cast()),
+                verb_wide.len() as u32,
+            )
+        }
+        .is_ok()
+        {
+            let length = verb_wide
+                .iter()
+                .position(|unit| *unit == 0)
+                .unwrap_or(verb_wide.len());
+            if String::from_utf16_lossy(&verb_wide[..length]).eq_ignore_ascii_case("rename") {
+                return true;
+            }
+        }
+        let mut verb_ansi = [0u8; 128];
+        // SAFETY: the buffer matches the legacy command-string size.
+        if unsafe {
+            context_menu.GetCommandString(
+                command_offset as usize,
+                GCS_VERBA,
+                None,
+                PSTR(verb_ansi.as_mut_ptr()),
+                verb_ansi.len() as u32,
+            )
+        }
+        .is_ok()
+        {
+            let length = verb_ansi
+                .iter()
+                .position(|unit| *unit == 0)
+                .unwrap_or(verb_ansi.len());
+            if std::str::from_utf8(&verb_ansi[..length])
+                .is_ok_and(|verb| verb.eq_ignore_ascii_case("rename"))
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Legacy `IsShellDeleteCommand`.
+    fn is_shell_delete_command(&self, context_menu: &IContextMenu, command_offset: u32) -> bool {
+        let mut verb_wide = [0u16; 128];
+        // SAFETY: the buffer matches the legacy command-string size.
+        if unsafe {
+            context_menu.GetCommandString(
+                command_offset as usize,
+                GCS_VERBW,
+                None,
+                PSTR(verb_wide.as_mut_ptr().cast()),
+                verb_wide.len() as u32,
+            )
+        }
+        .is_ok()
+        {
+            let length = verb_wide
+                .iter()
+                .position(|unit| *unit == 0)
+                .unwrap_or(verb_wide.len());
+            if String::from_utf16_lossy(&verb_wide[..length]).eq_ignore_ascii_case("delete") {
+                return true;
+            }
+        }
+        let mut verb_ansi = [0u8; 128];
+        // SAFETY: the buffer matches the legacy command-string size.
+        if unsafe {
+            context_menu.GetCommandString(
+                command_offset as usize,
+                GCS_VERBA,
+                None,
+                PSTR(verb_ansi.as_mut_ptr()),
+                verb_ansi.len() as u32,
+            )
+        }
+        .is_ok()
+        {
+            let length = verb_ansi
+                .iter()
+                .position(|unit| *unit == 0)
+                .unwrap_or(verb_ansi.len());
+            if std::str::from_utf8(&verb_ansi[..length])
+                .is_ok_and(|verb| verb.eq_ignore_ascii_case("delete"))
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Queues the legacy undoable delete for the selected desktop items.
+    pub(crate) fn queue_selected_desktop_delete(&mut self, item_index: i32) {
+        let mut delete_paths: Vec<String> = Vec::new();
+        for item in &self.items {
+            if !item.selected || !item.desktop_icon_clsid.is_empty() {
+                continue;
+            }
+            if let Some(path) = desktop_item_path(item) {
+                delete_paths.push(path);
+            }
+        }
+        if delete_paths.is_empty() && item_index >= 0 {
+            if let Some(item) = self.items.get(item_index as usize) {
+                if let Some(path) = desktop_item_path(item) {
+                    delete_paths.push(path);
+                }
+            }
+        }
+        if delete_paths.is_empty() {
+            return;
+        }
+        let steps = vec![ShellFileOperationStep {
+            function: FO_DELETE,
+            sources: delete_paths,
+            destination: String::new(),
+            flags: (FOF_ALLOWUNDO.0 | FOF_NOCONFIRMATION.0) as u16,
+        }];
+        self.queue_shell_file_operation(
+            steps,
+            Some(Box::new(|app| {
+                app.reload_items();
+            })),
+        );
+    }
+
+    /// Legacy `ShowShellContextMenu`.
+    pub(crate) fn show_shell_context_menu(
+        &mut self,
+        screen_point: POINT,
+        item_index: i32,
+        _keep_quick_navigation_open: bool,
+        _dock_rename_anchor: Option<RECT>,
+        _dock_mapping_entry_index: Option<usize>,
+    ) {
+        use windows::Win32::UI::Shell::Common::ITEMIDLIST;
+
+        let mut pidls: Vec<*const ITEMIDLIST> = Vec::new();
+        if item_index >= 0 && (item_index as usize) < self.items.len() {
+            for item in &self.items {
+                if item.selected {
+                    pidls.push(item.child_pidl.get().cast_const());
+                }
+            }
+            if pidls.is_empty() {
+                pidls.push(
+                    self.items[item_index as usize]
+                        .child_pidl
+                        .get()
+                        .cast_const(),
+                );
+            }
+        }
+        if pidls.is_empty() {
+            return;
+        }
+
+        let Some(desktop_folder) = self.desktop_folder.clone() else {
+            return;
+        };
+        let menu_owner = self.shell_dialog_owner_hwnd();
+        let mut menu_site = ShellContextMenuSite::new();
+        menu_site.initialize(Some(&desktop_folder), menu_owner);
+        let shell_owner = if menu_site.host_window().0.is_null() {
+            menu_owner
+        } else {
+            menu_site.host_window()
+        };
+        // SAFETY: the child PIDLs belong to the shell desktop folder.
+        let Ok(context_menu) = (unsafe {
+            desktop_folder.GetUIObjectOf::<IContextMenu>(shell_owner, &pidls, None)
+        }) else {
+            return;
+        };
+        menu_site.attach(Some(&context_menu));
+
+        let Ok(menu) = (unsafe { CreatePopupMenu() }) else {
+            return;
+        };
+        const FIRST_COMMAND: u32 = 1;
+        const LAST_COMMAND: u32 = 0x7FFF;
+        // SAFETY: the popup menu is live and the context menu is attached.
+        let query = unsafe {
+            context_menu.QueryContextMenu(
+                menu,
+                0,
+                FIRST_COMMAND,
+                LAST_COMMAND,
+                CMF_NORMAL | CMF_CANRENAME | CMF_SYNCCASCADEMENU,
+            )
+        };
+        if query.is_err() {
+            // SAFETY: the menu was created above.
+            let _ = unsafe { DestroyMenu(menu) };
+            return;
+        }
+
+        self.active_context_menu2 = context_menu.cast::<IContextMenu2>().ok();
+        self.active_context_menu3 = context_menu.cast::<IContextMenu3>().ok();
+
+        // The shortcut navigation topmost toggle and popup layer guard are
+        // ported with the quick navigation suite.
+
+        // SAFETY: the owner window is valid for this thread.
+        let command = unsafe {
+            TrackPopupMenuEx(
+                menu,
+                (TPM_RETURNCMD | TPM_RIGHTBUTTON).0,
+                screen_point.x,
+                screen_point.y,
+                menu_owner,
+                None,
+            )
+        }
+        .0 as u32;
+
+        self.active_context_menu2 = None;
+        self.active_context_menu3 = None;
+
+        if command != 0 {
+            let command_offset = command - FIRST_COMMAND;
+            let mut rename_command = self.is_shell_rename_command(&context_menu, command_offset);
+            let mut delete_command = self.is_shell_delete_command(&context_menu, command_offset);
+            if !rename_command {
+                let mut menu_text = [0u16; 128];
+                // SAFETY: the menu is live and the buffer is writable.
+                if unsafe {
+                    GetMenuStringW(menu, command, Some(&mut menu_text), MF_BYCOMMAND)
+                } > 0
+                {
+                    let text = String::from_utf16_lossy(
+                        &menu_text[..menu_text.iter().position(|unit| *unit == 0).unwrap_or(0)],
+                    );
+                    let text_lower = text.to_lowercase();
+                    rename_command = rename_command
+                        || text_lower.contains("重命名")
+                        || text_lower.contains("rename");
+                    delete_command = delete_command
+                        || text_lower.contains("删除")
+                        || text_lower.contains("delete");
+                }
+            }
+
+            if rename_command {
+                // `BeginRenameSelected` is ported with the rename suite.
+            } else if delete_command {
+                self.queue_selected_desktop_delete(item_index);
+            } else {
+                let invocation_directory =
+                    crate::shell_context_menu_invoke::desktop_shell_invocation_directory();
+                let mut directory_storage = ShellInvocationDirectoryStorage::new("");
+                let mut invoke = CMINVOKECOMMANDINFOEX {
+                    cbSize: std::mem::size_of::<CMINVOKECOMMANDINFOEX>() as u32,
+                    fMask: 0x0000_4000 | 0x0000_2000, // UNICODE | PTINVOKE
+                    hwnd: self.shell_dialog_owner_hwnd(),
+                    lpVerb: PCSTR(command_offset as usize as *const u8),
+                    lpVerbW: PCWSTR(command_offset as usize as *const u16),
+                    nShow: SW_SHOWNORMAL.0,
+                    ptInvoke: screen_point,
+                    ..Default::default()
+                };
+                set_shell_invocation_directory(
+                    &mut invoke,
+                    &invocation_directory,
+                    &mut directory_storage,
+                );
+                crate::crashlog::safe_invoke_command(&context_menu, &invoke);
+                self.reload_items();
+            }
+        }
+
+        // SAFETY: the menu was created above.
+        let _ = unsafe { DestroyMenu(menu) };
+        self.restore_desktop_window_layer();
+    }
+}

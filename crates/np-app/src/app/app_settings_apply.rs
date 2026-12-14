@@ -412,3 +412,179 @@ impl DesktopApp {
         unsafe { self.apply_desktop_passthrough_hotkey() };
     }
 }
+
+fn point_inside_rect(rect: &windows::Win32::Foundation::RECT, point: windows::Win32::Foundation::POINT) -> bool {
+    point.x >= rect.left && point.x < rect.right && point.y >= rect.top && point.y < rect.bottom
+}
+
+impl DesktopApp {
+    /// Body rectangle of a widget container, when it has one.
+    fn widget_body_rect(&self, widget_index: usize) -> Option<windows::Win32::Foundation::RECT> {
+        let instance_index = self.widget_instance_index_for_data(widget_index)?;
+        self.widget_instances[instance_index]
+            .widget_container_ref()
+            .map(crate::widgets::widget_base::WidgetContainer::body_rect)
+    }
+
+    /// Legacy `ToggleDesktopIconsVisibility`.
+    pub(crate) fn toggle_desktop_icons_visibility(&mut self) {
+        self.desktop_icons_hidden = !self.desktop_icons_hidden;
+        self.clear_hidden_hint();
+
+        if self.desktop_icons_hidden {
+            // Closing the collection popup and Lua panel on hide is wired with
+            // the popup / Lua panel suites.
+        }
+
+        if !self.hwnd.0.is_null()
+            && unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(self.hwnd)).as_bool() }
+        {
+            // SAFETY: plain invalidation of the app-owned overlay window.
+            unsafe {
+                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, true);
+            }
+        }
+    }
+
+    /// Legacy `HasRetainedElements`.
+    #[must_use]
+    pub(crate) fn has_retained_elements(&self) -> bool {
+        if self.dock_settings.keep_when_desktop_hidden && !self.dock_container_ptrs.is_empty() {
+            return true;
+        }
+        self.widgets.iter().any(|widget| {
+            widget.keep_when_desktop_hidden && !crate::utils::is_rect_empty_rect(&widget.bounds)
+        })
+    }
+
+    /// Legacy `IsOpenPopupRetained`.
+    #[must_use]
+    pub(crate) fn is_open_popup_retained(&self) -> bool {
+        if !self.desktop_icons_hidden {
+            return self.popup_widget_index < self.widgets.len();
+        }
+        if self.popup_widget_index >= self.widgets.len() {
+            return false;
+        }
+        self.widgets[self.popup_widget_index].keep_when_desktop_hidden
+    }
+
+    /// Legacy `IsPointOnRetainedElement`.
+    #[must_use]
+    pub(crate) fn is_point_on_retained_element(
+        &self,
+        point: windows::Win32::Foundation::POINT,
+    ) -> bool {
+        // The open popup is currently never hit here because popup geometry is
+        // ported with `app_popup_geometry.cpp`.
+        if self.is_open_popup_retained() {
+            return false;
+        }
+        if let Some(dock) = self.get_dock_container_at_point(point) {
+            if !dock.is_null() && self.dock_settings.keep_when_desktop_hidden {
+                return true;
+            }
+        }
+        for widget_index in 0..self.widgets.len() {
+            let widget = &self.widgets[widget_index];
+            if !widget.keep_when_desktop_hidden {
+                continue;
+            }
+            if self.hit_test_standalone_widget_index(point) == Some(widget_index) {
+                return true;
+            }
+            if !crate::utils::is_rect_empty_rect(&widget.bounds)
+                && point_inside_rect(&widget.bounds, point)
+            {
+                return true;
+            }
+            if let Some(body) = self.widget_body_rect(widget_index) {
+                if point_inside_rect(&body, point) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// Legacy `ShowHiddenHint`.
+    pub(crate) fn show_hidden_hint(&mut self) {
+        if !self.general_settings.double_click_hide_desktop {
+            return;
+        }
+        self.show_hidden_hint = true;
+        // SAFETY: plain tick query.
+        self.hidden_hint_start_tick =
+            unsafe { windows::Win32::System::SystemInformation::GetTickCount() };
+        if !self.hwnd.0.is_null()
+            && unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(self.hwnd)).as_bool() }
+        {
+            // SAFETY: the overlay window owns the hint timer.
+            unsafe {
+                let _ = windows::Win32::UI::WindowsAndMessaging::SetTimer(
+                    Some(self.hwnd),
+                    crate::constants::HIDDEN_HINT_TIMER_ID,
+                    100,
+                    None,
+                );
+                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);
+            }
+        }
+    }
+
+    /// Legacy `ClearHiddenHint`.
+    pub(crate) fn clear_hidden_hint(&mut self) {
+        self.show_hidden_hint = false;
+        self.hidden_hint_start_tick = 0;
+        if !self.hwnd.0.is_null()
+            && unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(self.hwnd)).as_bool() }
+        {
+            // SAFETY: the overlay window owns the hint timer.
+            unsafe {
+                let _ = windows::Win32::UI::WindowsAndMessaging::KillTimer(
+                    Some(self.hwnd),
+                    crate::constants::HIDDEN_HINT_TIMER_ID,
+                );
+            }
+        }
+    }
+
+    /// Legacy `ShowWidgetAddedHint`.
+    pub(crate) fn show_widget_added_hint(&mut self) {
+        self.show_widget_added_hint = true;
+        // SAFETY: plain tick query.
+        self.widget_added_hint_start_tick =
+            unsafe { windows::Win32::System::SystemInformation::GetTickCount() };
+        if !self.hwnd.0.is_null()
+            && unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(self.hwnd)).as_bool() }
+        {
+            // SAFETY: the overlay window owns the hint timer.
+            unsafe {
+                let _ = windows::Win32::UI::WindowsAndMessaging::SetTimer(
+                    Some(self.hwnd),
+                    crate::constants::WIDGET_ADDED_HINT_TIMER_ID,
+                    100,
+                    None,
+                );
+                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);
+            }
+        }
+    }
+
+    /// Legacy `ClearWidgetAddedHint`.
+    pub(crate) fn clear_widget_added_hint(&mut self) {
+        self.show_widget_added_hint = false;
+        self.widget_added_hint_start_tick = 0;
+        if !self.hwnd.0.is_null()
+            && unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(self.hwnd)).as_bool() }
+        {
+            // SAFETY: the overlay window owns the hint timer.
+            unsafe {
+                let _ = windows::Win32::UI::WindowsAndMessaging::KillTimer(
+                    Some(self.hwnd),
+                    crate::constants::WIDGET_ADDED_HINT_TIMER_ID,
+                );
+            }
+        }
+    }
+}
