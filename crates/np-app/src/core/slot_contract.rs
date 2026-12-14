@@ -7,9 +7,10 @@
 use crate::types::DesktopWidgetType;
 
 /// Surface that can build drop slots.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SlotSurfaceKind {
     /// Desktop grid.
+    #[default]
     Desktop,
     /// Main dock.
     Dock,

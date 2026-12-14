@@ -10,13 +10,14 @@ use windows::Win32::Graphics::Direct2D::ID2D1DeviceContext;
 use crate::constants;
 use crate::l10n;
 
-use super::container::{BarStyle, Container};
+use super::container::{BarStyle, ContainerPtr};
 use super::item::Item;
 
 /// Logical area a drag point lands on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum HitRegion {
     /// Outside every valid area.
+    #[default]
     None,
     /// Empty slot: move the dragged items here.
     Empty,
@@ -32,7 +33,7 @@ pub enum HitRegion {
 
 /// One position inside a container.
 pub struct Slot {
-    parent: Option<*mut dyn Container>,
+    parent: Option<ContainerPtr>,
     bounds: RECT,
     index: usize,
     item: Option<*mut dyn Item>,
@@ -41,7 +42,7 @@ pub struct Slot {
 impl Slot {
     /// Creates an empty slot owned by `parent`.
     #[must_use]
-    pub fn new(parent: Option<*mut dyn Container>, bounds: RECT, index: usize) -> Self {
+    pub fn new(parent: Option<ContainerPtr>, bounds: RECT, index: usize) -> Self {
         debug_assert!(parent.is_some());
         Self {
             parent,
@@ -53,7 +54,7 @@ impl Slot {
 
     /// Parent container, present for every slot a container built.
     #[must_use]
-    pub fn parent(&self) -> Option<*mut dyn Container> {
+    pub fn parent(&self) -> Option<ContainerPtr> {
         self.parent
     }
 
@@ -176,7 +177,7 @@ impl Slot {
         &mut self,
         region: HitRegion,
         source_items: &[*mut dyn Item],
-        origin: *mut dyn Container,
+        origin: ContainerPtr,
         mods: i32,
     ) {
         if let Some(parent) = self.parent {
@@ -294,7 +295,7 @@ fn pt_in_rect(rect: &RECT, pt: POINT) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{pt_in_rect, HitRegion, Slot};
-    use crate::core::container::{BarStyle, Container, SlotCache};
+    use crate::core::container::{BarStyle, Container, ContainerPtr, SlotCache};
     use crate::core::item::Item;
     use crate::core::slot_contract::SlotSurfaceKind;
     use windows::Win32::Foundation::{POINT, RECT};
@@ -319,7 +320,7 @@ mod tests {
         fn on_items_dropped(
             &mut self,
             _source_items: &[*mut dyn Item],
-            _origin: *mut dyn Container,
+            _origin: ContainerPtr,
             _target_slot: *mut Slot,
             _region: HitRegion,
             _mods: i32,
@@ -357,7 +358,7 @@ mod tests {
     fn compact_slot_icon_is_left_aligned() {
         let mut parent = test_parent();
         let slot = Slot::new(
-            Some(&mut parent as *mut TestParent as *mut dyn Container),
+            Some(&mut parent as *mut TestParent as ContainerPtr),
             RECT {
                 left: 100,
                 top: 100,
@@ -376,7 +377,7 @@ mod tests {
     fn regular_slot_icon_reserves_text_height() {
         let mut parent = test_parent();
         let slot = Slot::new(
-            Some(&mut parent as *mut TestParent as *mut dyn Container),
+            Some(&mut parent as *mut TestParent as ContainerPtr),
             RECT {
                 left: 0,
                 top: 0,
@@ -395,7 +396,7 @@ mod tests {
     fn empty_slot_reports_empty_region() {
         let mut parent = test_parent();
         let slot = Slot::new(
-            Some(&mut parent as *mut TestParent as *mut dyn Container),
+            Some(&mut parent as *mut TestParent as ContainerPtr),
             RECT {
                 left: 0,
                 top: 0,

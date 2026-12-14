@@ -13,9 +13,9 @@ use windows::Win32::Graphics::Gdi::HBITMAP;
 use windows::Win32::System::Com::IDataObject;
 
 use crate::personalization::PersonalizationSettings;
-use crate::types::{DesktopItem, FolderEntry, IconState, OwnedBitmap};
+use crate::types::{DesktopItem, DesktopWidget, FolderEntry, IconState, OwnedBitmap};
 
-use super::container::Container;
+use super::container::ContainerPtr;
 
 /// Application services used by concrete item drawing.
 pub trait ItemRenderHost {
@@ -63,8 +63,40 @@ pub trait ItemRenderHost {
     );
 }
 
+/// Non-owning pointer to an item with a `'static` object lifetime.
+pub type ItemPtr = *mut (dyn Item + 'static);
+
+/// Concrete item family, replacing the legacy `dynamic_cast` probes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ItemKind {
+    /// `DesktopIcon`.
+    DesktopIcon,
+    /// `FolderEntryIcon`.
+    FolderEntryIcon,
+    /// `ExternalFileItem`.
+    ExternalFileItem,
+    /// A widget.
+    Widget,
+    /// A collection-group label.
+    CollectionGroupEntry,
+    /// A file-group label.
+    FileGroupEntry,
+    /// Anything else.
+    Unknown,
+}
+
 /// An item that containers can render, select and drag.
 pub trait Item {
+    /// Runtime family of the item.
+    fn kind(&self) -> ItemKind {
+        ItemKind::Unknown
+    }
+
+    /// Widget data when the item is a widget.
+    fn widget_data(&self) -> Option<*mut DesktopWidget> {
+        None
+    }
+
     fn title(&self) -> String;
     fn path(&self) -> String;
     fn icon_bitmap(&self) -> Option<HBITMAP>;
@@ -72,7 +104,7 @@ pub trait Item {
     fn set_bounds(&mut self, bounds: RECT);
     fn is_selected(&self) -> bool;
     fn set_selected(&mut self, selected: bool);
-    fn container(&self) -> Option<*mut dyn Container>;
+    fn container(&self) -> Option<ContainerPtr>;
     fn draw(&mut self, context: &ID2D1RenderTarget, rect: RECT, state: i32);
     fn create_data_object(&mut self) -> Option<IDataObject>;
 }
@@ -100,7 +132,7 @@ fn bitmap_handle(bitmap: &Option<OwnedBitmap>) -> HBITMAP {
 /// Adapts a `DesktopItem` for containers; it does not own the item.
 pub struct DesktopIcon {
     item: *mut DesktopItem,
-    container: Option<*mut dyn Container>,
+    container: Option<ContainerPtr>,
     app: Option<*mut dyn ItemRenderHost>,
     bounds_override: RECT,
     has_bounds_override: bool,
@@ -110,7 +142,7 @@ impl DesktopIcon {
     #[must_use]
     pub fn new(
         item: *mut DesktopItem,
-        container: Option<*mut dyn Container>,
+        container: Option<ContainerPtr>,
         app: Option<*mut dyn ItemRenderHost>,
     ) -> Self {
         Self {
@@ -253,6 +285,10 @@ impl DesktopIcon {
 }
 
 impl Item for DesktopIcon {
+    fn kind(&self) -> ItemKind {
+        ItemKind::DesktopIcon
+    }
+
     fn title(&self) -> String {
         if self.item.is_null() {
             return String::new();
@@ -312,7 +348,7 @@ impl Item for DesktopIcon {
         }
     }
 
-    fn container(&self) -> Option<*mut dyn Container> {
+    fn container(&self) -> Option<ContainerPtr> {
         self.container
     }
 
@@ -328,7 +364,7 @@ impl Item for DesktopIcon {
 /// Adapts a `FolderEntry` for containers; it does not own the entry.
 pub struct FolderEntryIcon {
     entry: *mut FolderEntry,
-    container: Option<*mut dyn Container>,
+    container: Option<ContainerPtr>,
     app: Option<*mut dyn ItemRenderHost>,
     bounds: RECT,
 }
@@ -337,7 +373,7 @@ impl FolderEntryIcon {
     #[must_use]
     pub fn new(
         entry: *mut FolderEntry,
-        container: Option<*mut dyn Container>,
+        container: Option<ContainerPtr>,
         app: Option<*mut dyn ItemRenderHost>,
     ) -> Self {
         Self {
@@ -489,6 +525,10 @@ impl FolderEntryIcon {
 }
 
 impl Item for FolderEntryIcon {
+    fn kind(&self) -> ItemKind {
+        ItemKind::FolderEntryIcon
+    }
+
     fn title(&self) -> String {
         if self.entry.is_null() {
             return String::new();
@@ -540,7 +580,7 @@ impl Item for FolderEntryIcon {
         }
     }
 
-    fn container(&self) -> Option<*mut dyn Container> {
+    fn container(&self) -> Option<ContainerPtr> {
         self.container
     }
 
@@ -576,6 +616,10 @@ impl ExternalFileItem {
 }
 
 impl Item for ExternalFileItem {
+    fn kind(&self) -> ItemKind {
+        ItemKind::ExternalFileItem
+    }
+
     fn title(&self) -> String {
         self.title.clone()
     }
@@ -600,7 +644,7 @@ impl Item for ExternalFileItem {
 
     fn set_selected(&mut self, _selected: bool) {}
 
-    fn container(&self) -> Option<*mut dyn Container> {
+    fn container(&self) -> Option<ContainerPtr> {
         None
     }
 

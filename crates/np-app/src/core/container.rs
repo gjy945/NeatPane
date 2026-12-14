@@ -11,6 +11,9 @@ use super::item::Item;
 use super::slot::{HitRegion, Slot};
 use super::slot_contract::SlotSurfaceKind;
 
+/// Non-owning pointer to a container with a `'static` object lifetime.
+pub type ContainerPtr = *mut (dyn Container + 'static);
+
 /// Insertion indicator style.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BarStyle {
@@ -79,7 +82,7 @@ pub trait Container {
     fn on_items_dropped(
         &mut self,
         source_items: &[*mut dyn Item],
-        origin: *mut dyn Container,
+        origin: ContainerPtr,
         target_slot: *mut Slot,
         region: HitRegion,
         mods: i32,
@@ -278,7 +281,7 @@ pub trait ListContainer: Container + Sized + 'static {
                 right: body_left + (col * item_w + item_w).min(body_right),
                 bottom: body_top + row * item_h + item_h,
             };
-            let parent: *mut dyn Container = self;
+            let parent: ContainerPtr = self;
             let mut slot = Slot::new(Some(parent), cell, idx);
             let item = self.slot_item(idx);
             if let Some(item) = item {
@@ -294,7 +297,7 @@ pub trait ListContainer: Container + Sized + 'static {
 
 #[cfg(test)]
 mod tests {
-    use super::{BarStyle, Container, ListContainer, RenderMode, SlotCache};
+    use super::{BarStyle, Container, ContainerPtr, ListContainer, RenderMode, SlotCache};
     use crate::core::slot::HitRegion;
     use crate::core::slot_contract::SlotSurfaceKind;
     use windows::Win32::Foundation::{POINT, RECT};
@@ -320,7 +323,7 @@ mod tests {
         fn on_items_dropped(
             &mut self,
             _source_items: &[*mut dyn crate::core::item::Item],
-            _origin: *mut dyn Container,
+            _origin: ContainerPtr,
             _target_slot: *mut crate::core::slot::Slot,
             _region: HitRegion,
             _mods: i32,
