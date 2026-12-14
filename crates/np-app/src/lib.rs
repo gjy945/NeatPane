@@ -48,6 +48,7 @@ pub mod layout_storage;
 pub mod menu_fluent_glyphs;
 pub mod menu_icon_render;
 pub mod menu_quick_icon;
+pub mod component_preview;
 pub mod modern_menu;
 pub mod modern_menu_appearance_rules;
 pub mod name_pinyin;

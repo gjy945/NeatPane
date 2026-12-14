@@ -227,8 +227,8 @@
 - [x] `src/category_settings.cpp` → `crates/np-app/src/category_settings.rs`
 - [x] `src/category_settings.h`（声明，并入对应 `.rs`）
 - [x] `src/collection_popup_layout.h`（声明，并入对应 `.rs`）
-- [ ] `src/component_preview.cpp` → `crates/np-app/src/component_preview.rs`
-- [ ] `src/component_preview.h`（声明，并入对应 `.rs`）
+- [x] `src/component_preview.cpp` → `crates/np-app/src/component_preview.rs`
+- [x] `src/component_preview.h`（声明，并入对应 `.rs`）
 - [x] `src/constants.h`（声明，并入对应 `.rs`）
 - [x] `src/crashlog.h`（声明，并入对应 `.rs`）
 - [x] `src/data_paths.cpp` → `crates/np-app/src/data_paths.rs`

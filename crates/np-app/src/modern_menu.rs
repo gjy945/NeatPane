@@ -31,3 +31,12 @@ impl Appearance {
         self as usize
     }
 }
+
+/// Delay before a submenu opens, shared with the component preview.
+pub const SUBMENU_OPEN_DELAY_MS: u32 = 480;
+/// Delay before a submenu closes, shared with the component preview.
+pub const SUBMENU_CLOSE_DELAY_MS: u32 = 420;
+/// DIP overlap between a submenu and its parent panel.
+pub const SUBMENU_OVERLAP_DIP: i32 = 3;
+/// DIP padding between a submenu panel and the anchor item.
+pub const SUBMENU_PANEL_PADDING_DIP: i32 = 5;
