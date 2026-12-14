@@ -1,0 +1,279 @@
+//! Port of the legacy `src/widget_engine.h/.cpp` (package-management subset).
+//!
+//! The full Lua runtime / rendering engine is ported incrementally; this file
+//! currently hosts the package-management entry points used by settings and
+//! the app shell.
+
+use std::path::Path;
+use std::sync::{Mutex, MutexGuard, OnceLock};
+
+use crate::widget_package::{
+    InstalledPackage, LegacyMigrationResult, LegacyPackage, PackageManifest, PackagePaths,
+    PackageSourceRef, WidgetPackageManager,
+};
+
+/// Runtime widget instance (fields used by callers are ported as needed).
+#[derive(Clone, Debug, Default)]
+pub struct LuaWidget {
+    pub widget_id: String,
+    pub package_id: String,
+}
+
+/// The widget engine.
+pub struct WidgetEngine {
+    widgets: Vec<LuaWidget>,
+}
+
+impl Default for WidgetEngine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl WidgetEngine {
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            widgets: Vec::new(),
+        }
+    }
+
+    #[must_use]
+    pub fn get_widgets(&self) -> &[LuaWidget] {
+        &self.widgets
+    }
+
+    pub fn unload_widget(&mut self, widget_id: &str) {
+        self.widgets.retain(|widget| widget.widget_id != widget_id);
+    }
+
+    pub fn reload_widget(&mut self, widget_id: &str) -> bool {
+        self.widgets
+            .iter()
+            .any(|widget| widget.widget_id == widget_id)
+    }
+
+    #[must_use]
+    pub fn get_system_snapshot_error(&self) -> String {
+        String::new()
+    }
+
+    pub fn install_and_verify_widget_package(
+        &mut self,
+        path: &Path,
+        error: &mut String,
+        allow_source_change: bool,
+        allow_permission_expansion: bool,
+    ) -> bool {
+        install_and_verify_widget_package(
+            path,
+            error,
+            allow_source_change,
+            allow_permission_expansion,
+        )
+    }
+}
+
+fn global_manager() -> MutexGuard<'static, WidgetPackageManager> {
+    static MANAGER: OnceLock<Mutex<WidgetPackageManager>> = OnceLock::new();
+    let manager = MANAGER.get_or_init(|| {
+        let mut manager = WidgetPackageManager::new(PackagePaths::for_current_deployment());
+        let mut error = String::new();
+        let _ = manager.initialize(&mut error);
+        Mutex::new(manager)
+    });
+    manager.lock().unwrap()
+}
+
+fn extension_eq(path: &Path, expected_without_dot: &str) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case(expected_without_dot))
+}
+
+fn filename_eq(path: &Path, expected: &str) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case(expected))
+}
+
+/// Mirrors `WidgetEngine::InstallWidgetPackage`.
+pub fn install_widget_package(
+    manifest_path: &Path,
+    error: &mut String,
+    allow_source_change: bool,
+    allow_permission_expansion: bool,
+    installed_result: Option<&mut InstalledPackage>,
+) -> bool {
+    let mut manager = global_manager();
+    let input = manifest_path;
+    let mut incoming = PackageManifest::default();
+    let mut installed = InstalledPackage::default();
+    let mut report;
+    let mut install_error = String::new();
+    let mut ok = false;
+    if extension_eq(input, "npwidget") {
+        report = manager.validate_archive(input, Some(&mut incoming));
+        if report.ok() {
+            let source_ref = PackageSourceRef {
+                provider_id: "local-import".to_owned(),
+                external_item_id: incoming.id.clone(),
+            };
+            ok = manager.install_archive(
+                input,
+                &source_ref,
+                allow_source_change,
+                &mut installed,
+                &mut report,
+                &mut install_error,
+                allow_permission_expansion,
+                None,
+            );
+        }
+    } else {
+        let root = if filename_eq(input, "widget.json") {
+            input.parent().unwrap_or(input)
+        } else {
+            input
+        };
+        report = manager.validate_directory(root, Some(&mut incoming));
+        if report.ok() {
+            let source_ref = PackageSourceRef {
+                provider_id: "local-import".to_owned(),
+                external_item_id: incoming.id.clone(),
+            };
+            ok = manager.install_directory(
+                root,
+                &source_ref,
+                allow_source_change,
+                &mut installed,
+                &mut report,
+                &mut install_error,
+                allow_permission_expansion,
+                None,
+            );
+        }
+    }
+    if !ok {
+        if install_error.is_empty() {
+            install_error = "package validation failed".to_owned();
+        }
+        *error = install_error;
+        if !report.ok() {
+            error.push('\n');
+            error.push_str(&report.to_json());
+        }
+        return false;
+    }
+    if let Some(target) = installed_result {
+        *target = installed;
+    }
+    error.clear();
+    true
+}
+
+fn install_and_verify_widget_package(
+    path: &Path,
+    error: &mut String,
+    allow_source_change: bool,
+    allow_permission_expansion: bool,
+) -> bool {
+    let input = path;
+    let mut incoming = PackageManifest::default();
+    let report;
+    {
+        let manager = global_manager();
+        report = if extension_eq(input, "npwidget") {
+            manager.validate_archive(input, Some(&mut incoming))
+        } else {
+            let root = if filename_eq(input, "widget.json") {
+                input.parent().unwrap_or(input)
+            } else {
+                input
+            };
+            manager.validate_directory(root, Some(&mut incoming))
+        };
+    }
+    if !report.ok() {
+        *error = report.to_json();
+        return false;
+    }
+    let mut installed = InstalledPackage::default();
+    if !install_widget_package(
+        path,
+        error,
+        allow_source_change,
+        allow_permission_expansion,
+        Some(&mut installed),
+    ) {
+        return false;
+    }
+    // Full dry-load verification is part of the Lua runtime port.
+    error.clear();
+    true
+}
+
+pub fn get_widget_package_paths() -> PackagePaths {
+    global_manager().paths().clone()
+}
+
+pub fn list_widget_packages() -> Vec<InstalledPackage> {
+    global_manager().list_packages()
+}
+
+pub fn list_legacy_widget_packages() -> Vec<LegacyPackage> {
+    global_manager().find_legacy_packages()
+}
+
+pub fn resolve_legacy_widget_package(legacy_name: &str) -> Option<String> {
+    global_manager().resolve_legacy_package_id(legacy_name)
+}
+
+pub fn migrate_legacy_widget_package(legacy: &LegacyPackage) -> LegacyMigrationResult {
+    global_manager().migrate_legacy(legacy, None)
+}
+
+pub fn set_widget_package_enabled(package_id: &str, enabled: bool, error: &mut String) -> bool {
+    global_manager().set_enabled(package_id, enabled, error)
+}
+
+pub fn rollback_widget_package(package_id: &str, version: &str, error: &mut String) -> bool {
+    global_manager().rollback(package_id, version, error)
+}
+
+pub fn uninstall_widget_package(package_id: &str, error: &mut String) -> bool {
+    global_manager().uninstall(package_id, error)
+}
+
+impl WidgetEngine {
+    #[must_use]
+    pub fn get_widget_package_paths() -> PackagePaths {
+        get_widget_package_paths()
+    }
+
+    #[must_use]
+    pub fn list_widget_packages() -> Vec<InstalledPackage> {
+        list_widget_packages()
+    }
+
+    #[must_use]
+    pub fn list_legacy_widget_packages() -> Vec<LegacyPackage> {
+        list_legacy_widget_packages()
+    }
+
+    pub fn set_widget_package_enabled(package_id: &str, enabled: bool, error: &mut String) -> bool {
+        set_widget_package_enabled(package_id, enabled, error)
+    }
+
+    pub fn rollback_widget_package(package_id: &str, version: &str, error: &mut String) -> bool {
+        rollback_widget_package(package_id, version, error)
+    }
+
+    pub fn uninstall_widget_package(package_id: &str, error: &mut String) -> bool {
+        uninstall_widget_package(package_id, error)
+    }
+
+    pub fn migrate_legacy_widget_package(legacy: &LegacyPackage) -> LegacyMigrationResult {
+        migrate_legacy_widget_package(legacy)
+    }
+}
