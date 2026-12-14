@@ -46,9 +46,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::{collection_store, desktop_icons, desktop_items, desktop_layout, layout_store};
 
-/// Number of dock entries shown at once.
-const DOCK_PAGE_SIZE: usize = 12;
-
 /// `CMIC_MASK_UNICODE` from `shlobj.h` (missing from the windows crate).
 const CMIC_MASK_UNICODE: u32 = 0x0000_0040;
 
@@ -65,7 +62,6 @@ pub struct DesktopController {
     item_count: usize,
     page: usize,
     extra_pages: usize,
-    dock_page: usize,
     persist: bool,
     groups: Vec<collection_store::CollectionGroup>,
     legacy_widgets: Vec<collection_store::LegacyWidgetPlacement>,
@@ -87,7 +83,6 @@ impl DesktopController {
             item_count: 0,
             page: 0,
             extra_pages: 0,
-            dock_page: 0,
             persist,
             groups: Vec::new(),
             legacy_widgets: Vec::new(),
@@ -340,7 +335,6 @@ impl DesktopController {
                 &self.icons,
                 &scene.grids,
                 &mut self.sources,
-                self.dock_page,
             );
             scene.visuals.extend(dock_items);
             scene.widgets.extend(dock_panels);
@@ -743,27 +737,7 @@ impl DesktopController {
                 let targets = self.last_targets.clone();
                 Some(self.refresh(&targets))
             }
-            DesktopAction::DockScroll { delta } => {
-                let count = self
-                    .groups
-                    .iter()
-                    .filter(|group| group.kind == collection_store::GroupKind::Dock)
-                    .map(|group| group.item_ids.len())
-                    .max()
-                    .unwrap_or(0);
-                let pages = count.div_ceil(DOCK_PAGE_SIZE).max(1);
-                let next = if delta > 0 {
-                    (self.dock_page + 1).min(pages - 1)
-                } else {
-                    self.dock_page.saturating_sub(1)
-                };
-                if next == self.dock_page {
-                    return None;
-                }
-                self.dock_page = next;
-                let targets = self.last_targets.clone();
-                Some(self.refresh(&targets))
-            }
+            DesktopAction::DockScroll { .. } => None,
             DesktopAction::SwitchPage { delta } => {
                 let last = self.page_count().saturating_sub(1);
                 if last == 0 {
@@ -1131,7 +1105,6 @@ fn dock_visuals(
     icons: &HashMap<String, Arc<IconImage>>,
     grids: &[td_render::PageGrid],
     sources: &mut HashMap<String, String>,
-    page: usize,
 ) -> (Vec<ItemVisual>, Vec<WidgetVisual>) {
     let mut visuals = Vec::new();
     let mut panels = Vec::new();
@@ -1152,15 +1125,13 @@ fn dock_visuals(
             .item_ids
             .iter()
             .filter_map(|id| by_id.get(id.as_str()).copied())
-            .skip(page * DOCK_PAGE_SIZE)
-            .take(DOCK_PAGE_SIZE)
             .collect();
         if members.is_empty() {
             continue;
         }
         let metrics = DockMetrics {
-            icon_size: 72,
-            gap: 6,
+            icon_size: 64,
+            gap: 12,
             padding: 8,
             edge: DockEdge::Bottom,
         };
@@ -1193,9 +1164,9 @@ fn dock_visuals(
                 label: item.name.clone(),
                 kind: desktop_layout::render_kind(item.kind),
                 bounds: Rect::from_xywh(
-                    placement.bounds.left,
+                    placement.bounds.left + (placement.bounds.width() as i32 - 76) / 2,
                     area.top + 6,
-                    placement.bounds.width(),
+                    76,
                     100,
                 ),
                 selected: false,

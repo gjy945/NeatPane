@@ -97,8 +97,9 @@ surface registers an OLE drop target so files dragged from Explorer are moved
 into the desktop folder. A double click on empty background hides or restores
 the item layer. The desktop has two pages when imported collections exist:
 collection members and virtual items on the first, documents inside a file
-panel on the second; the wheel or the context menu switches pages, and the wheel
-over the dock scrolls it twelve entries at a time.
+panel on the second; the wheel or the context menu switches pages (新增页 adds
+empty pages). The dock shows every entry of its collection in one centred row,
+matching the legacy dock.
 
 Legacy Lua widgets are replayed through `WidgetDraw` display lists: `draw.rect`,
 `strokeRect`, `circle`, `line`, `text` and `measureText` become primitives that
