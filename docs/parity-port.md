@@ -260,8 +260,8 @@
 - [x] `src/folder_sort_rules.h` → `crates/np-app/src/folder_sort_rules.rs`
 - [ ] `src/full_data_backup.cpp` → `crates/np-app/src/full_data_backup.rs`
 - [ ] `src/full_data_backup.h`（声明，并入对应 `.rs`）
-- [ ] `src/general_settings.cpp` → `crates/np-app/src/general_settings.rs`
-- [ ] `src/general_settings.h`（声明，并入对应 `.rs`）
+- [x] `src/general_settings.cpp` → `crates/np-app/src/general_settings.rs`
+- [x] `src/general_settings.h`（声明，并入对应 `.rs`）
 - [ ] `src/hotkey_utils.cpp` → `crates/np-app/src/hotkey_utils.rs`
 - [ ] `src/hotkey_utils.h`（声明，并入对应 `.rs`）
 - [ ] `src/http_runtime.cpp` → `crates/np-app/src/http_runtime.rs`
@@ -269,12 +269,12 @@
 - [x] `src/item_layout_rules.h` → `crates/np-app/src/item_layout_rules.rs`
 - [ ] `src/item_location.cpp` → `crates/np-app/src/item_location.rs`
 - [ ] `src/item_location.h`（声明，并入对应 `.rs`）
-- [ ] `src/json_value.h`（声明，并入对应 `.rs`）
+- [x] `src/json_value.h`（声明，并入对应 `.rs`）
 - [x] `src/l10n.cpp` → `crates/np-app/src/l10n.rs`
 - [x] `src/l10n.h`（并入 `l10n.rs`）
 - [x] `src/language_fallback.h` → `crates/np-app/src/language_fallback.rs`
-- [ ] `src/layout_storage.cpp` → `crates/np-app/src/layout_storage.rs`
-- [ ] `src/layout_storage.h`（声明，并入对应 `.rs`）
+- [x] `src/layout_storage.cpp` → `crates/np-app/src/layout_storage.rs`
+- [x] `src/layout_storage.h`（声明，并入对应 `.rs`）
 - [ ] `src/main.cpp` → `crates/np-app/src/main.rs`
 - [ ] `src/menu_fluent_glyphs.h`（声明，并入对应 `.rs`）
 - [ ] `src/menu_icon_render.cpp` → `crates/np-app/src/menu_icon_render.rs`
@@ -286,8 +286,8 @@
 - [ ] `src/name_pinyin.h`（声明，并入对应 `.rs`）
 - [ ] `src/navigation_settings.cpp` → `crates/np-app/src/navigation_settings.rs`
 - [ ] `src/navigation_settings.h`（声明，并入对应 `.rs`）
-- [ ] `src/personalization.cpp` → `crates/np-app/src/personalization.rs`
-- [ ] `src/personalization.h`（声明，并入对应 `.rs`）
+- [x] `src/personalization.cpp` → `crates/np-app/src/personalization.rs`
+- [x] `src/personalization.h`（声明，并入对应 `.rs`）
 - [ ] `src/popup_animation_rules.h`（声明，并入对应 `.rs`）
 - [ ] `src/popup_drag_rules.h`（声明，并入对应 `.rs`）
 - [x] `src/portable_data_migration.cpp` → `crates/np-app/src/portable_data_migration.rs`
