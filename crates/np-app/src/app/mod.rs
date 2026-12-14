@@ -67,6 +67,7 @@ pub mod app_tray;
 pub mod app_widget_placement;
 pub mod app_widget_refresh;
 pub mod desktop_app;
+pub mod dock_platform_helpers;
 pub mod drag_drop_controller;
 pub mod drag_render_cache;
 pub mod desktop_backdrop_update_rules;

@@ -116,7 +116,7 @@
 - [ ] `src/app/desktop_backdrop_compositor.cpp` → `crates/np-app/src/app/desktop_backdrop_compositor.rs`
 - [ ] `src/app/desktop_backdrop_compositor.h`（声明，并入对应 `.rs`）
 - [x] `src/app/desktop_backdrop_update_rules.h`（声明，并入对应 `.rs`）
-- [ ] `src/app/dock_platform_helpers.h`（声明，并入对应 `.rs`）
+- [x] `src/app/dock_platform_helpers.h` → `crates/np-app/src/app/dock_platform_helpers.rs`
 - [x] `src/app/drag_drop_controller.cpp` → `crates/np-app/src/app/drag_drop_controller.rs`
 - [x] `src/app/drag_drop_controller.h`（声明，并入对应 `.rs`）
 - [x] `src/app/drag_render_cache.cpp` → `crates/np-app/src/app/drag_render_cache.rs`
