@@ -231,6 +231,48 @@ pub trait WidgetApp: ItemRenderHost {
     fn external_drag_has_shortcut(&self) -> bool;
     /// Desktop widget pointer for a widget id.
     fn widget_ptr_by_id(&self, id: &str) -> Option<*mut DesktopWidget>;
+    /// Desktop widget index for a widget id.
+    fn widget_index_by_id(&self, id: &str) -> Option<usize>;
+    /// Whether the captured drag source uses file-group source insertion.
+    fn drag_session_source_uses_file_group_insertion(&self) -> bool;
+    /// Whether the captured drag session started in this container.
+    fn drag_session_origin_matches(&self, container: ContainerPtr) -> bool;
+    /// Whether the captured drag action is a move.
+    fn drag_session_action_is_move(&self) -> bool;
+    /// Runs the file-group label drop pipeline, optionally appending all
+    /// source labels to the end of `childWidgetIds`.
+    #[allow(clippy::too_many_arguments)]
+    fn execute_file_group_drop(
+        &self,
+        source_items: &[*mut dyn Item],
+        origin: ContainerPtr,
+        target: ContainerPtr,
+        target_slot: *mut Slot,
+        region: HitRegion,
+        mods: i32,
+        force_append_labels: bool,
+    );
+    /// Runs the hosted file-group drop pipeline against the hosted child.
+    #[allow(clippy::too_many_arguments)]
+    fn execute_file_group_hosted_drop(
+        &self,
+        source_items: &[*mut dyn Item],
+        origin: ContainerPtr,
+        hosted_target: ContainerPtr,
+        target_slot: *mut Slot,
+        region: HitRegion,
+        mods: i32,
+        search_active: bool,
+    );
+    /// Moves folder-mapping widgets into a file group at the given index.
+    fn move_folder_mappings_to_file_group(
+        &self,
+        source_items: &[*mut dyn Item],
+        group_index: usize,
+        insert_index: usize,
+    );
+    /// Invalidates the whole window after tab scrolling changed.
+    fn invalidate_window(&self);
     /// Whether the captured drag source contains collection-group labels.
     fn drag_session_source_has_collection_entries(&self) -> bool;
     /// Current point of the captured drag session.

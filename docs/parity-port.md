@@ -159,7 +159,7 @@
 - [x] `src/widgets/collection_group.cpp` → `crates/np-app/src/widgets/collection_group.rs`
 - [x] `src/widgets/collection_group_rules.h`（声明，并入对应 `.rs`）
 - [x] `src/widgets/file_categories.cpp` → `crates/np-app/src/widgets/file_categories.rs`
-- [ ] `src/widgets/file_group.cpp` → `crates/np-app/src/widgets/file_group.rs`
+- [x] `src/widgets/file_group.cpp` → `crates/np-app/src/widgets/file_group.rs`
 - [x] `src/widgets/folder_mapping.cpp` → `crates/np-app/src/widgets/folder_mapping.rs`
 - [x] `src/widgets/guide_widget.cpp` → `crates/np-app/src/widgets/guide_widget.rs`
 - [x] `src/widgets/guide_widget_rules.h`（声明，并入对应 `.rs`）

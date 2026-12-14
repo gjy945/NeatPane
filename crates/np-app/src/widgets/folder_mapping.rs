@@ -1600,7 +1600,7 @@ impl FolderMapping {
         result
     }
 
-    fn item_height_value(&self) -> i32 {
+    pub fn item_height_value(&self) -> i32 {
         if self.data().is_some_and(|data| data.list_mode) {
             self.widget().cu(38.0)
         } else {
@@ -1608,7 +1608,7 @@ impl FolderMapping {
         }
     }
 
-    fn item_width_value(&self) -> i32 {
+    pub fn item_width_value(&self) -> i32 {
         let Some(data) = self.data() else {
             return 92;
         };
@@ -1619,9 +1619,15 @@ impl FolderMapping {
         ((content.right - content.left) / data.grid_span.columns.max(1)).max(1)
     }
 
-    fn visible_content_height_value(&self) -> i32 {
+    pub fn visible_content_height_value(&self) -> i32 {
         let content = self.content_rect();
         (content.bottom - content.top).max(1)
+    }
+
+    /// Legacy `GetTotalContentHeight`.
+    #[must_use]
+    pub fn total_content_height(&self) -> i32 {
+        self.content_height(self.visible_entry_indices().len())
     }
 }
 
