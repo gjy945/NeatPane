@@ -243,7 +243,7 @@ pub fn plan_placements(
         .iter()
         .map(|item| (item.id.to_lowercase(), item.id.as_str()))
         .collect();
-    let rows = metrics.rows.max(1) as usize;
+    let rows = metrics.rows.max(1);
     let mut seen = HashSet::new();
     let mut placements: Vec<SavedPlacement> = Vec::new();
     let mut groups = Vec::new();
@@ -272,14 +272,24 @@ pub fn plan_placements(
                 kind: GroupKind::Dock,
                 column: 0,
                 width: 0,
+                height: 1,
                 item_ids: members.clone(),
             });
             report.placed += members.len();
             report.groups += 1;
             continue;
         }
-        let width = members.len().div_ceil(rows) as u32;
-        if width > metrics.columns {
+        // The legacy collection widget keeps its authored footprint. When the
+        // members overflow it, the last cell becomes the "all items" tile.
+        let width = collection.width.max(1).min(metrics.columns);
+        let height = (collection.height.max(1) as u32).min(rows).max(1);
+        let capacity = (width * height) as usize;
+        let visible = if members.len() > capacity {
+            capacity.saturating_sub(1)
+        } else {
+            members.len()
+        };
+        if visible == 0 {
             continue;
         }
         let old_columns = old_columns.max(1);
@@ -297,14 +307,11 @@ pub fn plan_placements(
         } else {
             cursor.min(metrics.columns - width)
         };
-        for (index, id) in members.iter().enumerate() {
+        for (index, id) in members.iter().take(visible).enumerate() {
             placements.push(SavedPlacement {
                 item_id: id.clone(),
                 monitor_id: monitor_id.to_owned(),
-                cell: GridCell::new(
-                    column + index as u32 / rows as u32,
-                    index as u32 % rows as u32,
-                ),
+                cell: GridCell::new(column + index as u32 / height, index as u32 % height),
             });
         }
         groups.push(CollectionGroup {
@@ -313,6 +320,7 @@ pub fn plan_placements(
             kind: GroupKind::Panel,
             column,
             width,
+            height,
             item_ids: members.clone(),
         });
         report.placed += members.len();
@@ -378,7 +386,9 @@ pub fn run(source: &str) -> Result<ImportReport, Box<dyn Error>> {
 
     let items = desktop_items::enumerate_desktop_items();
     let targets = primary_target();
-    let metrics = desktop_layout::grid_metrics_with_reserved(targets.work_area, targets.dpi, 1);
+    // The legacy layout uses all eight rows; panels and the dock overlap the
+    // bottom row instead of reserving it.
+    let metrics = desktop_layout::grid_metrics_with_reserved(targets.work_area, targets.dpi, 0);
     let old_columns = parse_old_columns(&layout_text).unwrap_or(20);
     let (mut placements, groups, mut report) = plan_placements(
         &items,
@@ -584,6 +594,37 @@ mod tests {
         assert_eq!(placements[0].item_id, r"E:\Desk\A.lnk");
         assert_eq!(placements[0].cell.column, 0);
         assert_eq!(placements[1].cell.column, 1);
+    }
+
+    #[test]
+    fn overflowing_collections_keep_their_authored_footprint() {
+        let items: Vec<DesktopItem> = (0..30)
+            .map(|index| item(&format!(r"E:\Desk\{index:02}.lnk")))
+            .collect();
+        let metrics = GridMetrics {
+            columns: 20,
+            rows: 8,
+            ..GridMetrics::default()
+        };
+        let paths: Vec<String> = (0..30)
+            .map(|index| format!(r"E:\DESK\{index:02}.LNK"))
+            .collect();
+        let collections = vec![LegacyCollection {
+            title: "办公".into(),
+            items: paths,
+            height: 8,
+            x: 17,
+            width: 3,
+        }];
+        let (placements, groups, report) = plan_placements(&items, &collections, 20, &metrics, "m");
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].width, 3);
+        assert_eq!(groups[0].height, 8);
+        assert_eq!(groups[0].item_ids.len(), 30);
+        assert_eq!(placements.len(), 23);
+        assert_eq!(placements[22].cell.column, 19);
+        assert_eq!(placements[22].cell.row, 6);
+        assert_eq!(report.placed, 30);
     }
 
     #[test]

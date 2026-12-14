@@ -152,6 +152,7 @@ fn open_session(
     }
 
     session.set_grids(initial.grids);
+    session.set_collections(initial.collections);
     session.set_items(initial.items);
     session.set_widgets(initial.widgets);
     session.set_widget_menu(controller.widget_menu());

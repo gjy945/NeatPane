@@ -158,6 +158,28 @@ pub struct ItemSlot {
     pub cell: GridCell,
 }
 
+/// One entry of an overflowing collection, used by its "all" tile.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CollectionEntry {
+    /// Stable item identity.
+    pub id: String,
+    /// Display label.
+    pub label: String,
+    /// Extracted shell icon.
+    pub icon: Option<Arc<IconImage>>,
+}
+
+/// A collection whose members do not all fit on the grid.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CollectionView {
+    /// Identity of the "all" tile that opens this collection.
+    pub id: String,
+    /// Collection title from the old layout.
+    pub title: String,
+    /// Every member, in display order.
+    pub entries: Vec<CollectionEntry>,
+}
+
 /// A new item scene produced in response to an action.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DesktopUpdate {
@@ -167,6 +189,8 @@ pub struct DesktopUpdate {
     pub grids: Vec<PageGrid>,
     /// Replacement widget cards.
     pub widgets: Vec<WidgetVisual>,
+    /// Overflowing collections reachable from their "all" tiles.
+    pub collections: Vec<CollectionView>,
     /// Zero-based page currently shown.
     pub page: u32,
     /// Number of pages the desktop currently has.

@@ -11,6 +11,8 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
+#[cfg(windows)]
+mod collection_popup;
 mod contract;
 #[cfg(windows)]
 mod desktop;
@@ -26,9 +28,9 @@ mod unsupported;
 mod windows;
 
 pub use contract::{
-    DesktopAction, DesktopHost, DesktopSurface, DesktopTarget, DesktopUpdate, IconImage, ItemKind,
-    ItemSlot, ItemVisual, PageGrid, RenderBackend, RenderError, SortKey, SurfaceConfig, WidgetDraw,
-    WidgetVisual,
+    CollectionEntry, CollectionView, DesktopAction, DesktopHost, DesktopSurface, DesktopTarget,
+    DesktopUpdate, IconImage, ItemKind, ItemSlot, ItemVisual, PageGrid, RenderBackend, RenderError,
+    SortKey, SurfaceConfig, WidgetDraw, WidgetVisual,
 };
 
 #[cfg(windows)]

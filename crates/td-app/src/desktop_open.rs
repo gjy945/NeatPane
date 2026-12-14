@@ -11,8 +11,8 @@ use td_core::dock::{DockEdge, DockItem, DockLayout, DockMetrics};
 use td_core::{DesktopStyle, Rect, SavedPlacement};
 use td_lua::{LegacyDraw, LegacyLayout, LegacyWidgetRuntime, NullHost, SandboxLimits};
 use td_render::{
-    DesktopAction, DesktopTarget, DesktopUpdate, IconImage, ItemSlot, ItemVisual, SortKey,
-    WidgetDraw, WidgetVisual,
+    CollectionEntry, CollectionView, DesktopAction, DesktopTarget, DesktopUpdate, IconImage,
+    ItemSlot, ItemVisual, SortKey, WidgetDraw, WidgetVisual,
 };
 use windows::core::{implement, Interface as _, BOOL, HRESULT, PCSTR};
 use windows::core::{w, PCWSTR};
@@ -48,6 +48,67 @@ use crate::{collection_store, desktop_icons, desktop_items, desktop_layout, layo
 
 /// `CMIC_MASK_UNICODE` from `shlobj.h` (missing from the windows crate).
 const CMIC_MASK_UNICODE: u32 = 0x0000_0040;
+
+/// Synthetic item identity for a collection's "all items" tile.
+const ALL_TILE_PREFIX: &str = "collection-all::";
+
+fn all_tile_id(title: &str) -> String {
+    format!("{ALL_TILE_PREFIX}{title}")
+}
+
+/// Number of members shown directly in a collection panel.
+///
+/// When the collection overflows, the last cell is reserved for the tile that
+/// opens the full list, so one fewer member is drawn on the grid.
+fn visible_member_count(group: &collection_store::CollectionGroup) -> usize {
+    let capacity = group.width.max(1) as usize * group.height.max(1) as usize;
+    if group.item_ids.len() > capacity {
+        capacity.saturating_sub(1)
+    } else {
+        group.item_ids.len()
+    }
+}
+
+fn all_tile_items(groups: &[collection_store::CollectionGroup]) -> Vec<td_core::DesktopItem> {
+    groups
+        .iter()
+        .filter(|group| {
+            group.kind == collection_store::GroupKind::Panel
+                && group.item_ids.len() > visible_member_count(group)
+        })
+        .map(|group| {
+            td_core::DesktopItem::new(
+                all_tile_id(&group.title),
+                "全部",
+                String::new(),
+                td_core::ItemKind::Folder,
+            )
+        })
+        .collect()
+}
+
+/// Builds a 2 x 2 mosaic from up to four member icons.
+fn mosaic_icon(icons: &[Arc<IconImage>]) -> Option<IconImage> {
+    const SIZE: u32 = 64;
+    if icons.is_empty() {
+        return None;
+    }
+    let mut pixels = vec![0u8; (SIZE * SIZE * 4) as usize];
+    for (slot, icon) in icons.iter().take(4).enumerate() {
+        let cell = (slot % 2) as u32 * (SIZE / 2);
+        let row = (slot / 2) as u32 * (SIZE / 2);
+        for y in 0..SIZE / 2 {
+            let src_y = (y * icon.height / (SIZE / 2)).min(icon.height - 1);
+            for x in 0..SIZE / 2 {
+                let src_x = (x * icon.width / (SIZE / 2)).min(icon.width - 1);
+                let src = ((src_y * icon.width + src_x) * 4) as usize;
+                let dest = (((row + y) * SIZE + cell + x) * 4) as usize;
+                pixels[dest..dest + 4].copy_from_slice(&icon.pixels[src..src + 4]);
+            }
+        }
+    }
+    IconImage::new(SIZE, SIZE, pixels)
+}
 
 /// Owns the item identities, cached icons and saved positions for a session.
 ///
@@ -251,26 +312,41 @@ impl DesktopController {
             .iter()
             .flat_map(|group| group.item_ids.iter().map(String::as_str))
             .collect();
-        let documents: Vec<td_core::DesktopItem> = items
+        if self.page != 0 {
+            return items
+                .iter()
+                .filter(|item| {
+                    !grouped.contains(item.id.as_str())
+                        && !desktop_items::VIRTUAL_ITEMS.contains(&item.id.as_str())
+                        && self.file_matches(item)
+                })
+                .cloned()
+                .collect();
+        }
+        // Members beyond a panel's capacity stay inside the collection and
+        // are reached through the "all" tile, exactly like the legacy widget.
+        let hidden: HashSet<&str> = self
+            .groups
+            .iter()
+            .filter(|group| group.kind == collection_store::GroupKind::Panel)
+            .flat_map(|group| {
+                group
+                    .item_ids
+                    .iter()
+                    .skip(visible_member_count(group))
+                    .map(String::as_str)
+            })
+            .collect();
+        let mut documents: Vec<td_core::DesktopItem> = items
             .iter()
             .filter(|item| {
-                let virtual_item = desktop_items::VIRTUAL_ITEMS.contains(&item.id.as_str());
-                if self.page == 0 {
-                    panels.contains(item.id.as_str()) || virtual_item
-                } else {
-                    !grouped.contains(item.id.as_str()) && !virtual_item
-                }
+                desktop_items::VIRTUAL_ITEMS.contains(&item.id.as_str())
+                    || (panels.contains(item.id.as_str()) && !hidden.contains(item.id.as_str()))
             })
             .cloned()
             .collect();
-        if self.page == 0 {
-            documents
-        } else {
-            documents
-                .into_iter()
-                .filter(|item| self.file_matches(item))
-                .collect()
-        }
+        documents.extend(all_tile_items(&self.groups));
+        documents
     }
 
     /// Whether a document passes the active category tab and search query.
@@ -407,7 +483,8 @@ impl DesktopController {
         }
 
         let live: HashSet<&str> = items.iter().map(|item| item.id.as_str()).collect();
-        self.icons.retain(|id, _| live.contains(id.as_str()));
+        self.icons
+            .retain(|id, _| live.contains(id.as_str()) || id.starts_with(ALL_TILE_PREFIX));
         self.sources = items
             .iter()
             .map(|item| (item.id.clone(), item.source.clone()))
@@ -416,14 +493,42 @@ impl DesktopController {
 
         let lines = [local_time(), local_date()];
         let active = self.active_items(&items);
-        let lines: &[String] = if self.page == 0 { &lines } else { &[] };
-        let mut scene = desktop_layout::build_scene_with_widgets(
-            &active,
-            targets,
-            &self.icons,
-            &self.placements,
-            lines,
-        );
+        // Imported collections keep the legacy eight-row footprint; the dock sits
+        // on the last row instead of reserving a new one.
+        let lines: &[String] = if self.page == 0 && self.groups.is_empty() {
+            &lines
+        } else {
+            &[]
+        };
+        let mut saved = Vec::new();
+        if self.page == 0 {
+            for group in &self.groups {
+                if group.kind != collection_store::GroupKind::Panel
+                    || group.item_ids.len() <= visible_member_count(group)
+                {
+                    continue;
+                }
+                let cell = (visible_member_count(group)) as u32;
+                let height = group.height.max(1);
+                saved.push(SavedPlacement {
+                    item_id: all_tile_id(&group.title),
+                    monitor_id: group.monitor_id.clone(),
+                    cell: td_core::GridCell::new(group.column + cell / height, cell % height),
+                });
+                let member_icons: Vec<Arc<IconImage>> = group
+                    .item_ids
+                    .iter()
+                    .take(4)
+                    .filter_map(|id| self.icons.get(id).cloned())
+                    .collect();
+                if let Some(icon) = mosaic_icon(&member_icons) {
+                    self.icons.insert(all_tile_id(&group.title), Arc::new(icon));
+                }
+            }
+        }
+        saved.extend(self.placements.iter().cloned());
+        let mut scene =
+            desktop_layout::build_scene_with_widgets(&active, targets, &self.icons, &saved, lines);
         if self.page == 0 {
             self.add_group_panels(&mut scene.widgets, &scene.grids);
             if self
@@ -494,9 +599,37 @@ impl DesktopController {
             items: scene.visuals,
             grids: scene.grids,
             widgets: scene.widgets,
+            collections: self.collection_views(&items),
             page: self.page as u32,
             page_count: self.page_count() as u32,
         }
+    }
+
+    /// Lists every overflowing collection so the "all" tile can open it.
+    fn collection_views(&self, items: &[td_core::DesktopItem]) -> Vec<CollectionView> {
+        let by_id: HashMap<&str, &td_core::DesktopItem> =
+            items.iter().map(|item| (item.id.as_str(), item)).collect();
+        self.groups
+            .iter()
+            .filter(|group| {
+                group.kind == collection_store::GroupKind::Panel
+                    && group.item_ids.len() > visible_member_count(group)
+            })
+            .map(|group| CollectionView {
+                id: all_tile_id(&group.title),
+                title: group.title.clone(),
+                entries: group
+                    .item_ids
+                    .iter()
+                    .filter_map(|id| by_id.get(id.as_str()).map(|item| (*item, id)))
+                    .map(|(item, id)| CollectionEntry {
+                        id: id.clone(),
+                        label: item.name.clone(),
+                        icon: self.icons.get(id).cloned(),
+                    })
+                    .collect(),
+            })
+            .collect()
     }
 
     /// Reorders every collection panel's members in place.
@@ -504,8 +637,6 @@ impl DesktopController {
         let Some(target) = self.last_targets.iter().find(|target| target.primary) else {
             return;
         };
-        let metrics = desktop_layout::grid_metrics_with_reserved(target.work_area, target.dpi, 1);
-        let rows = metrics.rows.max(1);
         for group in &self.groups {
             if group.kind != collection_store::GroupKind::Panel
                 || group.monitor_id != target.monitor_id
@@ -530,7 +661,8 @@ impl DesktopController {
                     order
                 }
             });
-            for (index, id) in members.iter().enumerate() {
+            let rows = group.height.max(1);
+            for (index, id) in members.iter().take(visible_member_count(group)).enumerate() {
                 let cell =
                     td_core::GridCell::new(group.column + index as u32 / rows, index as u32 % rows);
                 if let Some(placement) = self
@@ -762,8 +894,8 @@ impl DesktopController {
                 + group.column as i32 * metrics.pitch_x() as i32;
             let top = grid.area.top + metrics.margin_y as i32;
             let right = left + width as i32 * metrics.pitch_x() as i32 - metrics.gap_x as i32;
-            let bottom =
-                top + metrics.rows as i32 * metrics.pitch_y() as i32 - metrics.gap_y as i32;
+            let height = group.height.max(1);
+            let bottom = top + height as i32 * metrics.pitch_y() as i32 - metrics.gap_y as i32;
             widgets.push(td_render::WidgetVisual {
                 id: format!("group-{}", group.title),
                 // The legacy collection panels only print a title when an
@@ -1896,6 +2028,7 @@ mod tests {
             kind: crate::collection_store::GroupKind::Panel,
             column: 0,
             width: 3,
+            height: 8,
             item_ids: Vec::new(),
         }]);
         let grid = PageGrid {
@@ -1917,7 +2050,7 @@ mod tests {
         controller.add_group_panels(&mut widgets, &[grid]);
         assert_eq!(widgets.len(), 1);
         assert!(widgets[0].lines.is_empty());
-        assert_eq!(widgets[0].bounds, Rect::new(10, 10, 290, 845));
+        assert_eq!(widgets[0].bounds, Rect::new(10, 10, 290, 965));
     }
 
     #[test]

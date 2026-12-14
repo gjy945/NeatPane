@@ -105,6 +105,14 @@ The wheel or the context menu switches pages (新增页 adds empty pages). The
 dock shows every entry of its collection in one centred row, matching the
 legacy dock.
 
+A collection panel keeps the footprint authored in the legacy layout instead
+of growing to fit its members. When the members overflow that footprint, the
+last cell holds a "全部" tile with a 2 x 2 mosaic of member icons; clicking it
+opens a Fluent-style popup (`collection_popup.rs`) with every member, a search
+field and a six-column icon grid, and the chosen entry is opened through the
+regular `DesktopAction::Open` path. Panels, the dock and their eight-row grid
+do not reserve the clock row, matching the legacy layout.
+
 Legacy Lua widgets are replayed through `WidgetDraw` display lists: `draw.rect`,
 `strokeRect`, `circle`, `line`, `text` and `measureText` become primitives that
 `td-render` draws with Direct2D, while `layout`, `sys.getTime`, `storage` and

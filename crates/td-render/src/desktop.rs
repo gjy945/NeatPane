@@ -32,13 +32,18 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
 };
 
+use crate::collection_popup;
 use crate::menu::MenuItem;
 use crate::tray::{TrayIcon, TRAY_SETTINGS_MESSAGE};
 use crate::windows::{WindowsDesktopHost, WindowsRenderBackend};
 use crate::{
-    DesktopAction, DesktopHost, DesktopSurface, DesktopTarget, DesktopUpdate, ItemSlot, ItemVisual,
-    PageGrid, RenderBackend, RenderError, SortKey, SurfaceConfig, WidgetVisual,
+    CollectionView, DesktopAction, DesktopHost, DesktopSurface, DesktopTarget, DesktopUpdate,
+    ItemSlot, ItemVisual, PageGrid, RenderBackend, RenderError, SortKey, SurfaceConfig,
+    WidgetVisual,
 };
+
+/// Synthetic identity prefix for an overflowing collection's "all" tile.
+const COLLECTION_ALL_PREFIX: &str = "collection-all::";
 
 const TICK_TIMER_ID: usize = 1;
 const TICK_INTERVAL_MS: u32 = 500;
@@ -359,6 +364,7 @@ pub struct DesktopSession {
     items: Vec<ItemVisual>,
     widgets: Vec<WidgetVisual>,
     grids: Vec<PageGrid>,
+    collections: Vec<CollectionView>,
     hovered: Option<String>,
     selected: Option<String>,
     dock_base: std::collections::HashMap<String, Rect>,
@@ -386,6 +392,7 @@ impl DesktopSession {
             items: Vec::new(),
             widgets: Vec::new(),
             grids: Vec::new(),
+            collections: Vec::new(),
             hovered: None,
             selected: None,
             dock_base: std::collections::HashMap::new(),
@@ -462,6 +469,11 @@ impl DesktopSession {
     /// Replaces the grid pages used for drop targeting.
     pub fn set_grids(&mut self, grids: Vec<PageGrid>) {
         self.grids = grids;
+    }
+
+    /// Replaces the overflowing collections opened by their "all" tiles.
+    pub fn set_collections(&mut self, collections: Vec<CollectionView>) {
+        self.collections = collections;
     }
 
     /// Registers the callback for item actions such as opening or moving.
@@ -558,6 +570,7 @@ impl DesktopSession {
         self.items = update.items;
         self.widgets = update.widgets;
         self.grids = update.grids;
+        self.collections = update.collections;
         self.page = update.page as usize;
         self.page_count = (update.page_count as usize).max(1);
         if self
@@ -790,7 +803,7 @@ impl DesktopSession {
             }
             WM_LBUTTONDBLCLK => {
                 if let Some(id) = self.item_at(point).map(|item| item.id.clone()) {
-                    self.open(id)
+                    self.open_any(hwnd, id)
                 } else {
                     self.hidden = !self.hidden;
                     self.apply_items();
@@ -858,7 +871,7 @@ impl DesktopSession {
 
     fn drag_to(&mut self, point: Point) -> Option<DesktopUpdate> {
         let drag = self.drag.as_mut()?;
-        if drag.id.starts_with("dock::") {
+        if drag.id.starts_with("dock::") || drag.id.starts_with(COLLECTION_ALL_PREFIX) {
             return None;
         }
 
@@ -908,6 +921,9 @@ impl DesktopSession {
         if !drag.active {
             if drag.id.starts_with("dock::") {
                 return self.emit(DesktopAction::Open { id: drag.id });
+            }
+            if drag.id.starts_with(COLLECTION_ALL_PREFIX) {
+                return self.open_any(drag.hwnd, drag.id);
             }
             return None;
         }
@@ -1000,6 +1016,21 @@ impl DesktopSession {
         self.emit(DesktopAction::Open { id })
     }
 
+    /// Opens an item, showing the full collection list for an "all" tile.
+    fn open_any(&mut self, hwnd: HWND, id: String) -> Option<DesktopUpdate> {
+        if !id.starts_with(COLLECTION_ALL_PREFIX) {
+            return self.open(id);
+        }
+        let collection = self
+            .collections
+            .iter()
+            .find(|collection| collection.id == id)?;
+        let title = collection.title.clone();
+        let entries = collection.entries.clone();
+        let chosen = collection_popup::show_collection(hwnd, &title, entries)?;
+        self.open(chosen)
+    }
+
     fn emit(&self, action: DesktopAction) -> Option<DesktopUpdate> {
         // A shell drag pumps messages, so a timer tick can re-enter while the
         // handler is already borrowed; skip those nested actions.
@@ -1008,12 +1039,14 @@ impl DesktopSession {
         handler(action)
     }
 
-    fn show_context_menu(&self, hwnd: HWND, point: POINT) -> Option<DesktopUpdate> {
+    fn show_context_menu(&mut self, hwnd: HWND, point: POINT) -> Option<DesktopUpdate> {
         let hit = self
             .item_at(Point::new(point.x, point.y))
             .map(|item| item.id.clone())
             .filter(|id| !id.starts_with("dock::"));
-        let virtual_item = hit.as_deref().is_some_and(|id| id.starts_with('{'));
+        let virtual_item = hit
+            .as_deref()
+            .is_some_and(|id| id.starts_with('{') || id.starts_with(COLLECTION_ALL_PREFIX));
 
         let owner = hwnd.0 as isize;
         let style = td_core::DesktopStyle::load();
@@ -1199,7 +1232,7 @@ impl DesktopSession {
         let command = crate::menu::show_menu(hwnd, point.x, point.y, items).unwrap_or(0);
 
         match command {
-            MENU_OPEN => hit.and_then(|id| self.open(id)),
+            MENU_OPEN => hit.and_then(|id| self.open_any(hwnd, id)),
             MENU_COPY_PATH => hit.and_then(|id| self.emit(DesktopAction::CopyPath { id })),
             MENU_SHOW_IN_FOLDER => hit.and_then(|id| self.emit(DesktopAction::ShowInFolder { id })),
             MENU_RUN_ADMIN => {

@@ -40,9 +40,16 @@ pub struct CollectionGroup {
     /// Number of grid columns covered by a panel.
     #[serde(default)]
     pub width: u32,
+    /// Number of grid rows covered by a panel.
+    #[serde(default = "default_panel_height")]
+    pub height: u32,
     /// Member item identities, used by dock groups.
     #[serde(default)]
     pub item_ids: Vec<String>,
+}
+
+fn default_panel_height() -> u32 {
+    8
 }
 
 /// A legacy Lua widget placed on the desktop grid.
