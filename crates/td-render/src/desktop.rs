@@ -176,7 +176,6 @@ pub struct DesktopSession {
     files_search: String,
     hovered: Option<String>,
     selected: Option<String>,
-    dock_base: std::collections::HashMap<String, Rect>,
     hidden: bool,
     widget_menu: Vec<(String, String)>,
     page: usize,
@@ -208,7 +207,6 @@ impl DesktopSession {
             files_search: String::new(),
             hovered: None,
             selected: None,
-            dock_base: std::collections::HashMap::new(),
             hidden: false,
             widget_menu: Vec::new(),
             page: 0,
@@ -262,18 +260,7 @@ impl DesktopSession {
 
     /// Replaces the item scene and forwards each monitor its visible subset.
     pub fn set_items(&mut self, items: Vec<ItemVisual>) {
-        self.dock_base.retain(|id, _| {
-            items
-                .iter()
-                .any(|item| item.dock && item.id.as_str() == id.as_str())
-        });
-        for item in &items {
-            if item.dock {
-                self.dock_base.insert(item.id.clone(), item.bounds);
-            }
-        }
         self.items = items;
-        self.apply_dock_magnification();
         self.apply_items();
     }
 
@@ -570,36 +557,7 @@ impl DesktopSession {
 
         if hovered != self.hovered {
             self.hovered = hovered;
-            self.apply_dock_magnification();
             self.apply_items();
-        }
-    }
-
-    /// Grows the hovered dock entry, mirroring the legacy dock behaviour.
-    fn apply_dock_magnification(&mut self) {
-        if self.dock_base.is_empty() {
-            return;
-        }
-        let hovered = self.hovered.clone();
-        for item in &mut self.items {
-            if !item.dock {
-                continue;
-            }
-            let Some(base) = self.dock_base.get(&item.id).copied() else {
-                continue;
-            };
-            item.bounds = if hovered.as_deref() == Some(item.id.as_str()) {
-                let width = (base.width() as f32 * 1.18).round() as i32;
-                let height = (base.height() as f32 * 1.18).round() as i32;
-                Rect::new(
-                    base.left - (width - base.width() as i32) / 2,
-                    base.bottom - height,
-                    base.left + (width + base.width() as i32) / 2,
-                    base.bottom,
-                )
-            } else {
-                base
-            };
         }
     }
 
@@ -863,9 +821,9 @@ impl DesktopSession {
     }
 
     fn begin_drag(&mut self, hwnd: HWND, point: Point) {
-        let Some((id, bounds, slot)) = self
+        let Some((id, bounds, slot, bar)) = self
             .item_at(point)
-            .map(|item| (item.id.clone(), item.bounds, item.slot.clone()))
+            .map(|item| (item.id.clone(), item.bounds, item.slot.clone(), item.dock))
         else {
             self.select(None);
             self.drag = None;
@@ -873,6 +831,12 @@ impl DesktopSession {
         };
 
         self.select(Some(id.clone()));
+        if bar {
+            // A collection bar member is not a grid item; dragging it moves
+            // within the collection, which the collection model handles.
+            self.drag = None;
+            return;
+        }
         self.drag = Some(DragState {
             hwnd,
             id,
@@ -885,7 +849,7 @@ impl DesktopSession {
 
     fn drag_to(&mut self, point: Point) -> Option<DesktopUpdate> {
         let drag = self.drag.as_mut()?;
-        if drag.id.starts_with("dock::") || drag.id.starts_with(COLLECTION_ALL_PREFIX) {
+        if drag.id.starts_with(COLLECTION_ALL_PREFIX) {
             return None;
         }
 
@@ -935,9 +899,6 @@ impl DesktopSession {
         if !drag.active {
             if drag.id.starts_with(COLLECTION_ALL_PREFIX) {
                 return self.open_any(drag.hwnd, drag.id);
-            }
-            if drag.id.starts_with("dock::") {
-                return self.emit(DesktopAction::Open { id: drag.id });
             }
             return None;
         }
@@ -1165,8 +1126,7 @@ impl DesktopSession {
     fn show_context_menu(&mut self, hwnd: HWND, point: POINT) -> Option<DesktopUpdate> {
         let hit = self
             .item_at(Point::new(point.x, point.y))
-            .map(|item| item.id.clone())
-            .filter(|id| !id.starts_with("dock::"));
+            .map(|item| item.id.clone());
         let virtual_item = hit
             .as_deref()
             .is_some_and(|id| id.starts_with('{') || id.starts_with(COLLECTION_ALL_PREFIX));
