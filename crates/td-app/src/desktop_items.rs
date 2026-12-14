@@ -90,6 +90,42 @@ pub fn create_desktop_folder() -> std::io::Result<PathBuf> {
     create_unique_folder(&root, "新建文件夹")
 }
 
+/// Creates a uniquely named text file on the user's desktop.
+pub fn create_desktop_text_file() -> std::io::Result<PathBuf> {
+    let root = user_desktop().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "desktop folder is not available",
+        )
+    })?;
+    create_unique_file(&root, "新建文本文档", "txt")
+}
+
+/// Creates `base.ext`, then `base (2).ext`, ... under `root`.
+pub fn create_unique_file(root: &Path, base: &str, extension: &str) -> std::io::Result<PathBuf> {
+    for index in 0..1000u32 {
+        let name = if index == 0 {
+            format!("{base}.{extension}")
+        } else {
+            format!("{base} ({}).{extension}", index + 1)
+        };
+        let path = root.join(name);
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(_) => return Ok(path),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "no free file name",
+    ))
+}
+
 /// Creates `base`, then `base (2)`, `base (3)`, ... under `root`.
 pub fn create_unique_folder(root: &Path, base: &str) -> std::io::Result<PathBuf> {
     for index in 0..1000u32 {

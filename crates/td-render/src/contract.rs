@@ -203,6 +203,8 @@ pub enum DesktopAction {
     },
     /// Create a new folder on the user's desktop.
     NewFolder,
+    /// Create a new text file on the user's desktop.
+    NewTextFile,
     /// Discard saved positions and re-place every item automatically.
     Tidy,
     /// Reveal the item in an Explorer window.

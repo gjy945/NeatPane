@@ -146,6 +146,13 @@ impl DesktopController {
                 let targets = self.last_targets.clone();
                 Some(self.refresh(&targets))
             }
+            DesktopAction::NewTextFile => {
+                if let Err(error) = desktop_items::create_desktop_text_file() {
+                    eprintln!("neatpane: cannot create text file: {error}");
+                }
+                let targets = self.last_targets.clone();
+                Some(self.refresh(&targets))
+            }
             DesktopAction::Tidy => {
                 self.placements.clear();
                 let targets = self.last_targets.clone();

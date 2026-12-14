@@ -43,6 +43,7 @@ const REFRESH_TICKS: u32 = 6;
 const SETTINGS_HOTKEY_ID: i32 = 0x4E50;
 const MENU_OPEN: usize = 1;
 const MENU_NEW_FOLDER: usize = 2;
+const MENU_NEW_TEXT_FILE: usize = 10;
 const MENU_TIDY: usize = 3;
 const MENU_REFRESH: usize = 4;
 const MENU_SHOW_IN_FOLDER: usize = 5;
@@ -825,6 +826,12 @@ impl DesktopSession {
                 MENU_NEW_FOLDER,
                 w!("新建文件夹 / New folder"),
             );
+            let _ = AppendMenuW(
+                menu,
+                MF_STRING,
+                MENU_NEW_TEXT_FILE,
+                w!("新建文本文档 / New text file"),
+            );
             let _ = AppendMenuW(menu, MF_STRING, MENU_TIDY, w!("整理图标 / Tidy icons"));
             let _ = AppendMenuW(menu, MF_STRING, MENU_REFRESH, w!("刷新 / Refresh"));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
@@ -863,6 +870,7 @@ impl DesktopSession {
                 self.emit(DesktopAction::Rename { id, name })
             }
             MENU_NEW_FOLDER => self.emit(DesktopAction::NewFolder),
+            MENU_NEW_TEXT_FILE => self.emit(DesktopAction::NewTextFile),
             MENU_TIDY => self.emit(DesktopAction::Tidy),
             MENU_REFRESH => self.emit(DesktopAction::Refresh {
                 targets: self.targets(),
