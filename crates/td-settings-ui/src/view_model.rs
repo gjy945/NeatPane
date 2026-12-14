@@ -64,9 +64,15 @@ impl SettingsWindow {
     /// Creates the view model without creating any window.
     #[must_use]
     pub fn new() -> Self {
+        Self::with_settings(WallpaperPlaybackSettings::default())
+    }
+
+    /// Creates the view model from persisted settings.
+    #[must_use]
+    pub fn with_settings(settings: WallpaperPlaybackSettings) -> Self {
         Self {
             window: None,
-            settings: Rc::new(RefCell::new(WallpaperPlaybackSettings::default())),
+            settings: Rc::new(RefCell::new(settings)),
         }
     }
 
@@ -83,6 +89,10 @@ impl SettingsWindow {
         }
         let ui = AppWindow::new()?;
         self.bind(&ui);
+        ui.window().on_close_requested(|| {
+            let _ = slint::quit_event_loop();
+            slint::CloseRequestResponse::HideWindow
+        });
         ui.show()?;
         self.window = Some(ui);
         Ok(())

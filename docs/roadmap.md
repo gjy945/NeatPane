@@ -113,7 +113,9 @@ Delivered:
 - wallpaper rule matrix, volume/mute controls, monitor grid previews;
 - Rust view model mapping rule rows to `td-core::WallpaperRules`;
 - on-demand lifecycle: `SettingsWindow::open()` creates the Slint window and
-  `close()` drops it.
+  `close()` drops it; closing the window quits the event loop;
+- settings persistence in `%APPDATA%\NeatPane\settings.json` with defaults on
+  missing or malformed files.
 
 Exit criteria: opening/closing settings repeatedly leaves no extra window or
 Slint thread; theme switching updates every control; rule and volume edits

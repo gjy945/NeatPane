@@ -14,6 +14,7 @@ mod desktop_layout;
 mod desktop_open;
 mod layout_store;
 mod quick_search;
+mod settings_store;
 mod widget_preview;
 
 use std::process::ExitCode;
@@ -126,9 +127,10 @@ fn open_session(
 }
 
 fn run_settings() -> Result<(), Box<dyn std::error::Error>> {
-    let mut settings = td_settings_ui::SettingsWindow::new();
+    let mut settings = td_settings_ui::SettingsWindow::with_settings(settings_store::load());
     settings.open()?;
     td_settings_ui::run_event_loop()?;
     settings.close();
+    settings_store::save(&settings.settings())?;
     Ok(())
 }

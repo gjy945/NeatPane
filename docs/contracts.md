@@ -198,8 +198,13 @@ no pointers cross the boundary. The DLL exports `NeatPaneHookProtocolVersion`,
 a loaded module. Taskbar subclassing and appearance application remain in the
 hook milestone.
 
+Settings are stored in `%APPDATA%\NeatPane\settings.json` through
+`SettingsDocument` (schema 1). `--settings` loads the document, binds the Slint
+view model, quits the event loop when the window is closed, and saves the
+snapshot; a missing or malformed file falls back to defaults.
+
 ## Next steps
 
 - Connect the media worker to the wallpaper rule arbitration in `td-core`.
-- Add the first-party widget API and permission checks on top of `WidgetHost`.
-- Wire the settings ViewModel to persisted `td-core` documents.
+- Add desktop widget cards and permission checks on top of `WidgetHost`.
+- Render and persist dock/floating-dock items.
