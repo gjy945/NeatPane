@@ -125,6 +125,15 @@ update the view model.
 
 Delivered so far:
 
+- legacy TidyDesktop import (`--import-legacy`): collections become grid
+  panels and a bottom dock, documents move to a second page, wallpaper rules
+  are translated and the original files are left untouched (new stores keep
+  `.bak` copies);
+- two-page desktop with wheel/menu navigation, dock paging and hover
+  magnification, This PC / Recycle Bin virtual items at their saved cells;
+- legacy Lua widget drawing through a Direct2D display list, with items
+  avoiding widget cells and an Add-widget picker in the context menu;
+
 - `td-core::items`: `DesktopItem`, `ItemKind`, `ItemPlacement`, one-pass
   automatic grid placement with overflow, and cell hit testing;
 - user and public Desktop folder enumeration with hidden/system filtering and

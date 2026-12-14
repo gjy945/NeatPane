@@ -54,6 +54,7 @@ cargo run -p td-app -- --seconds 10  # bounded takeover, restores icons on exit
 cargo run -p td-app -- --restore-icons # recover after a forced termination
 cargo run -p td-app -- --search code # search desktop items, apps and Everything
 cargo run -p td-app -- --widget widgets/clock # render one widget frame
+cargo run -p td-app -- --import-legacy <portable-dir> # import TidyDesktop data
 ```
 
 ## Workspace

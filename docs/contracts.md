@@ -73,15 +73,30 @@ the wallpaper lives elsewhere, so it stays visible. The layer is restored by
 (`neatpane --restore-icons`) after a forced termination. While taken over, the
 surface receives mouse input: a left click selects an item, a double click emits
 `DesktopAction::Open` to the application handler, and a right click opens a
-menu. On an item it offers Open, Show in folder, Rename and Properties; on the
-background it offers New folder, Tidy icons, Refresh and Exit. Rename shows a
+menu. On an item it offers Open, Show in folder, Rename, Open with, Properties
+and Delete (to the Recycle Bin after confirmation); on the background it offers
+Paste, New folder, New text file, Tidy icons, Refresh, Sort by (name, type,
+size, date), previous/next page, Go to page 1/2, Add widget (legacy Lua
+packages), Settings and Exit. Rename shows a
 small modal edit box and emits `DesktopAction::Rename`; the application renames
 the file, carries the old grid placement to the new path and refreshes. Show in
 folder launches Explorer with `/select`, Properties uses `SHObjectProperties`.
 New folder creates `新建文件夹`, `新建文件夹 (2)`, ... in the shell's user
 desktop folder; Tidy discards saved positions and re-places everything; Refresh
 emits `DesktopAction::Refresh` immediately. Mouse coordinates come from `lParam`
-and are mapped to virtual-desktop pixels with `ClientToScreen`.
+and are mapped to virtual-desktop pixels with `ClientToScreen`. Dragging an item
+over another application starts a shell drag through `DoDragDrop`, and the
+surface registers an OLE drop target so files dragged from Explorer are moved
+into the desktop folder. A double click on empty background hides or restores
+the item layer. The desktop has two pages when imported collections exist:
+collection members and virtual items on the first, documents inside a file
+panel on the second; the wheel or the context menu switches pages, and the wheel
+over the dock scrolls it twelve entries at a time.
+
+Legacy Lua widgets are replayed through `WidgetDraw` display lists: `draw.rect`,
+`strokeRect`, `circle`, `line`, `text` and `measureText` become primitives that
+`td-render` draws with Direct2D, while `layout`, `sys.getTime`, `storage` and
+`l10n` are provided by `td-lua::LegacyWidgetRuntime`.
 
 `ItemVisual::slot` carries each item's page and cell, and `PageGrid` describes a
 page's work area and grid metrics. A left-button drag starts after a 4 px
