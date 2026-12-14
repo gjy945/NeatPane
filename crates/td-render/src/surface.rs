@@ -380,7 +380,7 @@ fn build_surface(
     // threads.
     unsafe {
         panel_title_format
-            .SetTextAlignment(windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_ALIGNMENT_TRAILING)
+            .SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)
             .map_err(platform)?;
         panel_title_format
             .SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR)
@@ -934,6 +934,8 @@ impl WindowsSurface {
 
                 if widget.lines.is_empty() {
                     let title: Vec<u16> = widget.title.encode_utf16().collect();
+                    // The legacy widget chrome draws its title in the bottom
+                    // bar, left aligned, so panels use the same anchor.
                     let title_rect = D2D_RECT_F {
                         left: left + 12.0,
                         top: bottom - 26.0,

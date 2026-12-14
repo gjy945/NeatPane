@@ -12,7 +12,7 @@ use td_core::{DesktopStyle, Rect, SavedPlacement};
 use td_lua::{LegacyDraw, LegacyLayout, LegacyWidgetRuntime, NullHost, SandboxLimits};
 use td_render::{
     DesktopAction, DesktopTarget, DesktopUpdate, IconImage, ItemSlot, ItemVisual, SortKey,
-    WidgetVisual,
+    WidgetDraw, WidgetVisual,
 };
 use windows::core::{implement, Interface as _, BOOL, HRESULT, PCSTR};
 use windows::core::{w, PCWSTR};
@@ -261,27 +261,98 @@ impl DesktopController {
             .collect()
     }
 
-    /// Adds the card that hosts the document page.
-    fn add_files_panel(&self, widgets: &mut Vec<WidgetVisual>, grids: &[td_render::PageGrid]) {
-        let Some(grid) = grids.iter().find(|grid| {
+    /// Adds the legacy "桌面文件" widget card on the document page.
+    ///
+    /// The imported layout placed the file-categories widget at column 7 with
+    /// six columns and six rows, so the card keeps that footprint instead of
+    /// covering the whole page.
+    fn add_files_panel(
+        &self,
+        widgets: &mut Vec<WidgetVisual>,
+        grids: &[td_render::PageGrid],
+    ) -> Option<Rect> {
+        let grid = grids.iter().find(|grid| {
             self.last_targets
                 .iter()
                 .any(|target| target.primary && target.monitor_id == grid.monitor_id)
-        }) else {
-            return;
-        };
+        })?;
         let metrics = &grid.metrics;
-        let left = grid.area.left + metrics.margin_x as i32;
-        let top = grid.area.top + metrics.margin_y as i32;
-        let right = left + metrics.columns as i32 * metrics.pitch_x() as i32 - metrics.gap_x as i32;
-        let bottom = top + metrics.rows as i32 * metrics.pitch_y() as i32 - metrics.gap_y as i32;
+        let (column, row, columns, rows) = (7u32, 0u32, 6u32, 6u32);
+        let left =
+            grid.area.left + metrics.margin_x as i32 + column as i32 * metrics.pitch_x() as i32;
+        let top = grid.area.top + metrics.margin_y as i32 + row as i32 * metrics.pitch_y() as i32;
+        let right = left + columns as i32 * metrics.pitch_x() as i32 - metrics.gap_x as i32;
+        let bottom = top + rows as i32 * metrics.pitch_y() as i32 - metrics.gap_y as i32;
+        let bounds = Rect::new(left, top, right, bottom);
+        let width = bounds.width() as f32;
+        let mut draws = vec![
+            WidgetDraw::Rect {
+                x: 10.0,
+                y: 6.0,
+                width: width - 20.0,
+                height: 30.0,
+                radius: 8.0,
+                color: 0xFFFFFF,
+                alpha: 0.06,
+            },
+            WidgetDraw::StrokeRect {
+                x: 10.0,
+                y: 6.0,
+                width: width - 20.0,
+                height: 30.0,
+                radius: 8.0,
+                thickness: 1.0,
+                color: 0xFFFFFF,
+                alpha: 0.14,
+            },
+            WidgetDraw::Text {
+                x: 20.0,
+                y: 11.0,
+                text: "搜索".into(),
+                size: 14.0,
+                color: 0xFFFFFF,
+                bold: false,
+                alpha: 0.55,
+                max_width: 0.0,
+            },
+        ];
+        let mut tab_x = 12.0;
+        for (index, label) in ["全部", "文档", "图片", "视频", "文件夹", "其他"]
+            .iter()
+            .enumerate()
+        {
+            let active = index == 0;
+            draws.push(WidgetDraw::Text {
+                x: tab_x,
+                y: 44.0,
+                text: (*label).into(),
+                size: 13.0,
+                color: if active { 0x5B9BFF } else { 0xFFFFFF },
+                bold: active,
+                alpha: if active { 1.0 } else { 0.62 },
+                max_width: 0.0,
+            });
+            if active {
+                draws.push(WidgetDraw::Rect {
+                    x: tab_x,
+                    y: 62.0,
+                    width: 24.0,
+                    height: 2.0,
+                    radius: 1.0,
+                    color: 0x5B9BFF,
+                    alpha: 1.0,
+                });
+            }
+            tab_x += label.chars().count() as f32 * 13.0 + 18.0;
+        }
         widgets.push(WidgetVisual {
             id: "files-panel".into(),
-            title: "桌面文件 / Desktop files".into(),
+            title: "桌面文件".into(),
             lines: Vec::new(),
-            bounds: Rect::new(left, top, right, bottom),
-            draws: Vec::new(),
+            bounds,
+            draws,
         });
+        Some(bounds)
     }
 
     /// Re-enumerates the desktop and rebuilds the scene for `targets`.
@@ -343,7 +414,9 @@ impl DesktopController {
         } else {
             scene.widgets.retain(|widget| widget.id != "clock");
             if self.page == 1 {
-                self.add_files_panel(&mut scene.widgets, &scene.grids);
+                if let Some(bounds) = self.add_files_panel(&mut scene.widgets, &scene.grids) {
+                    layout_document_items(&mut scene.visuals, bounds);
+                }
             }
         }
 
@@ -643,7 +716,10 @@ impl DesktopController {
                 top + metrics.rows as i32 * metrics.pitch_y() as i32 - metrics.gap_y as i32;
             widgets.push(td_render::WidgetVisual {
                 id: format!("group-{}", group.title),
-                title: group.title.clone(),
+                // The legacy collection panels only print a title when an
+                // "all items" tile overflows; the imported layouts fit every
+                // member, so the panel stays title-free.
+                title: String::new(),
                 lines: Vec::new(),
                 bounds: td_core::Rect::new(left, top, right, bottom),
                 draws: Vec::new(),
@@ -1098,6 +1174,40 @@ fn metadata_key(path: &Path) -> (u64, u64) {
         .unwrap_or((0, 0))
 }
 
+/// Arranges document icons inside the "桌面文件" card.
+///
+/// The legacy widget used a six-column grid under a title/search header. The
+/// item visuals were already built against the page grid, so their bounds are
+/// remapped here; ordering is left as the scene produced it.
+fn layout_document_items(items: &mut [ItemVisual], panel: Rect) {
+    const COLUMNS: usize = 6;
+    const ROWS: usize = 6;
+    const PADDING: i32 = 8;
+    const HEADER: i32 = 72;
+    let usable_width = panel.width() as i32 - PADDING * 2;
+    let usable_height = panel.height() as i32 - HEADER - PADDING - 24;
+    if usable_width <= 0 || usable_height <= 0 {
+        return;
+    }
+    let cell_width = usable_width / COLUMNS as i32;
+    let cell_height = usable_height / ROWS as i32;
+    for (index, item) in items.iter_mut().enumerate() {
+        if index >= COLUMNS * ROWS {
+            item.slot = None;
+            continue;
+        }
+        let column = (index % COLUMNS) as i32;
+        let row = (index / COLUMNS) as i32;
+        item.bounds = Rect::from_xywh(
+            panel.left + PADDING + column * cell_width,
+            panel.top + HEADER + row * cell_height,
+            cell_width as u32 - 2,
+            cell_height as u32 - 2,
+        );
+        item.slot = None;
+    }
+}
+
 /// Builds the dock entries and the bar behind them for every dock group.
 fn dock_visuals(
     groups: &[collection_store::CollectionGroup],
@@ -1178,7 +1288,7 @@ fn dock_visuals(
         if left <= right {
             panels.push(WidgetVisual {
                 id: format!("dock-panel-{}", group.title),
-                title: group.title.clone(),
+                title: String::new(),
                 lines: Vec::new(),
                 bounds: Rect::new(
                     left - 12,
