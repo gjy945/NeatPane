@@ -264,8 +264,8 @@
 - [x] `src/general_settings.h`（声明，并入对应 `.rs`）
 - [x] `src/hotkey_utils.cpp` → `crates/np-app/src/hotkey_utils.rs`
 - [x] `src/hotkey_utils.h`（声明，并入对应 `.rs`）
-- [ ] `src/http_runtime.cpp` → `crates/np-app/src/http_runtime.rs`
-- [ ] `src/http_runtime.h`（声明，并入对应 `.rs`）
+- [x] `src/http_runtime.cpp` → `crates/np-app/src/http_runtime.rs`
+- [x] `src/http_runtime.h`（声明，并入对应 `.rs`）
 - [x] `src/item_layout_rules.h` → `crates/np-app/src/item_layout_rules.rs`
 - [x] `src/item_location.cpp` → `crates/np-app/src/item_location.rs`
 - [x] `src/item_location.h`（声明，并入对应 `.rs`）

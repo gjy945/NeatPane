@@ -37,6 +37,7 @@ pub mod folder_self_drop_rules;
 pub mod folder_sort_rules;
 pub mod general_settings;
 pub mod hotkey_utils;
+pub mod http_runtime;
 pub mod item_layout_rules;
 pub mod item_location;
 pub mod json_value;
