@@ -175,6 +175,10 @@ pub trait WidgetApp: ItemRenderHost {
     fn find_item_index_by_key(&self, key: &str) -> Option<usize>;
     /// Desktop item pointer at an index.
     fn desktop_item_ptr(&self, index: usize) -> Option<*mut crate::types::DesktopItem>;
+    /// Number of desktop items in the shell model.
+    fn desktop_item_count(&self) -> usize;
+    /// Whether a desktop item is already hosted by another widget.
+    fn is_item_in_any_widget(&self, index: usize) -> bool;
     /// Visible collection bounds for a desktop item index.
     fn visible_collection_item_bounds(&self, index: usize) -> RECT;
     /// Whether an internal drag session is active.
