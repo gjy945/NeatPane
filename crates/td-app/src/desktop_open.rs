@@ -36,6 +36,9 @@ use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, IDYES, MB_ICONWARNING
 
 use crate::{collection_store, desktop_icons, desktop_items, desktop_layout, layout_store};
 
+/// Number of dock entries shown at once.
+const DOCK_PAGE_SIZE: usize = 12;
+
 /// Owns the item identities, cached icons and saved positions for a session.
 ///
 /// The session forwards every action here. [`DesktopAction::Refresh`] is
@@ -48,6 +51,7 @@ pub struct DesktopController {
     last_targets: Vec<DesktopTarget>,
     item_count: usize,
     page: usize,
+    dock_page: usize,
     persist: bool,
     groups: Vec<collection_store::CollectionGroup>,
     legacy_widgets: Vec<collection_store::LegacyWidgetPlacement>,
@@ -68,6 +72,7 @@ impl DesktopController {
             last_targets: Vec::new(),
             item_count: 0,
             page: 0,
+            dock_page: 0,
             persist,
             groups: Vec::new(),
             legacy_widgets: Vec::new(),
@@ -212,6 +217,7 @@ impl DesktopController {
                 &self.icons,
                 &scene.grids,
                 &mut self.sources,
+                self.dock_page,
             );
             scene.visuals.extend(dock_items);
             scene.widgets.extend(dock_panels);
@@ -594,6 +600,27 @@ impl DesktopController {
                 let targets = self.last_targets.clone();
                 Some(self.refresh(&targets))
             }
+            DesktopAction::DockScroll { delta } => {
+                let count = self
+                    .groups
+                    .iter()
+                    .filter(|group| group.kind == collection_store::GroupKind::Dock)
+                    .map(|group| group.item_ids.len())
+                    .max()
+                    .unwrap_or(0);
+                let pages = count.div_ceil(DOCK_PAGE_SIZE).max(1);
+                let next = if delta > 0 {
+                    (self.dock_page + 1).min(pages - 1)
+                } else {
+                    self.dock_page.saturating_sub(1)
+                };
+                if next == self.dock_page {
+                    return None;
+                }
+                self.dock_page = next;
+                let targets = self.last_targets.clone();
+                Some(self.refresh(&targets))
+            }
             DesktopAction::SwitchPage { delta } => {
                 if self.groups.is_empty() {
                     return None;
@@ -865,6 +892,7 @@ fn dock_visuals(
     icons: &HashMap<String, Arc<IconImage>>,
     grids: &[td_render::PageGrid],
     sources: &mut HashMap<String, String>,
+    page: usize,
 ) -> (Vec<ItemVisual>, Vec<WidgetVisual>) {
     let mut visuals = Vec::new();
     let mut panels = Vec::new();
@@ -885,6 +913,8 @@ fn dock_visuals(
             .item_ids
             .iter()
             .filter_map(|id| by_id.get(id.as_str()).copied())
+            .skip(page * DOCK_PAGE_SIZE)
+            .take(DOCK_PAGE_SIZE)
             .collect();
         if members.is_empty() {
             continue;

@@ -768,9 +768,18 @@ impl DesktopSession {
             WM_RBUTTONUP => self.show_context_menu(hwnd, screen),
             WM_MOUSEWHEEL => {
                 let delta = ((message.wParam.0 >> 16) & 0xFFFF) as u16 as i16;
-                self.emit(DesktopAction::SwitchPage {
-                    delta: if delta < 0 { 1 } else { -1 },
-                })
+                let step = if delta < 0 { 1 } else { -1 };
+                let mut cursor = POINT::default();
+                // SAFETY: `cursor` is a valid POINT for the call.
+                let over_dock = unsafe { GetCursorPos(&mut cursor) }.is_ok()
+                    && self
+                        .item_at(Point::new(cursor.x, cursor.y))
+                        .is_some_and(|item| item.dock);
+                if over_dock {
+                    self.emit(DesktopAction::DockScroll { delta: step })
+                } else {
+                    self.emit(DesktopAction::SwitchPage { delta: step })
+                }
             }
             _ => None,
         };

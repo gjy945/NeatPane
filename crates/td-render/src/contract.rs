@@ -339,6 +339,11 @@ pub enum DesktopAction {
     },
     /// Paste files from the clipboard into the desktop folder.
     Paste,
+    /// Scroll the dock to another page of entries.
+    DockScroll {
+        /// `1` for the next page, `-1` for the previous one.
+        delta: i32,
+    },
     /// Switch between desktop pages.
     SwitchPage {
         /// `1` for the next page, `-1` for the previous page.
