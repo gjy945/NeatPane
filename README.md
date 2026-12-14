@@ -27,7 +27,8 @@ appear or disappear without restarting NeatPane, and saved positions are kept.
 Desktop folders are resolved through the shell, so redirected profiles and
 OneDrive desktops are enumerated correctly. `--search` ranks desktop items,
 Start-menu applications and optional Everything results. The Lua sandbox can
-run first-party widget packages (`--widget widgets/clock`). Settings are saved
+run first-party widget packages (`--widget widgets/clock`), and the desktop
+shows a live clock card in the reserved bottom row of the primary monitor. Settings are saved
 to `%APPDATA%\NeatPane\settings.json` when the settings window closes. The
 desktop session adds a tray icon (Settings / Exit), and a named mutex prevents a
 second takeover process. A portable package with the host, hook DLL and widgets

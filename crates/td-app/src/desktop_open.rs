@@ -7,6 +7,7 @@ use std::sync::Arc;
 use td_core::SavedPlacement;
 use td_render::{DesktopAction, DesktopTarget, DesktopUpdate, IconImage};
 use windows::core::{w, PCWSTR};
+use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::Shell::{SHObjectProperties, ShellExecuteW, SHOP_FILEPATH};
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
@@ -81,7 +82,14 @@ impl DesktopController {
             .collect();
         self.item_count = items.len();
 
-        let scene = desktop_layout::build_scene(&items, targets, &self.icons, &self.placements);
+        let lines = [local_time(), "清序桌面 · NeatPane".to_owned()];
+        let scene = desktop_layout::build_scene_with_widgets(
+            &items,
+            targets,
+            &self.icons,
+            &self.placements,
+            &lines,
+        );
         if scene.placements != self.placements {
             self.placements = scene.placements;
             if self.persist {
@@ -92,6 +100,7 @@ impl DesktopController {
         DesktopUpdate {
             items: scene.visuals,
             grids: scene.grids,
+            widgets: scene.widgets,
         }
     }
 
@@ -180,6 +189,12 @@ impl DesktopController {
             }
         }
     }
+}
+
+fn local_time() -> String {
+    // SAFETY: `GetLocalTime` fills a plain value and cannot fail.
+    let time = unsafe { GetLocalTime() };
+    format!("{:02}:{:02}", time.wHour, time.wMinute)
 }
 
 fn open_settings() {

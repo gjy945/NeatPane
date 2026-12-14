@@ -99,6 +99,12 @@ grid and free; everything else is auto-placed. `td-app` stores the resulting
 versioned `ItemLayoutDocument` (schema 1). Positions are saved on takeover so
 new files get appended cells instead of shifting the existing layout.
 
+Widget cards use the same per-monitor pipeline: `WidgetVisual` carries an id,
+title, body lines and a pixel rectangle, and `DesktopSession::set_widgets`
+forwards each monitor its cards. The application reserves the bottom grid row
+of the primary monitor for a two-cell clock card, so items never overlap it;
+the clock frame refreshes with the three-second scene update.
+
 Icons stay outside the renderer's platform boundary: `td-app` asks
 `IShellItemImageFactory` for a 96 px image, converts it to premultiplied BGRA
 through WIC and shares it as `Arc<IconImage>`. The surface uploads each icon once

@@ -123,6 +123,7 @@ fn open_session(
 
     session.set_grids(initial.grids);
     session.set_items(initial.items);
+    session.set_widgets(initial.widgets);
     session.set_action_handler(move |action| controller.handle(action));
 
     if take_over {

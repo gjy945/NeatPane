@@ -162,6 +162,21 @@ pub struct DesktopUpdate {
     pub items: Vec<ItemVisual>,
     /// Replacement grid pages.
     pub grids: Vec<PageGrid>,
+    /// Replacement widget cards.
+    pub widgets: Vec<WidgetVisual>,
+}
+
+/// A widget card on the desktop.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WidgetVisual {
+    /// Stable widget identity.
+    pub id: String,
+    /// Card title.
+    pub title: String,
+    /// Body lines.
+    pub lines: Vec<String>,
+    /// Card rectangle in virtual-desktop pixels.
+    pub bounds: Rect,
 }
 
 /// Actions the desktop session forwards to the application.
@@ -243,6 +258,9 @@ pub trait DesktopSurface {
     ///
     /// Backends without item rendering keep the default no-op.
     fn set_items(&mut self, _items: Vec<ItemVisual>) {}
+
+    /// Replaces the widget cards drawn on this surface.
+    fn set_widgets(&mut self, _widgets: Vec<WidgetVisual>) {}
 
     /// Presents the current frame.
     fn present(&mut self) -> Result<(), RenderError>;

@@ -34,7 +34,8 @@ use windows::Win32::Graphics::DirectComposition::{
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED,
     DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_NORMAL,
-    DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER,
+    DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+    DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
     DWRITE_WORD_WRAPPING_NO_WRAP,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
@@ -55,7 +56,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_TOOLWINDOW, WS_VISIBLE,
 };
 
-use crate::{DesktopSurface, IconImage, ItemKind, ItemVisual, RenderError, SurfaceConfig};
+use crate::{
+    DesktopSurface, IconImage, ItemKind, ItemVisual, RenderError, SurfaceConfig, WidgetVisual,
+};
 
 const SURFACE_CLASS: &str = "NeatPaneDesktopSurface";
 const GRID_STEP_DIP: f32 = 96.0;
@@ -70,6 +73,7 @@ pub(crate) struct WindowsSurface {
     height: u32,
     transparent: bool,
     items: Vec<ItemVisual>,
+    widgets: Vec<WidgetVisual>,
     icon_cache: HashMap<String, CachedIcon>,
     _bitmap: Option<ID2D1Bitmap1>,
     dcomp_visual: IDCompositionVisual,
@@ -79,6 +83,7 @@ pub(crate) struct WindowsSurface {
     d2d_context: ID2D1DeviceContext,
     _dwrite_factory: IDWriteFactory,
     text_format: IDWriteTextFormat,
+    widget_text_format: IDWriteTextFormat,
     swap_chain: IDXGISwapChain1,
     _device: ID3D11Device,
     vsync: bool,
@@ -179,6 +184,10 @@ impl DesktopSurface for WindowsSurface {
         });
         self.items = items;
         self.build_icon_cache();
+    }
+
+    fn set_widgets(&mut self, widgets: Vec<WidgetVisual>) {
+        self.widgets = widgets;
     }
 
     fn present(&mut self) -> Result<(), RenderError> {
@@ -300,6 +309,31 @@ fn build_surface(
             .map_err(platform)?;
     }
 
+    let widget_text_format = unsafe {
+        dwrite_factory.CreateTextFormat(
+            windows::core::w!("Segoe UI"),
+            None::<&windows::Win32::Graphics::DirectWrite::IDWriteFontCollection>,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL,
+            15.0,
+            windows::core::w!("zh-CN"),
+        )
+    }
+    .map_err(platform)?;
+    // SAFETY: the format belongs to this factory and stays on this thread.
+    unsafe {
+        widget_text_format
+            .SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)
+            .map_err(platform)?;
+        widget_text_format
+            .SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR)
+            .map_err(platform)?;
+        widget_text_format
+            .SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)
+            .map_err(platform)?;
+    }
+
     // SAFETY: the DXGI device is live; DComp creation is on the same thread.
     let dcomp_device: IDCompositionDevice =
         unsafe { DCompositionCreateDevice(Some(&dxgi_device)) }.map_err(platform)?;
@@ -323,6 +357,7 @@ fn build_surface(
         height,
         transparent: config.transparent,
         items: Vec::new(),
+        widgets: Vec::new(),
         icon_cache: HashMap::new(),
         _device: device,
         swap_chain,
@@ -330,6 +365,7 @@ fn build_surface(
         d2d_target,
         _dwrite_factory: dwrite_factory,
         text_format,
+        widget_text_format,
         dcomp_device,
         dcomp_target,
         dcomp_visual,
@@ -609,6 +645,68 @@ impl WindowsSurface {
 
             let scale_x = 96.0 / self.dpi.x.max(1) as f32;
             let scale_y = 96.0 / self.dpi.y.max(1) as f32;
+            for widget in &self.widgets {
+                let left = (widget.bounds.left - self.bounds.left) as f32 * scale_x;
+                let top = (widget.bounds.top - self.bounds.top) as f32 * scale_y;
+                let right = (widget.bounds.right - self.bounds.left) as f32 * scale_x;
+                let bottom = (widget.bounds.bottom - self.bounds.top) as f32 * scale_y;
+                if right - left < 40.0 || bottom - top < 40.0 {
+                    continue;
+                }
+                let shape = D2D1_ROUNDED_RECT {
+                    rect: D2D_RECT_F {
+                        left: left + 2.0,
+                        top: top + 2.0,
+                        right: right - 2.0,
+                        bottom: bottom - 2.0,
+                    },
+                    radiusX: 12.0,
+                    radiusY: 12.0,
+                };
+                self.d2d_target.FillRoundedRectangle(&shape, &card);
+                self.d2d_target
+                    .DrawRoundedRectangle(&shape, &selected_outline, 1.0, None);
+
+                let title: Vec<u16> = widget.title.encode_utf16().collect();
+                let title_rect = D2D_RECT_F {
+                    left: left + 12.0,
+                    top: top + 8.0,
+                    right: right - 12.0,
+                    bottom: top + 30.0,
+                };
+                self.d2d_target.DrawText(
+                    &title,
+                    &self.text_format,
+                    &title_rect,
+                    &label,
+                    D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                    DWRITE_MEASURING_MODE_NATURAL,
+                );
+
+                let mut line_top = top + 36.0;
+                for line in &widget.lines {
+                    if line_top + 20.0 > bottom - 4.0 {
+                        break;
+                    }
+                    let line_rect = D2D_RECT_F {
+                        left: left + 12.0,
+                        top: line_top,
+                        right: right - 12.0,
+                        bottom: line_top + 22.0,
+                    };
+                    let text: Vec<u16> = line.encode_utf16().collect();
+                    self.d2d_target.DrawText(
+                        &text,
+                        &self.widget_text_format,
+                        &line_rect,
+                        &label,
+                        D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                        DWRITE_MEASURING_MODE_NATURAL,
+                    );
+                    line_top += 24.0;
+                }
+            }
+
             for item in &self.items {
                 let left = (item.bounds.left - self.bounds.left) as f32 * scale_x;
                 let top = (item.bounds.top - self.bounds.top) as f32 * scale_y;

@@ -8,6 +8,7 @@ use td_core::{
 };
 use td_render::{
     DesktopTarget, IconImage, ItemKind as RenderItemKind, ItemSlot, ItemVisual, PageGrid,
+    WidgetVisual,
 };
 
 /// The render scene plus the positions to persist.
@@ -19,6 +20,8 @@ pub struct Scene {
     pub placements: Vec<SavedPlacement>,
     /// Grid pages used for drop targeting.
     pub grids: Vec<PageGrid>,
+    /// Widget cards shown on the desktop.
+    pub widgets: Vec<WidgetVisual>,
 }
 
 /// Builds the render scene for the current monitors.
@@ -26,12 +29,28 @@ pub struct Scene {
 /// Saved positions win when their item, monitor, page and cell are still valid;
 /// remaining items fill the first free cells left to right. Items that fit
 /// nowhere are omitted from the scene.
+#[cfg(test)]
 #[must_use]
 pub fn build_scene(
     items: &[DesktopItem],
     targets: &[DesktopTarget],
     icons: &HashMap<String, Arc<IconImage>>,
     saved: &[SavedPlacement],
+) -> Scene {
+    build_scene_with_widgets(items, targets, icons, saved, &[])
+}
+
+/// Builds the scene and reserves the bottom grid row for a widget card.
+///
+/// The primary monitor loses one row of item cells; the widget spans two cells
+/// at the bottom right of that row. Other monitors keep every row.
+#[must_use]
+pub fn build_scene_with_widgets(
+    items: &[DesktopItem],
+    targets: &[DesktopTarget],
+    icons: &HashMap<String, Arc<IconImage>>,
+    saved: &[SavedPlacement],
+    widget_lines: &[String],
 ) -> Scene {
     if items.is_empty() || targets.is_empty() {
         return Scene::default();
@@ -55,7 +74,16 @@ pub fn build_scene(
         let Some(monitor) = layout.monitors.get(monitor_id) else {
             continue;
         };
-        let metrics = grid_metrics(monitor.work_area, monitor.dpi);
+        let primary = targets
+            .iter()
+            .find(|target| target.monitor_id == *monitor_id)
+            .is_some_and(|target| target.primary);
+        let reserved = if widget_lines.is_empty() || !primary {
+            0
+        } else {
+            1
+        };
+        let metrics = grid_metrics_with_reserved(monitor.work_area, monitor.dpi, reserved);
         let page_id = format!("page-{index}");
         if layout
             .ensure_page_for_monitor(monitor_id, &page_id, metrics)
@@ -70,6 +98,7 @@ pub fn build_scene(
         visuals: Vec::with_capacity(placement.placements.len()),
         placements: Vec::with_capacity(placement.placements.len()),
         grids: Vec::with_capacity(pages.len()),
+        widgets: Vec::new(),
     };
 
     for page_id in &pages {
@@ -85,6 +114,22 @@ pub fn build_scene(
             area: page.area,
             metrics: page.metrics.clone(),
         });
+    }
+
+    if !widget_lines.is_empty() {
+        if let Some(grid) = scene.grids.iter().find(|grid| {
+            targets
+                .iter()
+                .any(|target| target.primary && target.monitor_id == grid.monitor_id)
+        }) {
+            let span = 2.min(grid.metrics.columns);
+            scene.widgets.push(WidgetVisual {
+                id: "clock".into(),
+                title: "时钟 / Clock".into(),
+                lines: widget_lines.to_vec(),
+                bounds: widget_bounds(grid.area, &grid.metrics, span),
+            });
+        }
     }
 
     for placed in &placement.placements {
@@ -122,8 +167,15 @@ pub fn build_scene(
 }
 
 /// Chooses a grid that fits the work area at the monitor's effective DPI.
+#[cfg(test)]
 #[must_use]
 pub fn grid_metrics(area: Rect, dpi: Dpi) -> GridMetrics {
+    grid_metrics_with_reserved(area, dpi, 0)
+}
+
+/// Chooses a grid that leaves `reserved_rows` free at the bottom.
+#[must_use]
+pub fn grid_metrics_with_reserved(area: Rect, dpi: Dpi, reserved_rows: u32) -> GridMetrics {
     let scale_x = dpi.scale_x();
     let scale_y = dpi.scale_y();
     let cell_width = (96.0 * scale_x).round().max(48.0) as u32;
@@ -135,8 +187,10 @@ pub fn grid_metrics(area: Rect, dpi: Dpi) -> GridMetrics {
     let usable_height = area.height().saturating_sub(margin.saturating_mul(2));
     let columns =
         ((usable_width.saturating_add(gap)) / (cell_width.saturating_add(gap))).clamp(1, 24);
-    let rows =
-        ((usable_height.saturating_add(gap)) / (cell_height.saturating_add(gap))).clamp(1, 10);
+    let rows = ((usable_height.saturating_add(gap)) / (cell_height.saturating_add(gap)))
+        .clamp(1, 10)
+        .saturating_sub(reserved_rows)
+        .max(1);
 
     GridMetrics {
         columns,
@@ -148,6 +202,19 @@ pub fn grid_metrics(area: Rect, dpi: Dpi) -> GridMetrics {
         margin_x: margin,
         margin_y: margin,
     }
+}
+
+fn widget_bounds(area: Rect, metrics: &GridMetrics, span: u32) -> Rect {
+    let left = area.left
+        + metrics.margin_x as i32
+        + (metrics.columns - span) as i32 * metrics.pitch_x() as i32;
+    let top = area.top + metrics.margin_y as i32 + metrics.rows as i32 * metrics.pitch_y() as i32;
+    Rect::from_xywh(
+        left,
+        top,
+        span * metrics.cell_width + (span - 1) * metrics.gap_x,
+        metrics.cell_height,
+    )
 }
 
 fn render_kind(kind: ItemKind) -> RenderItemKind {
@@ -164,7 +231,7 @@ mod tests {
     use std::collections::HashMap;
     use std::sync::Arc;
 
-    use super::{build_scene, grid_metrics};
+    use super::{build_scene, build_scene_with_widgets, grid_metrics};
     use td_core::{DesktopItem, Dpi, GridCell, ItemKind, Rect, SavedPlacement};
     use td_render::{DesktopTarget, IconImage};
 
@@ -245,6 +312,25 @@ mod tests {
 
         let scene = build_scene(&items(1), &[target("m1", 0, true)], &icons, &[]);
         assert_eq!(scene.visuals[0].icon.as_deref(), Some(icon.as_ref()));
+    }
+
+    #[test]
+    fn widget_reserves_the_bottom_row_and_avoids_items() {
+        let targets = [target("m1", 0, true)];
+        let lines = ["12:00".to_owned()];
+        let scene = build_scene_with_widgets(&items(20), &targets, &HashMap::new(), &[], &lines);
+
+        assert_eq!(scene.grids[0].metrics.rows, 7);
+        assert_eq!(scene.widgets.len(), 1);
+        let widget = &scene.widgets[0];
+        assert_eq!(widget.title, "时钟 / Clock");
+        assert_eq!(widget.lines, lines);
+        // The reserved row starts below seven 116 DIP cells and their gaps.
+        assert!(widget.bounds.top >= 16 + 7 * 124);
+        assert!(scene
+            .visuals
+            .iter()
+            .all(|item| item.bounds.intersect(&widget.bounds).is_none()));
     }
 
     #[test]

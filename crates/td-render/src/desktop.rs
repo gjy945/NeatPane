@@ -30,7 +30,7 @@ use crate::tray::{TrayIcon, TRAY_SETTINGS_MESSAGE};
 use crate::windows::{WindowsDesktopHost, WindowsRenderBackend};
 use crate::{
     DesktopAction, DesktopHost, DesktopSurface, DesktopTarget, DesktopUpdate, ItemSlot, ItemVisual,
-    PageGrid, RenderBackend, RenderError, SurfaceConfig,
+    PageGrid, RenderBackend, RenderError, SurfaceConfig, WidgetVisual,
 };
 
 const TICK_TIMER_ID: usize = 1;
@@ -313,6 +313,7 @@ pub struct DesktopSession {
     backend: Option<WindowsRenderBackend>,
     surfaces: Vec<MonitorSurface>,
     items: Vec<ItemVisual>,
+    widgets: Vec<WidgetVisual>,
     grids: Vec<PageGrid>,
     hovered: Option<String>,
     selected: Option<String>,
@@ -334,6 +335,7 @@ impl DesktopSession {
             backend: None,
             surfaces: Vec::new(),
             items: Vec::new(),
+            widgets: Vec::new(),
             grids: Vec::new(),
             hovered: None,
             selected: None,
@@ -378,6 +380,12 @@ impl DesktopSession {
     /// Replaces the item scene and forwards each monitor its visible subset.
     pub fn set_items(&mut self, items: Vec<ItemVisual>) {
         self.items = items;
+        self.apply_items();
+    }
+
+    /// Replaces the widget cards and forwards each monitor its subset.
+    pub fn set_widgets(&mut self, widgets: Vec<WidgetVisual>) {
+        self.widgets = widgets;
         self.apply_items();
     }
 
@@ -471,6 +479,7 @@ impl DesktopSession {
     /// only while the selected item still exists.
     fn apply_update(&mut self, update: DesktopUpdate) {
         self.items = update.items;
+        self.widgets = update.widgets;
         self.grids = update.grids;
         if self
             .selected
@@ -581,7 +590,14 @@ impl DesktopSession {
                     item
                 })
                 .collect();
+            let visible_widgets: Vec<WidgetVisual> = self
+                .widgets
+                .iter()
+                .filter(|widget| bounds.intersect(&widget.bounds).is_some())
+                .cloned()
+                .collect();
             self.surfaces[index].surface.set_items(visible);
+            self.surfaces[index].surface.set_widgets(visible_widgets);
         }
     }
 

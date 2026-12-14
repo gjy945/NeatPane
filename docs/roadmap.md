@@ -173,6 +173,12 @@ regressions.
 
 ### Phase 4 — Widgets
 
+Delivered so far:
+
+- `WidgetVisual` cards, per-monitor filtering and Direct2D card rendering;
+- a bottom-row reservation on the primary monitor and a live clock card built
+  from the Lua widget runtime's frame format.
+
 Deliverables:
 
 - collection, collection group, file categories, folder mapping, file group;
