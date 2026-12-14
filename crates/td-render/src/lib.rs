@@ -16,6 +16,8 @@ mod contract;
 mod desktop;
 #[cfg(windows)]
 mod surface;
+#[cfg(windows)]
+mod tray;
 #[cfg(not(windows))]
 mod unsupported;
 #[cfg(windows)]

@@ -154,6 +154,10 @@ impl DesktopController {
                 }
                 None
             }
+            DesktopAction::OpenSettings => {
+                open_settings();
+                None
+            }
             DesktopAction::Rename { id, name } => {
                 let source = self.sources.get(&id).cloned()?;
                 match rename_source(&source, &name) {
@@ -176,6 +180,21 @@ impl DesktopController {
             }
         }
     }
+}
+
+fn open_settings() {
+    let Ok(executable) = std::env::current_exe() else {
+        return;
+    };
+    let mut command = std::process::Command::new(executable);
+    command.arg("--settings");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // CREATE_NO_WINDOW: the settings child should not show a console.
+        command.creation_flags(0x0800_0000);
+    }
+    let _ = command.spawn();
 }
 
 fn show_in_folder(source: &str) {

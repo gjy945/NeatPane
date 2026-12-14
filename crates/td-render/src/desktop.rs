@@ -26,6 +26,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_DLGMODALFRAME, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
 };
 
+use crate::tray::{TrayIcon, TRAY_SETTINGS_MESSAGE};
 use crate::windows::{WindowsDesktopHost, WindowsRenderBackend};
 use crate::{
     DesktopAction, DesktopHost, DesktopSurface, DesktopTarget, DesktopUpdate, ItemSlot, ItemVisual,
@@ -318,6 +319,7 @@ pub struct DesktopSession {
     drag: Option<DragState>,
     action_handler: Option<ActionHandler>,
     ticks: u32,
+    tray: Option<TrayIcon>,
     hide_icons: bool,
     _com: ComGuard,
 }
@@ -338,6 +340,7 @@ impl DesktopSession {
             drag: None,
             action_handler: None,
             ticks: 0,
+            tray: TrayIcon::create(),
             hide_icons: false,
             _com: com,
         };
@@ -533,9 +536,14 @@ impl DesktopSession {
                 let _ = TranslateMessage(&message);
                 DispatchMessageW(&message);
             }
+            let tray_settings = self.tray.as_ref().is_some_and(|tray| {
+                message.hwnd == tray.hwnd() && message.message == TRAY_SETTINGS_MESSAGE
+            });
+            if tray_settings {
+                let _ = self.emit(DesktopAction::OpenSettings);
             // Thread timers ignore the requested id and generate their own, so
             // the value returned by `SetTimer` is the one to match and kill.
-            if message.message == WM_TIMER && message.wParam.0 == timer {
+            } else if message.message == WM_TIMER && message.wParam.0 == timer {
                 if let Err(error) = self.tick() {
                     result = Err(error);
                     break;

@@ -45,6 +45,13 @@ A thread timer ignores the requested id and generates its own, so the session
 matches and kills the value returned by `SetTimer` rather than the constant
 passed in.
 
+The session creates a notification-area icon (`NIM_ADD`) on a hidden message
+window. Its menu offers Settings and Exit, and a double click opens Settings;
+Settings is spawned as a separate `neatpane --settings` process without a
+console window. The icon is re-added when Explorer broadcasts `TaskbarCreated`.
+Only one desktop process runs at a time: a named `Local\\NeatPane.Instance.v1`
+mutex makes a second takeover exit immediately.
+
 Every sixth tick (three seconds) the session emits
 `DesktopAction::Refresh { targets }`. The handler may return a `DesktopUpdate`
 with replacement `ItemVisual`s and `PageGrid`s, which the session applies before

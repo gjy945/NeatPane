@@ -207,6 +207,8 @@ pub enum DesktopAction {
         /// New file name.
         name: String,
     },
+    /// Open the settings window.
+    OpenSettings,
 }
 
 /// Attaches the renderer to the desktop host and enumerates monitors.

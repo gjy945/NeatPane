@@ -12,6 +12,7 @@ mod desktop_icons;
 mod desktop_items;
 mod desktop_layout;
 mod desktop_open;
+mod instance;
 mod layout_store;
 mod quick_search;
 mod settings_store;
@@ -76,6 +77,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn run_desktop(bounded: Option<Duration>) -> Result<(), Box<dyn std::error::Error>> {
+    let Some(_guard) = instance::acquire()? else {
+        println!("neatpane: another instance is already running");
+        return Ok(());
+    };
     let (mut session, items, icons) = open_session(true)?;
     println!(
         "neatpane: desktop layer on {} monitor(s) with {items} item(s), {icons} icon(s)",

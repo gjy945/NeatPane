@@ -240,7 +240,9 @@ Delivered so far:
 - Start-menu application discovery with per-user/all-users precedence;
 - ranked quick search over desktop items and applications (exact, prefix, word,
   substring, fuzzy and path matches) with a `--search` CLI;
-- optional Everything results through its `es.exe` client.
+- optional Everything results through its `es.exe` client;
+- notification-area icon with Settings/Exit and double-click Settings;
+- single-instance guard for the desktop takeover.
 
 Deliverables:
 
