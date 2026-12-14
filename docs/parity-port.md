@@ -1,0 +1,336 @@
+# 旧版 C++ → Rust 逐文件移植清单
+
+目标：按旧版 `src/` 源码树一个文件一个文件翻译，行为、常量、几何、菜单文字和交互保持一致。
+新代码在 `crates/np-app`，模块路径与旧文件一一对应；旧 `td-*` 实现只作为对照，完成后删除。
+
+状态：`[x]` 已翻译并编译，`[~]` 进行中，`[ ]` 未开始。
+
+## 基础文件
+
+- [x] `src/types.h` → `crates/np-app/src/types.rs`
+- [x] `src/constants.h` → `crates/np-app/src/constants.rs`
+
+## 建议顺序
+
+1. `core/`：slot → item → container → desktop → dock → widget
+2. 存储与设置：`layout_storage`、`personalization`、`general_settings`、`data_paths`、`atomic_file`
+3. 外壳与窗口：`main.cpp`、`app_lifecycle`、`app_message_dispatch`、`app_desktop_*`、图标与 PIDL
+4. 网格、渲染、菜单：`app_layout`、`app_scene_render`、`modern_menu` 等
+5. `widgets/`：collection → fileCategories → folderMapping → collectionGroup → fileGroup → Lua/guide
+6. 外围：`wallpaper/`、快捷导航、Dock、任务栏钩子、备份迁移
+
+## app（111 个文件）
+
+- [ ] `src/app/app.h`（声明，并入对应 `.rs`）
+- [ ] `src/app/app_animation_scheduler.cpp` → `crates/np-app/src/app/app_animation_scheduler.rs`
+- [ ] `src/app/app_background_menu.cpp` → `crates/np-app/src/app/app_background_menu.rs`
+- [ ] `src/app/app_bitmap_cache.cpp` → `crates/np-app/src/app/app_bitmap_cache.rs`
+- [ ] `src/app/app_clipboard_interaction.cpp` → `crates/np-app/src/app/app_clipboard_interaction.rs`
+- [ ] `src/app/app_composition_animation_overlay.cpp` → `crates/np-app/src/app/app_composition_animation_overlay.rs`
+- [ ] `src/app/app_container_navigation.cpp` → `crates/np-app/src/app/app_container_navigation.rs`
+- [ ] `src/app/app_data_object.cpp` → `crates/np-app/src/app/app_data_object.rs`
+- [ ] `src/app/app_desktop_enumeration.cpp` → `crates/np-app/src/app/app_desktop_enumeration.rs`
+- [ ] `src/app/app_desktop_layout.cpp` → `crates/np-app/src/app/app_desktop_layout.rs`
+- [ ] `src/app/app_desktop_reload.cpp` → `crates/np-app/src/app/app_desktop_reload.rs`
+- [ ] `src/app/app_dock_drop.cpp` → `crates/np-app/src/app/app_dock_drop.rs`
+- [ ] `src/app/app_dock_launch.cpp` → `crates/np-app/src/app/app_dock_launch.rs`
+- [ ] `src/app/app_dock_layout.cpp` → `crates/np-app/src/app/app_dock_layout.rs`
+- [ ] `src/app/app_dock_menu.cpp` → `crates/np-app/src/app/app_dock_menu.rs`
+- [ ] `src/app/app_dock_model.cpp` → `crates/np-app/src/app/app_dock_model.rs`
+- [ ] `src/app/app_dock_render.cpp` → `crates/np-app/src/app/app_dock_render.rs`
+- [ ] `src/app/app_dock_window_control.cpp` → `crates/np-app/src/app/app_dock_window_control.rs`
+- [ ] `src/app/app_dock_window_tracking.cpp` → `crates/np-app/src/app/app_dock_window_tracking.rs`
+- [ ] `src/app/app_drag_hint_window.cpp` → `crates/np-app/src/app/app_drag_hint_window.rs`
+- [ ] `src/app/app_drag_lifecycle.cpp` → `crates/np-app/src/app/app_drag_lifecycle.rs`
+- [ ] `src/app/app_drag_target_update.cpp` → `crates/np-app/src/app/app_drag_target_update.rs`
+- [ ] `src/app/app_drop_data_extraction.cpp` → `crates/np-app/src/app/app_drop_data_extraction.rs`
+- [ ] `src/app/app_drop_execution.cpp` → `crates/np-app/src/app/app_drop_execution.rs`
+- [ ] `src/app/app_drop_preview.cpp` → `crates/np-app/src/app/app_drop_preview.rs`
+- [ ] `src/app/app_drop_render.cpp` → `crates/np-app/src/app/app_drop_render.rs`
+- [ ] `src/app/app_floating_dock_interaction.cpp` → `crates/np-app/src/app/app_floating_dock_interaction.rs`
+- [ ] `src/app/app_floating_dock_lifecycle.cpp` → `crates/np-app/src/app/app_floating_dock_lifecycle.rs`
+- [ ] `src/app/app_floating_dock_render.cpp` → `crates/np-app/src/app/app_floating_dock_render.rs`
+- [ ] `src/app/app_floating_dock_window.cpp` → `crates/np-app/src/app/app_floating_dock_window.rs`
+- [ ] `src/app/app_glass_render.cpp` → `crates/np-app/src/app/app_glass_render.rs`
+- [ ] `src/app/app_graphics_device.cpp` → `crates/np-app/src/app/app_graphics_device.rs`
+- [ ] `src/app/app_grid_drag.cpp` → `crates/np-app/src/app/app_grid_drag.rs`
+- [ ] `src/app/app_grid_placement.cpp` → `crates/np-app/src/app/app_grid_placement.rs`
+- [ ] `src/app/app_hit_testing.cpp` → `crates/np-app/src/app/app_hit_testing.rs`
+- [ ] `src/app/app_icon_loader.cpp` → `crates/np-app/src/app/app_icon_loader.rs`
+- [ ] `src/app/app_icon_render.cpp` → `crates/np-app/src/app/app_icon_render.rs`
+- [ ] `src/app/app_item_menu.cpp` → `crates/np-app/src/app/app_item_menu.rs`
+- [ ] `src/app/app_item_sorting.cpp` → `crates/np-app/src/app/app_item_sorting.rs`
+- [ ] `src/app/app_keyboard_input.cpp` → `crates/np-app/src/app/app_keyboard_input.rs`
+- [ ] `src/app/app_keyboard_navigation.cpp` → `crates/np-app/src/app/app_keyboard_navigation.rs`
+- [ ] `src/app/app_layout.cpp` → `crates/np-app/src/app/app_layout.rs`
+- [ ] `src/app/app_lifecycle.cpp` → `crates/np-app/src/app/app_lifecycle.rs`
+- [ ] `src/app/app_lua_bridge.cpp` → `crates/np-app/src/app/app_lua_bridge.rs`
+- [ ] `src/app/app_lua_panel.cpp` → `crates/np-app/src/app/app_lua_panel.rs`
+- [ ] `src/app/app_lua_panel_render.cpp` → `crates/np-app/src/app/app_lua_panel_render.rs`
+- [ ] `src/app/app_menu_icons.cpp` → `crates/np-app/src/app/app_menu_icons.rs`
+- [ ] `src/app/app_message_dispatch.cpp` → `crates/np-app/src/app/app_message_dispatch.rs`
+- [ ] `src/app/app_navigation_render.cpp` → `crates/np-app/src/app/app_navigation_render.rs`
+- [ ] `src/app/app_ole_drop_routing.cpp` → `crates/np-app/src/app/app_ole_drop_routing.rs`
+- [ ] `src/app/app_ole_drop_session.cpp` → `crates/np-app/src/app/app_ole_drop_session.rs`
+- [ ] `src/app/app_overlay_render.cpp` → `crates/np-app/src/app/app_overlay_render.rs`
+- [ ] `src/app/app_page_grid.cpp` → `crates/np-app/src/app/app_page_grid.rs`
+- [ ] `src/app/app_paint.cpp` → `crates/np-app/src/app/app_paint.rs`
+- [ ] `src/app/app_pointer_context.cpp` → `crates/np-app/src/app/app_pointer_context.rs`
+- [ ] `src/app/app_pointer_down.cpp` → `crates/np-app/src/app/app_pointer_down.rs`
+- [ ] `src/app/app_pointer_move.cpp` → `crates/np-app/src/app/app_pointer_move.rs`
+- [ ] `src/app/app_pointer_release.cpp` → `crates/np-app/src/app/app_pointer_release.rs`
+- [ ] `src/app/app_popup_dwell_interaction.cpp` → `crates/np-app/src/app/app_popup_dwell_interaction.rs`
+- [ ] `src/app/app_popup_geometry.cpp` → `crates/np-app/src/app/app_popup_geometry.rs`
+- [ ] `src/app/app_popup_lifecycle.cpp` → `crates/np-app/src/app/app_popup_lifecycle.rs`
+- [ ] `src/app/app_popup_render.cpp` → `crates/np-app/src/app/app_popup_render.rs`
+- [ ] `src/app/app_popup_transition.cpp` → `crates/np-app/src/app/app_popup_transition.rs`
+- [ ] `src/app/app_quick_navigation_interaction.cpp` → `crates/np-app/src/app/app_quick_navigation_interaction.rs`
+- [ ] `src/app/app_quick_navigation_layout.cpp` → `crates/np-app/src/app/app_quick_navigation_layout.rs`
+- [ ] `src/app/app_quick_navigation_messages.cpp` → `crates/np-app/src/app/app_quick_navigation_messages.rs`
+- [ ] `src/app/app_quick_navigation_model.cpp` → `crates/np-app/src/app/app_quick_navigation_model.rs`
+- [ ] `src/app/app_quick_navigation_render.cpp` → `crates/np-app/src/app/app_quick_navigation_render.rs`
+- [ ] `src/app/app_quick_navigation_window.cpp` → `crates/np-app/src/app/app_quick_navigation_window.rs`
+- [ ] `src/app/app_rename_begin.cpp` → `crates/np-app/src/app/app_rename_begin.rs`
+- [ ] `src/app/app_rename_commit.cpp` → `crates/np-app/src/app/app_rename_commit.rs`
+- [ ] `src/app/app_rename_editor.cpp` → `crates/np-app/src/app/app_rename_editor.rs`
+- [ ] `src/app/app_rename_target.cpp` → `crates/np-app/src/app/app_rename_target.rs`
+- [ ] `src/app/app_render_geometry.cpp` → `crates/np-app/src/app/app_render_geometry.rs`
+- [ ] `src/app/app_render_primitives.cpp` → `crates/np-app/src/app/app_render_primitives.rs`
+- [ ] `src/app/app_run.cpp` → `crates/np-app/src/app/app_run.rs`
+- [ ] `src/app/app_scene_render.cpp` → `crates/np-app/src/app/app_scene_render.rs`
+- [ ] `src/app/app_scroll_interaction.cpp` → `crates/np-app/src/app/app_scroll_interaction.rs`
+- [ ] `src/app/app_selection_interaction.cpp` → `crates/np-app/src/app/app_selection_interaction.rs`
+- [ ] `src/app/app_settings_apply.cpp` → `crates/np-app/src/app/app_settings_apply.rs`
+- [ ] `src/app/app_shell_context_menu.cpp` → `crates/np-app/src/app/app_shell_context_menu.rs`
+- [ ] `src/app/app_shell_file_operation.cpp` → `crates/np-app/src/app/app_shell_file_operation.rs`
+- [ ] `src/app/app_shell_menu.cpp` → `crates/np-app/src/app/app_shell_menu.rs`
+- [ ] `src/app/app_taskbar_integration.cpp` → `crates/np-app/src/app/app_taskbar_integration.rs`
+- [ ] `src/app/app_text_render.cpp` → `crates/np-app/src/app/app_text_render.rs`
+- [ ] `src/app/app_timer_dispatch.cpp` → `crates/np-app/src/app/app_timer_dispatch.rs`
+- [ ] `src/app/app_tray.cpp` → `crates/np-app/src/app/app_tray.rs`
+- [ ] `src/app/app_widget_context_menu.cpp` → `crates/np-app/src/app/app_widget_context_menu.rs`
+- [ ] `src/app/app_widget_grouping.cpp` → `crates/np-app/src/app/app_widget_grouping.rs`
+- [ ] `src/app/app_widget_placement.cpp` → `crates/np-app/src/app/app_widget_placement.rs`
+- [ ] `src/app/app_widget_refresh.cpp` → `crates/np-app/src/app/app_widget_refresh.rs`
+- [ ] `src/app/app_window_dispatch.cpp` → `crates/np-app/src/app/app_window_dispatch.rs`
+- [ ] `src/app/desktop_backdrop_compositor.cpp` → `crates/np-app/src/app/desktop_backdrop_compositor.rs`
+- [ ] `src/app/desktop_backdrop_compositor.h`（声明，并入对应 `.rs`）
+- [ ] `src/app/desktop_backdrop_update_rules.h`（声明，并入对应 `.rs`）
+- [ ] `src/app/dock_platform_helpers.h`（声明，并入对应 `.rs`）
+- [ ] `src/app/drag_drop_controller.cpp` → `crates/np-app/src/app/drag_drop_controller.rs`
+- [ ] `src/app/drag_drop_controller.h`（声明，并入对应 `.rs`）
+- [ ] `src/app/drag_render_cache.cpp` → `crates/np-app/src/app/drag_render_cache.rs`
+- [ ] `src/app/grid_geometry.h`（声明，并入对应 `.rs`）
+- [ ] `src/app/native_menu_presentation_rules.h`（声明，并入对应 `.rs`）
+- [ ] `src/app/ole_drag_drop_adapter.cpp` → `crates/np-app/src/app/ole_drag_drop_adapter.rs`
+- [ ] `src/app/ole_drag_drop_adapter.h`（声明，并入对应 `.rs`）
+- [ ] `src/app/popup_dwell_controller.h`（声明，并入对应 `.rs`）
+- [ ] `src/app/quick_navigation_helpers.h`（声明，并入对应 `.rs`）
+- [ ] `src/app/quick_navigation_theme.h`（声明，并入对应 `.rs`）
+- [ ] `src/app/rename_controller.h`（声明，并入对应 `.rs`）
+- [ ] `src/app/selection_controller.h`（声明，并入对应 `.rs`）
+- [ ] `src/app/shell_item_action_rules.h`（声明，并入对应 `.rs`）
+- [ ] `src/app/tray_icon_controller.cpp` → `crates/np-app/src/app/tray_icon_controller.rs`
+- [ ] `src/app/tray_icon_controller.h`（声明，并入对应 `.rs`）
+
+## core（17 个文件）
+
+- [ ] `src/core/container.cpp` → `crates/np-app/src/core/container.rs`
+- [ ] `src/core/container.h`（声明，并入对应 `.rs`）
+- [ ] `src/core/desktop.cpp` → `crates/np-app/src/core/desktop.rs`
+- [ ] `src/core/desktop.h`（声明，并入对应 `.rs`）
+- [ ] `src/core/dock.cpp` → `crates/np-app/src/core/dock.rs`
+- [ ] `src/core/dock.h`（声明，并入对应 `.rs`）
+- [ ] `src/core/drag_session.h`（声明，并入对应 `.rs`）
+- [ ] `src/core/drag_source_rebind.h`（声明，并入对应 `.rs`）
+- [ ] `src/core/drag_target_resolver.cpp` → `crates/np-app/src/core/drag_target_resolver.rs`
+- [ ] `src/core/drag_target_resolver.h`（声明，并入对应 `.rs`）
+- [ ] `src/core/drop_model.h`（声明，并入对应 `.rs`）
+- [ ] `src/core/item.cpp` → `crates/np-app/src/core/item.rs`
+- [ ] `src/core/item.h`（声明，并入对应 `.rs`）
+- [ ] `src/core/slot.cpp` → `crates/np-app/src/core/slot.rs`
+- [ ] `src/core/slot.h`（声明，并入对应 `.rs`）
+- [x] `src/core/slot_contract.h` → `crates/np-app/src/core/slot_contract.rs`
+- [ ] `src/core/widget.h`（声明，并入对应 `.rs`）
+
+## widgets（11 个文件）
+
+- [ ] `src/widgets/collection.cpp` → `crates/np-app/src/widgets/collection.rs`
+- [ ] `src/widgets/collection_group.cpp` → `crates/np-app/src/widgets/collection_group.rs`
+- [ ] `src/widgets/collection_group_rules.h`（声明，并入对应 `.rs`）
+- [ ] `src/widgets/file_categories.cpp` → `crates/np-app/src/widgets/file_categories.rs`
+- [ ] `src/widgets/file_group.cpp` → `crates/np-app/src/widgets/file_group.rs`
+- [ ] `src/widgets/folder_mapping.cpp` → `crates/np-app/src/widgets/folder_mapping.rs`
+- [ ] `src/widgets/guide_widget.cpp` → `crates/np-app/src/widgets/guide_widget.rs`
+- [ ] `src/widgets/guide_widget_rules.h`（声明，并入对应 `.rs`）
+- [ ] `src/widgets/lua_script.cpp` → `crates/np-app/src/widgets/lua_script.rs`
+- [ ] `src/widgets/widget_base.cpp` → `crates/np-app/src/widgets/widget_base.rs`
+- [ ] `src/widgets/widget_chrome_rules.h`（声明，并入对应 `.rs`）
+
+## wallpaper（29 个文件）
+
+- [ ] `src/wallpaper/dynamic_wallpaper_host.cpp` → `crates/np-app/src/wallpaper/dynamic_wallpaper_host.rs`
+- [ ] `src/wallpaper/dynamic_wallpaper_host.h`（声明，并入对应 `.rs`）
+- [ ] `src/wallpaper/folder_scan_rules.cpp` → `crates/np-app/src/wallpaper/folder_scan_rules.rs`
+- [ ] `src/wallpaper/folder_scan_rules.h`（声明，并入对应 `.rs`）
+- [ ] `src/wallpaper/local_folder_wallpaper_source.cpp` → `crates/np-app/src/wallpaper/local_folder_wallpaper_source.rs`
+- [ ] `src/wallpaper/local_folder_wallpaper_source.h`（声明，并入对应 `.rs`）
+- [ ] `src/wallpaper/set_desktop_wallpaper.cpp` → `crates/np-app/src/wallpaper/set_desktop_wallpaper.rs`
+- [ ] `src/wallpaper/set_desktop_wallpaper.h`（声明，并入对应 `.rs`）
+- [ ] `src/wallpaper/sucrose_store_wallpaper_source.cpp` → `crates/np-app/src/wallpaper/sucrose_store_wallpaper_source.rs`
+- [ ] `src/wallpaper/sucrose_store_wallpaper_source.h`（声明，并入对应 `.rs`）
+- [ ] `src/wallpaper/thumbnail_cache_service.cpp` → `crates/np-app/src/wallpaper/thumbnail_cache_service.rs`
+- [ ] `src/wallpaper/thumbnail_cache_service.h`（声明，并入对应 `.rs`）
+- [ ] `src/wallpaper/video_wallpaper_player.cpp` → `crates/np-app/src/wallpaper/video_wallpaper_player.rs`
+- [ ] `src/wallpaper/video_wallpaper_player.h`（声明，并入对应 `.rs`）
+- [ ] `src/wallpaper/wallpaper_engine_rules.cpp` → `crates/np-app/src/wallpaper/wallpaper_engine_rules.rs`
+- [ ] `src/wallpaper/wallpaper_engine_rules.h`（声明，并入对应 `.rs`）
+- [ ] `src/wallpaper/wallpaper_engine_source.cpp` → `crates/np-app/src/wallpaper/wallpaper_engine_source.rs`
+- [ ] `src/wallpaper/wallpaper_engine_source.h`（声明，并入对应 `.rs`）
+- [ ] `src/wallpaper/wallpaper_folder_settings.cpp` → `crates/np-app/src/wallpaper/wallpaper_folder_settings.rs`
+- [ ] `src/wallpaper/wallpaper_folder_settings.h`（声明，并入对应 `.rs`）
+- [ ] `src/wallpaper/wallpaper_playback_settings.cpp` → `crates/np-app/src/wallpaper/wallpaper_playback_settings.rs`
+- [ ] `src/wallpaper/wallpaper_playback_settings.h`（声明，并入对应 `.rs`）
+- [ ] `src/wallpaper/wallpaper_rotator.cpp` → `crates/np-app/src/wallpaper/wallpaper_rotator.rs`
+- [ ] `src/wallpaper/wallpaper_rotator.h`（声明，并入对应 `.rs`）
+- [ ] `src/wallpaper/wallpaper_source.h`（声明，并入对应 `.rs`）
+- [ ] `src/wallpaper/wallpaper_thumbnail_presenter.cpp` → `crates/np-app/src/wallpaper/wallpaper_thumbnail_presenter.rs`
+- [ ] `src/wallpaper/wallpaper_thumbnail_presenter.h`（声明，并入对应 `.rs`）
+- [ ] `src/wallpaper/web_wallpaper_host.cpp` → `crates/np-app/src/wallpaper/web_wallpaper_host.rs`
+- [ ] `src/wallpaper/web_wallpaper_host.h`（声明，并入对应 `.rs`）
+
+## settings（3 个文件）
+
+- [ ] `src/settings/web_settings_bridge.cpp` → `crates/np-app/src/settings/web_settings_bridge.rs`
+- [ ] `src/settings/web_settings_bridge.h`（声明，并入对应 `.rs`）
+- [ ] `src/settings/web_settings_commands.cpp` → `crates/np-app/src/settings/web_settings_commands.rs`
+
+## taskbar_hook（3 个文件）
+
+- [ ] `src/taskbar_hook/taskbar_hook.cpp` → `crates/np-app/src/taskbar_hook/taskbar_hook.rs`
+- [ ] `src/taskbar_hook/taskbar_hook_protocol.h`（声明，并入对应 `.rs`）
+- [ ] `src/taskbar_hook/taskview_visibility.h`（声明，并入对应 `.rs`）
+
+## taskbar_dynamic（2 个文件）
+
+- [ ] `src/taskbar_dynamic/search_visibility_detector.cpp` → `crates/np-app/src/taskbar_dynamic/search_visibility_detector.rs`
+- [ ] `src/taskbar_dynamic/search_visibility_detector.h`（声明，并入对应 `.rs`）
+
+## src 根目录（116 个文件）
+
+- [ ] `src/atomic_file.cpp` → `crates/np-app/src/atomic_file.rs`
+- [ ] `src/atomic_file.h`（声明，并入对应 `.rs`）
+- [ ] `src/autostart_task.cpp` → `crates/np-app/src/autostart_task.rs`
+- [ ] `src/autostart_task.h`（声明，并入对应 `.rs`）
+- [ ] `src/calendar_service.cpp` → `crates/np-app/src/calendar_service.rs`
+- [ ] `src/calendar_service.h`（声明，并入对应 `.rs`）
+- [ ] `src/category_settings.cpp` → `crates/np-app/src/category_settings.rs`
+- [ ] `src/category_settings.h`（声明，并入对应 `.rs`）
+- [ ] `src/collection_popup_layout.h`（声明，并入对应 `.rs`）
+- [ ] `src/component_preview.cpp` → `crates/np-app/src/component_preview.rs`
+- [ ] `src/component_preview.h`（声明，并入对应 `.rs`）
+- [ ] `src/constants.h`（声明，并入对应 `.rs`）
+- [ ] `src/crashlog.h`（声明，并入对应 `.rs`）
+- [ ] `src/data_paths.cpp` → `crates/np-app/src/data_paths.rs`
+- [ ] `src/data_paths.h`（声明，并入对应 `.rs`）
+- [ ] `src/deployment_context.cpp` → `crates/np-app/src/deployment_context.rs`
+- [ ] `src/deployment_context.h`（声明，并入对应 `.rs`）
+- [ ] `src/desktop_hover_rules.h`（声明，并入对应 `.rs`）
+- [ ] `src/desktop_item_reference_migration.h`（声明，并入对应 `.rs`）
+- [ ] `src/desktop_window_discovery_rules.h`（声明，并入对应 `.rs`）
+- [ ] `src/display_topology_refresh.h`（声明，并入对应 `.rs`）
+- [ ] `src/dock_collection_icon_rules.h`（声明，并入对应 `.rs`）
+- [ ] `src/dock_drop_rules.h`（声明，并入对应 `.rs`）
+- [ ] `src/dock_folder_rules.h`（声明，并入对应 `.rs`）
+- [ ] `src/dock_launch_animation.h`（声明，并入对应 `.rs`）
+- [ ] `src/dock_magnification.h`（声明，并入对应 `.rs`）
+- [ ] `src/dock_rename_layout.h`（声明，并入对应 `.rs`）
+- [ ] `src/dock_settings.cpp` → `crates/np-app/src/dock_settings.rs`
+- [ ] `src/dock_settings.h`（声明，并入对应 `.rs`）
+- [ ] `src/dock_settings_rules.h`（声明，并入对应 `.rs`）
+- [ ] `src/dock_window_preview.cpp` → `crates/np-app/src/dock_window_preview.rs`
+- [ ] `src/dock_window_preview.h`（声明，并入对应 `.rs`）
+- [ ] `src/dock_window_rules.h`（声明，并入对应 `.rs`）
+- [ ] `src/dock_window_transition.cpp` → `crates/np-app/src/dock_window_transition.rs`
+- [ ] `src/dock_window_transition.h`（声明，并入对应 `.rs`）
+- [ ] `src/everything_search.cpp` → `crates/np-app/src/everything_search.rs`
+- [ ] `src/everything_search.h`（声明，并入对应 `.rs`）
+- [ ] `src/floating_dock_rules.h`（声明，并入对应 `.rs`）
+- [ ] `src/folder_self_drop_rules.h`（声明，并入对应 `.rs`）
+- [x] `src/folder_sort_rules.h` → `crates/np-app/src/folder_sort_rules.rs`
+- [ ] `src/full_data_backup.cpp` → `crates/np-app/src/full_data_backup.rs`
+- [ ] `src/full_data_backup.h`（声明，并入对应 `.rs`）
+- [ ] `src/general_settings.cpp` → `crates/np-app/src/general_settings.rs`
+- [ ] `src/general_settings.h`（声明，并入对应 `.rs`）
+- [ ] `src/hotkey_utils.cpp` → `crates/np-app/src/hotkey_utils.rs`
+- [ ] `src/hotkey_utils.h`（声明，并入对应 `.rs`）
+- [ ] `src/http_runtime.cpp` → `crates/np-app/src/http_runtime.rs`
+- [ ] `src/http_runtime.h`（声明，并入对应 `.rs`）
+- [x] `src/item_layout_rules.h` → `crates/np-app/src/item_layout_rules.rs`
+- [ ] `src/item_location.cpp` → `crates/np-app/src/item_location.rs`
+- [ ] `src/item_location.h`（声明，并入对应 `.rs`）
+- [ ] `src/json_value.h`（声明，并入对应 `.rs`）
+- [x] `src/l10n.cpp` → `crates/np-app/src/l10n.rs`
+- [x] `src/l10n.h`（并入 `l10n.rs`）
+- [x] `src/language_fallback.h` → `crates/np-app/src/language_fallback.rs`
+- [ ] `src/layout_storage.cpp` → `crates/np-app/src/layout_storage.rs`
+- [ ] `src/layout_storage.h`（声明，并入对应 `.rs`）
+- [ ] `src/main.cpp` → `crates/np-app/src/main.rs`
+- [ ] `src/menu_fluent_glyphs.h`（声明，并入对应 `.rs`）
+- [ ] `src/menu_icon_render.cpp` → `crates/np-app/src/menu_icon_render.rs`
+- [ ] `src/menu_icon_render.h`（声明，并入对应 `.rs`）
+- [ ] `src/menu_quick_icon.h`（声明，并入对应 `.rs`）
+- [ ] `src/modern_menu.cpp` → `crates/np-app/src/modern_menu.rs`
+- [ ] `src/modern_menu.h`（声明，并入对应 `.rs`）
+- [ ] `src/modern_menu_appearance_rules.h`（声明，并入对应 `.rs`）
+- [ ] `src/name_pinyin.h`（声明，并入对应 `.rs`）
+- [ ] `src/navigation_settings.cpp` → `crates/np-app/src/navigation_settings.rs`
+- [ ] `src/navigation_settings.h`（声明，并入对应 `.rs`）
+- [ ] `src/personalization.cpp` → `crates/np-app/src/personalization.rs`
+- [ ] `src/personalization.h`（声明，并入对应 `.rs`）
+- [ ] `src/popup_animation_rules.h`（声明，并入对应 `.rs`）
+- [ ] `src/popup_drag_rules.h`（声明，并入对应 `.rs`）
+- [ ] `src/portable_data_migration.cpp` → `crates/np-app/src/portable_data_migration.rs`
+- [ ] `src/portable_data_migration.h`（声明，并入对应 `.rs`）
+- [ ] `src/quick_navigation_animation_rules.h`（声明，并入对应 `.rs`）
+- [ ] `src/quick_navigation_rules.h`（声明，并入对应 `.rs`）
+- [ ] `src/resource.h`（声明，并入对应 `.rs`）
+- [ ] `src/right_click_contract.h`（声明，并入对应 `.rs`）
+- [ ] `src/search_match.cpp` → `crates/np-app/src/search_match.rs`
+- [ ] `src/search_match.h`（声明，并入对应 `.rs`）
+- [ ] `src/settings_window.cpp` → `crates/np-app/src/settings_window.rs`
+- [ ] `src/settings_window.h`（声明，并入对应 `.rs`）
+- [ ] `src/shell_context_menu_invoke.h`（声明，并入对应 `.rs`）
+- [ ] `src/shell_context_menu_site.cpp` → `crates/np-app/src/shell_context_menu_site.rs`
+- [ ] `src/shell_context_menu_site.h`（声明，并入对应 `.rs`）
+- [ ] `src/shell_file_operation_worker.cpp` → `crates/np-app/src/shell_file_operation_worker.rs`
+- [ ] `src/shell_file_operation_worker.h`（声明，并入对应 `.rs`）
+- [ ] `src/shell_item_visibility.h`（声明，并入对应 `.rs`）
+- [ ] `src/shortcut_application_rules.h`（声明，并入对应 `.rs`）
+- [ ] `src/single_instance.cpp` → `crates/np-app/src/single_instance.rs`
+- [ ] `src/single_instance.h`（声明，并入对应 `.rs`）
+- [ ] `src/steam_workshop_source.cpp` → `crates/np-app/src/steam_workshop_source.rs`
+- [ ] `src/steam_workshop_source.h`（声明，并入对应 `.rs`）
+- [ ] `src/steam_workshop_sync.cpp` → `crates/np-app/src/steam_workshop_sync.rs`
+- [ ] `src/steam_workshop_sync.h`（声明，并入对应 `.rs`）
+- [ ] `src/system_snapshot.cpp` → `crates/np-app/src/system_snapshot.rs`
+- [ ] `src/system_snapshot.h`（声明，并入对应 `.rs`）
+- [ ] `src/types.h`（声明，并入对应 `.rs`）
+- [ ] `src/ui_animation_scheduler.cpp` → `crates/np-app/src/ui_animation_scheduler.rs`
+- [ ] `src/ui_animation_scheduler.h`（声明，并入对应 `.rs`）
+- [ ] `src/ui_animation_scheduler_rules.h`（声明，并入对应 `.rs`）
+- [ ] `src/ui_theme.cpp` → `crates/np-app/src/ui_theme.rs`
+- [ ] `src/ui_theme.h`（声明，并入对应 `.rs`）
+- [ ] `src/utils.cpp` → `crates/np-app/src/utils.rs`
+- [ ] `src/utils.h`（声明，并入对应 `.rs`）
+- [ ] `src/widget_engine.cpp` → `crates/np-app/src/widget_engine.rs`
+- [ ] `src/widget_engine.h`（声明，并入对应 `.rs`）
+- [ ] `src/widget_package.cpp` → `crates/np-app/src/widget_package.rs`
+- [ ] `src/widget_package.h`（声明，并入对应 `.rs`）
+- [ ] `src/widget_package_paths.cpp` → `crates/np-app/src/widget_package_paths.rs`
+- [ ] `src/widget_preview_scene.cpp` → `crates/np-app/src/widget_preview_scene.rs`
+- [ ] `src/widget_preview_scene.h`（声明，并入对应 `.rs`）
+- [ ] `src/widget_preview_scene_model.cpp` → `crates/np-app/src/widget_preview_scene_model.rs`
+- [ ] `src/widget_scroll_rules.h`（声明，并入对应 `.rs`）
+- [ ] `src/widget_spacing_rules.h`（声明，并入对应 `.rs`）
+- [ ] `src/widget_visibility_rules.h`（声明，并入对应 `.rs`）

@@ -9,6 +9,7 @@ members = [
     "crates/td-settings-ui",
     "crates/td-app",
     "crates/hook-dll",
+    "crates/np-app",
 ]
 
 [workspace.package]
