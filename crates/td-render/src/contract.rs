@@ -182,6 +182,19 @@ pub struct WidgetVisual {
     pub bounds: Rect,
 }
 
+/// Ordering used when sorting a collection or the desktop grid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SortKey {
+    /// Display name.
+    Name,
+    /// File extension, then display name.
+    Type,
+    /// File size.
+    Size,
+    /// Last modification time.
+    Modified,
+}
+
 /// Actions the desktop session forwards to the application.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DesktopAction {
@@ -234,6 +247,11 @@ pub enum DesktopAction {
     },
     /// Paste files from the clipboard into the desktop folder.
     Paste,
+    /// Re-sort the items of every collection panel.
+    Sort {
+        /// Ordering to apply.
+        key: SortKey,
+    },
     /// Import files dropped from Explorer onto the desktop.
     ImportFiles {
         /// Absolute source paths in drop order.

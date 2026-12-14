@@ -24,18 +24,18 @@ use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, GetClassNameW, GetCursorPos, GetMessageW, GetWindowRect, GetWindowTextW,
     GetWindowThreadProcessId, IsDialogMessageW, KillTimer, PostQuitMessage, RegisterClassW,
     SendMessageW, SetForegroundWindow, SetTimer, SetWindowTextW, ShowWindow, TrackPopupMenu,
-    TranslateMessage, WindowFromPoint, HMENU, MF_SEPARATOR, MF_STRING, MSG, SW_SHOW, TPM_RETURNCMD,
-    TPM_RIGHTBUTTON, WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_HOTKEY,
-    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONUP, WM_SETFONT,
-    WM_TIMER, WNDCLASSW, WS_CAPTION, WS_CHILD, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME,
-    WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
+    TranslateMessage, WindowFromPoint, HMENU, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG, SW_SHOW,
+    TPM_RETURNCMD, TPM_RIGHTBUTTON, WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_COMMAND,
+    WM_DESTROY, WM_HOTKEY, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_RBUTTONUP, WM_SETFONT, WM_TIMER, WNDCLASSW, WS_CAPTION, WS_CHILD, WS_EX_CLIENTEDGE,
+    WS_EX_DLGMODALFRAME, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
 };
 
 use crate::tray::{TrayIcon, TRAY_SETTINGS_MESSAGE};
 use crate::windows::{WindowsDesktopHost, WindowsRenderBackend};
 use crate::{
     DesktopAction, DesktopHost, DesktopSurface, DesktopTarget, DesktopUpdate, ItemSlot, ItemVisual,
-    PageGrid, RenderBackend, RenderError, SurfaceConfig, WidgetVisual,
+    PageGrid, RenderBackend, RenderError, SortKey, SurfaceConfig, WidgetVisual,
 };
 
 const TICK_TIMER_ID: usize = 1;
@@ -56,6 +56,10 @@ const MENU_DELETE: usize = 11;
 const MENU_EXIT: usize = 9;
 const MENU_PASTE: usize = 12;
 const MENU_SETTINGS: usize = 13;
+const MENU_SORT_NAME: usize = 20;
+const MENU_SORT_TYPE: usize = 21;
+const MENU_SORT_SIZE: usize = 22;
+const MENU_SORT_MODIFIED: usize = 23;
 const DIALOG_OK: usize = 1;
 const DIALOG_CANCEL: usize = 2;
 const ES_AUTOHSCROLL: u32 = 0x0080;
@@ -937,6 +941,23 @@ impl DesktopSession {
                 w!("新建文本文档 / New text file"),
             );
             let _ = AppendMenuW(menu, MF_STRING, MENU_TIDY, w!("整理图标 / Tidy icons"));
+            if let Ok(sort_menu) = CreatePopupMenu() {
+                let _ = AppendMenuW(sort_menu, MF_STRING, MENU_SORT_NAME, w!("名称 / Name"));
+                let _ = AppendMenuW(sort_menu, MF_STRING, MENU_SORT_TYPE, w!("类型 / Type"));
+                let _ = AppendMenuW(sort_menu, MF_STRING, MENU_SORT_SIZE, w!("大小 / Size"));
+                let _ = AppendMenuW(
+                    sort_menu,
+                    MF_STRING,
+                    MENU_SORT_MODIFIED,
+                    w!("修改时间 / Date modified"),
+                );
+                let _ = AppendMenuW(
+                    menu,
+                    MF_POPUP,
+                    sort_menu.0 as usize,
+                    w!("排序方式 / Sort by"),
+                );
+            }
             let _ = AppendMenuW(menu, MF_STRING, MENU_REFRESH, w!("刷新 / Refresh"));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
             let _ = AppendMenuW(menu, MF_STRING, MENU_SETTINGS, w!("设置 / Settings"));
@@ -981,6 +1002,12 @@ impl DesktopSession {
             MENU_NEW_FOLDER => self.emit(DesktopAction::NewFolder),
             MENU_NEW_TEXT_FILE => self.emit(DesktopAction::NewTextFile),
             MENU_TIDY => self.emit(DesktopAction::Tidy),
+            MENU_SORT_NAME => self.emit(DesktopAction::Sort { key: SortKey::Name }),
+            MENU_SORT_TYPE => self.emit(DesktopAction::Sort { key: SortKey::Type }),
+            MENU_SORT_SIZE => self.emit(DesktopAction::Sort { key: SortKey::Size }),
+            MENU_SORT_MODIFIED => self.emit(DesktopAction::Sort {
+                key: SortKey::Modified,
+            }),
             MENU_REFRESH => self.emit(DesktopAction::Refresh {
                 targets: self.targets(),
             }),

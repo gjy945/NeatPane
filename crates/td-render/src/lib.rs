@@ -25,7 +25,8 @@ mod windows;
 
 pub use contract::{
     DesktopAction, DesktopHost, DesktopSurface, DesktopTarget, DesktopUpdate, IconImage, ItemKind,
-    ItemSlot, ItemVisual, PageGrid, RenderBackend, RenderError, SurfaceConfig, WidgetVisual,
+    ItemSlot, ItemVisual, PageGrid, RenderBackend, RenderError, SortKey, SurfaceConfig,
+    WidgetVisual,
 };
 
 #[cfg(windows)]

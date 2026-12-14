@@ -7,7 +7,9 @@ use std::sync::Arc;
 
 use td_core::dock::{DockEdge, DockItem, DockLayout, DockMetrics};
 use td_core::{Rect, SavedPlacement};
-use td_render::{DesktopAction, DesktopTarget, DesktopUpdate, IconImage, ItemVisual, WidgetVisual};
+use td_render::{
+    DesktopAction, DesktopTarget, DesktopUpdate, IconImage, ItemVisual, SortKey, WidgetVisual,
+};
 use windows::core::{implement, BOOL, HRESULT};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{
@@ -147,6 +149,56 @@ impl DesktopController {
         }
     }
 
+    /// Reorders every collection panel's members in place.
+    fn sort_groups(&mut self, key: SortKey) {
+        let Some(target) = self.last_targets.iter().find(|target| target.primary) else {
+            return;
+        };
+        let metrics = desktop_layout::grid_metrics_with_reserved(target.work_area, target.dpi, 1);
+        let rows = metrics.rows.max(1);
+        for group in &self.groups {
+            if group.kind != collection_store::GroupKind::Panel
+                || group.monitor_id != target.monitor_id
+            {
+                continue;
+            }
+            let mut members: Vec<String> = group
+                .item_ids
+                .iter()
+                .filter(|id| self.sources.contains_key(id.as_str()))
+                .cloned()
+                .collect();
+            if members.len() < 2 {
+                continue;
+            }
+            let sources = self.sources.clone();
+            members.sort_by(|left, right| {
+                compare_items(&sources[left.as_str()], &sources[right.as_str()], key)
+            });
+            for (index, id) in members.iter().enumerate() {
+                let cell =
+                    td_core::GridCell::new(group.column + index as u32 / rows, index as u32 % rows);
+                if let Some(placement) = self
+                    .placements
+                    .iter_mut()
+                    .find(|placement| placement.item_id == *id)
+                {
+                    placement.cell = cell;
+                    placement.monitor_id.clone_from(&target.monitor_id);
+                } else {
+                    self.placements.push(SavedPlacement {
+                        item_id: id.clone(),
+                        monitor_id: target.monitor_id.clone(),
+                        cell,
+                    });
+                }
+            }
+        }
+        if self.persist {
+            layout_store::save(&self.placements);
+        }
+    }
+
     /// Adds one decorative panel per imported collection.
     fn add_group_panels(
         &self,
@@ -258,6 +310,11 @@ impl DesktopController {
                 let targets = self.last_targets.clone();
                 Some(self.refresh(&targets))
             }
+            DesktopAction::Sort { key } => {
+                self.sort_groups(key);
+                let targets = self.last_targets.clone();
+                Some(self.refresh(&targets))
+            }
             DesktopAction::Paste => {
                 let paths = clipboard_files();
                 if !paths.is_empty() {
@@ -355,6 +412,52 @@ fn show_in_folder(source: &str) {
             SW_SHOWNORMAL,
         );
     }
+}
+
+/// Compares two item sources for the requested sort order.
+fn compare_items(left: &str, right: &str, key: SortKey) -> std::cmp::Ordering {
+    let path_left = Path::new(left);
+    let path_right = Path::new(right);
+    let name = |path: &Path| {
+        path.file_name()
+            .map(|name| name.to_string_lossy().to_lowercase())
+            .unwrap_or_default()
+    };
+    let extension = |path: &Path| {
+        path.extension()
+            .map(|value| value.to_string_lossy().to_lowercase())
+            .unwrap_or_default()
+    };
+    match key {
+        SortKey::Name => name(path_left).cmp(&name(path_right)),
+        SortKey::Type => extension(path_left)
+            .cmp(&extension(path_right))
+            .then_with(|| name(path_left).cmp(&name(path_right))),
+        SortKey::Size => metadata_key(path_left)
+            .0
+            .cmp(&metadata_key(path_right).0)
+            .then_with(|| name(path_left).cmp(&name(path_right))),
+        SortKey::Modified => metadata_key(path_left)
+            .1
+            .cmp(&metadata_key(path_right).1)
+            .then_with(|| name(path_left).cmp(&name(path_right))),
+    }
+}
+
+/// Returns `(size, modified)` for a path, or zeros when unavailable.
+fn metadata_key(path: &Path) -> (u64, u64) {
+    std::fs::metadata(path)
+        .map(|metadata| {
+            let size = metadata.len();
+            let modified = metadata
+                .modified()
+                .ok()
+                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|duration| duration.as_secs())
+                .unwrap_or(0);
+            (size, modified)
+        })
+        .unwrap_or((0, 0))
 }
 
 /// Builds the dock entries and the bar behind them for every dock group.
