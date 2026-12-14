@@ -230,6 +230,13 @@ active wallpaper.
 
 ### Phase 7 — Search, dock and shell
 
+Delivered so far:
+
+- Start-menu application discovery with per-user/all-users precedence;
+- ranked quick search over desktop items and applications (exact, prefix, word,
+  substring, fuzzy and path matches) with a `--search` CLI;
+- optional Everything results through its `es.exe` client.
+
 Deliverables:
 
 - quick navigation with sections, search, app index and Everything IPC;

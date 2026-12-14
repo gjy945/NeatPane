@@ -4352,6 +4352,7 @@ version = "0.1.0"
 dependencies = [
  "td-core",
  "td-render",
+ "td-search",
  "td-settings-ui",
  "windows",
 ]
@@ -4404,6 +4405,9 @@ dependencies = [
 [[package]]
 name = "td-search"
 version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "td-settings-ui"

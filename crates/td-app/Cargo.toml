@@ -15,6 +15,7 @@ path = "src/main.rs"
 [dependencies]
 td-core = { path = "../td-core" }
 td-render = { path = "../td-render" }
+td-search = { path = "../td-search" }
 td-settings-ui = { path = "../td-settings-ui" }
 
 [target.'cfg(windows)'.dependencies]

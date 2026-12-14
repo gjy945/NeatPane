@@ -9,3 +9,4 @@ authors.workspace = true
 description = "Quick navigation, application indexing, and Everything integration"
 
 [dependencies]
+thiserror.workspace = true

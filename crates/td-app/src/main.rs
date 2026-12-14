@@ -13,6 +13,7 @@ mod desktop_items;
 mod desktop_layout;
 mod desktop_open;
 mod layout_store;
+mod quick_search;
 
 use std::process::ExitCode;
 use std::time::Duration;
@@ -28,6 +29,7 @@ Usage:
   neatpane --once          Attach, present one frame and exit
   neatpane --seconds N     Take over for N seconds, then exit and restore
   neatpane --restore-icons Show Explorer desktop icons again
+  neatpane --search TEXT   Search desktop items, apps and Everything
   neatpane --help          Show this help
 ";
 
@@ -53,6 +55,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             run_desktop(Some(Duration::from_secs(seconds)))
         }
         Some("--restore-icons") => restore_icons(),
+        Some("--search") => {
+            let query = args.next().ok_or("--search needs a query")?;
+            quick_search::run(&query)
+        }
         Some("--help" | "-h") => {
             print!("{HELP}");
             Ok(())

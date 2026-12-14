@@ -25,7 +25,8 @@ step committed.
 The scene refreshes every three seconds: files created or deleted on the desktop
 appear or disappear without restarting NeatPane, and saved positions are kept.
 Desktop folders are resolved through the shell, so redirected profiles and
-OneDrive desktops are enumerated correctly.
+OneDrive desktops are enumerated correctly. `--search` ranks desktop items,
+Start-menu applications and optional Everything results.
 
 ## Build
 
@@ -45,6 +46,7 @@ cargo run -p td-app -- --settings    # Slint settings window
 cargo run -p td-app -- --once        # attach, present one frame, exit
 cargo run -p td-app -- --seconds 10  # bounded takeover, restores icons on exit
 cargo run -p td-app -- --restore-icons # recover after a forced termination
+cargo run -p td-app -- --search code # search desktop items, apps and Everything
 ```
 
 ## Workspace

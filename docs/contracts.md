@@ -162,6 +162,22 @@ stays under the package root. `WidgetPackageStore` copies packages into
 `<root>/<id>/` through a temporary directory, rejects symlinks while copying,
 lists installed manifests, and removes by validated id.
 
+## Search (`td-search`)
+
+`scan_start_menu` walks the per-user and all-users Start menu folders, keeps
+`.lnk`, `.url` and `.appref-ms` shortcuts up to six levels deep, and prefers the
+per-user entry when names collide. `SearchIndex` ranks entries by exact title,
+prefix, word start, substring, fuzzy subsequence and finally path, then breaks
+ties by title and path. Queries are case-insensitive and empty queries return
+nothing.
+
+`EverythingCli` shells out to Everything's documented `es.exe` client (`-n`
+limit) instead of reimplementing its private IPC window protocol. The binary is
+found through `NEATPANE_EVERYTHING`, `PATH`, or the default install folder, and
+missing results simply omit Everything. `td-app --search TEXT` combines desktop
+items, applications and Everything results, de-duplicates paths and prints the
+top 20.
+
 ## Next steps
 
 - Connect the media worker to the wallpaper rule arbitration in `td-core`.
