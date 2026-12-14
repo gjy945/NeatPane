@@ -273,6 +273,10 @@ impl DesktopApp {
             }
             let _ = D2D1_ANTIALIAS_MODE_PER_PRIMITIVE;
         }
-        let _ = hidden_mode;
+
+        if !hidden_mode && !self.rendering_floating_dock {
+            unsafe { self.draw_page_nav_buttons(context) };
+            unsafe { self.draw_page_notify(context) };
+        }
     }
 }

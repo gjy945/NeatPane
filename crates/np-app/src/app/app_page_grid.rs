@@ -2,7 +2,14 @@
 //!
 //! Page identity generation, monitor mapping and empty-page pruning.
 
+use std::collections::HashSet;
+
+use windows::Win32::Foundation::POINT;
+
 use crate::app::desktop_app::DesktopApp;
+use crate::app::grid_geometry::find_grid_page;
+use crate::types::{DesktopWidget, GridCell, GridPage, GridSpan};
+use crate::widgets::collection_group_rules::should_occupy_desktop_grid;
 
 impl DesktopApp {
     /// Legacy `FirstMonitorOrderIndex`.
@@ -310,5 +317,506 @@ impl DesktopApp {
     #[must_use]
     pub(crate) fn get_page_display_name(&self, index: usize) -> String {
         crate::l10n::tr("app.grid.page_label").replace("{0}", &(index + 1).to_string())
+    }
+}
+
+impl DesktopApp {
+    /// Legacy `GridPageFromScreenPoint`.
+    #[must_use]
+    pub(crate) fn grid_page_from_screen_point(&self, screen_point: POINT) -> Option<&GridPage> {
+        // SAFETY: plain monitor hit test.
+        let monitor = unsafe {
+            windows::Win32::Graphics::Gdi::MonitorFromPoint(
+                POINT {
+                    x: screen_point.x,
+                    y: screen_point.y,
+                },
+                windows::Win32::Graphics::Gdi::MONITOR_DEFAULTTONEAREST,
+            )
+        };
+        let mut info = windows::Win32::Graphics::Gdi::MONITORINFOEXW::default();
+        info.monitorInfo.cbSize = std::mem::size_of::<windows::Win32::Graphics::Gdi::MONITORINFOEXW>() as u32;
+        // SAFETY: reads monitor info for the resolved handle.
+        if !unsafe { windows::Win32::Graphics::Gdi::GetMonitorInfoW(monitor, &mut info.monitorInfo) }
+            .as_bool()
+        {
+            return self.get_first_page_grid_page();
+        }
+        let length = info
+            .szDevice
+            .iter()
+            .position(|unit| *unit == 0)
+            .unwrap_or(info.szDevice.len());
+        let monitor_id = String::from_utf16_lossy(&info.szDevice[..length]);
+        for page in &self.grid_pages {
+            if page.monitor_id == monitor_id {
+                return Some(page);
+            }
+        }
+        self.get_first_page_grid_page()
+    }
+
+    /// Legacy `AdjustGridRows`.
+    pub(crate) fn adjust_grid_rows(&mut self, delta: i32) {
+        self.adjust_grid_dimensions(delta, 0);
+    }
+
+    /// Legacy `AdjustGridColumns`.
+    pub(crate) fn adjust_grid_columns(&mut self, delta: i32) {
+        self.adjust_grid_dimensions(0, delta);
+    }
+
+    fn adjust_grid_dimensions(&mut self, row_delta: i32, column_delta: i32) {
+        if self.grid_pages.is_empty() {
+            return;
+        }
+        let mut client_point = self.last_context_menu_screen_point;
+        if self.hwnd.0.is_null() {
+            return;
+        }
+        // SAFETY: converts a screen point into the overlay client space.
+        unsafe {
+            let _ = windows::Win32::Graphics::Gdi::ScreenToClient(self.hwnd, &mut client_point);
+        }
+        let Some(found_id) = self.grid_page_from_point(client_point).map(|page| page.id.clone())
+        else {
+            return;
+        };
+        let Some(index) = self.grid_pages.iter().position(|page| page.id == found_id) else {
+            return;
+        };
+        let new_rows = (self.grid_pages[index].rows + row_delta).clamp(1, 50);
+        let new_columns = (self.grid_pages[index].columns + column_delta).clamp(1, 50);
+        self.apply_grid_dimensions(index, new_columns, new_rows);
+    }
+
+    /// Legacy `SetGridDimensions`.
+    pub(crate) fn set_grid_dimensions(&mut self, columns: i32, rows: i32) {
+        if self.grid_pages.is_empty() || self.hwnd.0.is_null() {
+            return;
+        }
+        let mut client_point = self.last_context_menu_screen_point;
+        // SAFETY: converts a screen point into the overlay client space.
+        unsafe {
+            let _ = windows::Win32::Graphics::Gdi::ScreenToClient(self.hwnd, &mut client_point);
+        }
+        let Some(found_id) = self.grid_page_from_point(client_point).map(|page| page.id.clone())
+        else {
+            return;
+        };
+        let Some(index) = self.grid_pages.iter().position(|page| page.id == found_id) else {
+            return;
+        };
+        self.apply_grid_dimensions(index, columns.clamp(1, 50), rows.clamp(1, 50));
+    }
+
+    fn apply_grid_dimensions(&mut self, index: usize, columns: i32, rows: i32) {
+        if self.grid_pages[index].columns == columns && self.grid_pages[index].rows == rows {
+            return;
+        }
+        self.grid_pages[index].columns = columns;
+        self.grid_pages[index].rows = rows;
+        let scale = self.icon_spacing_scale;
+        Self::apply_icon_spacing_to_page(&mut self.grid_pages[index], scale);
+        let page_id = self.grid_pages[index].id.clone();
+        let page_columns = self.grid_pages[index].columns;
+        let page_rows = self.grid_pages[index].rows;
+        self.saved_page_columns.insert(page_id.clone(), page_columns);
+        self.saved_page_rows.insert(page_id, page_rows);
+        self.apply_dock_work_area_reservation();
+        self.relayout_displaced_items();
+        self.save_layout_slots();
+        self.layout_items();
+        if !self.hwnd.0.is_null() {
+            // SAFETY: plain invalidation of the overlay window.
+            unsafe {
+                let _ =
+                    windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, true);
+            }
+        }
+    }
+
+    /// Legacy `CalculateRecommendedGridDimensions`.
+    #[must_use]
+    pub(crate) fn calculate_recommended_grid_dimensions(
+        aspect_width: i32,
+        aspect_height: i32,
+        diagonal_inches: f32,
+    ) -> GridSpan {
+        if aspect_width <= 0 || aspect_height <= 0 || diagonal_inches <= 0.0 {
+            return GridSpan {
+                columns: 1,
+                rows: 1,
+            };
+        }
+        const REFERENCE_DIAGONAL_INCHES: f32 = 27.0;
+        const COMFORTABLE_CELL_WIDTH_INCHES: f32 = 0.87;
+        const COMFORTABLE_CELL_HEIGHT_INCHES: f32 = 1.20;
+        let effective_diagonal = REFERENCE_DIAGONAL_INCHES
+            * (diagonal_inches / REFERENCE_DIAGONAL_INCHES).sqrt();
+        let aspect_diagonal =
+            ((aspect_width * aspect_width + aspect_height * aspect_height) as f32).sqrt();
+        let physical_width =
+            effective_diagonal * aspect_width as f32 / aspect_diagonal;
+        let physical_height =
+            effective_diagonal * aspect_height as f32 / aspect_diagonal;
+        GridSpan {
+            columns: ((physical_width / COMFORTABLE_CELL_WIDTH_INCHES).round() as i32)
+                .clamp(4, 50),
+            rows: ((physical_height / COMFORTABLE_CELL_HEIGHT_INCHES).round() as i32)
+                .clamp(3, 50),
+        }
+    }
+
+    /// Legacy `ToggleFirstPagePin`.
+    pub(crate) fn toggle_first_page_pin(&mut self, screen_point: POINT) {
+        if self.hwnd.0.is_null() {
+            return;
+        }
+        let mut client_point = screen_point;
+        // SAFETY: converts a screen point into the overlay client space.
+        unsafe {
+            let _ = windows::Win32::Graphics::Gdi::ScreenToClient(self.hwnd, &mut client_point);
+        }
+        let Some(page) = self.grid_page_from_point(client_point) else {
+            return;
+        };
+        let monitor_id = page.monitor_id.clone();
+        if monitor_id.is_empty() {
+            return;
+        }
+        if self.first_page_monitor_id == monitor_id {
+            self.first_page_monitor_id.clear();
+        } else {
+            self.first_page_monitor_id = monitor_id.clone();
+            if self.last_page_monitor_id == monitor_id {
+                self.last_page_monitor_id.clear();
+            }
+        }
+        self.page_offset = 0;
+        self.update_layout_work_area(false);
+        self.layout_items();
+        self.save_layout_slots();
+        if !self.hwnd.0.is_null() {
+            // SAFETY: plain invalidation of the overlay window.
+            unsafe {
+                let _ =
+                    windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, true);
+            }
+        }
+        self.restore_desktop_window_layer();
+    }
+
+    /// Legacy `ToggleLastPagePin`.
+    pub(crate) fn toggle_last_page_pin(&mut self, screen_point: POINT) {
+        if self.hwnd.0.is_null() {
+            return;
+        }
+        let mut client_point = screen_point;
+        // SAFETY: converts a screen point into the overlay client space.
+        unsafe {
+            let _ = windows::Win32::Graphics::Gdi::ScreenToClient(self.hwnd, &mut client_point);
+        }
+        let Some(page) = self.grid_page_from_point(client_point) else {
+            return;
+        };
+        let monitor_id = page.monitor_id.clone();
+        if monitor_id.is_empty() {
+            return;
+        }
+        if self.last_page_monitor_id == monitor_id {
+            self.last_page_monitor_id.clear();
+        } else {
+            self.last_page_monitor_id = monitor_id.clone();
+            if self.first_page_monitor_id == monitor_id {
+                self.first_page_monitor_id.clear();
+            }
+        }
+        self.page_offset = 0;
+        self.update_layout_work_area(false);
+        self.layout_items();
+        self.save_layout_slots();
+        if !self.hwnd.0.is_null() {
+            // SAFETY: plain invalidation of the overlay window.
+            unsafe {
+                let _ =
+                    windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, true);
+            }
+        }
+        self.restore_desktop_window_layer();
+    }
+
+    /// Legacy `NextNonEmptyOffset`.
+    #[must_use]
+    pub(crate) fn next_non_empty_offset(&self, from_offset: i32, direction: i32) -> i32 {
+        if self.saved_page_ids.is_empty() || self.grid_pages.is_empty() {
+            return from_offset;
+        }
+        let visible_page_count = self
+            .saved_page_ids
+            .len()
+            .min(self.grid_pages.len()) as i32;
+        let mut offset = from_offset;
+        loop {
+            offset += direction;
+            if offset < 0
+                || offset > self.saved_page_ids.len() as i32 - visible_page_count
+            {
+                return from_offset;
+            }
+            let page_index = (visible_page_count - 1 + offset) as usize;
+            if page_index < self.saved_page_ids.len()
+                && self.page_has_content(&self.saved_page_ids[page_index])
+            {
+                return offset;
+            }
+        }
+    }
+
+    /// Legacy `NavigatePageOffset`.
+    pub(crate) fn navigate_page_offset(&mut self, delta: i32) {
+        if (delta < 0 && self.page_offset <= 0)
+            || (delta > 0 && self.page_offset >= self.max_page_offset())
+        {
+            return;
+        }
+        self.page_offset = self.next_non_empty_offset(self.page_offset, delta);
+        self.apply_page_mapping();
+        self.layout_items();
+        if !self.hwnd.0.is_null() {
+            // SAFETY: plain invalidation of the overlay window.
+            unsafe {
+                let _ =
+                    windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, true);
+            }
+        }
+        self.restore_desktop_window_layer();
+    }
+
+    /// Legacy `JumpToPageOffset`.
+    pub(crate) fn jump_to_page_offset(&mut self, target_offset: i32) {
+        self.page_offset = target_offset.clamp(0, self.max_page_offset());
+        self.apply_page_mapping();
+        self.layout_items();
+        if !self.hwnd.0.is_null() {
+            // SAFETY: plain invalidation of the overlay window.
+            unsafe {
+                let _ =
+                    windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, true);
+            }
+        }
+        self.restore_desktop_window_layer();
+    }
+
+    /// Legacy `MakeNewWidgetId`.
+    #[must_use]
+    pub(crate) fn make_new_widget_id(&self) -> String {
+        // SAFETY: reads the monotonic tick counter.
+        let ticks = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+        format!("widget-{ticks}-{}", self.widgets.len() + 1)
+    }
+
+    /// Legacy `ShowPageNotify`.
+    pub(crate) fn show_page_notify(&mut self, text: String) {
+        self.page_notify_text = text;
+        // SAFETY: reads the system tick counter.
+        self.page_notify_start_tick =
+            unsafe { windows::Win32::System::SystemInformation::GetTickCount() };
+    }
+
+    /// Legacy `AddNewPage`.
+    pub(crate) fn add_new_page(&mut self) {
+        if self.grid_pages.is_empty() {
+            return;
+        }
+        let page_count = self.grid_pages.len();
+        let last_displayed_index = page_count - 1 + self.page_offset.max(0) as usize;
+        let mut placed = false;
+        for index in 0..self.saved_page_ids.len() {
+            let is_displayed = index < page_count || index == last_displayed_index;
+            if !is_displayed || self.page_has_content(&self.saved_page_ids[index]) {
+                continue;
+            }
+            let page_id = self.saved_page_ids[index].clone();
+            self.place_guide_widget_on_page(&page_id);
+            self.apply_page_mapping();
+            self.layout_items();
+            let label = self.get_page_display_name(index);
+            self.show_page_notify(label);
+            placed = true;
+            break;
+        }
+        if !placed {
+            let order = self.build_monitor_render_order();
+            let Some(&last_index) = order.last() else {
+                return;
+            };
+            let last_page = self.grid_pages[last_index].clone();
+            let new_page_id = self.generate_page_id();
+            self.saved_page_ids.push(new_page_id.clone());
+            self.saved_page_columns
+                .insert(new_page_id.clone(), last_page.columns);
+            self.saved_page_rows
+                .insert(new_page_id.clone(), last_page.rows);
+            self.remember_saved_page_id(&new_page_id);
+            self.place_guide_widget_on_page(&new_page_id);
+            self.page_offset = self.max_page_offset();
+            self.apply_page_mapping();
+            self.layout_items();
+            if let Some(index) = self.saved_page_ids.iter().position(|id| id == &new_page_id) {
+                let label = self.get_page_display_name(index);
+                self.show_page_notify(label);
+            }
+        }
+        if !self.hwnd.0.is_null() {
+            // SAFETY: plain invalidation of the overlay window.
+            unsafe {
+                let _ =
+                    windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, true);
+            }
+        }
+    }
+
+    /// Legacy `PlaceGuideWidgetOnPage`.
+    pub(crate) fn place_guide_widget_on_page(&mut self, page_id: &str) {
+        let mut widget = DesktopWidget::new();
+        widget.id = self.make_new_widget_id();
+        widget.widget_type = crate::types::DesktopWidgetType::Guide;
+        widget.title = crate::l10n::tr("app.guide.title");
+        widget.show_title = false;
+        widget.bottom_bar_hover = true;
+
+        let (columns, rows) = match find_grid_page(&self.grid_pages, page_id) {
+            Some(page) => (page.columns, page.rows),
+            None => (
+                self.saved_page_columns.get(page_id).copied().unwrap_or(4),
+                self.saved_page_rows.get(page_id).copied().unwrap_or(4),
+            ),
+        };
+        widget.grid_span = GridSpan {
+            columns: 4.clamp(1, columns.max(1)),
+            rows: 2.clamp(1, rows.max(1)),
+        };
+
+        let mut used = HashSet::new();
+        for item in &self.items {
+            if !item.name.is_empty() && item.grid_cell.page_id == page_id {
+                crate::app::app_desktop_reload::mark_grid_area(
+                    &mut used,
+                    &item.grid_cell,
+                    item.grid_span,
+                );
+            }
+        }
+        for other in &self.widgets {
+            if should_occupy_desktop_grid(self.is_grouped_widget(other))
+                && other.grid_cell.page_id == page_id
+            {
+                crate::app::app_desktop_reload::mark_grid_area(
+                    &mut used,
+                    &other.grid_cell,
+                    other.grid_span,
+                );
+            }
+        }
+
+        widget.grid_cell.page_id = page_id.to_owned();
+        let centered = GridCell {
+            page_id: page_id.to_owned(),
+            column: ((columns - widget.grid_span.columns) / 2).max(0),
+            row: ((rows - widget.grid_span.rows) / 2).max(0),
+        };
+        if !crate::app::app_desktop_reload::are_grid_slots_marked(
+            &used,
+            &centered,
+            widget.grid_span,
+        ) {
+            widget.grid_cell = centered;
+        } else {
+            let mut found = false;
+            for row in 0..rows {
+                for column in 0..columns {
+                    let cell = GridCell {
+                        page_id: page_id.to_owned(),
+                        column,
+                        row,
+                    };
+                    if !crate::app::app_desktop_reload::are_grid_slots_marked(
+                        &used,
+                        &cell,
+                        widget.grid_span,
+                    ) {
+                        widget.grid_cell = cell;
+                        found = true;
+                        break;
+                    }
+                }
+                if found {
+                    break;
+                }
+            }
+            if !found {
+                widget.grid_cell = GridCell {
+                    page_id: page_id.to_owned(),
+                    column: 0,
+                    row: 0,
+                };
+            }
+        }
+
+        self.widgets.push(widget);
+        let last = self.widgets.len() - 1;
+        // SAFETY: `last` is the freshly pushed widget in the app-owned model.
+        let app_ptr = self as *const DesktopApp;
+        let widget_ptr = &mut self.widgets[last] as *mut DesktopWidget;
+        // SAFETY: both pointers address the app-owned model and widget vector.
+        unsafe {
+            DesktopApp::configure_widget_grid_limits(&*app_ptr, &mut *widget_ptr);
+        }
+        self.rebuild_containers_and_items();
+        self.save_layout_slots();
+    }
+}
+
+impl DesktopApp {
+    /// Legacy `RestoreDesktopWindowLayer` (layer policy only).
+    pub(crate) fn restore_desktop_window_layer(&mut self) {
+        if self.hwnd.0.is_null() {
+            return;
+        }
+        // SAFETY: checks and repositions the app-owned overlay window.
+        unsafe {
+            if !windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(self.hwnd)).as_bool() {
+                return;
+            }
+            let mut origin = POINT {
+                x: self.virtual_left,
+                y: self.virtual_top,
+            };
+            let parent = windows::Win32::UI::WindowsAndMessaging::GetParent(self.hwnd)
+                .unwrap_or_default();
+            if !parent.0.is_null() {
+                let _ = windows::Win32::Graphics::Gdi::ScreenToClient(parent, &mut origin);
+                let _ = windows::Win32::UI::WindowsAndMessaging::SetWindowPos(
+                    self.hwnd,
+                    Some(windows::Win32::UI::WindowsAndMessaging::HWND_TOP),
+                    origin.x,
+                    origin.y,
+                    self.virtual_width,
+                    self.virtual_height,
+                    windows::Win32::UI::WindowsAndMessaging::SWP_NOACTIVATE,
+                );
+            } else {
+                let _ = windows::Win32::UI::WindowsAndMessaging::SetWindowPos(
+                    self.hwnd,
+                    Some(windows::Win32::UI::WindowsAndMessaging::HWND_BOTTOM),
+                    self.virtual_left,
+                    self.virtual_top,
+                    self.virtual_width,
+                    self.virtual_height,
+                    windows::Win32::UI::WindowsAndMessaging::SWP_NOACTIVATE,
+                );
+            }
+        }
     }
 }

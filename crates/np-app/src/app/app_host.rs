@@ -590,12 +590,7 @@ impl DesktopHost for DesktopApp {
         let Some(app) = self.host_mut() else {
             return;
         };
-        for item in &mut app.items {
-            item.selected = false;
-        }
-        for widget in &mut app.widgets {
-            widget.selected = false;
-        }
+        DesktopApp::clear_selection(app);
     }
 
     fn reload_items(&self) {

@@ -540,8 +540,21 @@ pub struct DesktopApp {
     pub(crate) interaction_pinned_widget_id: String,
     pub(crate) marquee_active: bool,
     pub(crate) marquee_rect: RECT,
+    pub(crate) marquee_anchor_point: POINT,
+    pub(crate) marquee_initial_scroll_offset: i32,
     pub(crate) marquee_widget_index: usize,
     pub(crate) marquee_dock_folder_popup: bool,
+    pub(crate) page_notify_text: String,
+    pub(crate) page_notify_start_tick: u32,
+    pub(crate) last_context_menu_screen_point: POINT,
+    pub(crate) nav_hover_side: i32,
+    pub(crate) selection_controller: crate::app::selection_controller::SelectionController,
+    pub(crate) keyboard_nav_inside_widget: bool,
+    pub(crate) keyboard_nav_widget_index: usize,
+    pub(crate) keyboard_nav_member_index: i32,
+    pub(crate) keyboard_nav_collection_group_tabs: bool,
+    pub(crate) keyboard_nav_file_group_category_tabs: bool,
+    pub(crate) page_notify_use_animation: bool,
     pub(crate) primary_monitor_id: String,
     pub(crate) last_monitor_page_id: String,
     pub(crate) page_offset: i32,
@@ -709,8 +722,21 @@ impl DesktopApp {
             interaction_pinned_widget_id: String::new(),
             marquee_active: false,
             marquee_rect: RECT::default(),
+            marquee_anchor_point: POINT { x: 0, y: 0 },
+            marquee_initial_scroll_offset: 0,
             marquee_widget_index: usize::MAX,
             marquee_dock_folder_popup: false,
+            page_notify_text: String::new(),
+            page_notify_start_tick: 0,
+            last_context_menu_screen_point: POINT { x: 0, y: 0 },
+            nav_hover_side: 0,
+            selection_controller: crate::app::selection_controller::SelectionController::new(),
+            keyboard_nav_inside_widget: false,
+            keyboard_nav_widget_index: usize::MAX,
+            keyboard_nav_member_index: -1,
+            keyboard_nav_collection_group_tabs: false,
+            keyboard_nav_file_group_category_tabs: false,
+            page_notify_use_animation: true,
             primary_monitor_id: String::new(),
             last_monitor_page_id: String::new(),
             page_offset: 0,
@@ -826,41 +852,7 @@ impl DesktopApp {
                 LRESULT(0)
             }
             WM_TIMER => {
-                let timer_id = wparam.0;
-                if timer_id == crate::constants::DESKTOP_HOST_WATCH_TIMER_ID {
-                    unsafe { self.watch_desktop_host() };
-                } else if timer_id == crate::constants::DISPLAY_TOPOLOGY_REFRESH_TIMER_ID {
-                    if !self.control_hwnd.0.is_null() {
-                        // SAFETY: kills the debounce timer owned by the app.
-                        unsafe {
-                            let _ = windows::Win32::UI::WindowsAndMessaging::KillTimer(
-                                Some(self.control_hwnd),
-                                crate::constants::DISPLAY_TOPOLOGY_REFRESH_TIMER_ID,
-                            );
-                        }
-                    }
-                    if !self.hwnd.0.is_null() {
-                        // SAFETY: kills the debounce timer owned by the app.
-                        unsafe {
-                            let _ = windows::Win32::UI::WindowsAndMessaging::KillTimer(
-                                Some(self.hwnd),
-                                crate::constants::DISPLAY_TOPOLOGY_REFRESH_TIMER_ID,
-                            );
-                        }
-                    }
-                    self.refresh_display_topology_if_changed();
-                } else if timer_id == crate::constants::SHELL_CHANGE_TIMER_ID {
-                    // SAFETY: kills the debounce timer owned by the overlay.
-                    unsafe {
-                        let _ = windows::Win32::UI::WindowsAndMessaging::KillTimer(
-                            Some(hwnd),
-                            crate::constants::SHELL_CHANGE_TIMER_ID,
-                        );
-                    }
-                    if !self.mouse_down && !self.reloading {
-                        self.reload_items_with_layout(false);
-                    }
-                }
+                unsafe { self.on_timer(wparam.0, hwnd) };
                 LRESULT(0)
             }
             crate::constants::ICON_LOADED_MESSAGE => {
