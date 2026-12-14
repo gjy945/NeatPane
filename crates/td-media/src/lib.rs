@@ -10,10 +10,12 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 mod mpv;
+mod rules;
 mod store;
 mod worker;
 
 pub use mpv::MpvBackend;
+pub use rules::{RuleMonitor, SystemStateProbe};
 pub use store::{
     DownloadError, DownloadedFile, Downloader, StoreError, WallpaperEntry, WallpaperKind,
     WallpaperManifest, WallpaperStore, WALLPAPER_STORE_SCHEMA_VERSION,

@@ -4384,9 +4384,11 @@ dependencies = [
  "libloading",
  "serde",
  "serde_json",
+ "td-core",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "windows",
 ]
 
 [[package]]

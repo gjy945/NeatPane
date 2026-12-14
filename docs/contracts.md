@@ -121,6 +121,14 @@ a missing player is an ordinary `MediaError::BackendUnavailable` instead of a
 link-time failure. The backend is explicitly `Send` but never shared: it moves
 into the worker thread and is only touched through `&mut self` there.
 
+`SystemStateProbe` supplies the live inputs for the eight rules: foreground
+window (other process, not desktop or taskbar), maximized, fullscreen by
+monitor-bounds comparison, active audio sessions on the default render device,
+screen saver, AC/battery and battery saver. Suspension is event-driven and is
+injected with `RuleMonitor::set_suspended`. `RuleMonitor::apply` arbitrates the
+snapshot and sends `Pause`/`MuteOnly`/`Stop`/`Keep` to the worker only when the
+decision changed, so polling does not flood the command channel.
+
 `WallpaperStore` uses one directory per wallpaper:
 
 ```text

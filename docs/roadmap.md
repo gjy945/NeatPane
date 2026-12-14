@@ -210,13 +210,15 @@ Delivered so far:
 
 - `MediaEngine` command/event worker and `MediaBackend` contract;
 - `MpvBackend` runtime loading of `mpv-2.dll`/`libmpv-2.dll`;
-- `WallpaperStore` atomic imports, path validation and a `Downloader` seam.
+- `WallpaperStore` atomic imports, path validation and a `Downloader` seam;
+- `SystemStateProbe` and `RuleMonitor`: live foreground/maximized/fullscreen,
+  audio-session, screen-saver, AC/battery and battery-saver sampling, with
+  change-driven playback decisions applied through the worker.
 
 Next:
 
-- wire the eight-rule engine to live system state (foreground window,
-  fullscreen, audio sessions, power, screen saver);
-- apply/pause/resume/stop and volume/mute through the worker;
+- load the active wallpaper at startup and reload it when a `Stop` rule clears;
+- volume/mute and frame-rate settings wired to the worker;
 - cover crop, frame-rate limit, playback persistence;
 - store search, download progress, HTML package extraction;
 - WebView2 HTML wallpaper host created only while an HTML wallpaper is active;
