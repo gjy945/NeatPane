@@ -137,8 +137,8 @@
 
 - [x] `src/core/container.cpp` → `crates/np-app/src/core/container.rs`
 - [x] `src/core/container.h`（声明，并入对应 `.rs`）
-- [ ] `src/core/desktop.cpp` → `crates/np-app/src/core/desktop.rs`
-- [ ] `src/core/desktop.h`（声明，并入对应 `.rs`）
+- [x] `src/core/desktop.cpp` → `crates/np-app/src/core/desktop.rs`
+- [x] `src/core/desktop.h`（声明，并入对应 `.rs`）
 - [ ] `src/core/dock.cpp` → `crates/np-app/src/core/dock.rs`
 - [ ] `src/core/dock.h`（声明，并入对应 `.rs`）
 - [x] `src/core/drag_session.h`（声明，并入对应 `.rs`）

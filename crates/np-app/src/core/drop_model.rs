@@ -246,7 +246,7 @@ impl DragSourceEntry {
 }
 
 /// All source information for one drag operation.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct DragSourceList {
     /// Dragged entries.
     pub entries: Vec<DragSourceEntry>,
@@ -421,7 +421,7 @@ pub struct DropLanding {
 }
 
 /// Complete landing plan for one drag operation.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct DropPreviewList {
     /// Target kind.
     pub target_kind: DropTargetKind,
