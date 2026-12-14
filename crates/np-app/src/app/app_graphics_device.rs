@@ -487,6 +487,22 @@ impl DesktopApp {
         }
         unsafe { self.draw_static_background(context, update_rect, hidden_mode) };
         unsafe { self.draw_dynamic_overlays(context, hidden_mode) };
+        if self.get_open_popup_widget().is_some()
+            && (!hidden_mode || self.is_open_popup_retained())
+        {
+            let suppress_popup_hover = self.suppress_desktop_widget_drag_targets();
+            let saved_mouse_point = self.last_mouse_point;
+            if suppress_popup_hover {
+                self.last_mouse_point = POINT {
+                    x: i32::MIN,
+                    y: i32::MIN,
+                };
+            }
+            unsafe { self.draw_collection_popup(context, true) };
+            if suppress_popup_hover {
+                self.last_mouse_point = saved_mouse_point;
+            }
+        }
         if hidden_mode && self.show_hidden_hint {
             unsafe { self.draw_hidden_hint_overlay(context) };
         }

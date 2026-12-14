@@ -252,10 +252,81 @@ impl DesktopApp {
             }
         }
 
-        // A hover-only widget stays visible while its context menu is open.
+        // A hover-only widget stays visible while any context menu opened from
+        // its frame, contents, tabs, or collection popup is active.
+        let popup_occludes_point = self.is_point_occluded_by_open_popup(point);
         let mut context_widget_index: Option<usize> = None;
-        if self.popup_widget_index < self.widgets.len() {
-            // Popup occlusion is ported with the popup geometry suite.
+        if self.popup_widget_index < self.widgets.len() && popup_occludes_point {
+            context_widget_index = Some(self.popup_widget_index);
+        }
+        if let Some(widget_index) = context_widget_index {
+            self.interaction_pinned_widget_id = self.widgets[widget_index].id.clone();
+            if !self.hwnd.0.is_null() {
+                // SAFETY: plain invalidation of the overlay window.
+                unsafe {
+                    let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
+                        Some(self.hwnd),
+                        None,
+                        false,
+                    );
+                }
+            }
+        }
+
+        if self.popup_widget_index < self.widgets.len() && popup_occludes_point {
+            let popup_widget = self.widgets[self.popup_widget_index].clone();
+            let popup = self.get_collection_popup_rect(&popup_widget);
+            if pt_in_rect(&popup, point) {
+                let popup_keys = Self::get_popup_item_keys(&popup_widget);
+                let content = Self::get_collection_popup_content_rect(popup);
+                for (linear_index, key) in popup_keys.iter().enumerate() {
+                    let mut item_rect = self.get_collection_popup_item_rect(popup, linear_index);
+                    item_rect.top = item_rect.top.max(content.top);
+                    item_rect.bottom = item_rect.bottom.min(content.bottom);
+                    if item_rect.bottom <= item_rect.top || !pt_in_rect(&item_rect, point) {
+                        continue;
+                    }
+                    if let Some(item_index) = self.find_item_index_by_key(key) {
+                        if !self.items[item_index].selected {
+                            self.select_only(item_index as i32);
+                        }
+                        if !self.hwnd.0.is_null() {
+                            // SAFETY: plain invalidation of the overlay window.
+                            unsafe {
+                                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
+                                    Some(self.hwnd),
+                                    None,
+                                    false,
+                                );
+                            }
+                        }
+                        if self.is_protected_desktop_icon(&self.items[item_index]) {
+                            self.show_shell_context_menu(
+                                screen_point,
+                                item_index as i32,
+                                false,
+                                None,
+                                None,
+                            );
+                        } else {
+                            self.show_item_context_menu(
+                                screen_point,
+                                item_index as i32,
+                                false,
+                                false,
+                                None,
+                                None,
+                                false,
+                            );
+                        }
+                        return;
+                    }
+                }
+                // 弹窗背景（标题栏/内边距/item 间隙）的右键归属弹窗所属组件，
+                // 不得穿透到被遮挡的下层元素。
+                self.show_widget_context_menu(screen_point, self.popup_widget_index, None);
+                return;
+            }
         }
         if context_widget_index.is_none() {
             for container in self.widget_container_ptrs.iter().rev() {

@@ -34,6 +34,7 @@ impl DesktopApp {
         self.mouse_down_widget_index = usize::MAX;
         self.mouse_down_hit = None;
         self.mouse_down_hit_container = None;
+        self.popup_mouse_down_item = None;
         self.mouse_down_dock_entry_index = usize::MAX;
         self.pending_ctrl_toggle_desktop_index = usize::MAX;
         self.marquee_active = false;

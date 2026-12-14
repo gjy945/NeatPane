@@ -1,5 +1,6 @@
 //! Ports of the legacy `src/app/` modules.
 
+pub mod app_animation_scheduler;
 pub mod app_container_navigation;
 pub mod app_desktop_enumeration;
 pub mod app_desktop_layout;
@@ -59,6 +60,10 @@ pub mod desktop_app;
 pub mod desktop_backdrop_update_rules;
 pub mod grid_geometry;
 pub mod native_menu_presentation_rules;
+pub mod app_popup_geometry;
+pub mod app_popup_lifecycle;
+pub mod app_popup_render;
+pub mod app_popup_transition;
 pub mod popup_dwell_controller;
 pub mod quick_navigation_helpers;
 pub mod quick_navigation_theme;

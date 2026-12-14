@@ -94,12 +94,94 @@ impl DesktopApp {
             bottom: pt.y,
         };
 
+        // 外部点击先关闭集合弹窗，但保留本次按下事件，继续命中弹窗下方的真实目标。
+        if self.is_collection_popup_interactive() && self.popup_widget_index < self.widgets.len() {
+            let popup_widget = self.widgets[self.popup_widget_index].clone();
+            let popup = self.get_collection_popup_rect(&popup_widget);
+            if crate::floating_dock_rules::should_close_collection_popup_on_pointer_down(
+                self.popup_widget_index,
+                usize::MAX,
+                pt_in_rect(&popup, pt),
+            ) {
+                self.close_collection_popup(true);
+            }
+        }
+
         if self.handle_page_nav_click(pt) {
             return;
         }
 
         const MK_CONTROL: u32 = 0x0008;
         let ctrl = (wp.0 as u32 & MK_CONTROL) != 0;
+
+        // A press inside an interactive popup selects its item instead of the
+        // widget target underneath.
+        if self.is_collection_popup_interactive() && self.popup_widget_index < self.widgets.len() {
+            let popup_widget = self.widgets[self.popup_widget_index].clone();
+            let popup = self.get_collection_popup_rect(&popup_widget);
+            let popup_keys = Self::get_popup_item_keys(&popup_widget);
+            let content = Self::get_collection_popup_content_rect(popup);
+            let mut clicked_popup_item = false;
+            for (linear_index, key) in popup_keys.iter().enumerate() {
+                let mut item_rect = self.get_collection_popup_item_rect(popup, linear_index);
+                item_rect.top = item_rect.top.max(content.top);
+                item_rect.bottom = item_rect.bottom.min(content.bottom);
+                if item_rect.bottom <= item_rect.top || !pt_in_rect(&item_rect, pt) {
+                    continue;
+                }
+                if let Some(item_index) = self.find_item_index_by_key(key) {
+                    if ctrl {
+                        self.clear_selection_outside_widget(self.popup_widget_index);
+                        self.toggle_selection(item_index as i32);
+                    } else if !self.items[item_index].selected {
+                        self.select_only(item_index as i32);
+                    } else {
+                        self.clear_selection_outside_widget(self.popup_widget_index);
+                    }
+                    let host: *mut dyn crate::core::item::ItemRenderHost = self as *const DesktopApp
+                        as *mut DesktopApp
+                        as *mut dyn crate::core::item::ItemRenderHost;
+                    let data = &mut self.items[item_index] as *mut crate::types::DesktopItem;
+                    let mut icon = Box::new(crate::core::item::DesktopIcon::new(
+                        data,
+                        None,
+                        Some(host),
+                    ));
+                    icon.set_bounds(item_rect);
+                    self.mouse_down_hit =
+                        Some(&mut *icon as *mut crate::core::item::DesktopIcon as *mut dyn Item);
+                    self.mouse_down_hit_container = None;
+                    self.popup_mouse_down_item = Some(icon);
+                    clicked_popup_item = true;
+                }
+                break;
+            }
+            if !clicked_popup_item && !ctrl {
+                self.clear_selection();
+            }
+            if !clicked_popup_item {
+                self.mouse_down_hit = None;
+            }
+            self.marquee_widget_index = self.popup_widget_index;
+            self.marquee_initial_scroll_offset = self.popup_scroll_offset;
+            self.mouse_down_widget_index = self.popup_widget_index;
+            // SAFETY: captures the pointer stream for the press.
+            unsafe {
+                let _ = SetCapture(self.hwnd);
+            }
+            if !self.hwnd.0.is_null() {
+                // SAFETY: plain invalidation of the overlay window.
+                unsafe {
+                    let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
+                        Some(self.hwnd),
+                        None,
+                        false,
+                    );
+                }
+            }
+            self.sync_keyboard_nav_from_selection();
+            return;
+        }
 
         // Dock press.
         if let Some(dock) = self.get_dock_container_at_point(pt) {

@@ -140,7 +140,29 @@ impl DesktopApp {
             }
         }
 
-        // The collection popup branch is ported with `app_popup_geometry.cpp`.
+        // Open collection popup wheel scrolling.
+        if let Some(popup_widget) = self.get_open_popup_widget().cloned() {
+            if self.is_collection_popup_interactive()
+                && (!self.desktop_icons_hidden || self.is_open_popup_retained())
+            {
+                let popup = self.get_collection_popup_rect(&popup_widget);
+                if point_inside_rect(&popup, point) {
+                    let max_scroll =
+                        self.get_collection_popup_max_scroll_offset(&popup_widget, popup);
+                    self.popup_scroll_offset =
+                        (self.popup_scroll_offset - delta / 2).clamp(0, max_scroll);
+                    if self.marquee_active
+                        && self.popup_widget_index < self.widgets.len()
+                        && self.marquee_widget_index == self.popup_widget_index
+                    {
+                        self.update_marquee_selection(point);
+                    }
+                    self.refresh_drag_after_scroll(point);
+                    self.invalidate_scroll_window();
+                    return;
+                }
+            }
+        }
 
         // Scroll widgets with overflow content.
         let container_count = self.widget_container_ptrs.len();

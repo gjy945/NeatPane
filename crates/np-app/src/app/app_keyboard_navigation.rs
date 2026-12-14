@@ -1029,8 +1029,55 @@ impl DesktopApp {
 
         self.scroll_widget_to_member(nav_widget_index, i32::try_from(next_idx).unwrap_or(i32::MAX));
 
-        // The Collection popup auto-open/scroll follow is added with the popup
-        // suite (`app_popup_*.cpp`).
+        // Collection large-folder mode: an out-of-inline member opens the
+        // popup; moving back inline closes it again.
+        if widget_type == DesktopWidgetType::Collection
+            && !self.widgets[nav_widget_index].scroll_container_mode
+        {
+            let columns = self.widgets[nav_widget_index].grid_span.columns.max(1);
+            let rows = self.widgets[nav_widget_index].grid_span.rows.max(1);
+            let inline_cap = if columns <= 1 && rows <= 1 {
+                4
+            } else {
+                usize::try_from(columns * rows - 1).unwrap_or(0)
+            };
+            if next_idx >= inline_cap {
+                if self.popup_widget_index != nav_widget_index {
+                    let anchor = POINT {
+                        x: self.widgets[nav_widget_index].bounds.left,
+                        y: self.widgets[nav_widget_index].bounds.top,
+                    };
+                    self.open_collection_popup_at(nav_widget_index, anchor);
+                }
+            } else if self.popup_widget_index == nav_widget_index
+                && (columns > 1 || rows > 1)
+            {
+                // 退回内联区域时保留刚导航选中的成员项，但仍播放关闭动画。
+                self.close_collection_popup(false);
+            }
+        }
+
+        // Popup scroll follow while the popup stays open.
+        if self.popup_widget_index == nav_widget_index
+            && self.popup_widget_index < self.widgets.len()
+        {
+            let popup_widget = self.widgets[nav_widget_index].clone();
+            let popup = self.get_collection_popup_rect(&popup_widget);
+            let popup_columns = self.get_collection_popup_column_count(popup).max(1);
+            let popup_row = i32::try_from(next_idx).unwrap_or(i32::MAX) / popup_columns;
+            let cell_h = self.get_collection_popup_cell_height();
+            let content = Self::get_collection_popup_content_rect(popup);
+            let view_height = (content.bottom - content.top).max(1);
+            let target_y = popup_row * cell_h;
+            let max_scroll = self.get_collection_popup_max_scroll_offset(&popup_widget, popup);
+            if target_y < self.popup_scroll_offset {
+                self.popup_scroll_offset = target_y;
+            } else if target_y + cell_h > self.popup_scroll_offset + view_height {
+                self.popup_scroll_offset = target_y + cell_h - view_height;
+            }
+            self.popup_scroll_offset = self.popup_scroll_offset.clamp(0, max_scroll);
+            self.popup_rect = popup;
+        }
 
         self.invalidate_navigation_window();
     }

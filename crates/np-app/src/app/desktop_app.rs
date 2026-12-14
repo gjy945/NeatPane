@@ -557,6 +557,16 @@ pub struct DesktopApp {
     pub(crate) widget_action: WidgetAction,
     pub(crate) mouse_down_widget_index: usize,
     pub(crate) popup_widget_index: usize,
+    pub(crate) popup_page_id: String,
+    pub(crate) popup_category_id: String,
+    pub(crate) popup_has_anchor: bool,
+    pub(crate) popup_anchored_to_dock: bool,
+    pub(crate) popup_dock_position: crate::dock_settings::DockPosition,
+    pub(crate) popup_anchor_point: POINT,
+    pub(crate) popup_scroll_offset: i32,
+    pub(crate) popup_rect: RECT,
+    pub(crate) popup_animation: crate::popup_animation_rules::State,
+    pub(crate) popup_animation_frame_token: crate::ui_animation_scheduler::UiScheduleToken,
     pub(crate) interaction_pinned_widget_id: String,
     pub(crate) rename_edit: HWND,
     pub(crate) rename_font: windows::Win32::Graphics::Gdi::HFONT,
@@ -570,6 +580,8 @@ pub struct DesktopApp {
     pub(crate) mouse_down_point: POINT,
     pub(crate) mouse_down_hit: Option<*mut dyn crate::core::item::Item>,
     pub(crate) mouse_down_hit_container: Option<crate::core::container::ContainerPtr>,
+    /// Pressed collection-popup item wrapper (legacy `popupMouseDownItem_`).
+    pub(crate) popup_mouse_down_item: Option<Box<crate::core::item::DesktopIcon>>,
     pub(crate) mouse_down_dock_entry_index: usize,
     pub(crate) pending_ctrl_toggle_desktop_index: usize,
     pub(crate) widget_drag_original_cell: crate::types::GridCell,
@@ -770,6 +782,16 @@ impl DesktopApp {
             widget_action: WidgetAction::None,
             mouse_down_widget_index: usize::MAX,
             popup_widget_index: usize::MAX,
+            popup_page_id: String::new(),
+            popup_category_id: String::new(),
+            popup_has_anchor: false,
+            popup_anchored_to_dock: false,
+            popup_dock_position: crate::dock_settings::DockPosition::Bottom,
+            popup_anchor_point: POINT { x: 0, y: 0 },
+            popup_scroll_offset: 0,
+            popup_rect: RECT::default(),
+            popup_animation: crate::popup_animation_rules::State::default(),
+            popup_animation_frame_token: 0,
             interaction_pinned_widget_id: String::new(),
             rename_edit: HWND::default(),
             rename_font: windows::Win32::Graphics::Gdi::HFONT::default(),
@@ -783,6 +805,7 @@ impl DesktopApp {
             mouse_down_point: POINT { x: 0, y: 0 },
             mouse_down_hit: None,
             mouse_down_hit_container: None,
+            popup_mouse_down_item: None,
             mouse_down_dock_entry_index: usize::MAX,
             pending_ctrl_toggle_desktop_index: usize::MAX,
             widget_drag_original_cell: crate::types::GridCell::default(),
@@ -1017,6 +1040,9 @@ impl DesktopApp {
                 let point = client_point_from_lparam(lparam.0);
                 if self.desktop_icons_hidden && !self.is_point_on_retained_element(point) {
                     self.toggle_desktop_icons_visibility();
+                    return LRESULT(0);
+                }
+                if self.handle_collection_popup_double_click(point) {
                     return LRESULT(0);
                 }
                 unsafe { self.on_left_button_down(wparam, lparam) };

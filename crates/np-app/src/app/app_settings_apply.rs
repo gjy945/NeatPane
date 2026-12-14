@@ -431,10 +431,13 @@ impl DesktopApp {
         self.desktop_icons_hidden = !self.desktop_icons_hidden;
         self.clear_hidden_hint();
 
-        if self.desktop_icons_hidden {
-            // Closing the collection popup and Lua panel on hide is wired with
-            // the popup / Lua panel suites.
+        if self.desktop_icons_hidden
+            && self.get_open_popup_widget().is_some()
+            && !self.is_open_popup_retained()
+        {
+            self.close_collection_popup(true);
         }
+        // Closing the Lua panel on hide is wired with the Lua panel suite.
 
         if !self.hwnd.0.is_null()
             && unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(self.hwnd)).as_bool() }

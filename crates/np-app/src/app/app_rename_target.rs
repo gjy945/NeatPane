@@ -39,13 +39,6 @@ impl DesktopApp {
         widget_index
     }
 
-    /// Legacy `IsCollectionPopupInteractive`; the interactive popup states land
-    /// with the `app_popup_*` suite.
-    #[must_use]
-    pub(crate) fn is_collection_popup_interactive(&self) -> bool {
-        false
-    }
-
     /// Legacy `GetVisibleCollectionItemBounds`.
     ///
     /// Returns the item bounds and the widget whose visibility governs them.
@@ -63,9 +56,22 @@ impl DesktopApp {
             self.popup_widget_index < self.widgets.len(),
             self.is_collection_popup_interactive(),
         ) {
-            // Popup item bounds land with `app_popup_geometry.rs`; the popup
-            // keys are matched by the same `key` there.
-            let _ = &key;
+            let widget = &self.widgets[self.popup_widget_index];
+            let keys = Self::get_popup_item_keys(widget);
+            let popup = self.get_collection_popup_rect(widget);
+            let content = Self::get_collection_popup_content_rect(popup);
+            for (linear_index, popup_key) in keys.iter().enumerate() {
+                if to_upper_invariant(popup_key) != key {
+                    continue;
+                }
+                let rect = self.get_collection_popup_item_rect(popup, linear_index);
+                if crate::app::app_host::rect_intersects(&rect, &content) {
+                    return (
+                        rect,
+                        self.resolve_rename_visibility_widget_index(self.popup_widget_index),
+                    );
+                }
+            }
         }
 
         let target = &self.items[item_index] as *const crate::types::DesktopItem

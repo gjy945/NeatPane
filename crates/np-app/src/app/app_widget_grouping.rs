@@ -591,7 +591,9 @@ impl DesktopApp {
             !(entry.entry_type == crate::types::DockEntryType::Collection
                 && entry.reference == collection_id)
         });
-        // Closing the popup for the moved collection lands with the popup suite.
+        if self.popup_widget_index == collection_index {
+            self.close_collection_popup(true);
+        }
         self.widgets[collection_index].selected = false;
         self.ensure_nav_tab_order();
         self.layout_items();

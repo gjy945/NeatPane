@@ -170,7 +170,9 @@ impl DesktopApp {
 
     /// Legacy `Escape` cascade for the ported subsystems.
     fn handle_escape_key(&mut self) {
-        if self.keyboard_nav_inside_widget {
+        if self.is_collection_popup_interactive() {
+            self.close_collection_popup(true);
+        } else if self.keyboard_nav_inside_widget {
             self.exit_widget();
         } else {
             self.clear_selection();

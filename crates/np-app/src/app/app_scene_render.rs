@@ -52,7 +52,19 @@ impl DesktopApp {
         update_rect: Option<*const RECT>,
         hidden_mode: bool,
     ) {
-        let interaction_mouse_point = self.last_mouse_point;
+        let suppress_desktop_widget_targets = self.suppress_desktop_widget_drag_targets();
+        let popup_occludes_pointer = self.is_point_occluded_by_open_popup(self.last_mouse_point);
+        // 集合弹窗（含开/关动画期间）遮挡指针时，被遮挡元素不得渲染 hover
+        // 反馈（图标高亮、组件 chrome、Dock 放大），但弹窗自身在动态层仍可
+        // 用 lastMousePoint_ 绘制 item hover。
+        let interaction_mouse_point = if suppress_desktop_widget_targets || popup_occludes_pointer {
+            POINT {
+                x: i32::MIN,
+                y: i32::MIN,
+            }
+        } else {
+            self.last_mouse_point
+        };
 
         // Desktop icons.
         let mouse_over_widget = self.is_point_over_widget_chrome(interaction_mouse_point);

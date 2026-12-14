@@ -1,6 +1,7 @@
 //! Port of the legacy `src/app/app_container_navigation.cpp`.
 
 use windows::core::PCWSTR;
+use windows::Win32::Foundation::POINT;
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
@@ -192,8 +193,20 @@ impl DesktopApp {
             }
         }
 
-        // Compact one-cell collections open their popup on entry; the popup
-        // suite (`app_popup_*.cpp`) adds `OpenCollectionPopupAt` here.
+        // Compact one-cell collections open their popup on entry.
+        if widget_type == DesktopWidgetType::Collection
+            && !self.widgets[found_idx].scroll_container_mode
+        {
+            let columns = self.widgets[found_idx].grid_span.columns.max(1);
+            let rows = self.widgets[found_idx].grid_span.rows.max(1);
+            if columns <= 1 && rows <= 1 {
+                let anchor = POINT {
+                    x: self.widgets[found_idx].bounds.left,
+                    y: self.widgets[found_idx].bounds.top,
+                };
+                self.open_collection_popup_at(found_idx, anchor);
+            }
+        }
 
         self.invalidate_container_navigation_window();
     }

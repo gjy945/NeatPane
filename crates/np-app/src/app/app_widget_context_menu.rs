@@ -3,7 +3,7 @@
 
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{POINT, RECT};
-use windows::Win32::Graphics::Gdi::InvalidateRect;
+use windows::Win32::Graphics::Gdi::{InvalidateRect, ScreenToClient};
 use windows::Win32::System::Diagnostics::Debug::MessageBeep;
 use windows::Win32::UI::Shell::{ShellExecuteW, SHGetSpecialFolderPathW, CSIDL_DESKTOPDIRECTORY};
 use windows::Win32::UI::WindowsAndMessaging::{MB_ICONINFORMATION, SW_SHOWNORMAL};
@@ -637,8 +637,12 @@ impl DesktopApp {
         }
         match command {
             CONTEXT_WIDGET_OPEN => {
-                // Opening the collection popup lands with the `app_popup_*`
-                // suite; the click point is forwarded there unchanged.
+                let mut client_point = screen_point;
+                // SAFETY: plain coordinate conversion against the overlay.
+                unsafe {
+                    let _ = ScreenToClient(self.hwnd, &mut client_point);
+                }
+                self.open_collection_popup_at(widget_index, client_point);
             }
             CONTEXT_WIDGET_OPEN_FOLDER => {
                 if self
@@ -905,7 +909,12 @@ impl DesktopApp {
         if widget_index >= self.widgets.len() {
             return;
         }
-        // The collection popup close guard lands with the popup suite.
+        // widgets_ 的下标会在删除后整体移动，不能让关闭动画继续引用即将失效
+        // 的弹窗数据源。
+        if self.get_open_popup_widget().is_some() {
+            self.close_collection_popup(true);
+            self.finalize_close_collection_popup();
+        }
         let deleted_widget_id = self.widgets[widget_index].id.clone();
         let widget_type = self.widgets[widget_index].widget_type;
         if widget_type == DesktopWidgetType::CollectionGroup {
