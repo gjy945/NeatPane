@@ -313,8 +313,8 @@
 - [ ] `src/steam_workshop_source.h`（声明，并入对应 `.rs`）
 - [ ] `src/steam_workshop_sync.cpp` → `crates/np-app/src/steam_workshop_sync.rs`
 - [ ] `src/steam_workshop_sync.h`（声明，并入对应 `.rs`）
-- [ ] `src/system_snapshot.cpp` → `crates/np-app/src/system_snapshot.rs`
-- [ ] `src/system_snapshot.h`（声明，并入对应 `.rs`）
+- [x] `src/system_snapshot.cpp` → `crates/np-app/src/system_snapshot.rs`
+- [x] `src/system_snapshot.h`（声明，并入对应 `.rs`）
 - [x] `src/types.h`（声明，并入对应 `.rs`）
 - [x] `src/ui_animation_scheduler.cpp` → `crates/np-app/src/ui_animation_scheduler.rs`
 - [x] `src/ui_animation_scheduler.h`（声明，并入对应 `.rs`）
