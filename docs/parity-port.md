@@ -46,7 +46,7 @@
 - [x] `src/app/app_drop_data_extraction.cpp` → `crates/np-app/src/app/app_drop_data_extraction.rs`（IDataObject 文件/URL/图片/文本提取、URL 下载与 .lnk 生成完成；FileNameFromPath/MatchPendingName 已在执行与渲染模块）
 - [x] `src/app/app_drop_execution.cpp` → `crates/np-app/src/app/app_drop_execution.rs`（内部拖放计划、文件落地、pending landing 与 Dock 消费项清理完成；Dock 文件夹弹窗刷新待 Dock 套件）
 - [x] `src/app/app_drop_preview.cpp` → `crates/np-app/src/app/app_drop_preview.rs`
-- [~] `src/app/app_drop_render.cpp` → `crates/np-app/src/app/app_drop_render.rs`（预览绘制/缓存/挂起落地已完成；OLE 外部拖拽计数与外部拖拽激活判断待 OLE 套件）
+- [x] `src/app/app_drop_render.cpp` → `crates/np-app/src/app/app_drop_render.rs`（预览绘制/缓存/挂起落地完成；OLE 外拖数量由 OLE 会话写入）
 - [ ] `src/app/app_floating_dock_interaction.cpp` → `crates/np-app/src/app/app_floating_dock_interaction.rs`
 - [~] `src/app/app_floating_dock_lifecycle.cpp` → `crates/np-app/src/app/app_floating_dock_lifecycle.rs`
 - [ ] `src/app/app_floating_dock_render.cpp` → `crates/np-app/src/app/app_floating_dock_render.rs`
@@ -70,8 +70,8 @@
 - [~] `src/app/app_menu_icons.cpp` → `crates/np-app/src/app/app_menu_icons.rs`（改用 MenuItem 直建与现代菜单选项，HMENU 桥待移）
 - [~] `src/app/app_message_dispatch.cpp` → 并入 `desktop_app.rs` 的 `handle_message`（指针/键盘/滚轮/右键已移，Dock/Lua/快捷导航分支待移）
 - [~] `src/app/app_navigation_render.cpp` → `crates/np-app/src/app/app_navigation_render.rs`（翻页按钮与换页通知已移，动画叠加层待移）
-- [ ] `src/app/app_ole_drop_routing.cpp` → `crates/np-app/src/app/app_ole_drop_routing.rs`
-- [ ] `src/app/app_ole_drop_session.cpp` → `crates/np-app/src/app/app_ole_drop_session.rs`
+- [~] `src/app/app_ole_drop_routing.cpp` → `crates/np-app/src/app/app_ole_drop_routing.rs`（桌面表层/外部窗口判定、悬停点、效果选择与坐标转换完成；浮动 Dock/快捷导航/背景合成窗口归属待对应套件）
+- [~] `src/app/app_ole_drop_session.cpp` → `crates/np-app/src/app/app_ole_drop_session.rs`（自拖与外拖的进入/悬停/离开/放置、回收站与文件夹落地、Shell 交接完成；Dock 文件夹弹窗、Dock 映射与 Dock 拖出移除待 Dock 套件）
 - [~] `src/app/app_overlay_render.cpp` → 并入 `app_navigation_render.rs`（翻页提示、隐藏图标/新增组件提示已移，动画缓存待移）
 - [~] `src/app/app_page_grid.cpp` → `crates/np-app/src/app/app_page_grid.rs`（页面映射/翻页/网格尺寸/首末屏锁定/引导组件/图标间距与字号字重设置已移）
 - [ ] `src/app/app_paint.cpp` → `crates/np-app/src/app/app_paint.rs`
@@ -117,13 +117,13 @@
 - [ ] `src/app/desktop_backdrop_compositor.h`（声明，并入对应 `.rs`）
 - [x] `src/app/desktop_backdrop_update_rules.h`（声明，并入对应 `.rs`）
 - [ ] `src/app/dock_platform_helpers.h`（声明，并入对应 `.rs`）
-- [ ] `src/app/drag_drop_controller.cpp` → `crates/np-app/src/app/drag_drop_controller.rs`
-- [ ] `src/app/drag_drop_controller.h`（声明，并入对应 `.rs`）
-- [ ] `src/app/drag_render_cache.cpp` → `crates/np-app/src/app/drag_render_cache.rs`
+- [x] `src/app/drag_drop_controller.cpp` → `crates/np-app/src/app/drag_drop_controller.rs`
+- [x] `src/app/drag_drop_controller.h`（声明，并入对应 `.rs`）
+- [x] `src/app/drag_render_cache.cpp` → `crates/np-app/src/app/drag_render_cache.rs`
 - [x] `src/app/grid_geometry.h`（声明，并入对应 `.rs`）
 - [x] `src/app/native_menu_presentation_rules.h`（声明，并入对应 `.rs`）
-- [ ] `src/app/ole_drag_drop_adapter.cpp` → `crates/np-app/src/app/ole_drag_drop_adapter.rs`
-- [ ] `src/app/ole_drag_drop_adapter.h`（声明，并入对应 `.rs`）
+- [x] `src/app/ole_drag_drop_adapter.cpp` → `crates/np-app/src/app/ole_drag_drop_adapter.rs`
+- [x] `src/app/ole_drag_drop_adapter.h`（声明，并入对应 `.rs`）
 - [x] `src/app/popup_dwell_controller.h`（声明，并入对应 `.rs`）
 - [x] `src/app/quick_navigation_helpers.h`（声明，并入对应 `.rs`）
 - [x] `src/app/quick_navigation_theme.h`（声明，并入对应 `.rs`）

@@ -450,7 +450,7 @@ impl DesktopApp {
 
 impl DesktopApp {
     /// Repaints the desktop overlay when an internal drop changed the model.
-    fn invalidate_after_drop(&self, erase: bool) {
+    pub(crate) fn invalidate_after_drop(&self, erase: bool) {
         if !self.hwnd.0.is_null() {
             // SAFETY: flag-only invalidation of the app-owned overlay window.
             unsafe {

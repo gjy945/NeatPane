@@ -121,7 +121,7 @@ impl DesktopApp {
 
     /// Resolves the topmost internal target honouring the hidden-desktop and
     /// suppressed-widget filters used by the drag path.
-    fn resolve_internal_drag_target(
+    pub(crate) fn resolve_internal_drag_target(
         &self,
         point: POINT,
     ) -> (ContainerPtr, Option<*mut Slot>, HitRegion) {

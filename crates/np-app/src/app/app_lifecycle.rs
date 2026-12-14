@@ -55,6 +55,7 @@ impl DesktopApp {
                 KillTimer(Some(self.hwnd), OLE_DRAG_UI_PUMP_TIMER_ID).ok();
                 KillTimer(Some(self.hwnd), TASKBAR_REVEAL_GUARD_TIMER_ID).ok();
             }
+            self.revoke_ole_drop_target();
         }
         self.scheduler.cancel_all();
         self.stop_icon_loader();
@@ -402,6 +403,7 @@ impl DesktopApp {
             }
         }
 
+        self.register_ole_drop_target();
         if !self.hwnd.0.is_null() {
             unsafe {
                 SetTimer(
@@ -489,6 +491,7 @@ impl DesktopApp {
             );
         }
         unsafe { self.hide_explorer_icons() };
+        self.register_ole_drop_target();
 
         if !self.hwnd.0.is_null() {
             unsafe {
