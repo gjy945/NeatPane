@@ -1,6 +1,7 @@
 //! Desktop state controller: opening items, persisting moves and live refresh.
 
 use std::collections::{HashMap, HashSet};
+use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -21,7 +22,7 @@ use windows::Win32::System::SystemServices::{MK_LBUTTON, MODIFIERKEYS_FLAGS};
 use windows::Win32::UI::Shell::{BHID_DataObject, IShellItem, SHCreateItemFromParsingName};
 use windows::Win32::UI::Shell::{
     SHFileOperationW, SHObjectProperties, ShellExecuteW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION,
-    FOF_NOERRORUI, FO_DELETE, SHFILEOPSTRUCTW, SHOP_FILEPATH,
+    FOF_NOERRORUI, FO_DELETE, FO_MOVE, SHFILEOPSTRUCTW, SHOP_FILEPATH,
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, IDYES, MB_ICONWARNING, MB_YESNO};
@@ -194,6 +195,11 @@ impl DesktopController {
                 let targets = self.last_targets.clone();
                 Some(self.refresh(&targets))
             }
+            DesktopAction::ImportFiles { paths } => {
+                import_files(&paths);
+                let targets = self.last_targets.clone();
+                Some(self.refresh(&targets))
+            }
             DesktopAction::ShellDrag { id } => {
                 if let Some(source) = self.sources.get(&id) {
                     shell_drag(source);
@@ -326,6 +332,43 @@ impl IDropSource_Impl for ShellDropSource_Impl {
 
 /// Starts an OLE drag for `source`, letting Explorer or another application
 /// accept the drop. Blocks until the user releases the mouse or cancels.
+/// Moves files dropped from Explorer into the user's desktop folder.
+fn import_files(paths: &[String]) {
+    let Some(desktop) = desktop_items::user_desktop() else {
+        return;
+    };
+    let desktop_text = desktop.to_string_lossy().to_lowercase();
+    let sources: Vec<&String> = paths
+        .iter()
+        .filter(|path| {
+            Path::new(path)
+                .parent()
+                .is_none_or(|parent| parent.to_string_lossy().to_lowercase() != desktop_text)
+        })
+        .collect();
+    if sources.is_empty() {
+        return;
+    }
+    let mut from: Vec<u16> = Vec::new();
+    for source in sources {
+        from.extend(source.encode_utf16());
+        from.push(0);
+    }
+    from.push(0);
+    let mut to: Vec<u16> = desktop.as_os_str().encode_wide().collect();
+    to.extend([0u16, 0u16]);
+    let mut operation = SHFILEOPSTRUCTW {
+        wFunc: FO_MOVE,
+        pFrom: PCWSTR(from.as_ptr()),
+        pTo: PCWSTR(to.as_ptr()),
+        fFlags: (FOF_ALLOWUNDO.0 | FOF_NOCONFIRMATION.0 | FOF_NOERRORUI.0) as u16,
+        ..Default::default()
+    };
+    // SAFETY: both path lists are double-NUL terminated and the operation is
+    // synchronous.
+    let _ = unsafe { SHFileOperationW(&mut operation) };
+}
+
 fn shell_drag(source: &str) {
     let path: Vec<u16> = source.encode_utf16().chain(std::iter::once(0)).collect();
     // SAFETY: the path is NUL-terminated, COM is initialized on this thread,

@@ -472,6 +472,13 @@ impl DesktopSession {
             return Ok(());
         }
         self.ticks = self.ticks.wrapping_add(1);
+        let dropped = crate::surface::take_dropped_files();
+        if !dropped.is_empty() {
+            let update = self.emit(DesktopAction::ImportFiles { paths: dropped });
+            if let Some(update) = update {
+                self.apply_update(update);
+            }
+        }
         if self.drag.is_none() && self.ticks % REFRESH_TICKS == 0 {
             let update = self.emit(DesktopAction::Refresh {
                 targets: self.targets(),

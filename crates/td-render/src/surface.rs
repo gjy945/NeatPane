@@ -7,6 +7,7 @@ use std::sync::{Arc, OnceLock};
 
 use td_core::{Dpi, Rect};
 use windows::core::{Interface, BOOL, PCWSTR};
+use windows::Win32::Foundation::POINTL;
 use windows::Win32::Foundation::{
     GetLastError, D2DERR_RECREATE_TARGET, ERROR_CLASS_ALREADY_EXISTS, HINSTANCE, HMODULE, HWND,
     LPARAM, LRESULT, POINT, WPARAM,
@@ -48,7 +49,16 @@ use windows::Win32::Graphics::Dxgi::{
     DXGI_USAGE_RENDER_TARGET_OUTPUT,
 };
 use windows::Win32::Graphics::Gdi::ClientToScreen;
+use windows::Win32::System::Com::{
+    IDataObject, DVASPECT_CONTENT, FORMATETC, STGMEDIUM, TYMED_HGLOBAL,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Ole::{
+    IDropTarget, IDropTarget_Impl, RegisterDragDrop, ReleaseStgMedium, RevokeDragDrop, CF_HDROP,
+    DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_MOVE, DROPEFFECT_NONE,
+};
+use windows::Win32::System::SystemServices::{MK_CONTROL, MODIFIERKEYS_FLAGS};
+use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassW, SetWindowPos, CS_DBLCLKS,
     HWND_TOP, MA_NOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WM_ERASEBKGND,
@@ -56,9 +66,24 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_TOOLWINDOW, WS_VISIBLE,
 };
 
+use std::cell::RefCell;
+
+use windows::core::implement;
+use windows::Win32::System::SystemServices::MK_SHIFT;
+
 use crate::{
     DesktopSurface, IconImage, ItemKind, ItemVisual, RenderError, SurfaceConfig, WidgetVisual,
 };
+
+thread_local! {
+    /// Files dropped by Explorer are queued here and drained by the session.
+    static DROP_QUEUE: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Removes and returns the files dropped since the last call.
+pub(crate) fn take_dropped_files() -> Vec<String> {
+    DROP_QUEUE.with(|queue| std::mem::take(&mut *queue.borrow_mut()))
+}
 
 const SURFACE_CLASS: &str = "NeatPaneDesktopSurface";
 const GRID_STEP_DIP: f32 = 96.0;
@@ -87,6 +112,7 @@ pub(crate) struct WindowsSurface {
     swap_chain: IDXGISwapChain1,
     _device: ID3D11Device,
     vsync: bool,
+    drop_target: Option<IDropTarget>,
 }
 
 struct CachedIcon {
@@ -216,6 +242,9 @@ impl Drop for WindowsSurface {
         // SAFETY: release the composition target and the D2D target before the
         // child window and the COM objects are dropped.
         unsafe {
+            if self.drop_target.is_some() {
+                let _ = RevokeDragDrop(self.hwnd);
+            }
             self.d2d_context.SetTarget(None::<&ID2D1Image>);
             self._bitmap = None;
             let _ = self.dcomp_target.SetRoot(None::<&IDCompositionVisual>);
@@ -371,9 +400,142 @@ fn build_surface(
         dcomp_visual,
         _bitmap: None,
         vsync: config.vsync,
+        drop_target: None,
     };
+    let drop_target: IDropTarget = SurfaceDropTarget.into();
+    // SAFETY: `hwnd` is live and OLE is initialized on this thread; a failure
+    // only disables file drops.
+    if unsafe { RegisterDragDrop(hwnd, &drop_target) }.is_ok() {
+        surface.drop_target = Some(drop_target);
+    }
     surface.attach_back_buffer()?;
     Ok(surface)
+}
+
+/// Minimal OLE drop target accepting files from Explorer.
+#[implement(IDropTarget)]
+struct SurfaceDropTarget;
+
+impl IDropTarget_Impl for SurfaceDropTarget_Impl {
+    fn DragEnter(
+        &self,
+        data: windows::core::Ref<'_, IDataObject>,
+        keys: MODIFIERKEYS_FLAGS,
+        _point: &POINTL,
+        effect: *mut DROPEFFECT,
+    ) -> windows::core::Result<()> {
+        let allowed = unsafe { *effect };
+        let desired = preferred_effect(keys) & allowed;
+        // SAFETY: the shell passes a valid in/out effect pointer.
+        unsafe {
+            *effect = if has_files(&data) {
+                desired
+            } else {
+                DROPEFFECT_NONE
+            }
+        };
+        Ok(())
+    }
+
+    fn DragOver(
+        &self,
+        keys: MODIFIERKEYS_FLAGS,
+        _point: &POINTL,
+        effect: *mut DROPEFFECT,
+    ) -> windows::core::Result<()> {
+        let allowed = unsafe { *effect };
+        // SAFETY: the shell passes a valid in/out effect pointer.
+        unsafe { *effect = preferred_effect(keys) & allowed };
+        Ok(())
+    }
+
+    fn DragLeave(&self) -> windows::core::Result<()> {
+        Ok(())
+    }
+
+    fn Drop(
+        &self,
+        data: windows::core::Ref<'_, IDataObject>,
+        keys: MODIFIERKEYS_FLAGS,
+        _point: &POINTL,
+        effect: *mut DROPEFFECT,
+    ) -> windows::core::Result<()> {
+        let allowed = unsafe { *effect };
+        let chosen = preferred_effect(keys) & allowed;
+        if chosen == DROPEFFECT_NONE {
+            return Ok(());
+        }
+        let paths = read_paths(&data);
+        if !paths.is_empty() {
+            DROP_QUEUE.with(|queue| queue.borrow_mut().extend(paths));
+        }
+        // SAFETY: the shell passes a valid in/out effect pointer.
+        unsafe { *effect = chosen };
+        Ok(())
+    }
+}
+
+/// Drop effect for the current modifier keys: Shift forces move, Control or
+/// the default forces copy.
+fn preferred_effect(keys: MODIFIERKEYS_FLAGS) -> DROPEFFECT {
+    if keys.contains(MK_SHIFT) {
+        DROPEFFECT_MOVE
+    } else if keys.contains(MK_CONTROL) {
+        DROPEFFECT_COPY
+    } else {
+        DROPEFFECT_MOVE
+    }
+}
+
+fn has_files(data: &windows::core::Ref<'_, IDataObject>) -> bool {
+    let Ok(data) = data.ok() else {
+        return false;
+    };
+    let format = hdrop_format();
+    // SAFETY: the data object is live for this call.
+    let Ok(medium) = (unsafe { data.GetData(&format) }) else {
+        return false;
+    };
+    // SAFETY: `medium` was produced by `GetData` and is released once.
+    unsafe { ReleaseStgMedium(&medium as *const STGMEDIUM as *mut STGMEDIUM) };
+    true
+}
+
+fn read_paths(data: &windows::core::Ref<'_, IDataObject>) -> Vec<String> {
+    let Ok(data) = data.ok() else {
+        return Vec::new();
+    };
+    let format = hdrop_format();
+    // SAFETY: the data object is live and the format is HGLOBAL-backed.
+    let Ok(medium) = (unsafe { data.GetData(&format) }) else {
+        return Vec::new();
+    };
+    let mut paths = Vec::new();
+    // SAFETY: the HGLOBAL belongs to `medium` until it is released below.
+    unsafe {
+        let drop = HDROP(medium.u.hGlobal.0);
+        let count = DragQueryFileW(drop, u32::MAX, None);
+        for index in 0..count {
+            let length = DragQueryFileW(drop, index, None) as usize;
+            let mut buffer = vec![0u16; length + 1];
+            let written = DragQueryFileW(drop, index, Some(&mut buffer));
+            if written > 0 {
+                paths.push(String::from_utf16_lossy(&buffer[..written as usize]));
+            }
+        }
+        ReleaseStgMedium(&medium as *const STGMEDIUM as *mut STGMEDIUM);
+    }
+    paths
+}
+
+fn hdrop_format() -> FORMATETC {
+    FORMATETC {
+        cfFormat: CF_HDROP.0,
+        ptd: std::ptr::null_mut(),
+        dwAspect: DVASPECT_CONTENT.0,
+        lindex: -1,
+        tymed: TYMED_HGLOBAL.0 as u32,
+    }
 }
 
 impl WindowsSurface {

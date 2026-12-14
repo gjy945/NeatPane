@@ -4404,6 +4404,7 @@ dependencies = [
  "td-core",
  "thiserror 2.0.21",
  "windows",
+ "windows-core",
  "windows-sys 0.61.2",
 ]
 

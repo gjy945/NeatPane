@@ -229,6 +229,11 @@ pub enum DesktopAction {
         /// Item identity.
         id: String,
     },
+    /// Import files dropped from Explorer onto the desktop.
+    ImportFiles {
+        /// Absolute source paths in drop order.
+        paths: Vec<String>,
+    },
     /// Hand the item to the shell drag-and-drop pipeline so it can be
     /// dropped on Explorer or another application.
     ShellDrag {
