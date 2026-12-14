@@ -314,6 +314,9 @@ mod tests {
         fn slot_cache(&mut self) -> &mut SlotCache {
             &mut self.cache
         }
+        fn slot_cache_ref(&self) -> &SlotCache {
+            &self.cache
+        }
         fn build_slots(&mut self) -> Vec<Slot> {
             Vec::new()
         }

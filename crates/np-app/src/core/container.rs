@@ -75,6 +75,9 @@ pub trait Container {
     /// Embedded slot cache; every implementor owns one.
     fn slot_cache(&mut self) -> &mut SlotCache;
 
+    /// Read-only view of the slot cache.
+    fn slot_cache_ref(&self) -> &SlotCache;
+
     /// Builds the slot list; called when the cache is stale.
     fn build_slots(&mut self) -> Vec<Slot>;
 
@@ -191,6 +194,11 @@ pub trait Container {
     /// Current slot cache generation.
     fn slot_generation(&mut self) -> u64 {
         self.slot_cache().generation()
+    }
+
+    /// Current slot cache generation without building the cache.
+    fn slot_generation_ref(&self) -> u64 {
+        self.slot_cache_ref().generation()
     }
 }
 
@@ -316,6 +324,9 @@ mod tests {
         }
         fn slot_cache(&mut self) -> &mut SlotCache {
             &mut self.cache
+        }
+        fn slot_cache_ref(&self) -> &SlotCache {
+            &self.cache
         }
         fn build_slots(&mut self) -> Vec<crate::core::slot::Slot> {
             self.build_list_slots()

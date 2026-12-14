@@ -141,8 +141,8 @@
 - [ ] `src/core/desktop.h`（声明，并入对应 `.rs`）
 - [ ] `src/core/dock.cpp` → `crates/np-app/src/core/dock.rs`
 - [ ] `src/core/dock.h`（声明，并入对应 `.rs`）
-- [ ] `src/core/drag_session.h`（声明，并入对应 `.rs`）
-- [ ] `src/core/drag_source_rebind.h`（声明，并入对应 `.rs`）
+- [x] `src/core/drag_session.h`（声明，并入对应 `.rs`）
+- [x] `src/core/drag_source_rebind.h`（声明，并入对应 `.rs`）
 - [x] `src/core/drag_target_resolver.cpp` → `crates/np-app/src/core/drag_target_resolver.rs`
 - [x] `src/core/drag_target_resolver.h`（声明，并入对应 `.rs`）
 - [x] `src/core/drop_model.h`（声明，并入对应 `.rs`）
