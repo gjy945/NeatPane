@@ -95,7 +95,7 @@
 - [ ] `src/app/app_rename_editor.cpp` → `crates/np-app/src/app/app_rename_editor.rs`
 - [ ] `src/app/app_rename_target.cpp` → `crates/np-app/src/app/app_rename_target.rs`
 - [ ] `src/app/app_render_geometry.cpp` → `crates/np-app/src/app/app_render_geometry.rs`
-- [ ] `src/app/app_render_primitives.cpp` → `crates/np-app/src/app/app_render_primitives.rs`
+- [~] `src/app/app_render_primitives.cpp` → `crates/np-app/src/app/app_render_primitives.rs`
 - [~] `src/app/app_run.cpp` → `crates/np-app/src/app/app_run.rs`
 - [ ] `src/app/app_scene_render.cpp` → `crates/np-app/src/app/app_scene_render.rs`
 - [ ] `src/app/app_scroll_interaction.cpp` → `crates/np-app/src/app/app_scroll_interaction.rs`

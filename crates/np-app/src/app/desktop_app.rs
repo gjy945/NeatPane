@@ -6,9 +6,14 @@
 //! units are translated, so each `app_*.rs` file can be checked against the
 //! matching `app_*.cpp`.
 
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, RECT, SIZE, WPARAM};
-use windows::Win32::Graphics::Direct2D::{ID2D1Device, ID2D1DeviceContext, ID2D1Factory1};
+use windows::Win32::Graphics::Direct2D::{
+    ID2D1BitmapBrush1, ID2D1Device, ID2D1DeviceContext, ID2D1Factory1, ID2D1SolidColorBrush,
+};
 use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11DeviceContext};
 use windows::Win32::Graphics::DirectComposition::{
     IDCompositionDesktopDevice, IDCompositionEffectGroup, IDCompositionScaleTransform,
@@ -349,6 +354,11 @@ pub struct DesktopApp {
     pub(crate) d2d_factory: Option<ID2D1Factory1>,
     pub(crate) d2d_device: Option<ID2D1Device>,
     pub(crate) d2d_context: Option<ID2D1DeviceContext>,
+    pub(crate) brush_cache: RefCell<HashMap<u64, ID2D1SolidColorBrush>>,
+    pub(crate) brush_cache_context: Cell<usize>,
+    pub(crate) acrylic_noise_brush_cache: RefCell<HashMap<usize, ID2D1BitmapBrush1>>,
+    pub(crate) rendering_floating_dock: bool,
+    pub(crate) floating_dock_source_rect: RECT,
     pub(crate) dcomp_device: Option<IDCompositionDesktopDevice>,
     pub(crate) dcomp_target: Option<IDCompositionTarget>,
     pub(crate) dcomp_visual: Option<IDCompositionVisual2>,
@@ -443,6 +453,11 @@ impl DesktopApp {
             d2d_factory: None,
             d2d_device: None,
             d2d_context: None,
+            brush_cache: RefCell::new(HashMap::new()),
+            brush_cache_context: Cell::new(0),
+            acrylic_noise_brush_cache: RefCell::new(HashMap::new()),
+            rendering_floating_dock: false,
+            floating_dock_source_rect: RECT::default(),
             dcomp_device: None,
             dcomp_target: None,
             dcomp_visual: None,

@@ -7,6 +7,7 @@ pub mod app_icon_loader;
 pub mod app_layout;
 pub mod app_lifecycle;
 pub mod app_quick_navigation_window;
+pub mod app_render_primitives;
 pub mod app_run;
 pub mod app_settings_apply;
 pub mod app_tray;
