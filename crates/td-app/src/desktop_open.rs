@@ -8,8 +8,12 @@ use td_core::SavedPlacement;
 use td_render::{DesktopAction, DesktopTarget, DesktopUpdate, IconImage};
 use windows::core::{w, PCWSTR};
 use windows::Win32::System::SystemInformation::GetLocalTime;
-use windows::Win32::UI::Shell::{SHObjectProperties, ShellExecuteW, SHOP_FILEPATH};
+use windows::Win32::UI::Shell::{
+    SHFileOperationW, SHObjectProperties, ShellExecuteW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION,
+    FOF_NOERRORUI, FO_DELETE, SHFILEOPSTRUCTW, SHOP_FILEPATH,
+};
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, IDYES, MB_ICONWARNING, MB_YESNO};
 
 use crate::{desktop_icons, desktop_items, desktop_layout, layout_store};
 
@@ -170,6 +174,15 @@ impl DesktopController {
                 }
                 None
             }
+            DesktopAction::Delete { id } => {
+                if let Some(source) = self.sources.get(&id) {
+                    if confirm_delete(source) {
+                        delete_to_recycle_bin(source);
+                    }
+                }
+                let targets = self.last_targets.clone();
+                Some(self.refresh(&targets))
+            }
             DesktopAction::OpenWith { id } => {
                 if let Some(source) = self.sources.get(&id) {
                     open_with(source);
@@ -241,6 +254,36 @@ fn show_in_folder(source: &str) {
             SW_SHOWNORMAL,
         );
     }
+}
+
+fn confirm_delete(source: &str) -> bool {
+    let message: Vec<u16> = format!("确定移到回收站？\n{source}")
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    // SAFETY: the strings are NUL-terminated and the dialog is modal.
+    let answer = unsafe {
+        MessageBoxW(
+            None,
+            PCWSTR(message.as_ptr()),
+            w!("删除 / Delete"),
+            MB_YESNO | MB_ICONWARNING,
+        )
+    };
+    answer == IDYES
+}
+
+fn delete_to_recycle_bin(source: &str) {
+    let path: Vec<u16> = source.encode_utf16().chain([0u16, 0u16]).collect();
+    let mut operation = SHFILEOPSTRUCTW {
+        wFunc: FO_DELETE,
+        pFrom: PCWSTR(path.as_ptr()),
+        fFlags: (FOF_ALLOWUNDO.0 | FOF_NOCONFIRMATION.0 | FOF_NOERRORUI.0) as u16,
+        ..Default::default()
+    };
+    // SAFETY: `pFrom` is a double-NUL-terminated path and the operation is
+    // synchronous; failures leave the file in place.
+    let _ = unsafe { SHFileOperationW(&mut operation) };
 }
 
 fn open_with(source: &str) {

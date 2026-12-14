@@ -229,6 +229,11 @@ pub enum DesktopAction {
         /// Item identity.
         id: String,
     },
+    /// Move the item to the Recycle Bin after confirmation.
+    Delete {
+        /// Item identity.
+        id: String,
+    },
     /// Open the settings window.
     OpenSettings,
 }

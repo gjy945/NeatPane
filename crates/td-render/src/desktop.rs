@@ -50,6 +50,7 @@ const MENU_SHOW_IN_FOLDER: usize = 5;
 const MENU_PROPERTIES: usize = 6;
 const MENU_RENAME: usize = 7;
 const MENU_OPEN_WITH: usize = 8;
+const MENU_DELETE: usize = 11;
 const MENU_EXIT: usize = 9;
 const DIALOG_OK: usize = 1;
 const DIALOG_CANCEL: usize = 2;
@@ -818,6 +819,7 @@ impl DesktopSession {
                 let _ = AppendMenuW(menu, MF_STRING, MENU_RENAME, w!("重命名 / Rename"));
                 let _ = AppendMenuW(menu, MF_STRING, MENU_OPEN_WITH, w!("打开方式 / Open with"));
                 let _ = AppendMenuW(menu, MF_STRING, MENU_PROPERTIES, w!("属性 / Properties"));
+                let _ = AppendMenuW(menu, MF_STRING, MENU_DELETE, w!("删除 / Delete"));
                 let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
             }
             let _ = AppendMenuW(
@@ -860,6 +862,7 @@ impl DesktopSession {
             MENU_SHOW_IN_FOLDER => hit.and_then(|id| self.emit(DesktopAction::ShowInFolder { id })),
             MENU_PROPERTIES => hit.and_then(|id| self.emit(DesktopAction::Properties { id })),
             MENU_OPEN_WITH => hit.and_then(|id| self.emit(DesktopAction::OpenWith { id })),
+            MENU_DELETE => hit.and_then(|id| self.emit(DesktopAction::Delete { id })),
             MENU_RENAME => {
                 let id = hit?;
                 let initial = Path::new(&id)
