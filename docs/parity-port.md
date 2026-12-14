@@ -171,29 +171,29 @@
 
 - [ ] `src/wallpaper/dynamic_wallpaper_host.cpp` → `crates/np-app/src/wallpaper/dynamic_wallpaper_host.rs`
 - [ ] `src/wallpaper/dynamic_wallpaper_host.h`（声明，并入对应 `.rs`）
-- [ ] `src/wallpaper/folder_scan_rules.cpp` → `crates/np-app/src/wallpaper/folder_scan_rules.rs`
-- [ ] `src/wallpaper/folder_scan_rules.h`（声明，并入对应 `.rs`）
+- [x] `src/wallpaper/folder_scan_rules.cpp` → `crates/np-app/src/wallpaper/folder_scan_rules.rs`
+- [x] `src/wallpaper/folder_scan_rules.h`（声明，并入对应 `.rs`）
 - [ ] `src/wallpaper/local_folder_wallpaper_source.cpp` → `crates/np-app/src/wallpaper/local_folder_wallpaper_source.rs`
 - [ ] `src/wallpaper/local_folder_wallpaper_source.h`（声明，并入对应 `.rs`）
-- [ ] `src/wallpaper/set_desktop_wallpaper.cpp` → `crates/np-app/src/wallpaper/set_desktop_wallpaper.rs`
-- [ ] `src/wallpaper/set_desktop_wallpaper.h`（声明，并入对应 `.rs`）
+- [x] `src/wallpaper/set_desktop_wallpaper.cpp` → `crates/np-app/src/wallpaper/set_desktop_wallpaper.rs`
+- [x] `src/wallpaper/set_desktop_wallpaper.h`（声明，并入对应 `.rs`）
 - [ ] `src/wallpaper/sucrose_store_wallpaper_source.cpp` → `crates/np-app/src/wallpaper/sucrose_store_wallpaper_source.rs`
 - [ ] `src/wallpaper/sucrose_store_wallpaper_source.h`（声明，并入对应 `.rs`）
 - [ ] `src/wallpaper/thumbnail_cache_service.cpp` → `crates/np-app/src/wallpaper/thumbnail_cache_service.rs`
 - [ ] `src/wallpaper/thumbnail_cache_service.h`（声明，并入对应 `.rs`）
 - [ ] `src/wallpaper/video_wallpaper_player.cpp` → `crates/np-app/src/wallpaper/video_wallpaper_player.rs`
 - [ ] `src/wallpaper/video_wallpaper_player.h`（声明，并入对应 `.rs`）
-- [ ] `src/wallpaper/wallpaper_engine_rules.cpp` → `crates/np-app/src/wallpaper/wallpaper_engine_rules.rs`
-- [ ] `src/wallpaper/wallpaper_engine_rules.h`（声明，并入对应 `.rs`）
+- [x] `src/wallpaper/wallpaper_engine_rules.cpp` → `crates/np-app/src/wallpaper/wallpaper_engine_rules.rs`
+- [x] `src/wallpaper/wallpaper_engine_rules.h`（声明，并入对应 `.rs`）
 - [ ] `src/wallpaper/wallpaper_engine_source.cpp` → `crates/np-app/src/wallpaper/wallpaper_engine_source.rs`
 - [ ] `src/wallpaper/wallpaper_engine_source.h`（声明，并入对应 `.rs`）
-- [ ] `src/wallpaper/wallpaper_folder_settings.cpp` → `crates/np-app/src/wallpaper/wallpaper_folder_settings.rs`
-- [ ] `src/wallpaper/wallpaper_folder_settings.h`（声明，并入对应 `.rs`）
-- [ ] `src/wallpaper/wallpaper_playback_settings.cpp` → `crates/np-app/src/wallpaper/wallpaper_playback_settings.rs`
-- [ ] `src/wallpaper/wallpaper_playback_settings.h`（声明，并入对应 `.rs`）
+- [x] `src/wallpaper/wallpaper_folder_settings.cpp` → `crates/np-app/src/wallpaper/wallpaper_folder_settings.rs`
+- [x] `src/wallpaper/wallpaper_folder_settings.h`（声明，并入对应 `.rs`）
+- [x] `src/wallpaper/wallpaper_playback_settings.cpp` → `crates/np-app/src/wallpaper/wallpaper_playback_settings.rs`
+- [x] `src/wallpaper/wallpaper_playback_settings.h`（声明，并入对应 `.rs`）
 - [ ] `src/wallpaper/wallpaper_rotator.cpp` → `crates/np-app/src/wallpaper/wallpaper_rotator.rs`
 - [ ] `src/wallpaper/wallpaper_rotator.h`（声明，并入对应 `.rs`）
-- [ ] `src/wallpaper/wallpaper_source.h`（声明，并入对应 `.rs`）
+- [x] `src/wallpaper/wallpaper_source.h`（声明，并入对应 `.rs`）
 - [ ] `src/wallpaper/wallpaper_thumbnail_presenter.cpp` → `crates/np-app/src/wallpaper/wallpaper_thumbnail_presenter.rs`
 - [ ] `src/wallpaper/wallpaper_thumbnail_presenter.h`（声明，并入对应 `.rs`）
 - [ ] `src/wallpaper/web_wallpaper_host.cpp` → `crates/np-app/src/wallpaper/web_wallpaper_host.rs`
@@ -316,8 +316,8 @@
 - [ ] `src/system_snapshot.cpp` → `crates/np-app/src/system_snapshot.rs`
 - [ ] `src/system_snapshot.h`（声明，并入对应 `.rs`）
 - [x] `src/types.h`（声明，并入对应 `.rs`）
-- [ ] `src/ui_animation_scheduler.cpp` → `crates/np-app/src/ui_animation_scheduler.rs`
-- [ ] `src/ui_animation_scheduler.h`（声明，并入对应 `.rs`）
+- [x] `src/ui_animation_scheduler.cpp` → `crates/np-app/src/ui_animation_scheduler.rs`
+- [x] `src/ui_animation_scheduler.h`（声明，并入对应 `.rs`）
 - [x] `src/ui_animation_scheduler_rules.h`（声明，并入对应 `.rs`）
 - [x] `src/ui_theme.cpp` → `crates/np-app/src/ui_theme.rs`
 - [x] `src/ui_theme.h`（声明，并入对应 `.rs`）
@@ -328,9 +328,9 @@
 - [ ] `src/widget_package.cpp` → `crates/np-app/src/widget_package.rs`
 - [ ] `src/widget_package.h`（声明，并入对应 `.rs`）
 - [x] `src/widget_package_paths.cpp` → 并入 `crates/np-app/src/widget_package.rs`
-- [ ] `src/widget_preview_scene.cpp` → `crates/np-app/src/widget_preview_scene.rs`
-- [ ] `src/widget_preview_scene.h`（声明，并入对应 `.rs`）
-- [ ] `src/widget_preview_scene_model.cpp` → `crates/np-app/src/widget_preview_scene_model.rs`
+- [x] `src/widget_preview_scene.cpp` → `crates/np-app/src/widget_preview_scene.rs`
+- [x] `src/widget_preview_scene.h`（声明，并入对应 `.rs`）
+- [x] `src/widget_preview_scene_model.cpp` → `crates/np-app/src/widget_preview_scene_model.rs`
 - [x] `src/widget_scroll_rules.h`（声明，并入对应 `.rs`）
 - [x] `src/widget_spacing_rules.h`（声明，并入对应 `.rs`）
 - [x] `src/widget_visibility_rules.h`（声明，并入对应 `.rs`）
