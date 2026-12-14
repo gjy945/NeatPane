@@ -130,8 +130,8 @@
 - [x] `src/app/rename_controller.h`（声明，并入对应 `.rs`）
 - [x] `src/app/selection_controller.h`（声明，并入对应 `.rs`）
 - [x] `src/app/shell_item_action_rules.h`（声明，并入对应 `.rs`）
-- [ ] `src/app/tray_icon_controller.cpp` → `crates/np-app/src/app/tray_icon_controller.rs`
-- [ ] `src/app/tray_icon_controller.h`（声明，并入对应 `.rs`）
+- [x] `src/app/tray_icon_controller.cpp` → `crates/np-app/src/app/tray_icon_controller.rs`
+- [x] `src/app/tray_icon_controller.h`（声明，并入对应 `.rs`）
 
 ## core（17 个文件）
 
@@ -230,7 +230,7 @@
 - [ ] `src/component_preview.cpp` → `crates/np-app/src/component_preview.rs`
 - [ ] `src/component_preview.h`（声明，并入对应 `.rs`）
 - [ ] `src/constants.h`（声明，并入对应 `.rs`）
-- [ ] `src/crashlog.h`（声明，并入对应 `.rs`）
+- [x] `src/crashlog.h`（声明，并入对应 `.rs`）
 - [x] `src/data_paths.cpp` → `crates/np-app/src/data_paths.rs`
 - [x] `src/data_paths.h`（声明，并入对应 `.rs`）
 - [x] `src/deployment_context.cpp` → `crates/np-app/src/deployment_context.rs`

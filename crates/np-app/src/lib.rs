@@ -13,6 +13,7 @@ pub mod category_settings;
 pub mod collection_popup_layout;
 pub mod constants;
 pub mod core;
+pub mod crashlog;
 pub mod data_paths;
 pub mod deployment_context;
 pub mod desktop_hover_rules;

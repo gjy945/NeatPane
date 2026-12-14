@@ -9,3 +9,4 @@ pub mod quick_navigation_theme;
 pub mod rename_controller;
 pub mod selection_controller;
 pub mod shell_item_action_rules;
+pub mod tray_icon_controller;
