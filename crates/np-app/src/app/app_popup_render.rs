@@ -29,7 +29,7 @@ fn point_in_rect(rect: &RECT, x: i32, y: i32) -> bool {
 }
 
 /// Multiplies two D2D row-vector affine matrices: `a * b`.
-fn multiply_matrix(a: &Matrix3x2, b: &Matrix3x2) -> Matrix3x2 {
+pub(crate) fn multiply_matrix(a: &Matrix3x2, b: &Matrix3x2) -> Matrix3x2 {
     Matrix3x2 {
         M11: a.M11 * b.M11 + a.M21 * b.M12,
         M12: a.M12 * b.M11 + a.M22 * b.M12,
@@ -41,7 +41,7 @@ fn multiply_matrix(a: &Matrix3x2, b: &Matrix3x2) -> Matrix3x2 {
 }
 
 /// Builds `scale about origin * previous` in D2D row-vector order.
-fn scale_about_origin(origin: (f32, f32), scale: f32, previous: &Matrix3x2) -> Matrix3x2 {
+pub(crate) fn scale_about_origin(origin: (f32, f32), scale: f32, previous: &Matrix3x2) -> Matrix3x2 {
     let scale_matrix = Matrix3x2 {
         M11: scale,
         M12: 0.0,

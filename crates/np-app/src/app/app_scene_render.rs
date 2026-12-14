@@ -5,16 +5,22 @@
 //! far are desktop icons, widgets, the dock, dragged items and the marquee.
 
 use windows::Win32::Foundation::{POINT, RECT};
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
+use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
 use windows::Win32::Graphics::Direct2D::{
-    ID2D1DeviceContext, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+    ID2D1DeviceContext, ID2D1RenderTarget, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
 };
+use windows_numerics::Matrix3x2;
 
 use crate::app::app_host::rect_intersects;
 use crate::app::desktop_app::{DesktopApp, WidgetAction};
+use crate::constants::COLLECTION_POPUP_GAP_X;
+use crate::core::desktop::DesktopHost;
 use crate::core::item::{Item, ItemKind};
+use crate::core::slot::{HitRegion, Slot};
+use crate::popup_drag_rules::{self, DropPreviewLayer};
+use crate::types::{DesktopWidget, DesktopWidgetType};
 use crate::widget_visibility_rules::should_render_widget;
-use crate::types::DesktopWidget;
+use crate::widgets::widget_base::WidgetInstance;
 
 fn color(r: f32, g: f32, b: f32, a: f32) -> D2D1_COLOR_F {
     D2D1_COLOR_F { r, g, b, a }
@@ -219,6 +225,345 @@ impl DesktopApp {
     }
 
     /// Legacy `DrawDynamicOverlays`.
+    /// Applies the popup opening animation transform around the popup rect.
+    fn begin_popup_animation_transform(
+        &self,
+        context: &ID2D1DeviceContext,
+        popup: RECT,
+    ) -> Option<Matrix3x2> {
+        let animation = self.popup_animation.get_visual();
+        if !animation.visible || animation.progress >= 1.0 {
+            return None;
+        }
+        let mut previous = Matrix3x2::identity();
+        // SAFETY: reads the current D2D transform.
+        unsafe { context.GetTransform(&mut previous) };
+        let mut origin = (
+            (popup.left + popup.right) as f32 * 0.5,
+            (popup.top + popup.bottom) as f32 * 0.5,
+        );
+        if self.popup_has_anchor {
+            origin.0 = (self.popup_anchor_point.x as f32)
+                .clamp(popup.left as f32, popup.right as f32);
+            origin.1 = (self.popup_anchor_point.y as f32)
+                .clamp(popup.top as f32, popup.bottom as f32);
+        }
+        let transform = crate::app::app_popup_render::scale_about_origin(
+            origin,
+            animation.scale,
+            &previous,
+        );
+        // SAFETY: applies the popup transform for the caller's scope.
+        unsafe { context.SetTransform(&transform) };
+        Some(previous)
+    }
+
+    fn widget_content_viewport(&self, instance_index: usize) -> RECT {
+        match &*self.widget_instances[instance_index] {
+            WidgetInstance::Collection(widget) => widget.content_viewport_rect(),
+            WidgetInstance::CollectionGroup(widget) => widget.content_viewport_rect(),
+            WidgetInstance::FileGroup(widget) => widget.content_viewport_rect(),
+            WidgetInstance::FileCategories(widget) => widget.content_viewport_rect(),
+            WidgetInstance::FolderMapping(widget) => widget.content_viewport_rect(),
+            WidgetInstance::LuaScript(_) | WidgetInstance::Guide(_) => RECT::default(),
+        }
+    }
+
+    fn widget_instance_for_container_data(&self, data: *mut DesktopWidget) -> Option<usize> {
+        let widget_index = self.widget_index_for_data_ptr(data)?;
+        self.widget_instance_index_for_data(widget_index)
+    }
+
+    /// Legacy `drawDropPreviewLayer`.
+    unsafe fn draw_drop_preview_layer(
+        &mut self,
+        context: &ID2D1DeviceContext,
+        hidden_mode: bool,
+        popup_layer: bool,
+    ) {
+        let Some(target_container) = self.drag_session.target_container() else {
+            return;
+        };
+        let target_slot = self.drag_session.target_slot();
+        let target_region = self.drag_session.target_region();
+        // OLE external drags join this check with `app_ole_drop_session`.
+        if !self.drag_session.is_active()
+            || (hidden_mode && !self.is_retained_container(target_container))
+            || target_region == HitRegion::None
+        {
+            return;
+        }
+
+        let open_popup_widget = self.get_open_popup_widget().cloned();
+        let popup_widget_ptr = open_popup_widget
+            .as_ref()
+            .map(|widget| widget as *const DesktopWidget as *mut DesktopWidget);
+        let popup_target = popup_widget_ptr.is_some_and(|widget_ptr| {
+            self.widget_data_for_container(target_container)
+                .is_some_and(|data| std::ptr::eq(data, widget_ptr))
+        }) && target_slot.is_some()
+            && {
+                let popup_slot = self
+                    .popup_drag_target_slot
+                    .as_ref()
+                    .map(|slot| slot.as_ref() as *const Slot as *mut Slot);
+                target_slot == popup_slot
+            };
+        if popup_drag_rules::resolve_drop_preview_layer(popup_target) != if popup_layer {
+            DropPreviewLayer::Popup
+        } else {
+            DropPreviewLayer::Background
+        } {
+            return;
+        }
+
+        let target_widget_data = self.widget_data_for_container(target_container);
+        let target_widget_type = target_widget_data.map(|data| {
+            // SAFETY: widget data lives in the app-owned model.
+            unsafe { (*data).widget_type }
+        });
+        let target_instance = target_widget_data.and_then(|data| self.widget_instance_for_container_data(data));
+        let source_list = self.drag_session.source_list();
+        let group_entry_target = target_widget_type.is_some_and(|widget_type| {
+            (source_list.has_collection_group_entries
+                && widget_type == DesktopWidgetType::CollectionGroup)
+                || (source_list.uses_file_group_source_insertion()
+                    && widget_type == DesktopWidgetType::FileGroup)
+        });
+
+        let mut clip_viewport = RECT::default();
+        let mut popup_target_rect = RECT::default();
+        if let Some(instance_index) = target_instance {
+            if !group_entry_target {
+                let body_rect = self.widget_instances[instance_index]
+                    .widget_container_ref()
+                    .map(crate::widgets::widget_base::WidgetContainer::body_rect)
+                    .unwrap_or_default();
+                if popup_target {
+                    if let Some(open_widget) = open_popup_widget.as_ref() {
+                        let popup = self.get_collection_popup_rect(open_widget);
+                        popup_target_rect = popup;
+                        clip_viewport = popup_drag_rules::expand_insertion_clip_horizontally(
+                            Self::get_collection_popup_content_rect(popup),
+                            popup,
+                            COLLECTION_POPUP_GAP_X / 2 + 2,
+                        );
+                    }
+                } else if target_widget_type == Some(DesktopWidgetType::Collection)
+                    && !target_widget_data.is_some_and(|data| {
+                        // SAFETY: widget data lives in the app-owned model.
+                        unsafe { (*data).scroll_container_mode }
+                    })
+                {
+                    // Collection widgets keep the default empty clip viewport.
+                } else {
+                    let mut viewport = self.widget_content_viewport(instance_index);
+                    viewport.left = body_rect.left;
+                    viewport.right = body_rect.right;
+                    clip_viewport = viewport;
+                }
+            }
+        }
+
+        let previous_transform = if popup_target {
+            self.begin_popup_animation_transform(context, popup_target_rect)
+        } else {
+            None
+        };
+        let clipped = !is_rect_empty(&clip_viewport);
+        if clipped {
+            let clip = D2D_RECT_F {
+                left: clip_viewport.left as f32,
+                top: clip_viewport.top as f32,
+                right: clip_viewport.right as f32,
+                bottom: clip_viewport.bottom as f32,
+            };
+            // SAFETY: paired with `PopAxisAlignedClip` below.
+            unsafe { context.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE) };
+        }
+
+        let render_target =
+            windows::core::Interface::cast::<ID2D1RenderTarget>(context).ok();
+        if let Some(slot) = target_slot {
+            if target_region == HitRegion::Handoff {
+                // SAFETY: the session target slot lives in the runtime tree.
+                let bounds = unsafe { (*slot).bounds() };
+                if let Some(render_target) = render_target.as_ref() {
+                    self.draw_d2d_rounded_rectangle_stroke_impl(
+                        render_target,
+                        bounds,
+                        6.0,
+                        color(0.20, 0.80, 0.40, 0.15),
+                        color(0.20, 0.80, 0.40, 0.60),
+                        2.0,
+                    );
+                }
+            } else if popup_target
+                && matches!(target_region, HitRegion::SortBefore | HitRegion::SortAfter)
+            {
+                // SAFETY: the popup-owned slot lives while the popup is open.
+                unsafe {
+                    (*slot).draw_drop_indicator(
+                        context,
+                        target_region,
+                        COLLECTION_POPUP_GAP_X as f32 * 0.5,
+                    );
+                }
+            } else {
+                // SAFETY: the target container lives in the runtime tree.
+                unsafe {
+                    (*target_container).draw_drop_preview(context, slot, target_region);
+                }
+            }
+        } else {
+            // SAFETY: the target container lives in the runtime tree.
+            unsafe {
+                (*target_container).draw_drop_preview(
+                    context,
+                    std::ptr::null_mut(),
+                    target_region,
+                );
+            }
+        }
+
+        if clipped {
+            // SAFETY: paired with the push above.
+            unsafe { context.PopAxisAlignedClip() };
+        }
+        if let Some(previous) = previous_transform {
+            // SAFETY: restores the transform captured above.
+            unsafe { context.SetTransform(&previous) };
+        }
+    }
+
+    /// Widget drag/resize preview and the below-popup drop preview layer.
+    ///
+    /// # Safety
+    /// `context` must be the frame's live D2D device context.
+    pub(crate) unsafe fn draw_dynamic_preview_layers(
+        &mut self,
+        context: &ID2D1DeviceContext,
+        hidden_mode: bool,
+    ) {
+        let Ok(render_target) =
+            windows::core::Interface::cast::<ID2D1RenderTarget>(context)
+        else {
+            return;
+        };
+
+        if matches!(
+            self.widget_action,
+            WidgetAction::Move | WidgetAction::Resize
+        ) && self.mouse_down_widget_index < self.widgets.len()
+        {
+            let target_index = self.widget_collection_group_target_index;
+            if self.widget_action == WidgetAction::Move
+                && target_index < self.widgets.len()
+                && matches!(
+                    self.widgets[target_index].widget_type,
+                    DesktopWidgetType::CollectionGroup | DesktopWidgetType::FileGroup
+                )
+            {
+                let mut target = self.widgets[target_index].bounds;
+                if let Some(instance_index) = self.widget_instance_index_for_data(target_index) {
+                    if let Some(container) = self.widget_instances[instance_index]
+                        .widget_container_ref()
+                    {
+                        target = container.frame_rect();
+                    }
+                }
+                let cell_scale = self.widgets[target_index].cell_scale;
+                let padding = crate::utils::scale_widget_cu(3.0, cell_scale);
+                target.left -= padding;
+                target.top -= padding;
+                target.right += padding;
+                target.bottom += padding;
+                self.draw_d2d_rounded_rectangle_stroke_impl(
+                    &render_target,
+                    target,
+                    crate::utils::scale_widget_cu(10.0, cell_scale) as f32,
+                    color(1.0, 0.72, 0.12, 0.14),
+                    color(1.0, 0.72, 0.12, 0.92),
+                    crate::utils::scale_widget_cu(2.5, cell_scale) as f32,
+                );
+            } else if self.widget_dock_target {
+                if self.widget_dock_target_container < self.dock_container_ptrs.len() {
+                    let dock = self.dock_container_ptrs[self.widget_dock_target_container]
+                        as *mut crate::core::dock::DockContainer;
+                    // SAFETY: dock containers live in the runtime tree.
+                    unsafe {
+                        (*dock).draw_insertion_preview(context, self.widget_dock_insert_index);
+                    }
+                }
+            } else {
+                let cell = self.widget_preview_cell.clone();
+                let span = self.widget_preview_span;
+                let preview_bounds =
+                    crate::app::grid_geometry::get_grid_rect(&self.grid_pages, &cell, span);
+
+                let mut widget_conflict = false;
+                for (index, widget) in self.widgets.iter().enumerate() {
+                    if index == self.mouse_down_widget_index {
+                        continue;
+                    }
+                    if !crate::widgets::collection_group_rules::should_occupy_desktop_grid(
+                        self.is_grouped_widget(widget),
+                    ) {
+                        continue;
+                    }
+                    if widget.grid_cell.page_id != cell.page_id {
+                        continue;
+                    }
+                    if cell.column + span.columns <= widget.grid_cell.column {
+                        continue;
+                    }
+                    if widget.grid_cell.column + widget.grid_span.columns <= cell.column {
+                        continue;
+                    }
+                    if cell.row + span.rows <= widget.grid_cell.row {
+                        continue;
+                    }
+                    if widget.grid_cell.row + widget.grid_span.rows <= cell.row {
+                        continue;
+                    }
+                    widget_conflict = true;
+                    break;
+                }
+
+                let ok = !widget_conflict && !cell.page_id.is_empty();
+                let (fill, border) = if ok {
+                    (color(0.39, 0.66, 1.0, 0.15), color(0.39, 0.66, 1.0, 0.75))
+                } else {
+                    (color(1.0, 0.30, 0.30, 0.18), color(1.0, 0.25, 0.25, 0.85))
+                };
+                self.draw_d2d_rounded_rectangle_stroke_impl(
+                    &render_target,
+                    preview_bounds,
+                    8.0,
+                    fill,
+                    border,
+                    2.0,
+                );
+            }
+        }
+
+        // SAFETY: forwarding the frame's live context.
+        unsafe { self.draw_drop_preview_layer(context, hidden_mode, false) };
+    }
+
+    /// Draws the popup-layer drop preview after the popup itself.
+    ///
+    /// # Safety
+    /// `context` must be the frame's live D2D device context.
+    pub(crate) unsafe fn draw_popup_drop_preview_layer(
+        &mut self,
+        context: &ID2D1DeviceContext,
+        hidden_mode: bool,
+    ) {
+        // SAFETY: forwarding the frame's live context.
+        unsafe { self.draw_drop_preview_layer(context, hidden_mode, true) };
+    }
+
     pub(crate) unsafe fn draw_dynamic_overlays(
         &mut self,
         context: &ID2D1DeviceContext,

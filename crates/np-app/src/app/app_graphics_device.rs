@@ -486,7 +486,7 @@ impl DesktopApp {
             self.brush_cache_context.set(context_key);
         }
         unsafe { self.draw_static_background(context, update_rect, hidden_mode) };
-        unsafe { self.draw_dynamic_overlays(context, hidden_mode) };
+        unsafe { self.draw_dynamic_preview_layers(context, hidden_mode) };
         if self.get_open_popup_widget().is_some()
             && (!hidden_mode || self.is_open_popup_retained())
         {
@@ -503,6 +503,10 @@ impl DesktopApp {
                 self.last_mouse_point = saved_mouse_point;
             }
         }
+        // A target resolved inside the open popup stays visible above it while
+        // every other target remains covered by the popup.
+        unsafe { self.draw_popup_drop_preview_layer(context, hidden_mode) };
+        unsafe { self.draw_dynamic_overlays(context, hidden_mode) };
         if hidden_mode && self.show_hidden_hint {
             unsafe { self.draw_hidden_hint_overlay(context) };
         }

@@ -1,7 +1,7 @@
 //! Port of the legacy `app_drop_execution.cpp` file-backed half.
 //!
-//! The internal drop plan and pending-landing cache land with the drag/drop
-//! suite; this module ports the Shell-backed copy/move/link materialization
+//! The internal drop plan lands with the drag/drop suite; this module ports the
+//! pending-landing cache and the Shell-backed copy/move/link materialization
 //! used by clipboard paste and file drops.
 
 use std::collections::{HashMap, HashSet};
@@ -14,6 +14,7 @@ use windows::Win32::Storage::FileSystem::{
 use windows::Win32::System::Com::{
     CoCreateInstance, IPersistFile, CLSCTX_INPROC_SERVER,
 };
+use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::UI::Shell::{
     IShellLinkW, SHGetSpecialFolderPathW, CSIDL_DESKTOPDIRECTORY, FOF_NOCONFIRMATION,
     FOF_NOCONFIRMMKDIR, FOF_NOERRORUI, FOF_RENAMEONCOLLISION, FO_COPY, FO_MOVE,
@@ -21,7 +22,9 @@ use windows::Win32::UI::Shell::{
 
 use crate::app::app_shell_file_operation::ShellFileCompletion;
 use crate::app::desktop_app::{wide_z, DesktopApp};
-use crate::core::drop_model::{DragSourceList, DropAction};
+use crate::core::drop_model::{
+    DragSourceList, DropAction, DropLandingKind, DropPreviewList, PendingLandingEntry,
+};
 use crate::folder_self_drop_rules;
 use crate::shell_file_operation_worker::ShellFileOperationStep;
 use crate::utils::{paths_equal_insensitive, trim_trailing_path_separators};
@@ -113,6 +116,59 @@ impl DesktopApp {
             }
         }
         folder_self_drop_rules::is_self_contained_folder_drop(&candidates, target_folder)
+    }
+
+    /// Legacy `StorePendingLandingCache`.
+    pub(crate) fn store_pending_landing_cache(
+        &mut self,
+        source_list: &DragSourceList,
+        preview: &DropPreviewList,
+        existing_keys: &HashSet<String>,
+        created_paths_by_source: Option<&HashMap<usize, String>>,
+    ) {
+        self.pending_landing_cache.clear();
+        self.pending_landing_cache.existing_desktop_keys = existing_keys.clone();
+        // SAFETY: reads the system tick counter.
+        self.pending_landing_cache.tick = unsafe { GetTickCount() };
+
+        for landing in &preview.landings {
+            if landing.kind != DropLandingKind::DesktopCell
+                && landing.kind != DropLandingKind::WidgetIndex
+            {
+                continue;
+            }
+            let Some(source) = source_list
+                .entries
+                .iter()
+                .find(|entry| entry.source_index == landing.source_index)
+            else {
+                continue;
+            };
+
+            let mut entry = PendingLandingEntry {
+                source_index: source.source_index,
+                action: preview.action,
+                kind: landing.kind,
+                source_path: source.file_path.clone(),
+                source_name: if source.file_path.is_empty() {
+                    source.display_name.clone()
+                } else {
+                    file_name_from_path(&source.file_path)
+                },
+                cell: landing.cell.clone(),
+                insert_index: landing.insert_index,
+                widget: landing.widget,
+                widget_id: landing.widget_id.clone(),
+                ..Default::default()
+            };
+            if let Some(created_paths) = created_paths_by_source {
+                if let Some(created) = created_paths.get(&source.source_index) {
+                    entry.created_path = created.clone();
+                }
+            }
+            self.pending_landing_cache.entries.push(entry);
+        }
+        self.pending_landing_cache.active = !self.pending_landing_cache.entries.is_empty();
     }
 
     /// Legacy `MaterializeFilesToDesktop`.

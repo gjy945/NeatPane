@@ -46,7 +46,7 @@
 - [ ] `src/app/app_drop_data_extraction.cpp` → `crates/np-app/src/app/app_drop_data_extraction.rs`
 - [~] `src/app/app_drop_execution.cpp` → `crates/np-app/src/app/app_drop_execution.rs`（文件落地 MaterializeFilesToDesktop/Folder 完成；内部拖放计划与 pending landing 待拖拽套件）
 - [x] `src/app/app_drop_preview.cpp` → `crates/np-app/src/app/app_drop_preview.rs`
-- [ ] `src/app/app_drop_render.cpp` → `crates/np-app/src/app/app_drop_render.rs`
+- [~] `src/app/app_drop_render.cpp` → `crates/np-app/src/app/app_drop_render.rs`（预览绘制/缓存/挂起落地已完成；OLE 外部拖拽计数与外部拖拽激活判断待 OLE 套件）
 - [ ] `src/app/app_floating_dock_interaction.cpp` → `crates/np-app/src/app/app_floating_dock_interaction.rs`
 - [~] `src/app/app_floating_dock_lifecycle.cpp` → `crates/np-app/src/app/app_floating_dock_lifecycle.rs`
 - [ ] `src/app/app_floating_dock_render.cpp` → `crates/np-app/src/app/app_floating_dock_render.rs`
@@ -97,7 +97,7 @@
 - [~] `src/app/app_render_geometry.cpp` → `crates/np-app/src/app/app_render_geometry.rs`（图标/文字/选中框几何已移）
 - [~] `src/app/app_render_primitives.cpp` → `crates/np-app/src/app/app_render_primitives.rs`
 - [~] `src/app/app_run.cpp` → `crates/np-app/src/app/app_run.rs`
-- [~] `src/app/app_scene_render.cpp` → `crates/np-app/src/app/app_scene_render.rs`（图标/组件/Dock/拖拽/框选/集合弹窗已移；Lua 面板、拖放预览层、页面导航待移）
+- [~] `src/app/app_scene_render.cpp` → `crates/np-app/src/app/app_scene_render.rs`（图标/组件/Dock/拖拽/框选/集合弹窗/组件移动预览与拖放预览层已移；Lua 面板、弹窗内框选动画、页面导航待移）
 - [~] `src/app/app_scroll_interaction.cpp` → `crates/np-app/src/app/app_scroll_interaction.rs`（Dock/组件/集合弹窗滚轮已移，Lua 面板/快捷导航待移）
 - [~] `src/app/app_selection_interaction.cpp` → `crates/np-app/src/app/app_selection_interaction.rs`（选择/框选/键盘导航上下文已移，组件内框选选择细节待移）
 - [~] `src/app/app_settings_apply.cpp` → `crates/np-app/src/app/app_settings_apply.rs`（设置应用/保留元素/隐藏提示已移，Lua 面板联动待移）

@@ -729,23 +729,25 @@ impl DesktopHost for DesktopApp {
     #[allow(clippy::too_many_arguments)]
     fn cached_desktop_drop_preview(
         &self,
-        _has_item_drag: bool,
-        _source: &DragSourceList,
-        _target: ContainerPtr,
-        _slot: Option<*mut Slot>,
-        _region: HitRegion,
-        _mods: i32,
-        _point: POINT,
+        has_item_drag: bool,
+        source: &DragSourceList,
+        target: ContainerPtr,
+        slot: Option<*mut Slot>,
+        region: HitRegion,
+        mods: i32,
+        point: POINT,
     ) -> DropPreviewList {
-        DropPreviewList::default()
+        DesktopApp::get_cached_desktop_drop_preview(
+            self, has_item_drag, source, target, slot, region, mods, point,
+        )
     }
 
     fn draw_desktop_drop_preview_list(
         &self,
-        _ctx: &ID2D1DeviceContext,
-        _preview: &DropPreviewList,
+        ctx: &ID2D1DeviceContext,
+        preview: &DropPreviewList,
     ) {
-        // Lands with `app_drop_render.rs`.
+        DesktopApp::draw_desktop_drop_preview_impl(self, ctx, preview);
     }
 
     fn draw_d2d_rounded_rectangle_stroke(

@@ -650,6 +650,12 @@ pub fn is_translation_value(key: &str, value: &str) -> bool {
     LOCALE.with(|locale| locale.borrow().is_translation_value(key, value))
 }
 
+/// Lists every distinct translation of `key`.
+#[must_use]
+pub fn translation_values(key: &str) -> Vec<String> {
+    LOCALE.with(|locale| locale.borrow().translation_values(key))
+}
+
 /// Returns the NUL-terminated wide translation for `key`.
 #[must_use]
 pub fn tr_w(key: &str) -> Vec<u16> {
