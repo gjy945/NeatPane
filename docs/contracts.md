@@ -99,8 +99,11 @@ surface registers an OLE drop target so files dragged from Explorer are moved
 into the desktop folder. A double click on empty background hides or restores
 the item layer. The desktop has two pages when imported collections exist:
 collection members and virtual items on the first, documents inside the legacy
-"桌面文件" card on the second — a six-column card at column 7 with a search
-field, category tab row and a six-row icon grid, its title in the bottom bar.
+"桌面文件" card on the second — a six-column card at column 7 with an inline
+search field, category tab row and a six-row icon grid, its title in the bottom
+bar. Clicking the search box floats a themed edit control over it; `EN_CHANGE`
+is posted to the desktop loop, which emits `SetFileSearch` and rebuilds the
+card live. The tabs emit `SetFileTab` with the same immediate refresh.
 The wheel or the context menu switches pages (新增页 adds empty pages). The
 dock shows every entry of its collection in one centred row, matching the
 legacy dock.

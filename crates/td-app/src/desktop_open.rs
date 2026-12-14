@@ -600,6 +600,7 @@ impl DesktopController {
             grids: scene.grids,
             widgets: scene.widgets,
             collections: self.collection_views(&items),
+            search_text: self.file_search.clone(),
             page: self.page as u32,
             page_count: self.page_count() as u32,
         }

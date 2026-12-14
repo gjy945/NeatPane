@@ -26,13 +26,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetMessageW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsDialogMessageW,
     KillTimer, PostQuitMessage, RegisterClassW, SendMessageW, SetForegroundWindow, SetTimer,
     SetWindowTextW, ShowWindow, TranslateMessage, WindowFromPoint, HMENU, MSG, SW_SHOW,
-    WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_HOTKEY, WM_LBUTTONDBLCLK,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONUP, WM_SETFONT, WM_TIMER,
-    WNDCLASSW, WS_CAPTION, WS_CHILD, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_OVERLAPPED,
-    WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
+    WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_HOTKEY, WM_KEYDOWN,
+    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONUP,
+    WM_SETFONT, WM_TIMER, WNDCLASSW, WS_CAPTION, WS_CHILD, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME,
+    WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
 };
 
 use crate::collection_popup;
+use crate::inline_search::{self, InlineSearch};
 use crate::menu::MenuItem;
 use crate::tray::{TrayIcon, TRAY_SETTINGS_MESSAGE};
 use crate::windows::{WindowsDesktopHost, WindowsRenderBackend};
@@ -41,6 +42,8 @@ use crate::{
     ItemSlot, ItemVisual, PageGrid, RenderBackend, RenderError, SortKey, SurfaceConfig,
     WidgetVisual,
 };
+
+const VK_ESCAPE: usize = 0x1B;
 
 /// Synthetic identity prefix for an overflowing collection's "all" tile.
 const COLLECTION_ALL_PREFIX: &str = "collection-all::";
@@ -365,6 +368,8 @@ pub struct DesktopSession {
     widgets: Vec<WidgetVisual>,
     grids: Vec<PageGrid>,
     collections: Vec<CollectionView>,
+    search_edit: Option<InlineSearch>,
+    files_search: String,
     hovered: Option<String>,
     selected: Option<String>,
     dock_base: std::collections::HashMap<String, Rect>,
@@ -393,6 +398,8 @@ impl DesktopSession {
             widgets: Vec::new(),
             grids: Vec::new(),
             collections: Vec::new(),
+            search_edit: None,
+            files_search: String::new(),
             hovered: None,
             selected: None,
             dock_base: std::collections::HashMap::new(),
@@ -413,6 +420,7 @@ impl DesktopSession {
 
     /// (Re)attaches to `Progman`/`WorkerW` and rebuilds every surface.
     pub fn attach(&mut self) -> Result<(), RenderError> {
+        self.close_search_edit();
         self.surfaces.clear();
         self.backend = None;
 
@@ -571,6 +579,10 @@ impl DesktopSession {
         self.widgets = update.widgets;
         self.grids = update.grids;
         self.collections = update.collections;
+        self.files_search = update.search_text;
+        if update.page as usize != self.page {
+            self.close_search_edit();
+        }
         self.page = update.page as usize;
         self.page_count = (update.page_count as usize).max(1);
         if self
@@ -665,6 +677,16 @@ impl DesktopSession {
                     result = Err(error);
                     break;
                 }
+            } else if message.message == inline_search::CHANGED_MESSAGE {
+                self.sync_inline_search();
+            } else if message.message == WM_KEYDOWN
+                && self
+                    .search_edit
+                    .as_ref()
+                    .is_some_and(|search| message.hwnd == search.edit)
+                && (message.wParam.0 & 0xFFFF) == VK_ESCAPE
+            {
+                self.close_search_edit();
             } else {
                 self.handle_input(&message);
             }
@@ -806,6 +828,9 @@ impl DesktopSession {
                     self.open_any(hwnd, id)
                 } else {
                     self.hidden = !self.hidden;
+                    if self.hidden {
+                        self.close_search_edit();
+                    }
                     self.apply_items();
                     None
                 }
@@ -1006,10 +1031,42 @@ impl DesktopSession {
             return None;
         }
         if (6.0..36.0).contains(&local_y) {
-            let text = prompt_text(hwnd, "搜索", "")?;
-            return self.emit(DesktopAction::SetFileSearch { text });
+            if let Some(search) = self.search_edit.as_ref() {
+                search.focus();
+                return None;
+            }
+            let rect = RECT {
+                left: widget.bounds.left + (10.0 * scale) as i32,
+                top: widget.bounds.top + (6.0 * scale) as i32,
+                right: widget.bounds.right - (10.0 * scale) as i32,
+                bottom: widget.bounds.top + (36.0 * scale) as i32,
+            };
+            let initial = self.files_search.clone();
+            self.search_edit = inline_search::open(hwnd, rect, scale, &initial);
+            return None;
         }
         None
+    }
+
+    /// Pushes the inline search text into the controller as the user types.
+    fn sync_inline_search(&mut self) {
+        let Some(search) = self.search_edit.as_ref() else {
+            return;
+        };
+        let text = search.text();
+        if text == self.files_search {
+            return;
+        }
+        self.files_search.clone_from(&text);
+        if let Some(update) = self.emit(DesktopAction::SetFileSearch { text }) {
+            self.apply_update(update);
+        }
+    }
+
+    fn close_search_edit(&mut self) {
+        if let Some(search) = self.search_edit.take() {
+            inline_search::close(search);
+        }
     }
 
     fn open(&self, id: String) -> Option<DesktopUpdate> {

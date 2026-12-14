@@ -17,6 +17,8 @@ mod contract;
 #[cfg(windows)]
 mod desktop;
 #[cfg(windows)]
+mod inline_search;
+#[cfg(windows)]
 mod menu;
 #[cfg(windows)]
 mod surface;

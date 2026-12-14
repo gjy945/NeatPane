@@ -191,6 +191,8 @@ pub struct DesktopUpdate {
     pub widgets: Vec<WidgetVisual>,
     /// Overflowing collections reachable from their "all" tiles.
     pub collections: Vec<CollectionView>,
+    /// Active page-two search text.
+    pub search_text: String,
     /// Zero-based page currently shown.
     pub page: u32,
     /// Number of pages the desktop currently has.
