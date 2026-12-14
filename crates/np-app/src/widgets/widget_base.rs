@@ -191,6 +191,8 @@ pub trait WidgetApp: ItemRenderHost {
     );
     /// Fluent glyph text format used by widget buttons.
     fn fluent_icon_text_format(&self) -> Option<IDWriteTextFormat>;
+    /// Category rules used by category-aware widgets.
+    fn category_settings(&self) -> crate::category_settings::CategorySettings;
     /// Draws the shared widget panel background, border and backdrop.
     #[allow(clippy::too_many_arguments)]
     fn draw_widget_panel_background(
