@@ -65,6 +65,7 @@ pub mod shell_item_visibility;
 pub mod shortcut_application_rules;
 pub mod single_instance;
 pub mod system_snapshot;
+pub mod taskbar_dynamic;
 pub mod taskbar_hook;
 pub mod taskbar_hook_protocol;
 pub mod types;

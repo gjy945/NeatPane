@@ -213,13 +213,13 @@
 
 ## taskbar_dynamic（2 个文件）
 
-- [ ] `src/taskbar_dynamic/search_visibility_detector.cpp` → `crates/np-app/src/taskbar_dynamic/search_visibility_detector.rs`
-- [ ] `src/taskbar_dynamic/search_visibility_detector.h`（声明，并入对应 `.rs`）
+- [x] `src/taskbar_dynamic/search_visibility_detector.cpp` → `crates/np-app/src/taskbar_dynamic/search_visibility_detector.rs`
+- [x] `src/taskbar_dynamic/search_visibility_detector.h`（声明，并入对应 `.rs`）
 
 ## src 根目录（116 个文件）
 
 - [x] `src/atomic_file.cpp` → `crates/np-app/src/atomic_file.rs`
-- [ ] `src/atomic_file.h`（声明，并入对应 `.rs`）
+- [x] `src/atomic_file.h`（声明，并入对应 `.rs`）
 - [x] `src/autostart_task.cpp` → `crates/np-app/src/autostart_task.rs`
 - [x] `src/autostart_task.h`（声明，并入对应 `.rs`）
 - [x] `src/calendar_service.cpp` → `crates/np-app/src/calendar_service.rs`
