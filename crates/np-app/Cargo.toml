@@ -23,6 +23,8 @@ windows-future = "0.3.2"
 windows = { version = "0.62", features = [
     "ApplicationModel",
     "Media_Control",
+    "Win32_Media_Audio",
+    "Win32_Media_Audio_Endpoints",
     "Foundation",
     "Win32_Foundation",
     "Win32_Globalization",
