@@ -201,8 +201,8 @@
 
 ## settings（3 个文件）
 
-- [ ] `src/settings/web_settings_bridge.cpp` → `crates/np-app/src/settings/web_settings_bridge.rs`
-- [ ] `src/settings/web_settings_bridge.h`（声明，并入对应 `.rs`）
+- [x] `src/settings/web_settings_bridge.cpp` → `crates/np-app/src/settings/web_settings_bridge.rs`
+- [x] `src/settings/web_settings_bridge.h`（声明，并入对应 `.rs`）
 - [ ] `src/settings/web_settings_commands.cpp` → `crates/np-app/src/settings/web_settings_commands.rs`
 
 ## taskbar_hook（3 个文件）

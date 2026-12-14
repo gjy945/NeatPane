@@ -61,6 +61,7 @@ pub mod quick_navigation_rules;
 pub mod resource;
 pub mod right_click_contract;
 pub mod search_match;
+pub mod settings;
 pub mod shell_context_menu_invoke;
 pub mod shell_context_menu_site;
 pub mod shell_file_operation_worker;
