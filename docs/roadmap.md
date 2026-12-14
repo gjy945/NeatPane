@@ -251,6 +251,12 @@ settings, packages and widget storage.
 
 ### Phase 8 — Taskbar hook
 
+Delivered so far:
+
+- versioned 64-byte shared-memory state (`magic`, version, generation, checksum)
+  and fixed mapping/event names in `td-core::hook`;
+- DLL exports for protocol version, magic and state length.
+
 Deliverables:
 
 - `hook-dll` with a versioned shared-memory protocol and per-taskbar appearance;

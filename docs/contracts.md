@@ -178,6 +178,18 @@ missing results simply omit Everything. `td-app --search TEXT` combines desktop
 items, applications and Everything results, de-duplicates paths and prints the
 top 20.
 
+## Taskbar hook (`hook-dll`)
+
+`td_core::hook` defines a 64-byte, versioned shared-memory state with magic
+`NPHK`, protocol version, generation counter, and a taskbar appearance
+(enabled, style, ARGB tint, opacity, corner radius). A trailing FNV-1a checksum
+covers the header, so a torn or foreign mapping is rejected instead of applied.
+The mapping and event names are fixed strings (`Local\\NeatPane.TaskbarHook.*`);
+no pointers cross the boundary. The DLL exports `NeatPaneHookProtocolVersion`,
+`NeatPaneHookMagic` and `NeatPaneHookStateLength` so the application can verify
+a loaded module. Taskbar subclassing and appearance application remain in the
+hook milestone.
+
 ## Next steps
 
 - Connect the media worker to the wallpaper rule arbitration in `td-core`.

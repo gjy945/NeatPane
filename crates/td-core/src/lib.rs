@@ -5,12 +5,17 @@
 //! shell integration consume these types through safe APIs.
 
 pub mod geometry;
+pub mod hook;
 pub mod items;
 pub mod layout;
 pub mod persistence;
 pub mod wallpaper;
 
 pub use geometry::{Dpi, Point, Rect, Size};
+pub use hook::{
+    HookError, HookState, TaskbarAppearance, TaskbarStyle, HOOK_ACK_EVENT, HOOK_MAGIC,
+    HOOK_MAPPING_NAME, HOOK_PROTOCOL_VERSION, HOOK_STATE_LEN, HOOK_UPDATE_EVENT,
+};
 pub use items::{DesktopItem, ItemId, ItemKind, ItemPlacement, PlacedItem, SavedPlacement};
 pub use layout::{
     GridCell, GridMetrics, GridOccupancy, GridPage, GridSpan, Layout, LayoutError, Monitor,

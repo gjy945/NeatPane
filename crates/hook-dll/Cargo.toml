@@ -12,3 +12,4 @@ description = "Minimal taskbar hook DLL for NeatPane"
 crate-type = ["cdylib"]
 
 [dependencies]
+td-core = { path = "../td-core" }
