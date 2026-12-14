@@ -258,8 +258,10 @@ impl DesktopApp {
                 self.begin_rename_selected(dock_rename_anchor);
             }
             CONTEXT_CUT_COMMAND | CONTEXT_COPY_COMMAND => {
-                // The OLE clipboard payload is ported with
-                // `app_clipboard_interaction.cpp`.
+                self.copy_cut_selected_desktop_items(matches!(
+                    command,
+                    crate::app::app_context_commands::CONTEXT_CUT_COMMAND
+                ));
             }
             CONTEXT_DELETE_COMMAND => {
                 self.queue_selected_desktop_delete(item_index);

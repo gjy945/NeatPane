@@ -25,7 +25,7 @@
 - [ ] `src/app/app_animation_scheduler.cpp` → `crates/np-app/src/app/app_animation_scheduler.rs`
 - [ ] `src/app/app_background_menu.cpp` → `crates/np-app/src/app/app_background_menu.rs`
 - [~] `src/app/app_bitmap_cache.cpp` → `crates/np-app/src/app/app_bitmap_cache.rs`（HBITMAP→D2D 位图缓存与美化入口已移）
-- [ ] `src/app/app_clipboard_interaction.cpp` → `crates/np-app/src/app/app_clipboard_interaction.rs`
+- [~] `src/app/app_clipboard_interaction.cpp` → `crates/np-app/src/app/app_clipboard_interaction.rs`（剪贴板复制/剪切/粘贴/删除完成；dock 弹窗与浮动 dock 分支待对应套件）
 - [ ] `src/app/app_composition_animation_overlay.cpp` → `crates/np-app/src/app/app_composition_animation_overlay.rs`
 - [~] `src/app/app_container_navigation.cpp` → `crates/np-app/src/app/app_container_navigation.rs`（进入/退出组件、打开成员与选中项已移，集合弹窗衔接待移）
 - [~] `src/app/app_data_object.cpp` → `crates/np-app/src/app/app_data_object.rs`（收集键缓存与拖拽目标点已移，IDataObject 构造待移）
@@ -44,7 +44,7 @@
 - [ ] `src/app/app_drag_lifecycle.cpp` → `crates/np-app/src/app/app_drag_lifecycle.rs`
 - [ ] `src/app/app_drag_target_update.cpp` → `crates/np-app/src/app/app_drag_target_update.rs`
 - [ ] `src/app/app_drop_data_extraction.cpp` → `crates/np-app/src/app/app_drop_data_extraction.rs`
-- [ ] `src/app/app_drop_execution.cpp` → `crates/np-app/src/app/app_drop_execution.rs`
+- [~] `src/app/app_drop_execution.cpp` → `crates/np-app/src/app/app_drop_execution.rs`（文件落地 MaterializeFilesToDesktop/Folder 完成；内部拖放计划与 pending landing 待拖拽套件）
 - [ ] `src/app/app_drop_preview.cpp` → `crates/np-app/src/app/app_drop_preview.rs`
 - [ ] `src/app/app_drop_render.cpp` → `crates/np-app/src/app/app_drop_render.rs`
 - [ ] `src/app/app_floating_dock_interaction.cpp` → `crates/np-app/src/app/app_floating_dock_interaction.rs`

@@ -38,6 +38,8 @@ pub mod app_run;
 pub mod app_context_commands;
 pub mod app_item_menu;
 pub mod app_item_sorting;
+pub mod app_drop_execution;
+pub mod app_clipboard_interaction;
 pub mod app_rename_begin;
 pub mod app_rename_commit;
 pub mod app_rename_editor;

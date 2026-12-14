@@ -96,11 +96,6 @@ impl DesktopApp {
         None
     }
 
-    /// `SuppressDesktopWidgetDragTargets` (external-drag state is not ported yet).
-    #[must_use]
-    pub(crate) fn suppress_desktop_widget_drag_targets(&self) -> bool {
-        false
-    }
 }
 
 fn point_from_lparam(lparam: isize) -> POINT {

@@ -243,7 +243,7 @@ impl DesktopApp {
 
         // SAFETY: plain key-state queries.
         let ctrl = (unsafe { GetAsyncKeyState(VK_CONTROL.0 as i32) } as u16 & 0x8000) != 0;
-        let _shift = (unsafe { GetAsyncKeyState(VK_SHIFT.0 as i32) } as u16 & 0x8000) != 0;
+        let shift = (unsafe { GetAsyncKeyState(VK_SHIFT.0 as i32) } as u16 & 0x8000) != 0;
 
         match key {
             k if k == VK_F2.0 as usize => {
@@ -258,23 +258,31 @@ impl DesktopApp {
                 self.reload_items();
             }
             k if k == VK_DELETE.0 as usize => {
-                // Dock return and shell delete are ported with
-                // `app_dock_drop.cpp` / `app_shell_file_operation.cpp`.
+                // Returning selected Dock items to the desktop lands with the
+                // Dock drop suite.
+                if self.delete_selected_folder_entries(shift) {
+                    // handled folder entries
+                } else {
+                    self.delete_selected_desktop_items(shift);
+                }
             }
             k if k == b'C' as usize => {
-                if ctrl {
+                if ctrl && !self.copy_cut_selected_folder_entries(false) {
                     self.invoke_selected_shell_verb("copy");
                 }
             }
             k if k == b'X' as usize => {
-                if ctrl {
-                    // Shell cut through `OleSetClipboard` is ported with the
-                    // OLE drag/drop suite.
+                if ctrl && !self.copy_cut_selected_folder_entries(true) {
+                    self.copy_cut_selected_desktop_items(true);
                 }
             }
             k if k == b'V' as usize => {
-                if ctrl {
-                    // Clipboard paste is ported with the OLE suite.
+                if ctrl
+                    && !self.paste_clipboard_to_folder_mapping(
+                        self.find_folder_mapping_shortcut_target(),
+                    )
+                {
+                    self.paste_clipboard_to_desktop();
                 }
             }
             k if k == b'A' as usize => {
