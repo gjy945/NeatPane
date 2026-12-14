@@ -12,17 +12,36 @@ use td_core::{load_json, save_json_atomic};
 const FILE_NAME: &str = "collections.json";
 const SCHEMA_VERSION: u32 = 1;
 
-/// One collection panel.
+/// How a collection is drawn.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GroupKind {
+    /// A panel behind a block of grid cells.
+    #[default]
+    Panel,
+    /// A bottom dock bar whose entries launch on a single click.
+    Dock,
+}
+
+/// One collection panel or dock.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CollectionGroup {
     /// Title from the old layout.
     pub title: String,
-    /// Monitor that shows the panel.
+    /// Monitor that shows the group.
     pub monitor_id: String,
-    /// First grid column of the panel.
+    /// How the group is drawn.
+    #[serde(default)]
+    pub kind: GroupKind,
+    /// First grid column of a panel.
+    #[serde(default)]
     pub column: u32,
-    /// Number of grid columns covered.
+    /// Number of grid columns covered by a panel.
+    #[serde(default)]
     pub width: u32,
+    /// Member item identities, used by dock groups.
+    #[serde(default)]
+    pub item_ids: Vec<String>,
 }
 
 /// On-disk document.

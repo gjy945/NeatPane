@@ -131,6 +131,9 @@ pub struct ItemVisual {
     pub icon: Option<Arc<IconImage>>,
     /// Grid position, used for drag-and-drop.
     pub slot: Option<ItemSlot>,
+    /// Whether this is a dock entry: it opens on a single click and never
+    /// moves on the grid.
+    pub dock: bool,
 }
 
 /// A grid page exposed to the session for drop targeting.

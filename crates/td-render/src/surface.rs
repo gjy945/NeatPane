@@ -107,6 +107,8 @@ pub(crate) struct WindowsSurface {
     d2d_context: ID2D1DeviceContext,
     _dwrite_factory: IDWriteFactory,
     text_format: IDWriteTextFormat,
+    item_text_format: IDWriteTextFormat,
+    panel_title_format: IDWriteTextFormat,
     widget_text_format: IDWriteTextFormat,
     swap_chain: IDXGISwapChain1,
     _device: ID3D11Device,
@@ -353,6 +355,71 @@ fn build_surface(
             .map_err(platform)?;
     }
 
+    let item_text_format = unsafe {
+        dwrite_factory.CreateTextFormat(
+            windows::core::w!("Segoe UI"),
+            None::<&windows::Win32::Graphics::DirectWrite::IDWriteFontCollection>,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL,
+            12.0,
+            windows::core::w!("zh-CN"),
+        )
+    }
+    .map_err(platform)?;
+    let item_ellipsis: IDWriteInlineObject =
+        unsafe { dwrite_factory.CreateEllipsisTrimmingSign(&item_text_format) }
+            .map_err(platform)?;
+    // SAFETY: the format and trimming sign are created above and not shared.
+    unsafe {
+        item_text_format
+            .SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)
+            .map_err(platform)?;
+        item_text_format
+            .SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR)
+            .map_err(platform)?;
+        item_text_format
+            .SetWordWrapping(windows::Win32::Graphics::DirectWrite::DWRITE_WORD_WRAPPING_WRAP)
+            .map_err(platform)?;
+        item_text_format
+            .SetTrimming(
+                &windows::Win32::Graphics::DirectWrite::DWRITE_TRIMMING {
+                    granularity:
+                        windows::Win32::Graphics::DirectWrite::DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                    delimiter: 0,
+                    delimiterCount: 0,
+                },
+                &item_ellipsis,
+            )
+            .map_err(platform)?;
+    }
+
+    let panel_title_format = unsafe {
+        dwrite_factory.CreateTextFormat(
+            windows::core::w!("Segoe UI"),
+            None::<&windows::Win32::Graphics::DirectWrite::IDWriteFontCollection>,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL,
+            12.0,
+            windows::core::w!("zh-CN"),
+        )
+    }
+    .map_err(platform)?;
+    // SAFETY: the format belongs to this factory and is not shared across
+    // threads.
+    unsafe {
+        panel_title_format
+            .SetTextAlignment(windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_ALIGNMENT_TRAILING)
+            .map_err(platform)?;
+        panel_title_format
+            .SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR)
+            .map_err(platform)?;
+        panel_title_format
+            .SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)
+            .map_err(platform)?;
+    }
+
     let widget_text_format = unsafe {
         dwrite_factory.CreateTextFormat(
             windows::core::w!("Segoe UI"),
@@ -409,6 +476,8 @@ fn build_surface(
         d2d_target,
         _dwrite_factory: dwrite_factory,
         text_format,
+        item_text_format,
+        panel_title_format,
         widget_text_format,
         dcomp_device,
         dcomp_target,
@@ -635,9 +704,6 @@ impl WindowsSurface {
     }
 
     fn render(&mut self) -> Result<(), RenderError> {
-        let width = self.width as f32 * 96.0 / self.dpi.x.max(1) as f32;
-        let height = self.height as f32 * 96.0 / self.dpi.y.max(1) as f32;
-
         let transparent = D2D1_COLOR_F {
             r: 0.0,
             g: 0.0,
@@ -650,11 +716,17 @@ impl WindowsSurface {
             b: 0.07,
             a: 1.0,
         };
-        let panel_color = D2D1_COLOR_F {
-            r: 0.01,
-            g: 0.02,
-            b: 0.03,
-            a: 0.08,
+        let bar_color = D2D1_COLOR_F {
+            r: 0.05,
+            g: 0.045,
+            b: 0.075,
+            a: 0.55,
+        };
+        let edge_color = D2D1_COLOR_F {
+            r: 1.0,
+            g: 1.0,
+            b: 1.0,
+            a: 0.12,
         };
         let card_color = D2D1_COLOR_F {
             r: 1.0,
@@ -708,10 +780,25 @@ impl WindowsSurface {
         // Create brushes before BeginDraw so a failure cannot leave the target
         // inside a draw block.
         // SAFETY: the render target is live and used on the creating thread.
-        let (panel, card, label, file, folder, shortcut, other, selected_card, selected_outline) = unsafe {
-            let panel = self
+        let (
+            bar,
+            card,
+            edge,
+            label,
+            file,
+            folder,
+            shortcut,
+            other,
+            selected_card,
+            selected_outline,
+        ) = unsafe {
+            let bar = self
                 .d2d_target
-                .CreateSolidColorBrush(&panel_color, None)
+                .CreateSolidColorBrush(&bar_color, None)
+                .map_err(platform)?;
+            let edge = self
+                .d2d_target
+                .CreateSolidColorBrush(&edge_color, None)
                 .map_err(platform)?;
             let card = self
                 .d2d_target
@@ -746,8 +833,9 @@ impl WindowsSurface {
                 .CreateSolidColorBrush(&selected_outline_color, None)
                 .map_err(platform)?;
             (
-                panel,
+                bar,
                 card,
+                edge,
                 label,
                 file,
                 folder,
@@ -768,14 +856,6 @@ impl WindowsSurface {
                 self.d2d_target.Clear(Some(&opaque));
             }
 
-            let full = D2D_RECT_F {
-                left: 0.0,
-                top: 0.0,
-                right: width,
-                bottom: height,
-            };
-            self.d2d_target.FillRectangle(&full, &panel);
-
             let scale_x = 96.0 / self.dpi.x.max(1) as f32;
             let scale_y = 96.0 / self.dpi.y.max(1) as f32;
             for widget in &self.widgets {
@@ -793,14 +873,30 @@ impl WindowsSurface {
                         right: right - 2.0,
                         bottom: bottom - 2.0,
                     },
-                    radiusX: 12.0,
-                    radiusY: 12.0,
+                    radiusX: 20.0,
+                    radiusY: 20.0,
                 };
-                self.d2d_target.FillRoundedRectangle(&shape, &card);
+                self.d2d_target.FillRoundedRectangle(&shape, &bar);
                 self.d2d_target
-                    .DrawRoundedRectangle(&shape, &selected_outline, 1.0, None);
+                    .DrawRoundedRectangle(&shape, &edge, 1.0, None);
 
-                if !widget.lines.is_empty() {
+                if widget.lines.is_empty() {
+                    let title: Vec<u16> = widget.title.encode_utf16().collect();
+                    let title_rect = D2D_RECT_F {
+                        left: left + 12.0,
+                        top: bottom - 26.0,
+                        right: right - 12.0,
+                        bottom: bottom - 8.0,
+                    };
+                    self.d2d_target.DrawText(
+                        &title,
+                        &self.panel_title_format,
+                        &title_rect,
+                        &label,
+                        D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                        DWRITE_MEASURING_MODE_NATURAL,
+                    );
+                } else {
                     let title: Vec<u16> = widget.title.encode_utf16().collect();
                     let title_rect = D2D_RECT_F {
                         left: left + 12.0,
@@ -872,7 +968,11 @@ impl WindowsSurface {
                         .DrawRoundedRectangle(&card_shape, &selected_outline, 1.5, None);
                 }
 
-                let icon_size = (item_width * 0.42).clamp(20.0, 40.0);
+                let icon_size = if item.dock {
+                    (item_width * 0.7).clamp(40.0, 64.0)
+                } else {
+                    (item_width * 0.42).clamp(20.0, 40.0)
+                };
                 let icon_left = left + (item_width - icon_size) / 2.0;
                 let icon_top = top + 10.0;
                 if let Some(cached) = self.icon_cache.get(&item.id) {
@@ -912,15 +1012,15 @@ impl WindowsSurface {
 
                 if !item.label.is_empty() {
                     let label_rect = D2D_RECT_F {
-                        left: left + 4.0,
+                        left: left + 2.0,
                         top: icon_top + icon_size + 4.0,
-                        right: right - 4.0,
+                        right: right - 2.0,
                         bottom: bottom - 2.0,
                     };
                     let text: Vec<u16> = item.label.encode_utf16().collect();
                     self.d2d_target.DrawText(
                         &text,
-                        &self.text_format,
+                        &self.item_text_format,
                         &label_rect,
                         &label,
                         D2D1_DRAW_TEXT_OPTIONS_CLIP,

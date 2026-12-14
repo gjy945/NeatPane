@@ -5,8 +5,9 @@ use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use td_core::SavedPlacement;
-use td_render::{DesktopAction, DesktopTarget, DesktopUpdate, IconImage};
+use td_core::dock::{DockEdge, DockItem, DockLayout, DockMetrics};
+use td_core::{Rect, SavedPlacement};
+use td_render::{DesktopAction, DesktopTarget, DesktopUpdate, IconImage, ItemVisual, WidgetVisual};
 use windows::core::{implement, BOOL, HRESULT};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{
@@ -114,6 +115,22 @@ impl DesktopController {
             &lines,
         );
         self.add_group_panels(&mut scene.widgets, &scene.grids);
+        if self
+            .groups
+            .iter()
+            .any(|group| group.kind == collection_store::GroupKind::Dock)
+        {
+            scene.widgets.retain(|widget| widget.id != "clock");
+        }
+        let (dock_items, dock_panels) = dock_visuals(
+            &self.groups,
+            &items,
+            &self.icons,
+            &scene.grids,
+            &mut self.sources,
+        );
+        scene.visuals.extend(dock_items);
+        scene.widgets.extend(dock_panels);
         if scene.placements != self.placements {
             self.placements = scene.placements;
             if self.persist {
@@ -328,6 +345,100 @@ fn show_in_folder(source: &str) {
             SW_SHOWNORMAL,
         );
     }
+}
+
+/// Builds the dock entries and the bar behind them for every dock group.
+fn dock_visuals(
+    groups: &[collection_store::CollectionGroup],
+    items: &[td_core::DesktopItem],
+    icons: &HashMap<String, Arc<IconImage>>,
+    grids: &[td_render::PageGrid],
+    sources: &mut HashMap<String, String>,
+) -> (Vec<ItemVisual>, Vec<WidgetVisual>) {
+    let mut visuals = Vec::new();
+    let mut panels = Vec::new();
+    let by_id: HashMap<&str, &td_core::DesktopItem> =
+        items.iter().map(|item| (item.id.as_str(), item)).collect();
+
+    for group in groups {
+        if group.kind != collection_store::GroupKind::Dock {
+            continue;
+        }
+        let Some(grid) = grids
+            .iter()
+            .find(|grid| grid.monitor_id == group.monitor_id)
+        else {
+            continue;
+        };
+        let members: Vec<&td_core::DesktopItem> = group
+            .item_ids
+            .iter()
+            .filter_map(|id| by_id.get(id.as_str()).copied())
+            .collect();
+        if members.is_empty() {
+            continue;
+        }
+        let metrics = DockMetrics {
+            icon_size: 72,
+            gap: 6,
+            padding: 8,
+            edge: DockEdge::Bottom,
+        };
+        let dock_items: Vec<DockItem> = members
+            .iter()
+            .map(|item| DockItem {
+                id: item.id.clone(),
+                title: item.name.clone(),
+                pinned: true,
+                running: false,
+            })
+            .collect();
+        let layout = DockLayout::new(dock_items, metrics);
+        let area = Rect::from_xywh(
+            grid.area.left,
+            grid.area.top + grid.area.height() as i32 - 104,
+            grid.area.width(),
+            104,
+        );
+        let placements = layout.placements(area);
+        let mut left = i32::MAX;
+        let mut right = i32::MIN;
+        for (placement, item) in placements.iter().zip(&members) {
+            let dock_id = format!("dock::{}", item.id);
+            sources.insert(dock_id.clone(), item.source.clone());
+            left = left.min(placement.bounds.left);
+            right = right.max(placement.bounds.right);
+            visuals.push(ItemVisual {
+                id: dock_id,
+                label: item.name.clone(),
+                kind: desktop_layout::render_kind(item.kind),
+                bounds: Rect::from_xywh(
+                    placement.bounds.left,
+                    area.top + 6,
+                    placement.bounds.width(),
+                    100,
+                ),
+                selected: false,
+                icon: icons.get(&item.id).cloned(),
+                slot: None,
+                dock: true,
+            });
+        }
+        if left <= right {
+            panels.push(WidgetVisual {
+                id: format!("dock-panel-{}", group.title),
+                title: group.title.clone(),
+                lines: Vec::new(),
+                bounds: Rect::new(
+                    left - 12,
+                    area.top,
+                    right + 12,
+                    area.top + area.height() as i32,
+                ),
+            });
+        }
+    }
+    (visuals, panels)
 }
 
 fn confirm_delete(source: &str) -> bool {
@@ -547,8 +658,10 @@ mod tests {
         controller.set_groups(vec![CollectionGroup {
             title: "开发".into(),
             monitor_id: "m1".into(),
+            kind: crate::collection_store::GroupKind::Panel,
             column: 0,
             width: 3,
+            item_ids: Vec::new(),
         }]);
         let grid = PageGrid {
             page_id: "page-0".into(),

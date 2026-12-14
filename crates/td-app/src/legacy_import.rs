@@ -15,7 +15,7 @@ use td_core::{
     WallpaperPlaybackSettings, WallpaperRule, WallpaperRules,
 };
 
-use crate::collection_store::CollectionGroup;
+use crate::collection_store::{CollectionGroup, GroupKind};
 use crate::{collection_store, desktop_items, desktop_layout, layout_store, settings_store};
 
 /// One collection widget from the old layout file.
@@ -25,6 +25,12 @@ pub struct LegacyCollection {
     pub title: String,
     /// Member paths as written by the old app (usually upper case).
     pub items: Vec<String>,
+    /// Widget height in grid rows; `1` marks a horizontal dock bar.
+    pub height: i64,
+    /// Old grid column of the widget.
+    pub x: u32,
+    /// Old grid width of the widget.
+    pub width: u32,
 }
 
 /// Result of an import, used for the console summary.
@@ -56,9 +62,71 @@ pub fn parse_collections(text: &str) -> Result<Vec<LegacyCollection>, serde_json
             .flatten()
             .filter_map(|item| item.as_str().map(str::to_owned))
             .collect();
-        collections.push(LegacyCollection { title, items });
+        let height = widget["h"].as_i64().unwrap_or(1);
+        collections.push(LegacyCollection {
+            title,
+            items,
+            height,
+            x: widget["x"].as_u64().unwrap_or(0) as u32,
+            width: widget["w"].as_u64().unwrap_or(3) as u32,
+        });
     }
     Ok(collections)
+}
+
+/// Restores the saved cells of This PC and the Recycle Bin.
+pub fn virtual_placements(
+    text: &str,
+    old_columns: u32,
+    metrics: &GridMetrics,
+    monitor_id: &str,
+) -> Vec<SavedPlacement> {
+    let text = text.trim_start_matches('\u{feff}');
+    let Ok(value) = serde_json::from_str::<Value>(text) else {
+        return Vec::new();
+    };
+    let old_columns = old_columns.max(1);
+    let mut placements = Vec::new();
+    for item in value["items"].as_array().into_iter().flatten() {
+        let Some(key) = item["key"].as_str() else {
+            continue;
+        };
+        if !desktop_items::VIRTUAL_ITEMS
+            .iter()
+            .any(|virtual_id| virtual_id.eq_ignore_ascii_case(key))
+        {
+            continue;
+        }
+        let x = item["x"].as_u64().unwrap_or(0) as u32;
+        let y = item["y"].as_u64().unwrap_or(0) as u32;
+        let column = ((x as u64 * metrics.columns as u64 + old_columns as u64 / 2)
+            / old_columns as u64) as u32;
+        if column >= metrics.columns || y >= metrics.rows {
+            continue;
+        }
+        placements.push(SavedPlacement {
+            item_id: desktop_items::VIRTUAL_ITEMS
+                .iter()
+                .find(|virtual_id| virtual_id.eq_ignore_ascii_case(key))
+                .map(|virtual_id| (*virtual_id).to_owned())
+                .unwrap_or_else(|| key.to_owned()),
+            monitor_id: monitor_id.to_owned(),
+            cell: GridCell::new(column, y),
+        });
+    }
+    placements
+}
+
+/// Reads the old grid width, used to scale collection positions.
+pub fn parse_old_columns(text: &str) -> Option<u32> {
+    let text = text.trim_start_matches('\u{feff}');
+    let value: Value = serde_json::from_str(text).ok()?;
+    value["pages"]
+        .as_array()?
+        .first()?
+        .get("columns")?
+        .as_u64()
+        .map(|columns| columns as u32)
 }
 
 /// Builds saved placements for every collection, packed left to right.
@@ -68,6 +136,7 @@ pub fn parse_collections(text: &str) -> Result<Vec<LegacyCollection>, serde_json
 pub fn plan_placements(
     items: &[DesktopItem],
     collections: &[LegacyCollection],
+    old_columns: u32,
     metrics: &GridMetrics,
     monitor_id: &str,
 ) -> (Vec<SavedPlacement>, Vec<CollectionGroup>, ImportReport) {
@@ -77,7 +146,7 @@ pub fn plan_placements(
         .collect();
     let rows = metrics.rows.max(1) as usize;
     let mut seen = HashSet::new();
-    let mut placements = Vec::new();
+    let mut placements: Vec<SavedPlacement> = Vec::new();
     let mut groups = Vec::new();
     let mut report = ImportReport::default();
 
@@ -97,16 +166,44 @@ pub fn plan_placements(
         if members.is_empty() {
             continue;
         }
-        let width = members.len().div_ceil(rows) as u32;
-        if cursor.saturating_add(width) > metrics.columns {
+        if collection.height == 1 {
+            groups.push(CollectionGroup {
+                title: collection.title.clone(),
+                monitor_id: monitor_id.to_owned(),
+                kind: GroupKind::Dock,
+                column: 0,
+                width: 0,
+                item_ids: members.clone(),
+            });
+            report.placed += members.len();
+            report.groups += 1;
             continue;
         }
+        let width = members.len().div_ceil(rows) as u32;
+        if width > metrics.columns {
+            continue;
+        }
+        let old_columns = old_columns.max(1);
+        let wanted = ((collection.x as u64 * metrics.columns as u64 + old_columns as u64 / 2)
+            / old_columns as u64) as u32;
+        let mut taken = vec![false; metrics.columns as usize];
+        for placement in &placements {
+            if let Some(slot) = taken.get_mut(placement.cell.column as usize) {
+                *slot = true;
+            }
+        }
+        let preferred = wanted.min(metrics.columns - width);
+        let column = if (preferred..preferred + width).all(|slot| !taken[slot as usize]) {
+            preferred
+        } else {
+            cursor.min(metrics.columns - width)
+        };
         for (index, id) in members.iter().enumerate() {
             placements.push(SavedPlacement {
                 item_id: id.clone(),
                 monitor_id: monitor_id.to_owned(),
                 cell: GridCell::new(
-                    cursor + index as u32 / rows as u32,
+                    column + index as u32 / rows as u32,
                     index as u32 % rows as u32,
                 ),
             });
@@ -114,12 +211,14 @@ pub fn plan_placements(
         groups.push(CollectionGroup {
             title: collection.title.clone(),
             monitor_id: monitor_id.to_owned(),
-            column: cursor,
+            kind: GroupKind::Panel,
+            column,
             width,
+            item_ids: members.clone(),
         });
         report.placed += members.len();
         report.groups += 1;
-        cursor += width;
+        cursor = cursor.max(column + width);
     }
     (placements, groups, report)
 }
@@ -181,8 +280,20 @@ pub fn run(source: &str) -> Result<ImportReport, Box<dyn Error>> {
     let items = desktop_items::enumerate_desktop_items();
     let targets = primary_target();
     let metrics = desktop_layout::grid_metrics_with_reserved(targets.work_area, targets.dpi, 1);
-    let (placements, groups, mut report) =
-        plan_placements(&items, &collections, &metrics, &targets.monitor_id);
+    let old_columns = parse_old_columns(&layout_text).unwrap_or(20);
+    let (mut placements, groups, mut report) = plan_placements(
+        &items,
+        &collections,
+        old_columns,
+        &metrics,
+        &targets.monitor_id,
+    );
+    placements.extend(virtual_placements(
+        &layout_text,
+        old_columns,
+        &metrics,
+        &targets.monitor_id,
+    ));
 
     backup_stores();
     layout_store::save(&placements);
@@ -301,13 +412,16 @@ mod tests {
     fn parses_collections_and_ignores_other_widgets() {
         let text = "\u{feff}{\"widgets\":[\
             {\"type\":\"fileCategories\",\"items\":[\"a\"]},\
-            {\"type\":\"collection\",\"title\":\"开发\",\"items\":[\"A\",\"B\"]}]}";
+            {\"type\":\"collection\",\"title\":\"开发\",\"items\":[\"A\",\"B\"],\"h\":8,\"x\":0,\"w\":3}]}";
         let collections = parse_collections(text).expect("parse");
         assert_eq!(
             collections,
             vec![LegacyCollection {
                 title: "开发".into(),
-                items: vec!["A".into(), "B".into()]
+                items: vec!["A".into(), "B".into()],
+                height: 8,
+                x: 0,
+                width: 3
             }]
         );
     }
@@ -324,17 +438,26 @@ mod tests {
             LegacyCollection {
                 title: "one".into(),
                 items: vec![r"E:\DESK\A.LNK".into()],
+                height: 2,
+                x: 0,
+                width: 3,
             },
             LegacyCollection {
                 title: "two".into(),
                 items: vec![r"E:\DESK\B.LNK".into()],
+                height: 2,
+                x: 3,
+                width: 3,
             },
             LegacyCollection {
                 title: "gone".into(),
                 items: vec![r"E:\DESK\MISSING.LNK".into()],
+                height: 2,
+                x: 6,
+                width: 3,
             },
         ];
-        let (placements, groups, report) = plan_placements(&items, &collections, &metrics, "m");
+        let (placements, groups, report) = plan_placements(&items, &collections, 20, &metrics, "m");
         assert_eq!(groups.len(), 2);
         assert_eq!(groups[0].column, 0);
         assert_eq!(groups[1].column, 1);
@@ -357,8 +480,11 @@ mod tests {
         let collections = vec![LegacyCollection {
             title: "x".into(),
             items: vec!["a".into(), "b".into()],
+            height: 2,
+            x: 0,
+            width: 3,
         }];
-        let (placements, groups, report) = plan_placements(&items, &collections, &metrics, "m");
+        let (placements, groups, report) = plan_placements(&items, &collections, 20, &metrics, "m");
         assert!(placements.is_empty());
         assert!(groups.is_empty());
         assert_eq!(report.placed, 0);

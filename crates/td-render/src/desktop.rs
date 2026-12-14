@@ -728,6 +728,9 @@ impl DesktopSession {
 
     fn drag_to(&mut self, point: Point) -> Option<DesktopUpdate> {
         let drag = self.drag.as_mut()?;
+        if drag.id.starts_with("dock::") {
+            return None;
+        }
 
         if !drag.active {
             let dx = point.x - drag.start.x;
@@ -773,6 +776,9 @@ impl DesktopSession {
     fn finish_drag(&mut self, point: Point) -> Option<DesktopUpdate> {
         let drag = self.drag.take()?;
         if !drag.active {
+            if drag.id.starts_with("dock::") {
+                return self.emit(DesktopAction::Open { id: drag.id });
+            }
             return None;
         }
 
@@ -830,7 +836,8 @@ impl DesktopSession {
         };
         let hit = self
             .item_at(Point::new(point.x, point.y))
-            .map(|item| item.id.clone());
+            .map(|item| item.id.clone())
+            .filter(|id| !id.starts_with("dock::"));
 
         // SAFETY: `menu` is a live popup menu and the strings outlive the call.
         unsafe {
@@ -1018,6 +1025,7 @@ mod tests {
             bounds: Rect::from_xywh(0, 0, 100, 100),
             selected: false,
             icon: None,
+            dock: false,
             slot: cell.map(|cell| ItemSlot {
                 page_id: "p1".into(),
                 cell,

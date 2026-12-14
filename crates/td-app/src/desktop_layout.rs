@@ -156,6 +156,7 @@ pub fn build_scene_with_widgets(
             bounds,
             selected: false,
             icon: icons.get(&placed.item.id).cloned(),
+            dock: false,
             slot: Some(ItemSlot {
                 page_id: placed.page_id.clone(),
                 cell: placed.cell,
@@ -217,7 +218,7 @@ fn widget_bounds(area: Rect, metrics: &GridMetrics, span: u32) -> Rect {
     )
 }
 
-fn render_kind(kind: ItemKind) -> RenderItemKind {
+pub(crate) fn render_kind(kind: ItemKind) -> RenderItemKind {
     match kind {
         ItemKind::File => RenderItemKind::File,
         ItemKind::Folder => RenderItemKind::Folder,

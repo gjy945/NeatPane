@@ -10,8 +10,15 @@ use windows::core::GUID;
 use windows::Win32::System::Com::CoTaskMemFree;
 #[cfg(windows)]
 use windows::Win32::UI::Shell::{
-    FOLDERID_Desktop, FOLDERID_PublicDesktop, SHGetKnownFolderPath, KF_FLAG_DEFAULT,
+    FOLDERID_Desktop, FOLDERID_PublicDesktop, IShellItem, SHCreateItemFromParsingName,
+    SHGetKnownFolderPath, KF_FLAG_DEFAULT, SIGDN_NORMALDISPLAY,
 };
+
+/// Shell namespace items shown on the desktop even though they are not files.
+pub const VIRTUAL_ITEMS: [&str; 2] = [
+    "{20D04FE0-3AEA-1069-A2D8-08002B30309D}",
+    "{645FF040-5081-101B-9F08-00AA002F954E}",
+];
 
 /// Reads the user and public desktop folders.
 ///
@@ -23,6 +30,22 @@ pub fn enumerate_desktop_items() -> Vec<DesktopItem> {
     for root in desktop_roots() {
         collect(&root, &mut items);
     }
+    for virtual_id in VIRTUAL_ITEMS {
+        let source = format!("::{virtual_id}");
+        let name = shell_display_name(&source).unwrap_or_else(|| {
+            if virtual_id.starts_with("{645F") {
+                "回收站".into()
+            } else {
+                "此电脑".into()
+            }
+        });
+        items.push(DesktopItem::new(
+            virtual_id.to_owned(),
+            name,
+            source,
+            ItemKind::Other,
+        ));
+    }
     items.sort_by(|left, right| {
         left.name
             .to_lowercase()
@@ -30,6 +53,25 @@ pub fn enumerate_desktop_items() -> Vec<DesktopItem> {
             .then_with(|| left.id.cmp(&right.id))
     });
     items
+}
+
+/// Reads the localized display name of a shell namespace item.
+#[cfg(windows)]
+fn shell_display_name(parsing_name: &str) -> Option<String> {
+    let wide: Vec<u16> = parsing_name
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    // SAFETY: the parsing name is NUL-terminated and COM is initialized by
+    // the desktop session; the returned string is freed below.
+    unsafe {
+        let item: IShellItem =
+            SHCreateItemFromParsingName(windows::core::PCWSTR(wide.as_ptr()), None).ok()?;
+        let name = item.GetDisplayName(SIGDN_NORMALDISPLAY).ok()?;
+        let text = name.to_string().ok();
+        CoTaskMemFree(Some(name.0.cast()));
+        text
+    }
 }
 
 /// Asks the shell for the user and public desktop folders.
