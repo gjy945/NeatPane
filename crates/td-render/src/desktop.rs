@@ -58,6 +58,9 @@ const MENU_PASTE: usize = 12;
 const MENU_SETTINGS: usize = 13;
 const MENU_PAGE_PREV: usize = 14;
 const MENU_PAGE_NEXT: usize = 15;
+const MENU_GOTO_FIRST: usize = 16;
+const MENU_GOTO_SECOND: usize = 17;
+const MENU_WIDGET_BASE: usize = 100;
 const MENU_SORT_NAME: usize = 20;
 const MENU_SORT_TYPE: usize = 21;
 const MENU_SORT_SIZE: usize = 22;
@@ -336,6 +339,7 @@ pub struct DesktopSession {
     selected: Option<String>,
     dock_base: std::collections::HashMap<String, Rect>,
     hidden: bool,
+    widget_menu: Vec<(String, String)>,
     drag: Option<DragState>,
     action_handler: Option<ActionHandler>,
     ticks: u32,
@@ -360,6 +364,7 @@ impl DesktopSession {
             selected: None,
             dock_base: std::collections::HashMap::new(),
             hidden: false,
+            widget_menu: Vec::new(),
             drag: None,
             action_handler: None,
             ticks: 0,
@@ -396,6 +401,11 @@ impl DesktopSession {
             let _ = crate::windows::set_explorer_icons_visible(false);
         }
         Ok(())
+    }
+
+    /// Supplies the legacy widget packages offered in the context menu.
+    pub fn set_widget_menu(&mut self, widgets: Vec<(String, String)>) {
+        self.widget_menu = widgets;
     }
 
     /// Replaces the item scene and forwards each monitor its visible subset.
@@ -1026,6 +1036,16 @@ impl DesktopSession {
             MENU_NEW_FOLDER => self.emit(DesktopAction::NewFolder),
             MENU_NEW_TEXT_FILE => self.emit(DesktopAction::NewTextFile),
             MENU_TIDY => self.emit(DesktopAction::Tidy),
+            MENU_GOTO_FIRST => self.emit(DesktopAction::GoToPage { page: 0 }),
+            MENU_GOTO_SECOND => self.emit(DesktopAction::GoToPage { page: 1 }),
+            command if command >= MENU_WIDGET_BASE => self
+                .widget_menu
+                .get(command - MENU_WIDGET_BASE)
+                .and_then(|(package, _)| {
+                    self.emit(DesktopAction::AddWidget {
+                        package: package.clone(),
+                    })
+                }),
             MENU_PAGE_PREV => self.emit(DesktopAction::SwitchPage { delta: -1 }),
             MENU_PAGE_NEXT => self.emit(DesktopAction::SwitchPage { delta: 1 }),
             MENU_SORT_NAME => self.emit(DesktopAction::Sort { key: SortKey::Name }),

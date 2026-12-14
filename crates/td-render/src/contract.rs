@@ -339,6 +339,16 @@ pub enum DesktopAction {
     },
     /// Paste files from the clipboard into the desktop folder.
     Paste,
+    /// Jump to an absolute desktop page.
+    GoToPage {
+        /// Zero-based page index.
+        page: u32,
+    },
+    /// Add a legacy Lua widget package to the desktop.
+    AddWidget {
+        /// Package directory name.
+        package: String,
+    },
     /// Scroll the dock to another page of entries.
     DockScroll {
         /// `1` for the next page, `-1` for the previous one.

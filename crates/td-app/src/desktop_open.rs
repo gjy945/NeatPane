@@ -85,6 +85,97 @@ impl DesktopController {
         self.groups = groups;
     }
 
+    /// Lists legacy widget packages available in the app data folder.
+    #[must_use]
+    pub fn widget_menu(&self) -> Vec<(String, String)> {
+        let Some(directory) = collection_store::widgets_dir() else {
+            return Vec::new();
+        };
+        let Ok(entries) = std::fs::read_dir(&directory) else {
+            return Vec::new();
+        };
+        let mut widgets: Vec<(String, String)> = entries
+            .flatten()
+            .filter(|entry| entry.path().is_dir())
+            .map(|entry| {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                let title = legacy_widget_title(&entry.path()).unwrap_or_else(|| name.clone());
+                (name, title)
+            })
+            .collect();
+        widgets.sort_by(|left, right| left.1.cmp(&right.1));
+        widgets
+    }
+
+    /// Places a legacy widget in the first free 3 x 4 area.
+    #[allow(clippy::needless_range_loop)]
+    fn add_widget(&mut self, package: &str) {
+        let Some(target) = self.last_targets.iter().find(|target| target.primary) else {
+            return;
+        };
+        let metrics = desktop_layout::grid_metrics_with_reserved(target.work_area, target.dpi, 1);
+        let (width, height) = (3u32.min(metrics.columns), 4u32.min(metrics.rows));
+        let mut blocked = vec![vec![false; metrics.columns as usize]; metrics.rows as usize];
+        for group in &self.groups {
+            if group.kind != collection_store::GroupKind::Panel
+                || group.monitor_id != target.monitor_id
+            {
+                continue;
+            }
+            for row in 0..metrics.rows as usize {
+                for column in group.column as usize
+                    ..(group.column + group.width).min(metrics.columns) as usize
+                {
+                    blocked[row][column] = true;
+                }
+            }
+        }
+        for placement in &self.legacy_widgets {
+            if placement.monitor_id != target.monitor_id {
+                continue;
+            }
+            for row in placement.row as usize
+                ..(placement.row + placement.height).min(metrics.rows) as usize
+            {
+                for column in placement.column as usize
+                    ..(placement.column + placement.width).min(metrics.columns) as usize
+                {
+                    blocked[row][column] = true;
+                }
+            }
+        }
+        let mut spot = None;
+        'search: for row in 0..=metrics.rows.saturating_sub(height) {
+            for column in 0..=metrics.columns.saturating_sub(width) {
+                let free = (row..row + height).all(|row| {
+                    (column..column + width).all(|column| !blocked[row as usize][column as usize])
+                });
+                if free {
+                    spot = Some((column, row));
+                    break 'search;
+                }
+            }
+        }
+        let Some((column, row)) = spot else {
+            return;
+        };
+        let title = collection_store::widgets_dir()
+            .map(|dir| dir.join(package))
+            .and_then(|dir| legacy_widget_title(&dir))
+            .unwrap_or_else(|| package.to_owned());
+        self.legacy_widgets
+            .push(collection_store::LegacyWidgetPlacement {
+                package: package.to_owned(),
+                title,
+                monitor_id: target.monitor_id.clone(),
+                column,
+                row,
+                width,
+                height,
+            });
+        let _ = collection_store::save_widgets(&self.legacy_widgets);
+    }
+
     /// Starts on the given zero-based page (clamped by the caller).
     pub fn set_page(&mut self, page: usize) {
         self.page = page.min(1);
@@ -600,6 +691,19 @@ impl DesktopController {
                 let targets = self.last_targets.clone();
                 Some(self.refresh(&targets))
             }
+            DesktopAction::GoToPage { page } => {
+                if self.groups.is_empty() {
+                    return None;
+                }
+                self.page = (page as usize).min(1);
+                let targets = self.last_targets.clone();
+                Some(self.refresh(&targets))
+            }
+            DesktopAction::AddWidget { package } => {
+                self.add_widget(&package);
+                let targets = self.last_targets.clone();
+                Some(self.refresh(&targets))
+            }
             DesktopAction::DockScroll { delta } => {
                 let count = self
                     .groups
@@ -731,6 +835,19 @@ fn show_in_folder(source: &str) {
             SW_SHOWNORMAL,
         );
     }
+}
+
+/// Reads a legacy widget's localized title from `widget.json`.
+fn legacy_widget_title(directory: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(directory.join("widget.json")).ok()?;
+    let value: serde_json::Value =
+        serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
+    if let Some(key) = value["nameKey"].as_str() {
+        if let Some(title) = value["locales"]["zh-CN"][key].as_str() {
+            return Some(title.to_owned());
+        }
+    }
+    value["name"].as_str().map(str::to_owned)
 }
 
 /// Converts a legacy drawing command into the renderer contract.
