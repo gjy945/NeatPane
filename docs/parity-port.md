@@ -280,8 +280,8 @@
 - [x] `src/menu_icon_render.cpp` → `crates/np-app/src/menu_icon_render.rs`
 - [x] `src/menu_icon_render.h`（声明，并入对应 `.rs`）
 - [x] `src/menu_quick_icon.h`（声明，并入对应 `.rs`）
-- [ ] `src/modern_menu.cpp` → `crates/np-app/src/modern_menu.rs`
-- [ ] `src/modern_menu.h`（声明，并入对应 `.rs`）
+- [x] `src/modern_menu.cpp` → `crates/np-app/src/modern_menu.rs`
+- [x] `src/modern_menu.h`（声明，并入对应 `.rs`）
 - [x] `src/modern_menu_appearance_rules.h`（声明，并入对应 `.rs`）
 - [x] `src/name_pinyin.h`（声明，并入对应 `.rs`）
 - [x] `src/navigation_settings.cpp` → `crates/np-app/src/navigation_settings.rs`
