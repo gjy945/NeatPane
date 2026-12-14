@@ -1246,7 +1246,7 @@ impl FileCategories {
         Some(&mut **icon as *mut DesktopIcon as *mut dyn Item)
     }
 
-    fn member_item(&self, index: usize) -> Option<ItemPtr> {
+    pub fn member_item(&self, index: usize) -> Option<ItemPtr> {
         let keys = self.search_result_keys();
         if index >= keys.len() {
             return None;

@@ -156,7 +156,7 @@
 ## widgets（11 个文件）
 
 - [x] `src/widgets/collection.cpp` → `crates/np-app/src/widgets/collection.rs`
-- [ ] `src/widgets/collection_group.cpp` → `crates/np-app/src/widgets/collection_group.rs`
+- [x] `src/widgets/collection_group.cpp` → `crates/np-app/src/widgets/collection_group.rs`
 - [x] `src/widgets/collection_group_rules.h`（声明，并入对应 `.rs`）
 - [x] `src/widgets/file_categories.cpp` → `crates/np-app/src/widgets/file_categories.rs`
 - [ ] `src/widgets/file_group.cpp` → `crates/np-app/src/widgets/file_group.rs`

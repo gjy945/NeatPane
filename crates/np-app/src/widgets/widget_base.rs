@@ -229,6 +229,36 @@ pub trait WidgetApp: ItemRenderHost {
     fn external_drag_active(&self) -> bool;
     /// Whether the active external drag contains a shortcut.
     fn external_drag_has_shortcut(&self) -> bool;
+    /// Desktop widget pointer for a widget id.
+    fn widget_ptr_by_id(&self, id: &str) -> Option<*mut DesktopWidget>;
+    /// Whether the captured drag source contains collection-group labels.
+    fn drag_session_source_has_collection_entries(&self) -> bool;
+    /// Current point of the captured drag session.
+    fn drag_session_current_point(&self) -> POINT;
+    /// Runs the collection-group drop pipeline, optionally appending all
+    /// collection entries to the end of `childWidgetIds`.
+    #[allow(clippy::too_many_arguments)]
+    fn execute_collection_group_drop(
+        &self,
+        source_items: &[*mut dyn Item],
+        origin: ContainerPtr,
+        target: ContainerPtr,
+        target_slot: *mut Slot,
+        region: HitRegion,
+        mods: i32,
+        force_append: bool,
+    );
+    /// Draws a rounded rectangle with an explicit stroke width.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_d2d_rounded_rectangle_stroke(
+        &self,
+        context: &ID2D1RenderTarget,
+        rect: RECT,
+        radius: f32,
+        fill: D2D1_COLOR_F,
+        stroke: D2D1_COLOR_F,
+        stroke_width: f32,
+    );
 }
 
 /// Non-owning pointer to a [`WidgetApp`].

@@ -1,6 +1,7 @@
 //! Port of the legacy `src/widgets/` tree.
 
 pub mod collection;
+pub mod collection_group;
 pub mod collection_group_rules;
 pub mod file_categories;
 pub mod folder_mapping;
