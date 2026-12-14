@@ -7,8 +7,10 @@ use std::sync::Arc;
 
 use td_core::dock::{DockEdge, DockItem, DockLayout, DockMetrics};
 use td_core::{Rect, SavedPlacement};
+use td_lua::{LegacyDraw, LegacyLayout, LegacyWidgetRuntime, NullHost, SandboxLimits};
 use td_render::{
-    DesktopAction, DesktopTarget, DesktopUpdate, IconImage, ItemVisual, SortKey, WidgetVisual,
+    DesktopAction, DesktopTarget, DesktopUpdate, IconImage, ItemSlot, ItemVisual, SortKey,
+    WidgetVisual,
 };
 use windows::core::{implement, BOOL, HRESULT};
 use windows::core::{w, PCWSTR};
@@ -47,6 +49,8 @@ pub struct DesktopController {
     item_count: usize,
     persist: bool,
     groups: Vec<collection_store::CollectionGroup>,
+    legacy_widgets: Vec<collection_store::LegacyWidgetPlacement>,
+    widget_runtimes: HashMap<String, LegacyWidgetRuntime>,
 }
 
 impl DesktopController {
@@ -64,12 +68,20 @@ impl DesktopController {
             item_count: 0,
             persist,
             groups: Vec::new(),
+            legacy_widgets: Vec::new(),
+            widget_runtimes: HashMap::new(),
         }
     }
 
     /// Sets the decorative collection panels drawn behind imported groups.
     pub fn set_groups(&mut self, groups: Vec<collection_store::CollectionGroup>) {
         self.groups = groups;
+    }
+
+    /// Sets the legacy Lua widgets placed on the grid.
+    pub fn set_legacy_widgets(&mut self, widgets: Vec<collection_store::LegacyWidgetPlacement>) {
+        self.legacy_widgets = widgets;
+        self.widget_runtimes.clear();
     }
 
     /// Number of desktop items in the last refresh.
@@ -135,6 +147,8 @@ impl DesktopController {
         );
         scene.visuals.extend(dock_items);
         scene.widgets.extend(dock_panels);
+        self.add_legacy_widgets(&scene.grids, &mut scene.widgets);
+        self.avoid_legacy_widgets(&mut scene);
         if scene.placements != self.placements {
             self.placements = scene.placements;
             if self.persist {
@@ -199,6 +213,189 @@ impl DesktopController {
         }
     }
 
+    /// Renders every placed legacy widget and adds it to the scene.
+    fn add_legacy_widgets(
+        &mut self,
+        grids: &[td_render::PageGrid],
+        widgets: &mut Vec<WidgetVisual>,
+    ) {
+        let placements = self.legacy_widgets.clone();
+        for placement in placements {
+            let Some(grid) = grids
+                .iter()
+                .find(|grid| grid.monitor_id == placement.monitor_id)
+            else {
+                continue;
+            };
+            let metrics = &grid.metrics;
+            if placement.column >= metrics.columns || placement.row >= metrics.rows {
+                continue;
+            }
+            let width = placement
+                .width
+                .min(metrics.columns - placement.column)
+                .max(1);
+            let height = placement.height.min(metrics.rows - placement.row).max(1);
+            let left = grid.area.left
+                + metrics.margin_x as i32
+                + placement.column as i32 * metrics.pitch_x() as i32;
+            let top = grid.area.top
+                + metrics.margin_y as i32
+                + placement.row as i32 * metrics.pitch_y() as i32;
+            let bounds = Rect::from_xywh(
+                left,
+                top,
+                width * metrics.cell_width + (width - 1) * metrics.gap_x,
+                height * metrics.cell_height + (height - 1) * metrics.gap_y,
+            );
+            let key = format!("{}:{}", placement.package, bounds.width());
+            if !self.widget_runtimes.contains_key(&key) {
+                let Some(directory) =
+                    collection_store::widgets_dir().map(|dir| dir.join(&placement.package))
+                else {
+                    continue;
+                };
+                let runtime = LegacyWidgetRuntime::open(
+                    &directory,
+                    Arc::new(NullHost),
+                    SandboxLimits::default(),
+                    LegacyLayout {
+                        width: bounds.width() as f32,
+                        height: bounds.height() as f32,
+                        columns: width,
+                        rows: height,
+                        cell_width: metrics.cell_width as f32,
+                        cell_height: metrics.cell_height as f32,
+                    },
+                    Arc::new(local_time_parts),
+                );
+                match runtime {
+                    Ok(runtime) => {
+                        self.widget_runtimes.insert(key.clone(), runtime);
+                    }
+                    Err(_) => continue,
+                }
+            }
+            let Some(runtime) = self.widget_runtimes.get(&key) else {
+                continue;
+            };
+            let Ok(draws) = runtime.render() else {
+                continue;
+            };
+            widgets.push(WidgetVisual {
+                id: format!("legacy-{}", placement.package),
+                title: placement.title.clone(),
+                lines: Vec::new(),
+                bounds,
+                draws: draws.into_iter().map(convert_draw).collect(),
+            });
+        }
+    }
+
+    /// Moves grid items out of cells covered by legacy widgets.
+    fn avoid_legacy_widgets(&self, scene: &mut desktop_layout::Scene) {
+        if self.legacy_widgets.is_empty() {
+            return;
+        }
+        let mut blocked: HashMap<String, Vec<(u32, u32, u32, u32)>> = HashMap::new();
+        for placement in &self.legacy_widgets {
+            if let Some(grid) = scene
+                .grids
+                .iter()
+                .find(|grid| grid.monitor_id == placement.monitor_id)
+            {
+                blocked.entry(grid.page_id.clone()).or_default().push((
+                    placement.column,
+                    placement.row,
+                    placement.width,
+                    placement.height,
+                ));
+            }
+        }
+        let mut occupied: HashMap<String, std::collections::HashSet<(u32, u32)>> = HashMap::new();
+        for placement in &scene.placements {
+            if let Some(grid) = scene
+                .grids
+                .iter()
+                .find(|grid| grid.monitor_id == placement.monitor_id)
+            {
+                occupied
+                    .entry(grid.page_id.clone())
+                    .or_default()
+                    .insert((placement.cell.column, placement.cell.row));
+            }
+        }
+
+        let is_blocked = |page: &str, cell: (u32, u32)| {
+            blocked.get(page).is_some_and(|ranges| {
+                ranges.iter().any(|&(column, row, width, height)| {
+                    cell.0 >= column
+                        && cell.0 < column + width
+                        && cell.1 >= row
+                        && cell.1 < row + height
+                })
+            })
+        };
+
+        for index in 0..scene.visuals.len() {
+            let Some(slot) = scene.visuals[index].slot.clone() else {
+                continue;
+            };
+            if scene.visuals[index].dock {
+                continue;
+            }
+            let cell = (slot.cell.column, slot.cell.row);
+            if !is_blocked(&slot.page_id, cell) {
+                continue;
+            }
+            let Some(grid) = scene.grids.iter().find(|grid| grid.page_id == slot.page_id) else {
+                continue;
+            };
+            let metrics = &grid.metrics;
+            if let Some(set) = occupied.get_mut(&slot.page_id) {
+                set.remove(&cell);
+            }
+            let mut freed = None;
+            'search: for row in 0..metrics.rows {
+                for column in 0..metrics.columns {
+                    let candidate = (column, row);
+                    if is_blocked(&slot.page_id, candidate)
+                        || occupied
+                            .get(&slot.page_id)
+                            .is_some_and(|set| set.contains(&candidate))
+                    {
+                        continue;
+                    }
+                    freed = Some(td_core::GridCell::new(column, row));
+                    break 'search;
+                }
+            }
+            let Some(new_cell) = freed else {
+                continue;
+            };
+            occupied
+                .entry(slot.page_id.clone())
+                .or_default()
+                .insert((new_cell.column, new_cell.row));
+            let Some(bounds) = metrics.cell_rect(grid.area, new_cell) else {
+                continue;
+            };
+            let id = scene.visuals[index].id.clone();
+            scene.visuals[index].bounds = bounds;
+            scene.visuals[index].slot = Some(ItemSlot {
+                page_id: slot.page_id.clone(),
+                cell: new_cell,
+            });
+            if let Some(placement) = scene
+                .placements
+                .iter_mut()
+                .find(|placement| placement.item_id == id)
+            {
+                placement.cell = new_cell;
+            }
+        }
+    }
+
     /// Adds one decorative panel per imported collection.
     fn add_group_panels(
         &self,
@@ -231,6 +428,7 @@ impl DesktopController {
                 title: group.title.clone(),
                 lines: Vec::new(),
                 bounds: td_core::Rect::new(left, top, right, bottom),
+                draws: Vec::new(),
             });
         }
     }
@@ -414,6 +612,112 @@ fn show_in_folder(source: &str) {
     }
 }
 
+/// Converts a legacy drawing command into the renderer contract.
+fn convert_draw(draw: LegacyDraw) -> td_render::WidgetDraw {
+    match draw {
+        LegacyDraw::Rect {
+            x,
+            y,
+            width,
+            height,
+            radius,
+            color,
+            alpha,
+        } => td_render::WidgetDraw::Rect {
+            x,
+            y,
+            width,
+            height,
+            radius,
+            color,
+            alpha,
+        },
+        LegacyDraw::StrokeRect {
+            x,
+            y,
+            width,
+            height,
+            radius,
+            thickness,
+            color,
+            alpha,
+        } => td_render::WidgetDraw::StrokeRect {
+            x,
+            y,
+            width,
+            height,
+            radius,
+            thickness,
+            color,
+            alpha,
+        },
+        LegacyDraw::Circle {
+            x,
+            y,
+            radius,
+            color,
+            alpha,
+        } => td_render::WidgetDraw::Circle {
+            x,
+            y,
+            radius,
+            color,
+            alpha,
+        },
+        LegacyDraw::Line {
+            x1,
+            y1,
+            x2,
+            y2,
+            width,
+            color,
+            alpha,
+        } => td_render::WidgetDraw::Line {
+            x1,
+            y1,
+            x2,
+            y2,
+            width,
+            color,
+            alpha,
+        },
+        LegacyDraw::Text {
+            x,
+            y,
+            text,
+            size,
+            color,
+            bold,
+            alpha,
+            max_width,
+        } => td_render::WidgetDraw::Text {
+            x,
+            y,
+            text,
+            size,
+            color,
+            bold,
+            alpha,
+            max_width,
+        },
+    }
+}
+
+/// Local time for legacy `sys.getTime()`.
+fn local_time_parts() -> [u32; 7] {
+    // SAFETY: `GetLocalTime` fills a plain value and cannot fail.
+    let time = unsafe { GetLocalTime() };
+    [
+        u32::from(time.wYear),
+        u32::from(time.wMonth),
+        u32::from(time.wDay),
+        u32::from(time.wDayOfWeek),
+        u32::from(time.wHour),
+        u32::from(time.wMinute),
+        u32::from(time.wSecond),
+    ]
+}
+
 /// Compares two item sources for the requested sort order.
 fn compare_items(left: &str, right: &str, key: SortKey) -> std::cmp::Ordering {
     let path_left = Path::new(left);
@@ -548,6 +852,7 @@ fn dock_visuals(
                     right + 12,
                     area.top + area.height() as i32,
                 ),
+                draws: Vec::new(),
             });
         }
     }

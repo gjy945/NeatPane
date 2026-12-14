@@ -15,7 +15,7 @@ use td_core::{
     WallpaperPlaybackSettings, WallpaperRule, WallpaperRules,
 };
 
-use crate::collection_store::{CollectionGroup, GroupKind};
+use crate::collection_store::{CollectionGroup, GroupKind, LegacyWidgetPlacement};
 use crate::{collection_store, desktop_items, desktop_layout, layout_store, settings_store};
 
 /// One collection widget from the old layout file.
@@ -72,6 +72,105 @@ pub fn parse_collections(text: &str) -> Result<Vec<LegacyCollection>, serde_json
         });
     }
     Ok(collections)
+}
+
+/// Copies legacy Lua widget packages and records their grid placements.
+fn import_legacy_widgets(
+    text: &str,
+    old_root: &Path,
+    old_columns: u32,
+    metrics: &GridMetrics,
+    monitor_id: &str,
+) -> Vec<LegacyWidgetPlacement> {
+    let text = text.trim_start_matches('\u{feff}');
+    let Ok(value) = serde_json::from_str::<Value>(text) else {
+        return Vec::new();
+    };
+    let old_columns = old_columns.max(1);
+    let Some(target_dir) = collection_store::widgets_dir() else {
+        return Vec::new();
+    };
+    let mut placements = Vec::new();
+    for widget in value["widgets"].as_array().into_iter().flatten() {
+        let kind = widget["type"].as_str().unwrap_or_default();
+        if kind == "collection" || kind == "fileCategories" {
+            continue;
+        }
+        let height = widget["h"].as_u64().unwrap_or(2) as u32;
+        if height < 2 {
+            continue;
+        }
+        let candidates = [
+            widget["packageId"].as_str().unwrap_or_default().to_owned(),
+            widget["legacyScriptPath"]
+                .as_str()
+                .map(|path| {
+                    Path::new(path)
+                        .parent()
+                        .and_then(Path::file_name)
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_default()
+                })
+                .unwrap_or_default(),
+            kind.to_owned(),
+        ];
+        let Some((name, directory)) = candidates.iter().find_map(|candidate| {
+            if candidate.is_empty() {
+                return None;
+            }
+            find_package(&old_root.join("widgets"), candidate).map(|dir| (candidate.clone(), dir))
+        }) else {
+            continue;
+        };
+        let target = target_dir.join(&name);
+        if copy_dir(&directory, &target).is_err() {
+            continue;
+        }
+        let x = widget["x"].as_u64().unwrap_or(0) as u32;
+        let y = widget["y"].as_u64().unwrap_or(0) as u32;
+        let column = ((x as u64 * metrics.columns as u64 + old_columns as u64 / 2)
+            / old_columns as u64) as u32;
+        let width = (widget["w"].as_u64().unwrap_or(3) as u32).max(1);
+        if column >= metrics.columns || y >= metrics.rows {
+            continue;
+        }
+        placements.push(LegacyWidgetPlacement {
+            package: name,
+            title: widget["title"].as_str().unwrap_or(kind).to_owned(),
+            monitor_id: monitor_id.to_owned(),
+            column,
+            row: y,
+            width: width.min(metrics.columns - column),
+            height: height.min(metrics.rows - y),
+        });
+    }
+    placements
+}
+
+/// Finds a package directory by name, case-insensitively.
+fn find_package(root: &Path, name: &str) -> Option<PathBuf> {
+    if root.join(name).is_dir() {
+        return Some(root.join(name));
+    }
+    std::fs::read_dir(root).ok()?.flatten().find_map(|entry| {
+        let file_name = entry.file_name();
+        (file_name.to_string_lossy().eq_ignore_ascii_case(name) && entry.path().is_dir())
+            .then(|| entry.path())
+    })
+}
+
+fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)?.flatten() {
+        let source = entry.path();
+        let target = to.join(entry.file_name());
+        if source.is_dir() {
+            copy_dir(&source, &target)?;
+        } else {
+            std::fs::copy(&source, &target)?;
+        }
+    }
+    Ok(())
 }
 
 /// Restores the saved cells of This PC and the Recycle Bin.
@@ -299,6 +398,24 @@ pub fn run(source: &str) -> Result<ImportReport, Box<dyn Error>> {
     layout_store::save(&placements);
     if !groups.is_empty() {
         collection_store::save(&groups)?;
+    }
+    let old_root = if Path::new(source).join("widgets").is_dir() {
+        PathBuf::from(source)
+    } else {
+        Path::new(source)
+            .parent()
+            .unwrap_or(Path::new(source))
+            .to_path_buf()
+    };
+    let widgets = import_legacy_widgets(
+        &layout_text,
+        &old_root,
+        old_columns,
+        &metrics,
+        &targets.monitor_id,
+    );
+    if !widgets.is_empty() {
+        collection_store::save_widgets(&widgets)?;
     }
 
     let wallpaper_path = data.join("TidyDesktop.wallpaperPlayback.json");

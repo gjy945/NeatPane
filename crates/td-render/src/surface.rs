@@ -17,10 +17,10 @@ use windows::Win32::Graphics::Direct2D::Common::{
 };
 use windows::Win32::Graphics::Direct2D::{
     D2D1CreateFactory, ID2D1Bitmap1, ID2D1Device, ID2D1DeviceContext, ID2D1Factory1, ID2D1Image,
-    ID2D1RenderTarget, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
-    D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_OPTIONS_TARGET, D2D1_BITMAP_PROPERTIES1,
-    D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1_DRAW_TEXT_OPTIONS_CLIP,
-    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_ROUNDED_RECT,
+    ID2D1RenderTarget, ID2D1SolidColorBrush, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+    D2D1_BITMAP_OPTIONS_CANNOT_DRAW, D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_OPTIONS_TARGET,
+    D2D1_BITMAP_PROPERTIES1, D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1_DRAW_TEXT_OPTIONS_CLIP,
+    D2D1_ELLIPSE, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_ROUNDED_RECT,
 };
 use windows::Win32::Graphics::Direct3D::{
     D3D_DRIVER_TYPE_HARDWARE, D3D_FEATURE_LEVEL_10_0, D3D_FEATURE_LEVEL_10_1,
@@ -35,9 +35,9 @@ use windows::Win32::Graphics::DirectComposition::{
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteInlineObject, IDWriteTextFormat,
     DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-    DWRITE_FONT_WEIGHT_NORMAL, DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-    DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
-    DWRITE_WORD_WRAPPING_NO_WRAP,
+    DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_MEASURING_MODE_NATURAL,
+    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
+    DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC,
@@ -72,7 +72,8 @@ use windows::core::implement;
 use windows::Win32::System::SystemServices::MK_SHIFT;
 
 use crate::{
-    DesktopSurface, IconImage, ItemKind, ItemVisual, RenderError, SurfaceConfig, WidgetVisual,
+    DesktopSurface, IconImage, ItemKind, ItemVisual, RenderError, SurfaceConfig, WidgetDraw,
+    WidgetVisual,
 };
 
 thread_local! {
@@ -110,6 +111,7 @@ pub(crate) struct WindowsSurface {
     item_text_format: IDWriteTextFormat,
     panel_title_format: IDWriteTextFormat,
     widget_text_format: IDWriteTextFormat,
+    draw_text_formats: RefCell<HashMap<(u32, bool, bool), IDWriteTextFormat>>,
     swap_chain: IDXGISwapChain1,
     _device: ID3D11Device,
     vsync: bool,
@@ -359,10 +361,10 @@ fn build_surface(
         dwrite_factory.CreateTextFormat(
             windows::core::w!("Segoe UI"),
             None::<&windows::Win32::Graphics::DirectWrite::IDWriteFontCollection>,
-            DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_FONT_WEIGHT_SEMI_BOLD,
             DWRITE_FONT_STYLE_NORMAL,
             DWRITE_FONT_STRETCH_NORMAL,
-            12.0,
+            12.5,
             windows::core::w!("zh-CN"),
         )
     }
@@ -479,6 +481,7 @@ fn build_surface(
         item_text_format,
         panel_title_format,
         widget_text_format,
+        draw_text_formats: RefCell::new(HashMap::new()),
         dcomp_device,
         dcomp_target,
         dcomp_visual,
@@ -703,6 +706,72 @@ impl WindowsSurface {
         .ok()
     }
 
+    /// Creates a solid brush from a packed RGB color and opacity.
+    fn color_brush(&self, color: u32, alpha: f32) -> Result<ID2D1SolidColorBrush, RenderError> {
+        let value = D2D1_COLOR_F {
+            r: ((color >> 16) & 0xFF) as f32 / 255.0,
+            g: ((color >> 8) & 0xFF) as f32 / 255.0,
+            b: (color & 0xFF) as f32 / 255.0,
+            a: alpha.clamp(0.0, 1.0),
+        };
+        // SAFETY: the render target is live and used on the creating thread.
+        unsafe {
+            self.d2d_target
+                .CreateSolidColorBrush(&value, None)
+                .map_err(platform)
+        }
+    }
+
+    /// Returns a cached text format for a widget drawing run.
+    fn draw_text_format(
+        &self,
+        size: f32,
+        bold: bool,
+        wrap: bool,
+    ) -> Result<IDWriteTextFormat, RenderError> {
+        let size = size.clamp(6.0, 96.0).round() as u32;
+        let key = (size, bold, wrap);
+        if let Some(format) = self.draw_text_formats.borrow().get(&key) {
+            return Ok(format.clone());
+        }
+        let format = unsafe {
+            self._dwrite_factory.CreateTextFormat(
+                windows::core::w!("Segoe UI"),
+                None::<&windows::Win32::Graphics::DirectWrite::IDWriteFontCollection>,
+                if bold {
+                    DWRITE_FONT_WEIGHT_SEMI_BOLD
+                } else {
+                    DWRITE_FONT_WEIGHT_NORMAL
+                },
+                DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                size as f32,
+                windows::core::w!("zh-CN"),
+            )
+        }
+        .map_err(platform)?;
+        // SAFETY: the format is new and only used on this thread.
+        unsafe {
+            format
+                .SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)
+                .map_err(platform)?;
+            format
+                .SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR)
+                .map_err(platform)?;
+            format
+                .SetWordWrapping(if wrap {
+                    windows::Win32::Graphics::DirectWrite::DWRITE_WORD_WRAPPING_WRAP
+                } else {
+                    DWRITE_WORD_WRAPPING_NO_WRAP
+                })
+                .map_err(platform)?;
+        }
+        self.draw_text_formats
+            .borrow_mut()
+            .insert(key, format.clone());
+        Ok(format)
+    }
+
     fn render(&mut self) -> Result<(), RenderError> {
         let transparent = D2D1_COLOR_F {
             r: 0.0,
@@ -720,7 +789,7 @@ impl WindowsSurface {
             r: 0.05,
             g: 0.045,
             b: 0.075,
-            a: 0.55,
+            a: 0.6,
         };
         let edge_color = D2D1_COLOR_F {
             r: 1.0,
@@ -744,7 +813,7 @@ impl WindowsSurface {
             r: 0.80,
             g: 0.82,
             b: 0.86,
-            a: 0.55,
+            a: 0.6,
         };
         let folder_color = D2D1_COLOR_F {
             r: 0.30,
@@ -873,8 +942,8 @@ impl WindowsSurface {
                         right: right - 2.0,
                         bottom: bottom - 2.0,
                     },
-                    radiusX: 20.0,
-                    radiusY: 20.0,
+                    radiusX: 22.0,
+                    radiusY: 22.0,
                 };
                 self.d2d_target.FillRoundedRectangle(&shape, &bar);
                 self.d2d_target
@@ -935,6 +1004,163 @@ impl WindowsSurface {
                         DWRITE_MEASURING_MODE_NATURAL,
                     );
                     line_top += 24.0;
+                }
+
+                if !widget.draws.is_empty() {
+                    let base_x = (widget.bounds.left - self.bounds.left) as f32 * scale_x;
+                    let base_y = (widget.bounds.top - self.bounds.top) as f32 * scale_y;
+                    let clip = D2D_RECT_F {
+                        left,
+                        top,
+                        right,
+                        bottom,
+                    };
+                    self.d2d_context.PushAxisAlignedClip(
+                        &clip,
+                        windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                    );
+                    for draw in &widget.draws {
+                        match draw {
+                            WidgetDraw::Rect {
+                                x,
+                                y,
+                                width,
+                                height,
+                                radius,
+                                color,
+                                alpha,
+                            } => {
+                                let brush = self.color_brush(*color, *alpha)?;
+                                let rect = D2D_RECT_F {
+                                    left: base_x + x * scale_x,
+                                    top: base_y + y * scale_y,
+                                    right: base_x + (x + width) * scale_x,
+                                    bottom: base_y + (y + height) * scale_y,
+                                };
+                                if *radius > 0.0 {
+                                    let rounded = D2D1_ROUNDED_RECT {
+                                        rect,
+                                        radiusX: radius * scale_x,
+                                        radiusY: radius * scale_y,
+                                    };
+                                    self.d2d_target.FillRoundedRectangle(&rounded, &brush);
+                                } else {
+                                    self.d2d_target.FillRectangle(&rect, &brush);
+                                }
+                            }
+                            WidgetDraw::StrokeRect {
+                                x,
+                                y,
+                                width,
+                                height,
+                                radius,
+                                thickness,
+                                color,
+                                alpha,
+                            } => {
+                                let brush = self.color_brush(*color, *alpha)?;
+                                let rect = D2D_RECT_F {
+                                    left: base_x + x * scale_x,
+                                    top: base_y + y * scale_y,
+                                    right: base_x + (x + width) * scale_x,
+                                    bottom: base_y + (y + height) * scale_y,
+                                };
+                                let stroke = (thickness * scale_x).max(1.0);
+                                if *radius > 0.0 {
+                                    let rounded = D2D1_ROUNDED_RECT {
+                                        rect,
+                                        radiusX: radius * scale_x,
+                                        radiusY: radius * scale_y,
+                                    };
+                                    self.d2d_target
+                                        .DrawRoundedRectangle(&rounded, &brush, stroke, None);
+                                } else {
+                                    self.d2d_target.DrawRectangle(&rect, &brush, stroke, None);
+                                }
+                            }
+                            WidgetDraw::Circle {
+                                x,
+                                y,
+                                radius,
+                                color,
+                                alpha,
+                            } => {
+                                let brush = self.color_brush(*color, *alpha)?;
+                                let ellipse = D2D1_ELLIPSE {
+                                    point: windows_numerics::Vector2 {
+                                        X: base_x + x * scale_x,
+                                        Y: base_y + y * scale_y,
+                                    },
+                                    radiusX: radius * scale_x,
+                                    radiusY: radius * scale_y,
+                                };
+                                self.d2d_target.FillEllipse(&ellipse, &brush);
+                            }
+                            WidgetDraw::Line {
+                                x1,
+                                y1,
+                                x2,
+                                y2,
+                                width,
+                                color,
+                                alpha,
+                            } => {
+                                let brush = self.color_brush(*color, *alpha)?;
+                                self.d2d_target.DrawLine(
+                                    windows_numerics::Vector2 {
+                                        X: base_x + x1 * scale_x,
+                                        Y: base_y + y1 * scale_y,
+                                    },
+                                    windows_numerics::Vector2 {
+                                        X: base_x + x2 * scale_x,
+                                        Y: base_y + y2 * scale_y,
+                                    },
+                                    &brush,
+                                    (width * scale_x).max(1.0),
+                                    None,
+                                );
+                            }
+                            WidgetDraw::Text {
+                                x,
+                                y,
+                                text,
+                                size,
+                                color,
+                                bold,
+                                alpha,
+                                max_width,
+                            } => {
+                                let brush = self.color_brush(*color, *alpha)?;
+                                let format = self.draw_text_format(
+                                    *size * scale_x,
+                                    *bold,
+                                    *max_width > 0.0,
+                                )?;
+                                let text_rect = D2D_RECT_F {
+                                    left: base_x + x * scale_x,
+                                    top: base_y + y * scale_y,
+                                    right: base_x
+                                        + x * scale_x
+                                        + if *max_width > 0.0 {
+                                            max_width * scale_x
+                                        } else {
+                                            4096.0
+                                        },
+                                    bottom: base_y + y * scale_y + size * scale_y * 1.8,
+                                };
+                                let utf16: Vec<u16> = text.encode_utf16().collect();
+                                self.d2d_target.DrawText(
+                                    &utf16,
+                                    &format,
+                                    &text_rect,
+                                    &brush,
+                                    D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                                    DWRITE_MEASURING_MODE_NATURAL,
+                                );
+                            }
+                        }
+                    }
+                    self.d2d_context.PopAxisAlignedClip();
                 }
             }
 

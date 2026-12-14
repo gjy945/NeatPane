@@ -41,7 +41,7 @@ use crate::{
 const TICK_TIMER_ID: usize = 1;
 const TICK_INTERVAL_MS: u32 = 500;
 /// Ask the application for a fresh scene every this many ticks (3 seconds).
-const REFRESH_TICKS: u32 = 6;
+const REFRESH_TICKS: u32 = 2;
 const SETTINGS_HOTKEY_ID: i32 = 0x4E50;
 const MENU_OPEN: usize = 1;
 const MENU_NEW_FOLDER: usize = 2;

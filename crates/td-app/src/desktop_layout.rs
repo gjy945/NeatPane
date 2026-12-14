@@ -128,6 +128,7 @@ pub fn build_scene_with_widgets(
                 title: "时钟 / Clock".into(),
                 lines: widget_lines.to_vec(),
                 bounds: widget_bounds(grid.area, &grid.metrics, span),
+                draws: Vec::new(),
             });
         }
     }

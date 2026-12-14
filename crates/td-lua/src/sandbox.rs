@@ -126,6 +126,11 @@ impl LuaSandbox {
         Ok(Self { lua, limits })
     }
 
+    /// Returns the underlying Lua state for compatibility APIs.
+    pub(crate) fn lua(&self) -> &Lua {
+        &self.lua
+    }
+
     /// Returns the configured limits.
     #[must_use]
     pub fn limits(&self) -> SandboxLimits {

@@ -159,7 +159,7 @@ pub struct ItemSlot {
 }
 
 /// A new item scene produced in response to an action.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct DesktopUpdate {
     /// Replacement items.
     pub items: Vec<ItemVisual>,
@@ -169,8 +169,98 @@ pub struct DesktopUpdate {
     pub widgets: Vec<WidgetVisual>,
 }
 
+/// One drawing primitive recorded by a legacy Lua widget.
+#[derive(Debug, Clone, PartialEq)]
+pub enum WidgetDraw {
+    /// Filled rectangle with an optional corner radius.
+    Rect {
+        /// Left edge, relative to the widget card.
+        x: f32,
+        /// Top edge.
+        y: f32,
+        /// Width.
+        width: f32,
+        /// Height.
+        height: f32,
+        /// Corner radius.
+        radius: f32,
+        /// `0xRRGGBB` color.
+        color: u32,
+        /// Opacity in `[0, 1]`.
+        alpha: f32,
+    },
+    /// Rectangle outline.
+    StrokeRect {
+        /// Left edge.
+        x: f32,
+        /// Top edge.
+        y: f32,
+        /// Width.
+        width: f32,
+        /// Height.
+        height: f32,
+        /// Corner radius.
+        radius: f32,
+        /// Stroke thickness.
+        thickness: f32,
+        /// `0xRRGGBB` color.
+        color: u32,
+        /// Opacity in `[0, 1]`.
+        alpha: f32,
+    },
+    /// Filled circle.
+    Circle {
+        /// Center x.
+        x: f32,
+        /// Center y.
+        y: f32,
+        /// Radius.
+        radius: f32,
+        /// `0xRRGGBB` color.
+        color: u32,
+        /// Opacity in `[0, 1]`.
+        alpha: f32,
+    },
+    /// Straight line.
+    Line {
+        /// Start x.
+        x1: f32,
+        /// Start y.
+        y1: f32,
+        /// End x.
+        x2: f32,
+        /// End y.
+        y2: f32,
+        /// Line width.
+        width: f32,
+        /// `0xRRGGBB` color.
+        color: u32,
+        /// Opacity in `[0, 1]`.
+        alpha: f32,
+    },
+    /// Text run anchored at its top-left corner.
+    Text {
+        /// Left edge.
+        x: f32,
+        /// Top edge.
+        y: f32,
+        /// Text content.
+        text: String,
+        /// Font size in widget pixels.
+        size: f32,
+        /// `0xRRGGBB` color.
+        color: u32,
+        /// Whether to use a bold face.
+        bold: bool,
+        /// Opacity in `[0, 1]`.
+        alpha: f32,
+        /// Wrapping width; `0` draws a single unlimited line.
+        max_width: f32,
+    },
+}
+
 /// A widget card on the desktop.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct WidgetVisual {
     /// Stable widget identity.
     pub id: String,
@@ -180,6 +270,8 @@ pub struct WidgetVisual {
     pub lines: Vec<String>,
     /// Card rectangle in virtual-desktop pixels.
     pub bounds: Rect,
+    /// Drawing primitives replayed on top of the card.
+    pub draws: Vec<WidgetDraw>,
 }
 
 /// Ordering used when sorting a collection or the desktop grid.

@@ -10,10 +10,14 @@
 
 #![forbid(unsafe_code)]
 
+mod legacy;
 mod package;
 mod runtime;
 mod sandbox;
 
+pub use legacy::{
+    utc_now, LegacyDraw, LegacyLayout, LegacyWidgetError, LegacyWidgetRuntime, TimeSource,
+};
 pub use package::{
     PackageError, WidgetManifest, WidgetPackage, WidgetPackageStore, WidgetPermission,
 };

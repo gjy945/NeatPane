@@ -128,6 +128,7 @@ fn open_session(
     let targets = session.targets();
     let mut controller = desktop_open::DesktopController::new(layout_store::load(), take_over);
     controller.set_groups(collection_store::load());
+    controller.set_legacy_widgets(collection_store::load_widgets());
     let initial = controller.refresh(&targets);
     let (items, icons) = (controller.item_count(), controller.icon_count());
     if std::env::var_os("NEATPANE_DEBUG_LAYOUT").is_some() {
