@@ -7,6 +7,7 @@
 #![cfg(windows)]
 #![allow(dead_code)]
 
+pub mod app;
 pub mod atomic_file;
 pub mod category_settings;
 pub mod collection_popup_layout;
@@ -37,6 +38,7 @@ pub mod l10n;
 pub mod language_fallback;
 pub mod layout_storage;
 pub mod menu_fluent_glyphs;
+pub mod menu_quick_icon;
 pub mod modern_menu;
 pub mod modern_menu_appearance_rules;
 pub mod name_pinyin;
@@ -48,9 +50,12 @@ pub mod popup_drag_rules;
 pub mod portable_data_migration;
 pub mod quick_navigation_animation_rules;
 pub mod quick_navigation_rules;
+pub mod resource;
 pub mod right_click_contract;
+pub mod shell_context_menu_invoke;
 pub mod shell_item_visibility;
 pub mod shortcut_application_rules;
+pub mod taskbar_hook;
 pub mod taskbar_hook_protocol;
 pub mod types;
 pub mod ui_animation_scheduler_rules;

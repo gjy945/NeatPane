@@ -115,13 +115,13 @@
 - [ ] `src/app/app_window_dispatch.cpp` → `crates/np-app/src/app/app_window_dispatch.rs`
 - [ ] `src/app/desktop_backdrop_compositor.cpp` → `crates/np-app/src/app/desktop_backdrop_compositor.rs`
 - [ ] `src/app/desktop_backdrop_compositor.h`（声明，并入对应 `.rs`）
-- [ ] `src/app/desktop_backdrop_update_rules.h`（声明，并入对应 `.rs`）
+- [x] `src/app/desktop_backdrop_update_rules.h`（声明，并入对应 `.rs`）
 - [ ] `src/app/dock_platform_helpers.h`（声明，并入对应 `.rs`）
 - [ ] `src/app/drag_drop_controller.cpp` → `crates/np-app/src/app/drag_drop_controller.rs`
 - [ ] `src/app/drag_drop_controller.h`（声明，并入对应 `.rs`）
 - [ ] `src/app/drag_render_cache.cpp` → `crates/np-app/src/app/drag_render_cache.rs`
 - [ ] `src/app/grid_geometry.h`（声明，并入对应 `.rs`）
-- [ ] `src/app/native_menu_presentation_rules.h`（声明，并入对应 `.rs`）
+- [x] `src/app/native_menu_presentation_rules.h`（声明，并入对应 `.rs`）
 - [ ] `src/app/ole_drag_drop_adapter.cpp` → `crates/np-app/src/app/ole_drag_drop_adapter.rs`
 - [ ] `src/app/ole_drag_drop_adapter.h`（声明，并入对应 `.rs`）
 - [ ] `src/app/popup_dwell_controller.h`（声明，并入对应 `.rs`）
@@ -129,7 +129,7 @@
 - [ ] `src/app/quick_navigation_theme.h`（声明，并入对应 `.rs`）
 - [ ] `src/app/rename_controller.h`（声明，并入对应 `.rs`）
 - [ ] `src/app/selection_controller.h`（声明，并入对应 `.rs`）
-- [ ] `src/app/shell_item_action_rules.h`（声明，并入对应 `.rs`）
+- [x] `src/app/shell_item_action_rules.h`（声明，并入对应 `.rs`）
 - [ ] `src/app/tray_icon_controller.cpp` → `crates/np-app/src/app/tray_icon_controller.rs`
 - [ ] `src/app/tray_icon_controller.h`（声明，并入对应 `.rs`）
 
@@ -209,7 +209,7 @@
 
 - [ ] `src/taskbar_hook/taskbar_hook.cpp` → `crates/np-app/src/taskbar_hook/taskbar_hook.rs`
 - [x] `src/taskbar_hook/taskbar_hook_protocol.h`（声明，并入对应 `.rs`）
-- [ ] `src/taskbar_hook/taskview_visibility.h`（声明，并入对应 `.rs`）
+- [x] `src/taskbar_hook/taskview_visibility.h`（声明，并入对应 `.rs`）
 
 ## taskbar_dynamic（2 个文件）
 
@@ -279,7 +279,7 @@
 - [x] `src/menu_fluent_glyphs.h`（声明，并入对应 `.rs`）
 - [ ] `src/menu_icon_render.cpp` → `crates/np-app/src/menu_icon_render.rs`
 - [ ] `src/menu_icon_render.h`（声明，并入对应 `.rs`）
-- [ ] `src/menu_quick_icon.h`（声明，并入对应 `.rs`）
+- [x] `src/menu_quick_icon.h`（声明，并入对应 `.rs`）
 - [ ] `src/modern_menu.cpp` → `crates/np-app/src/modern_menu.rs`
 - [ ] `src/modern_menu.h`（声明，并入对应 `.rs`）
 - [x] `src/modern_menu_appearance_rules.h`（声明，并入对应 `.rs`）
@@ -294,13 +294,13 @@
 - [x] `src/portable_data_migration.h`（声明，并入对应 `.rs`）
 - [x] `src/quick_navigation_animation_rules.h`（声明，并入对应 `.rs`）
 - [x] `src/quick_navigation_rules.h`（声明，并入对应 `.rs`）
-- [ ] `src/resource.h`（声明，并入对应 `.rs`）
+- [x] `src/resource.h`（声明，并入对应 `.rs`）
 - [x] `src/right_click_contract.h`（声明，并入对应 `.rs`）
 - [ ] `src/search_match.cpp` → `crates/np-app/src/search_match.rs`
 - [ ] `src/search_match.h`（声明，并入对应 `.rs`）
 - [ ] `src/settings_window.cpp` → `crates/np-app/src/settings_window.rs`
 - [ ] `src/settings_window.h`（声明，并入对应 `.rs`）
-- [ ] `src/shell_context_menu_invoke.h`（声明，并入对应 `.rs`）
+- [x] `src/shell_context_menu_invoke.h`（声明，并入对应 `.rs`）
 - [ ] `src/shell_context_menu_site.cpp` → `crates/np-app/src/shell_context_menu_site.rs`
 - [ ] `src/shell_context_menu_site.h`（声明，并入对应 `.rs`）
 - [ ] `src/shell_file_operation_worker.cpp` → `crates/np-app/src/shell_file_operation_worker.rs`
