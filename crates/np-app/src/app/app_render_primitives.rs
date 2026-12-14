@@ -65,7 +65,7 @@ impl DesktopApp {
         }
     }
 
-    fn ensure_brush_cache(&self, context: &ID2D1RenderTarget) {
+    pub(crate) fn ensure_brush_cache(&self, context: &ID2D1RenderTarget) {
         let key = context.as_raw() as usize;
         if self.brush_cache_context.get() != key || self.brush_cache.borrow().len() >= 512 {
             self.brush_cache.borrow_mut().clear();
@@ -73,7 +73,7 @@ impl DesktopApp {
         }
     }
 
-    fn cached_brush(
+    pub(crate) fn cached_brush(
         &self,
         context: &ID2D1RenderTarget,
         color: D2D1_COLOR_F,

@@ -24,7 +24,7 @@
 - [~] `src/app/app.h`（声明，并入对应 `.rs`）
 - [ ] `src/app/app_animation_scheduler.cpp` → `crates/np-app/src/app/app_animation_scheduler.rs`
 - [ ] `src/app/app_background_menu.cpp` → `crates/np-app/src/app/app_background_menu.rs`
-- [ ] `src/app/app_bitmap_cache.cpp` → `crates/np-app/src/app/app_bitmap_cache.rs`
+- [~] `src/app/app_bitmap_cache.cpp` → `crates/np-app/src/app/app_bitmap_cache.rs`（HBITMAP→D2D 位图缓存与美化入口已移）
 - [ ] `src/app/app_clipboard_interaction.cpp` → `crates/np-app/src/app/app_clipboard_interaction.rs`
 - [ ] `src/app/app_composition_animation_overlay.cpp` → `crates/np-app/src/app/app_composition_animation_overlay.rs`
 - [ ] `src/app/app_container_navigation.cpp` → `crates/np-app/src/app/app_container_navigation.rs`
@@ -57,7 +57,7 @@
 - [ ] `src/app/app_grid_placement.cpp` → `crates/np-app/src/app/app_grid_placement.rs`
 - [ ] `src/app/app_hit_testing.cpp` → `crates/np-app/src/app/app_hit_testing.rs`
 - [~] `src/app/app_icon_loader.cpp` → `crates/np-app/src/app/app_icon_loader.rs`（异步图标线程已移）
-- [ ] `src/app/app_icon_render.cpp` → `crates/np-app/src/app/app_icon_render.rs`
+- [~] `src/app/app_icon_render.cpp` → `crates/np-app/src/app/app_icon_render.rs`（占位图/快捷箭头/美化图标已移，美化边缘分支待移）
 - [ ] `src/app/app_item_menu.cpp` → `crates/np-app/src/app/app_item_menu.rs`
 - [ ] `src/app/app_item_sorting.cpp` → `crates/np-app/src/app/app_item_sorting.rs`
 - [ ] `src/app/app_keyboard_input.cpp` → `crates/np-app/src/app/app_keyboard_input.rs`
@@ -94,7 +94,7 @@
 - [ ] `src/app/app_rename_commit.cpp` → `crates/np-app/src/app/app_rename_commit.rs`
 - [ ] `src/app/app_rename_editor.cpp` → `crates/np-app/src/app/app_rename_editor.rs`
 - [ ] `src/app/app_rename_target.cpp` → `crates/np-app/src/app/app_rename_target.rs`
-- [ ] `src/app/app_render_geometry.cpp` → `crates/np-app/src/app/app_render_geometry.rs`
+- [~] `src/app/app_render_geometry.cpp` → `crates/np-app/src/app/app_render_geometry.rs`（图标/文字/选中框几何已移）
 - [~] `src/app/app_render_primitives.cpp` → `crates/np-app/src/app/app_render_primitives.rs`
 - [~] `src/app/app_run.cpp` → `crates/np-app/src/app/app_run.rs`
 - [ ] `src/app/app_scene_render.cpp` → `crates/np-app/src/app/app_scene_render.rs`
@@ -105,7 +105,7 @@
 - [ ] `src/app/app_shell_file_operation.cpp` → `crates/np-app/src/app/app_shell_file_operation.rs`
 - [ ] `src/app/app_shell_menu.cpp` → `crates/np-app/src/app/app_shell_menu.rs`
 - [ ] `src/app/app_taskbar_integration.cpp` → `crates/np-app/src/app/app_taskbar_integration.rs`
-- [ ] `src/app/app_text_render.cpp` → `crates/np-app/src/app/app_text_render.rs`
+- [~] `src/app/app_text_render.cpp` → `crates/np-app/src/app/app_text_render.rs`（文字布局缓存/双行截断已移，高斯阴影简化为偏移阴影）
 - [ ] `src/app/app_timer_dispatch.cpp` → `crates/np-app/src/app/app_timer_dispatch.rs`
 - [~] `src/app/app_tray.cpp` → `crates/np-app/src/app/app_tray.rs`
 - [ ] `src/app/app_widget_context_menu.cpp` → `crates/np-app/src/app/app_widget_context_menu.rs`
