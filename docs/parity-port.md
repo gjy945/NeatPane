@@ -72,7 +72,7 @@
 - [~] `src/app/app_navigation_render.cpp` → `crates/np-app/src/app/app_navigation_render.rs`（翻页按钮与换页通知已移，动画叠加层待移）
 - [ ] `src/app/app_ole_drop_routing.cpp` → `crates/np-app/src/app/app_ole_drop_routing.rs`
 - [ ] `src/app/app_ole_drop_session.cpp` → `crates/np-app/src/app/app_ole_drop_session.rs`
-- [ ] `src/app/app_overlay_render.cpp` → `crates/np-app/src/app/app_overlay_render.rs`
+- [~] `src/app/app_overlay_render.cpp` → 并入 `app_navigation_render.rs`（翻页提示、隐藏图标/新增组件提示已移，动画缓存待移）
 - [~] `src/app/app_page_grid.cpp` → `crates/np-app/src/app/app_page_grid.rs`（页面映射/翻页/网格尺寸/首末屏锁定/引导组件已移）
 - [ ] `src/app/app_paint.cpp` → `crates/np-app/src/app/app_paint.rs`
 - [~] `src/app/app_pointer_context.cpp` → `crates/np-app/src/app/app_pointer_context.rs`（翻页点击、Dock 命中与右键分发已移，组件/弹窗分支待移）

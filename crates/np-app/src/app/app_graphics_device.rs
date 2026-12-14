@@ -487,5 +487,11 @@ impl DesktopApp {
         }
         unsafe { self.draw_static_background(context, update_rect, hidden_mode) };
         unsafe { self.draw_dynamic_overlays(context, hidden_mode) };
+        if hidden_mode && self.show_hidden_hint {
+            unsafe { self.draw_hidden_hint_overlay(context) };
+        }
+        if self.show_widget_added_hint {
+            unsafe { self.draw_widget_added_hint_overlay(context) };
+        }
     }
 }

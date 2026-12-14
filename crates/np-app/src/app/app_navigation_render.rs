@@ -300,3 +300,135 @@ impl DesktopApp {
         let _ = SIZE::default();
     }
 }
+
+impl DesktopApp {
+    /// Work area used by the top-center hint overlays.
+    fn hint_work_area(&self) -> RECT {
+        let mut work_area = RECT::default();
+        let mut cursor = windows::Win32::Foundation::POINT::default();
+        // SAFETY: plain cursor query.
+        if unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut cursor) }.is_ok() {
+            if let Some(page) = self.grid_page_from_screen_point(cursor) {
+                work_area = page.work_area;
+            }
+        }
+        if crate::utils::is_rect_empty_rect(&work_area) {
+            if let Some(page) = self.get_first_page_grid_page() {
+                work_area = page.work_area;
+            }
+            if crate::utils::is_rect_empty_rect(&work_area) {
+                // SAFETY: plain metric queries.
+                work_area.right = unsafe {
+                    windows::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
+                        windows::Win32::UI::WindowsAndMessaging::SM_CXSCREEN,
+                    )
+                };
+                work_area.bottom = unsafe {
+                    windows::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
+                        windows::Win32::UI::WindowsAndMessaging::SM_CYSCREEN,
+                    )
+                };
+            }
+        }
+        work_area
+    }
+
+    /// Shared drawing for the hidden-icon and widget-added hints.
+    fn draw_top_hint(&self, context: &ID2D1DeviceContext, text: &str) {
+        let Some(factory) = self.dwrite_factory.as_ref() else {
+            return;
+        };
+        let family = wide_z("Segoe UI");
+        let empty = wide_z("");
+        let Ok(format) = (unsafe {
+            factory.CreateTextFormat(
+                PCWSTR(family.as_ptr()),
+                None,
+                DWRITE_FONT_WEIGHT_NORMAL,
+                DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                14.0,
+                PCWSTR(empty.as_ptr()),
+            )
+        }) else {
+            return;
+        };
+        // SAFETY: COM setters on a live text format.
+        unsafe {
+            let _ = format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+            let _ = format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            let _ = format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        }
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let Ok(measured) = (unsafe { factory.CreateTextLayout(&units, &format, 2000.0, 40.0) })
+        else {
+            return;
+        };
+        let mut metrics = windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_METRICS::default();
+        // SAFETY: reads metrics from a live layout.
+        if unsafe { measured.GetMetrics(&mut metrics) }.is_err() {
+            return;
+        }
+
+        const HINT_PADDING: f32 = 24.0;
+        const HINT_HEIGHT: f32 = 36.0;
+        const MARGIN_TOP: f32 = 60.0;
+        let work_area = self.hint_work_area();
+        let text_width = metrics.width + HINT_PADDING * 2.0;
+        let area_width = (work_area.right - work_area.left) as f32;
+        let hint_rect = RECT {
+            left: (work_area.left as f32 + (area_width - text_width) / 2.0) as i32,
+            top: (work_area.top as f32 + MARGIN_TOP) as i32,
+            right: (work_area.left as f32 + (area_width + text_width) / 2.0) as i32,
+            bottom: (work_area.top as f32 + MARGIN_TOP + HINT_HEIGHT) as i32,
+        };
+        self.draw_d2d_rounded_rectangle_impl(
+            context,
+            hint_rect,
+            10.0,
+            color(0.0, 0.0, 0.0, 0.65),
+            color(0.0, 0.0, 0.0, 0.0),
+        );
+        let Some(text_brush) = self.cached_brush(context, color(0.95, 0.96, 1.0, 0.90)) else {
+            return;
+        };
+        let Some(text_layout) = (unsafe {
+            factory.CreateTextLayout(
+                &units,
+                &format,
+                (hint_rect.right - hint_rect.left) as f32,
+                (hint_rect.bottom - hint_rect.top) as f32,
+            )
+        })
+        .ok() else {
+            return;
+        };
+        unsafe {
+            context.DrawTextLayout(
+                Vector2 {
+                    X: hint_rect.left as f32,
+                    Y: hint_rect.top as f32,
+                },
+                &text_layout,
+                &text_brush,
+                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+            );
+        }
+    }
+
+    /// Legacy `DrawHiddenHintOverlay`.
+    pub(crate) unsafe fn draw_hidden_hint_overlay(&mut self, context: &ID2D1DeviceContext) {
+        if !self.show_hidden_hint {
+            return;
+        }
+        self.draw_top_hint(context, &crate::l10n::tr("app.overlay.hide_hint"));
+    }
+
+    /// Legacy `DrawWidgetAddedHintOverlay`.
+    pub(crate) unsafe fn draw_widget_added_hint_overlay(&mut self, context: &ID2D1DeviceContext) {
+        if !self.show_widget_added_hint {
+            return;
+        }
+        self.draw_top_hint(context, &crate::l10n::tr("app.overlay.widget_move_hint"));
+    }
+}
