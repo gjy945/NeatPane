@@ -213,6 +213,45 @@ fn install_and_verify_widget_package(
     true
 }
 
+/// Legacy `WidgetEngine::GetWidgetDisplayName`: manifest name, then the
+/// filename stem without `.lua`.
+#[must_use]
+pub fn get_widget_display_name(package_id: &str) -> String {
+    if let Some(package) = list_widget_packages()
+        .into_iter()
+        .find(|package| package.manifest.id == package_id)
+    {
+        if !package.manifest.name.is_empty() {
+            return package.manifest.name.clone();
+        }
+    }
+    let mut fallback = package_id.to_owned();
+    if fallback.len() > 4 && fallback[fallback.len() - 4..].eq_ignore_ascii_case(".lua") {
+        fallback.truncate(fallback.len() - 4);
+    }
+    fallback
+}
+
+/// Legacy `WidgetEngine::IsWidgetDefaultName`.
+#[must_use]
+pub fn is_widget_default_name(package_id: &str, title: &str) -> bool {
+    !title.is_empty() && get_widget_display_name(package_id) == title
+}
+
+impl WidgetEngine {
+    /// Legacy `WidgetEngine::GetWidgetDisplayName`.
+    #[must_use]
+    pub fn get_widget_display_name(package_id: &str) -> String {
+        get_widget_display_name(package_id)
+    }
+
+    /// Legacy `WidgetEngine::IsWidgetDefaultName`.
+    #[must_use]
+    pub fn is_widget_default_name(package_id: &str, title: &str) -> bool {
+        is_widget_default_name(package_id, title)
+    }
+}
+
 pub fn get_widget_package_paths() -> PackagePaths {
     global_manager().paths().clone()
 }

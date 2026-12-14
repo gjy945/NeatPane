@@ -34,7 +34,7 @@
 - [~] `src/app/app_desktop_reload.cpp` → `crates/np-app/src/app/app_desktop_reload.rs`
 - [ ] `src/app/app_dock_drop.cpp` → `crates/np-app/src/app/app_dock_drop.rs`
 - [ ] `src/app/app_dock_launch.cpp` → `crates/np-app/src/app/app_dock_launch.rs`
-- [ ] `src/app/app_dock_layout.cpp` → `crates/np-app/src/app/app_dock_layout.rs`
+- [~] `src/app/app_dock_layout.cpp` → `crates/np-app/src/app/app_dock_layout.rs`（工作区预留已完成，容器绘制待移）
 - [ ] `src/app/app_dock_menu.cpp` → `crates/np-app/src/app/app_dock_menu.rs`
 - [ ] `src/app/app_dock_model.cpp` → `crates/np-app/src/app/app_dock_model.rs`
 - [ ] `src/app/app_dock_render.cpp` → `crates/np-app/src/app/app_dock_render.rs`
@@ -53,7 +53,7 @@
 - [ ] `src/app/app_floating_dock_window.cpp` → `crates/np-app/src/app/app_floating_dock_window.rs`
 - [ ] `src/app/app_glass_render.cpp` → `crates/np-app/src/app/app_glass_render.rs`
 - [~] `src/app/app_graphics_device.cpp` → `crates/np-app/src/app/app_graphics_device.rs`
-- [ ] `src/app/app_grid_drag.cpp` → `crates/np-app/src/app/app_grid_drag.rs`
+- [~] `src/app/app_grid_drag.cpp` → `crates/np-app/src/app/app_grid_drag.rs`（网格几何已完成，拖拽规划待移）
 - [ ] `src/app/app_grid_placement.cpp` → `crates/np-app/src/app/app_grid_placement.rs`
 - [ ] `src/app/app_hit_testing.cpp` → `crates/np-app/src/app/app_hit_testing.rs`
 - [~] `src/app/app_icon_loader.cpp` → `crates/np-app/src/app/app_icon_loader.rs`
@@ -73,7 +73,7 @@
 - [ ] `src/app/app_ole_drop_routing.cpp` → `crates/np-app/src/app/app_ole_drop_routing.rs`
 - [ ] `src/app/app_ole_drop_session.cpp` → `crates/np-app/src/app/app_ole_drop_session.rs`
 - [ ] `src/app/app_overlay_render.cpp` → `crates/np-app/src/app/app_overlay_render.rs`
-- [ ] `src/app/app_page_grid.cpp` → `crates/np-app/src/app/app_page_grid.rs`
+- [~] `src/app/app_page_grid.cpp` → `crates/np-app/src/app/app_page_grid.rs`（页面映射已完成，组件放置待移）
 - [ ] `src/app/app_paint.cpp` → `crates/np-app/src/app/app_paint.rs`
 - [ ] `src/app/app_pointer_context.cpp` → `crates/np-app/src/app/app_pointer_context.rs`
 - [ ] `src/app/app_pointer_down.cpp` → `crates/np-app/src/app/app_pointer_down.rs`

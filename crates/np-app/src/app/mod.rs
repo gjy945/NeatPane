@@ -1,7 +1,10 @@
 //! Ports of the legacy `src/app/` modules.
 
 pub mod app_desktop_reload;
+pub mod app_dock_layout;
 pub mod app_floating_dock_lifecycle;
+pub mod app_grid_drag;
+pub mod app_page_grid;
 pub mod app_graphics_device;
 pub mod app_icon_loader;
 pub mod app_layout;
