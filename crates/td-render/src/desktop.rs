@@ -175,7 +175,7 @@ unsafe extern "system" fn rename_dialog_proc(
 /// Runs a nested message loop on the calling (STA) thread and consumes the
 /// `WM_QUIT` posted by the dialog's `WM_DESTROY`, so the desktop loop is not
 /// affected.
-fn prompt_rename(parent: HWND, initial: &str) -> Option<String> {
+fn prompt_text(parent: HWND, title_text: &str, initial: &str) -> Option<String> {
     // SAFETY: every window is created and destroyed on this thread; the class
     // and the wide strings outlive the calls that use them.
     unsafe {
@@ -205,7 +205,7 @@ fn prompt_rename(parent: HWND, initial: &str) -> Option<String> {
         };
         RegisterClassW(&class);
 
-        let title: Vec<u16> = "重命名 / Rename\0".encode_utf16().collect();
+        let title: Vec<u16> = format!("{title_text}\0").encode_utf16().collect();
         let hwnd = CreateWindowExW(
             WS_EX_DLGMODALFRAME,
             class_name,
@@ -304,6 +304,11 @@ fn prompt_rename(parent: HWND, initial: &str) -> Option<String> {
         }
         RENAME_DIALOG.with(|state| state.borrow_mut().take().and_then(|state| state.result))
     }
+}
+
+/// Shows the legacy rename box.
+fn prompt_rename(parent: HWND, initial: &str) -> Option<String> {
+    prompt_text(parent, "重命名 / Rename", initial)
 }
 
 /// Keeps the thread in a single-threaded COM apartment while the session lives.
@@ -799,7 +804,9 @@ impl DesktopSession {
                 }
                 update
             }
-            WM_LBUTTONUP => self.finish_drag(point),
+            WM_LBUTTONUP => self
+                .finish_drag(point)
+                .or_else(|| self.file_panel_click(hwnd, point)),
             WM_RBUTTONUP => self.show_context_menu(hwnd, screen),
             WM_MOUSEWHEEL => {
                 let delta = ((message.wParam.0 >> 16) & 0xFFFF) as u16 as i16;
@@ -939,6 +946,54 @@ impl DesktopSession {
             self.selected = id;
             self.apply_items();
         }
+    }
+
+    /// Handles clicks on the 桌面文件 card's search box and category tabs.
+    fn file_panel_click(&mut self, hwnd: HWND, point: Point) -> Option<DesktopUpdate> {
+        let widget = self
+            .widgets
+            .iter()
+            .find(|widget| widget.id == "files-panel")?;
+        if point.x < widget.bounds.left
+            || point.y < widget.bounds.top
+            || point.x >= widget.bounds.right
+            || point.y >= widget.bounds.bottom
+        {
+            return None;
+        }
+        let scale = self
+            .surfaces
+            .iter()
+            .find(|entry| {
+                entry.target.bounds.left <= point.x
+                    && point.x < entry.target.bounds.right
+                    && entry.target.bounds.top <= point.y
+                    && point.y < entry.target.bounds.bottom
+            })
+            .map(|entry| entry.target.dpi.x.max(96) as f32 / 96.0)
+            .unwrap_or(1.0);
+        let local_x = (point.x - widget.bounds.left) as f32 / scale;
+        let local_y = (point.y - widget.bounds.top) as f32 / scale;
+
+        if (44.0..66.0).contains(&local_y) {
+            let mut left = 12.0;
+            for (index, label) in ["全部", "文档", "图片", "视频", "文件夹", "其他"]
+                .iter()
+                .enumerate()
+            {
+                let width = label.chars().count() as f32 * 13.0 + 18.0;
+                if (left..left + width).contains(&local_x) {
+                    return self.emit(DesktopAction::SetFileTab { tab: index as u32 });
+                }
+                left += width;
+            }
+            return None;
+        }
+        if (6.0..36.0).contains(&local_y) {
+            let text = prompt_text(hwnd, "搜索", "")?;
+            return self.emit(DesktopAction::SetFileSearch { text });
+        }
+        None
     }
 
     fn open(&self, id: String) -> Option<DesktopUpdate> {

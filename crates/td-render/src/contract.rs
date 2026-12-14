@@ -387,6 +387,16 @@ pub enum DesktopAction {
     },
     /// Add an empty desktop page.
     AddPage,
+    /// Select one of the 桌面文件 category tabs (0 = 全部).
+    SetFileTab {
+        /// Zero-based tab index.
+        tab: u32,
+    },
+    /// Filter the 桌面文件 card by a search string.
+    SetFileSearch {
+        /// Query text; empty clears the filter.
+        text: String,
+    },
     /// Copy the item's path to the clipboard as text.
     CopyPath {
         /// Item identity.

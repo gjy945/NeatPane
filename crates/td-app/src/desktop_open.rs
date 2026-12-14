@@ -62,6 +62,8 @@ pub struct DesktopController {
     item_count: usize,
     page: usize,
     extra_pages: usize,
+    file_tab: usize,
+    file_search: String,
     persist: bool,
     groups: Vec<collection_store::CollectionGroup>,
     legacy_widgets: Vec<collection_store::LegacyWidgetPlacement>,
@@ -83,6 +85,8 @@ impl DesktopController {
             item_count: 0,
             page: 0,
             extra_pages: 0,
+            file_tab: 0,
+            file_search: String::new(),
             persist,
             groups: Vec::new(),
             legacy_widgets: Vec::new(),
@@ -247,7 +251,7 @@ impl DesktopController {
             .iter()
             .flat_map(|group| group.item_ids.iter().map(String::as_str))
             .collect();
-        items
+        let documents: Vec<td_core::DesktopItem> = items
             .iter()
             .filter(|item| {
                 let virtual_item = desktop_items::VIRTUAL_ITEMS.contains(&item.id.as_str());
@@ -258,7 +262,28 @@ impl DesktopController {
                 }
             })
             .cloned()
-            .collect()
+            .collect();
+        if self.page == 0 {
+            documents
+        } else {
+            documents
+                .into_iter()
+                .filter(|item| self.file_matches(item))
+                .collect()
+        }
+    }
+
+    /// Whether a document passes the active category tab and search query.
+    fn file_matches(&self, item: &td_core::DesktopItem) -> bool {
+        if self.file_tab != 0 && file_category(item) != self.file_tab {
+            return false;
+        }
+        if self.file_search.trim().is_empty() {
+            return true;
+        }
+        item.name
+            .to_lowercase()
+            .contains(&self.file_search.trim().to_lowercase())
     }
 
     /// Adds the legacy "桌面文件" widget card on the document page.
@@ -308,11 +333,19 @@ impl DesktopController {
             WidgetDraw::Text {
                 x: 20.0,
                 y: 11.0,
-                text: "搜索".into(),
+                text: if self.file_search.is_empty() {
+                    "搜索".into()
+                } else {
+                    self.file_search.clone()
+                },
                 size: 14.0,
                 color: 0xFFFFFF,
                 bold: false,
-                alpha: 0.55,
+                alpha: if self.file_search.is_empty() {
+                    0.55
+                } else {
+                    0.95
+                },
                 max_width: 0.0,
             },
         ];
@@ -321,7 +354,7 @@ impl DesktopController {
             .iter()
             .enumerate()
         {
-            let active = index == 0;
+            let active = index == self.file_tab;
             draws.push(WidgetDraw::Text {
                 x: tab_x,
                 y: 44.0,
@@ -414,6 +447,23 @@ impl DesktopController {
         } else {
             scene.widgets.retain(|widget| widget.id != "clock");
             if self.page == 1 {
+                if scene.grids.is_empty() {
+                    // A filter can leave the page without items; the card must
+                    // stay visible so the tabs and search box remain usable.
+                    for (index, target) in targets.iter().enumerate() {
+                        let metrics = desktop_layout::grid_metrics_with_reserved(
+                            target.work_area,
+                            target.dpi,
+                            1,
+                        );
+                        scene.grids.push(td_render::PageGrid {
+                            page_id: format!("page-{index}"),
+                            monitor_id: target.monitor_id.clone(),
+                            area: target.work_area,
+                            metrics,
+                        });
+                    }
+                }
                 if let Some(bounds) = self.add_files_panel(&mut scene.widgets, &scene.grids) {
                     layout_document_items(&mut scene.visuals, bounds);
                 }
@@ -840,6 +890,16 @@ impl DesktopController {
                 let targets = self.last_targets.clone();
                 Some(self.refresh(&targets))
             }
+            DesktopAction::SetFileTab { tab } => {
+                self.file_tab = (tab as usize).min(5);
+                let targets = self.last_targets.clone();
+                Some(self.refresh(&targets))
+            }
+            DesktopAction::SetFileSearch { text } => {
+                self.file_search = text;
+                let targets = self.last_targets.clone();
+                Some(self.refresh(&targets))
+            }
             DesktopAction::Sort { key, descending } => {
                 self.sort_groups(key, descending);
                 let targets = self.last_targets.clone();
@@ -1172,6 +1232,26 @@ fn metadata_key(path: &Path) -> (u64, u64) {
             (size, modified)
         })
         .unwrap_or((0, 0))
+}
+
+/// Category tab (0..=5) a document belongs to.
+fn file_category(item: &td_core::DesktopItem) -> usize {
+    if item.kind == td_core::ItemKind::Folder {
+        return 4;
+    }
+    let extension = Path::new(&item.id)
+        .extension()
+        .map(|value| value.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    match extension.as_str() {
+        "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "pdf" | "txt" | "md" | "rtf" | "csv"
+        | "paper" | "sql" | "pages" | "numbers" | "key" => 1,
+        "png" | "jpg" | "jpeg" | "gif" | "bmp" | "webp" | "svg" | "ico" | "heic" => 2,
+        "mp4" | "mkv" | "avi" | "mov" | "wmv" | "flv" | "webm" | "m4v" | "mp3" | "wav" | "flac" => {
+            3
+        }
+        _ => 5,
+    }
 }
 
 /// Arranges document icons inside the "桌面文件" card.
