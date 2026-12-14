@@ -220,8 +220,8 @@
 
 - [x] `src/atomic_file.cpp` → `crates/np-app/src/atomic_file.rs`
 - [ ] `src/atomic_file.h`（声明，并入对应 `.rs`）
-- [ ] `src/autostart_task.cpp` → `crates/np-app/src/autostart_task.rs`
-- [ ] `src/autostart_task.h`（声明，并入对应 `.rs`）
+- [x] `src/autostart_task.cpp` → `crates/np-app/src/autostart_task.rs`
+- [x] `src/autostart_task.h`（声明，并入对应 `.rs`）
 - [ ] `src/calendar_service.cpp` → `crates/np-app/src/calendar_service.rs`
 - [ ] `src/calendar_service.h`（声明，并入对应 `.rs`）
 - [x] `src/category_settings.cpp` → `crates/np-app/src/category_settings.rs`
@@ -253,8 +253,8 @@
 - [x] `src/dock_window_rules.h`（声明，并入对应 `.rs`）
 - [ ] `src/dock_window_transition.cpp` → `crates/np-app/src/dock_window_transition.rs`
 - [ ] `src/dock_window_transition.h`（声明，并入对应 `.rs`）
-- [ ] `src/everything_search.cpp` → `crates/np-app/src/everything_search.rs`
-- [ ] `src/everything_search.h`（声明，并入对应 `.rs`）
+- [x] `src/everything_search.cpp` → `crates/np-app/src/everything_search.rs`
+- [x] `src/everything_search.h`（声明，并入对应 `.rs`）
 - [x] `src/floating_dock_rules.h`（声明，并入对应 `.rs`）
 - [x] `src/folder_self_drop_rules.h`（声明，并入对应 `.rs`）
 - [x] `src/folder_sort_rules.h` → `crates/np-app/src/folder_sort_rules.rs`
@@ -267,8 +267,8 @@
 - [ ] `src/http_runtime.cpp` → `crates/np-app/src/http_runtime.rs`
 - [ ] `src/http_runtime.h`（声明，并入对应 `.rs`）
 - [x] `src/item_layout_rules.h` → `crates/np-app/src/item_layout_rules.rs`
-- [ ] `src/item_location.cpp` → `crates/np-app/src/item_location.rs`
-- [ ] `src/item_location.h`（声明，并入对应 `.rs`）
+- [x] `src/item_location.cpp` → `crates/np-app/src/item_location.rs`
+- [x] `src/item_location.h`（声明，并入对应 `.rs`）
 - [x] `src/json_value.h`（声明，并入对应 `.rs`）
 - [x] `src/l10n.cpp` → `crates/np-app/src/l10n.rs`
 - [x] `src/l10n.h`（并入 `l10n.rs`）
@@ -296,8 +296,8 @@
 - [x] `src/quick_navigation_rules.h`（声明，并入对应 `.rs`）
 - [x] `src/resource.h`（声明，并入对应 `.rs`）
 - [x] `src/right_click_contract.h`（声明，并入对应 `.rs`）
-- [ ] `src/search_match.cpp` → `crates/np-app/src/search_match.rs`
-- [ ] `src/search_match.h`（声明，并入对应 `.rs`）
+- [x] `src/search_match.cpp` → `crates/np-app/src/search_match.rs`
+- [x] `src/search_match.h`（声明，并入对应 `.rs`）
 - [ ] `src/settings_window.cpp` → `crates/np-app/src/settings_window.rs`
 - [ ] `src/settings_window.h`（声明，并入对应 `.rs`）
 - [x] `src/shell_context_menu_invoke.h`（声明，并入对应 `.rs`）
@@ -327,7 +327,7 @@
 - [ ] `src/widget_engine.h`（声明，并入对应 `.rs`）
 - [ ] `src/widget_package.cpp` → `crates/np-app/src/widget_package.rs`
 - [ ] `src/widget_package.h`（声明，并入对应 `.rs`）
-- [ ] `src/widget_package_paths.cpp` → `crates/np-app/src/widget_package_paths.rs`
+- [x] `src/widget_package_paths.cpp` → 并入 `crates/np-app/src/widget_package.rs`
 - [ ] `src/widget_preview_scene.cpp` → `crates/np-app/src/widget_preview_scene.rs`
 - [ ] `src/widget_preview_scene.h`（声明，并入对应 `.rs`）
 - [ ] `src/widget_preview_scene_model.cpp` → `crates/np-app/src/widget_preview_scene_model.rs`
