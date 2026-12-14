@@ -216,6 +216,14 @@ Settings are stored in `%APPDATA%\NeatPane\settings.json` through
 view model, quits the event loop when the window is closed, and saves the
 snapshot; a missing or malformed file falls back to defaults.
 
+## Dock (`td-core::dock`)
+
+`DockLayout` places a single centred row or column of icons along a screen
+edge, returns `DockPlacement` rectangles, hit-tests a point, and computes a
+clamped magnification rectangle. The model is platform-free and shared by the
+renderer and settings UI; rendering and the floating dock window are still
+pending.
+
 ## Next steps
 
 - Connect the media worker to the wallpaper rule arbitration in `td-core`.

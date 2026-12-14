@@ -249,7 +249,9 @@ Delivered so far:
 - optional Everything results through its `es.exe` client;
 - notification-area icon with Settings/Exit and double-click Settings;
 - single-instance guard for the desktop takeover;
-- `Ctrl+Alt+N` global hotkey for Settings.
+- `Ctrl+Alt+N` global hotkey for Settings;
+- dock layout model: edge attachment, centred placements, hit testing and
+  magnification bounds in `td-core::dock`.
 
 Deliverables:
 

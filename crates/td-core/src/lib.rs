@@ -4,6 +4,7 @@
 //! This crate contains no platform code and no `unsafe`. Rendering, media, and
 //! shell integration consume these types through safe APIs.
 
+pub mod dock;
 pub mod geometry;
 pub mod hook;
 pub mod items;
@@ -11,6 +12,7 @@ pub mod layout;
 pub mod persistence;
 pub mod wallpaper;
 
+pub use dock::{DockEdge, DockItem, DockLayout, DockMetrics, DockPlacement};
 pub use geometry::{Dpi, Point, Rect, Size};
 pub use hook::{
     HookError, HookState, TaskbarAppearance, TaskbarStyle, HOOK_ACK_EVENT, HOOK_MAGIC,
