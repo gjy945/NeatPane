@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>NeatPane</title>
+<link rel="stylesheet" href="fluent.css">
+<style>
+/* 内嵌启动 splash: 不等任何外部资源, 页面首帧即显示(内联避免
+   CSS 文件本身加载延迟); bridge.js 初始化完成后淡出移除。
+   覆盖 WebView 首帧 → JS 就绪之间的空白, 与 C++ 侧"正在打开设置"
+   过渡动画接力, 消灭中间的白屏/空白秒。 */
+#bootSplash {
+  position: fixed; inset: 0; z-index: 9999;
+  background: #202020;
+  display: flex; flex-direction: column; gap: 14px;
+  align-items: center; justify-content: center;
+  transition: opacity .25s;
+}
+body[data-theme="light"] #bootSplash { background: #f3f3f3; }
+#bootSplash.hide { opacity: 0; pointer-events: none; }
+#bootSplash .spinner {
+  width: 26px; height: 26px; flex: none;
+  border: 3px solid rgba(255,255,255,.15);
+  border-top-color: #00A1D6;
+  border-radius: 50%;
+  animation: bootSpin .8s linear infinite;
+}
+body[data-theme="light"] #bootSplash .spinner {
+  border-color: rgba(0,0,0,.12);
+  border-top-color: #00A1D6;
+}
+@keyframes bootSpin { to { transform: rotate(360deg); } }
+#bootSplash span { color: rgba(255,255,255,.65); font-size: 14px; }
+body[data-theme="light"] #bootSplash span { color: rgba(0,0,0,.5); }
+</style>
+</head>
+<body data-theme="dark">
+
+<!-- 启动加载占位: JS 就绪后被移除(见 bridge.js 末尾) -->
+<div id="bootSplash"><div class="spinner"></div><span>正在打开设置…</span></div>
+
+<!-- 顶导航: 壁纸库 / 设置 -->
+<header id="nav">
+  <nav id="navTabs">
+    <button class="nav-tab" data-page="library">壁纸库</button>
+    <button class="nav-tab active" data-page="settings">设置</button>
+  </nav>
+  <div id="navRight">
+    <button id="btnTheme" class="theme-toggle" title="浅色 / 深色" aria-label="切换浅色 / 深色主题">
+      <span class="theme-toggle-track">
+        <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="4.2"/>
+          <path d="M12 2.5v2.2M12 19.3v2.2M4.6 4.6l1.6 1.6M17.8 17.8l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.6 19.4l1.6-1.6M17.8 6.2l1.6-1.6"/>
+        </svg>
+        <svg class="icon-moon" viewBox="0 0 24 24" fill="currentColor" stroke="none">
+          <path d="M20.6 14.2A8.8 8.8 0 0 1 9.8 3.4a.7.7 0 0 0-.9-.9 9.9 9.9 0 1 0 12.6 12.6.7.7 0 0 0-.9-.9Z"/>
+        </svg>
+        <span class="theme-toggle-thumb"></span>
+      </span>
+    </button>
+  </div>
+</header>
+
+<main id="content">
+
+  <!-- ── 壁纸库页 ── -->
+  <section id="page-library" class="page">
+    <div id="wpToolbar">
+      <div id="srcTabs">
+        <button class="src-tab active" data-src="local">本地</button>
+        <button class="src-tab" data-src="we">Steam 工坊</button>
+        <button class="src-tab" data-src="store">在线商店</button>
+        <button class="src-tab" data-src="downloads">已下载</button>
+      </div>
+      <select id="wpCategory" hidden></select>
+      <input id="wpSearch" type="search" placeholder="搜索壁纸…" maxlength="20">
+      <button id="btnStoreRefresh" class="icon-btn" title="刷新在线壁纸列表" hidden>⟳</button>
+      <button id="btnLaunchWe" class="btn" title="启动 Wallpaper Engine（未启动 Steam 时会先启动 Steam）" hidden>▶ 启动 WE</button>
+      <span id="wpCount" class="hint"></span>
+    </div>
+    <div id="wpGrid"></div>
+  </section>
+
+  <!-- ── 设置页 ── -->
+  <section id="page-settings" class="page active">
+    <div id="settingsLayout">
+      <!-- 设置分组导航 -->
+      <nav id="settingsNav">
+        <button class="set-nav" data-group="wallpaper">壁纸</button>
+        <button class="set-nav active" data-group="general">通用</button>
+        <button class="set-nav" data-group="personalization">个性化</button>
+        <button class="set-nav" data-group="category">分类设置</button>
+        <button class="set-nav" data-group="widgets">组件</button>
+        <button class="set-nav" data-group="backup">备份与迁移</button>
+        <button class="set-nav" data-group="about">关于</button>
+      </nav>
+      <!-- 分组内容区 -->
+      <div id="settingsContent">
+
+        <!-- ── 壁纸: 播放/规则 (原有卡片, bridge.js 依赖这些元素) ── -->
+        <div id="set-wallpaper" class="set-group">
+          <details class="card" open>
+            <summary>播放</summary>
+            <div class="card-body">
+              <div class="row">
+                <label>音量</label>
+                <input id="volSlider" type="range" min="0" max="100" value="50">
+                <span id="volLabel">50%</span>
+                <label class="switch"><input id="volMute" type="checkbox"><i></i>静音</label>
+              </div>
+              <div class="row">
+                <label>当前壁纸</label>
+                <span id="wpCurrent" class="hint">—</span>
+                <button id="btnStop" class="btn danger">停止</button>
+              </div>
+            </div>
+          </details>
+
+          <details class="card">
+            <summary>播放规则 <span class="hint">触发时执行 · 停止 &gt; 暂停 &gt; 保持</span></summary>
+            <div class="card-body">
+              <table id="ruleTable">
+                <thead><tr><th>条件</th><th>动作</th></tr></thead>
+                <tbody>
+                  <tr data-rule="focus"><td>其他窗口在前台时</td><td></td></tr>
+                  <tr data-rule="maximize"><td>其他窗口最大化时</td><td></td></tr>
+                  <tr data-rule="fullscreen"><td>其他窗口全屏时</td><td></td></tr>
+                  <tr data-rule="audio"><td>其他程序播放音频时</td><td></td></tr>
+                  <tr data-rule="sleep"><td>系统休眠时</td><td></td></tr>
+                  <tr data-rule="screensaver"><td>屏幕保护运行时</td><td></td></tr>
+                  <tr data-rule="battery"><td>笔记本电脑使用电池时</td><td></td></tr>
+                  <tr data-rule="batterySaver"><td>电池节能模式开启时</td><td></td></tr>
+                </tbody>
+              </table>
+              <div class="hint rules-hint">动作: 保持 = 继续播放 · 暂停 · 停止(释放资源) · 仅静音(视频继续, 音频规则专属)</div>
+            </div>
+          <details class="card">
+            <summary>定时轮换 <span class="hint">按间隔自动切换壁纸</span></summary>
+            <div class="card-body">
+              <div class="row">
+                <label>启用轮换</label>
+                <label class="switch"><input id="rotEnable" type="checkbox"><i></i>自动切换</label>
+                <span id="rotStatus" class="hint"></span>
+              </div>
+              <div class="row">
+                <label>切换间隔</label>
+                <select id="rotInterval">
+                  <option value="1">1 分钟</option>
+                  <option value="5">5 分钟</option>
+                  <option value="10">10 分钟</option>
+                  <option value="30" selected>30 分钟</option>
+                  <option value="60">1 小时</option>
+                  <option value="180">3 小时</option>
+                  <option value="360">6 小时</option>
+                  <option value="720">12 小时</option>
+                  <option value="1440">24 小时</option>
+                </select>
+                <select id="rotOrder">
+                  <option value="0" selected>顺序切换</option>
+                  <option value="1">随机切换</option>
+                </select>
+              </div>
+              <div class="row">
+                <label>参与范围</label>
+                <label class="switch"><input id="rotLocal" type="checkbox" checked><i></i>本地壁纸</label>
+                <label class="switch"><input id="rotDownloads" type="checkbox" checked><i></i>已下载</label>
+                <label class="switch"><input id="rotWorkshop" type="checkbox"><i></i>Steam 工坊</label>
+              </div>
+              <div class="row">
+                <label></label>
+                <button id="btnRotNext" class="btn secondary">立即切下一张</button>
+                <span id="rotCandidates" class="hint"></span>
+              </div>
+            </div>
+          </details>
+
+        </div>
+
+        <!-- ── 通用 ── -->
+        <div id="set-general" class="set-group"></div>
+
+        <!-- ── 个性化 ── -->
+        <div id="set-personalization" class="set-group"></div>
+
+        <!-- ── 分类设置 ── -->
+                <div id="set-category" class="set-group"></div>
+
+                <!-- ── 组件管理 ── -->
+                <div id="set-widgets" class="set-group"></div>
+
+                <!-- ── 备份与迁移 ── -->
+        <div id="set-backup" class="set-group"></div>
+
+        <!-- ── 关于 ── -->
+        <div id="set-about" class="set-group"></div>
+
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- 底部状态栏 -->
+<footer id="statusbar">
+  <span id="sbVersion">NeatPane</span>
+  <span class="sep"></span>
+  <span id="sbMem">— MB</span>
+  <span class="sep"></span>
+  <span id="sbPlay">未播放</span>
+</footer>
+
+<script src="bridge.js"></script>
+</body>
+</html>

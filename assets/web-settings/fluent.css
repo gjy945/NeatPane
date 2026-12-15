@@ -1,0 +1,456 @@
+/* NeatPane 设置界面 — Fluent / Sucrose Portal 风格
+   独立实现: 圆角卡片、折叠 expander、亚克力质感、浅/深双主题 */
+
+:root {
+  --accent: #00a1d6;          /* B站蓝 (沿用项目主题色) */
+  --accent-weak: #00a1d622;
+  --radius: 8px;
+  --font: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI",
+          "Microsoft YaHei", system-ui, sans-serif;
+}
+
+body[data-theme="dark"] {
+  --bg: #202020;
+  --layer: rgba(255,255,255,0.051);
+  --layer-hover: rgba(255,255,255,0.083);
+  --card: #2b2b2b;
+  --card-border: rgba(255,255,255,0.073);
+  --text: #ffffff;
+  --text-sec: rgba(255,255,255,0.62);
+  --control: rgba(255,255,255,0.06);
+  --control-hover: rgba(255,255,255,0.09);
+  --shadow: 0 2px 8px rgba(0,0,0,.25);
+}
+body[data-theme="light"] {
+  --bg: #f3f3f3;
+  --layer: rgba(255,255,255,0.7);
+  --layer-hover: rgba(0,0,0,0.03);
+  --card: #ffffff;
+  --card-border: rgba(0,0,0,0.08);
+  --text: #1a1a1a;
+  --text-sec: rgba(0,0,0,0.55);
+  --control: rgba(0,0,0,0.045);
+  --control-hover: rgba(0,0,0,0.08);
+  --shadow: 0 2px 8px rgba(0,0,0,.08);
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body { height: 100%; }
+body {
+  display: flex; flex-direction: column;
+  background: var(--bg); color: var(--text);
+  font-family: var(--font); font-size: 14px;
+  overflow: hidden; user-select: none; cursor: default;
+}
+
+/* ── 顶导航 ─────────────────────────────── */
+#nav {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 0 16px; height: 48px; flex: none;
+  background: var(--layer); backdrop-filter: blur(30px);
+}
+#navTabs { display: flex; gap: 4px; }
+.nav-tab {
+  appearance: none; border: 0; background: transparent; color: var(--text-sec);
+  font: inherit; padding: 8px 16px; border-radius: var(--radius); cursor: pointer;
+  transition: background .15s, color .15s;
+}
+.nav-tab:hover { background: var(--layer-hover); color: var(--text); }
+.nav-tab.active {
+  background: var(--accent); color: #fff;
+}
+#navRight { display: flex; gap: 8px; }
+.icon-btn {
+  width: 32px; height: 32px; appearance: none; cursor: pointer;
+  border: 1px solid var(--card-border); border-radius: var(--radius);
+  background: var(--control); color: var(--text);
+  font-size: 14px; transition: background .15s;
+}
+.icon-btn:hover { background: var(--control-hover); }
+
+/* ── 明暗切换 pill 开关(导航右上) ──────────── */
+.theme-toggle {
+  appearance: none; cursor: pointer; padding: 0;
+  border: none; background: transparent; outline: none;
+}
+.theme-toggle-track {
+  position: relative; display: flex; align-items: center;
+  width: 56px; height: 28px; border-radius: 999px;
+  background: linear-gradient(135deg, #FFD022, #FF8A3D 38%, #7A5CFF 100%);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, .22);
+  transition: background .35s ease;
+}
+body[data-theme="dark"] .theme-toggle-track {
+  background: linear-gradient(135deg, #101A33, #1E2A52 55%, #33418C 100%);
+}
+.theme-toggle .icon-sun,
+.theme-toggle .icon-moon {
+  position: absolute; top: 50%; width: 15px; height: 15px;
+  transform: translateY(-50%);
+  transition: opacity .3s ease, transform .35s cubic-bezier(.34, 1.56, .64, 1);
+}
+.theme-toggle .icon-sun {
+  left: 7px; color: #fff;
+  filter: drop-shadow(0 0 3px rgba(255, 200, 40, .9));
+}
+.theme-toggle .icon-moon {
+  right: 7px; color: #B9C4F2;
+  filter: drop-shadow(0 0 3px rgba(140, 160, 255, .55));
+}
+.theme-toggle-thumb {
+  position: absolute; top: 3px; left: 3px;
+  width: 22px; height: 22px; border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .35);
+  transition: transform .35s cubic-bezier(.34, 1.56, .64, 1),
+    background .3s ease;
+}
+body[data-theme="dark"] .theme-toggle-thumb {
+  transform: translateX(28px);
+  background: #DEE6FF;
+}
+/* 图标随态显隐: 亮色=太阳醒着, 暗色=月亮醒着 */
+body[data-theme="dark"] .theme-toggle .icon-sun {
+  opacity: .25; transform: translateY(-50%) scale(.75) rotate(-90deg);
+}
+body:not([data-theme="dark"]) .theme-toggle .icon-moon {
+  opacity: .3; transform: translateY(-50%) scale(.75) rotate(60deg);
+}
+.theme-toggle:hover .theme-toggle-track {
+  filter: brightness(1.08);
+}
+.theme-toggle:active .theme-toggle-thumb {
+  width: 20px; height: 22px; margin-left: 2px;
+}
+
+/* ── 内容区 ─────────────────────────────── */
+#content { flex: 1; overflow-y: auto; padding: 16px; }
+#content::-webkit-scrollbar { width: 10px; }
+#content::-webkit-scrollbar-thumb {
+  background: var(--text-sec); border-radius: 5px; border: 2px solid var(--bg);
+}
+.page { display: none; animation: page-in .18s ease; }
+.page.active { display: block; }
+/* 设置页: flex 撑满可视区, 内层内容独立滚动, 侧边栏不跟滚 */
+#page-settings.active { display: flex; flex-direction: column; height: 100%; }
+@keyframes page-in { from { opacity: 0; transform: translateY(6px); } }
+
+/* ── 壁纸库 ─────────────────────────────── */
+#wpToolbar {
+  display: flex; align-items: center; gap: 12px; margin-bottom: 12px;
+  /* 吸顶: 滚动时 tab 栏+搜索框保持在顶部不随内容滚走 */
+  position: sticky; top: -16px; z-index: 10;
+  padding: 10px 2px; margin-top: -10px;
+  background: var(--bg);
+}
+#srcTabs {
+  display: flex; gap: 4px; padding: 3px;
+  background: var(--control); border-radius: var(--radius);
+}
+.src-tab {
+  appearance: none; border: 0; background: transparent; color: var(--text-sec);
+  font: inherit; font-size: 13px; padding: 6px 14px; cursor: pointer;
+  border-radius: calc(var(--radius) - 2px); transition: background .15s, color .15s;
+}
+.src-tab:hover { color: var(--text); }
+.src-tab.active { background: var(--accent); color: #fff; }
+#wpSearch {
+  width: 200px; padding: 8px 12px; font: inherit;
+  border: 1px solid var(--card-border); border-radius: var(--radius);
+  background: var(--control); color: var(--text); outline: none;
+}
+#wpSearch:focus { border-color: var(--accent); }
+/* 在线商店 tab: 因多出分类+类型筛选器, 缩窄搜索框避免左侧文字换行 */
+#wpSearch.compact-store { width: 130px; }
+#btnStoreRefresh { font-size: 16px; line-height: 1; }
+#wpGrid {
+  display: grid; gap: 12px;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+}
+.grid-state {
+  grid-column: 1 / -1; display: flex; align-items: center;
+  justify-content: center; gap: 12px; padding: 60px 0;
+  color: var(--text-sec); font-size: 14px;
+}
+#sentinel {
+  grid-column: 1 / -1; display: flex; align-items: center;
+  justify-content: center; gap: 12px; padding: 24px 0;
+  color: var(--text-sec); font-size: 13px;
+}
+.wp-thumb { transition: opacity .3s; }
+.spinner {
+  width: 22px; height: 22px; flex: none;
+  border: 3px solid var(--control-hover);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin .8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+.wp-sub {
+  font-size: 12px; color: var(--text-sec); margin-bottom: 8px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+/* Toast 通知 */
+.toast {
+  position: fixed; left: 50%; bottom: 48px; transform: translateX(-50%);
+  padding: 10px 18px; border-radius: var(--radius);
+  background: var(--card); color: var(--text);
+  border: 1px solid var(--card-border); box-shadow: var(--shadow);
+  opacity: 0; transition: opacity .25s, transform .25s; pointer-events: none;
+  z-index: 100; font-size: 13px;
+}
+.toast.show { opacity: 1; transform: translateX(-50%) translateY(-4px); }
+/* 退出确认弹窗(WebUI 化的退出对话框) */
+.exit-overlay {
+  position: fixed; inset: 0; z-index: 200;
+  background: rgba(0, 0, 0, .35);
+  display: flex; align-items: center; justify-content: center;
+}
+.exit-dialog {
+  min-width: 320px; max-width: 400px;
+  background: var(--card); color: var(--text);
+  border: 1px solid var(--card-border); border-radius: var(--radius);
+  box-shadow: var(--shadow); padding: 20px 24px;
+}
+.exit-dialog h3 {
+  margin: 0 0 10px; font-size: 16px;
+}
+.exit-dialog p { margin: 4px 0; font-size: 13px; }
+.exit-actions {
+  display: flex; gap: 10px; justify-content: flex-end; margin-top: 18px;
+}
+.wp-card {
+  border: 1px solid var(--card-border); border-radius: var(--radius);
+  background: var(--card); overflow: hidden; box-shadow: var(--shadow);
+  transition: transform .15s, border-color .15s;
+}
+.wp-card:hover { transform: translateY(-2px); border-color: var(--accent); }
+.wp-thumb {
+  width: 100%; aspect-ratio: 16/9; object-fit: cover; display: block;
+  background: var(--control);
+}
+.wp-body { padding: 10px 12px; }
+
+.wp-title {
+  font-size: 13px; white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; margin-bottom: 8px;
+}
+.btn {
+  appearance: none; border: 1px solid transparent; cursor: pointer;
+  padding: 6px 14px; border-radius: var(--radius); font: inherit;
+  background: var(--accent); color: #fff; transition: filter .15s;
+}
+.btn:hover { filter: brightness(1.1); }
+.btn.secondary {
+  background: var(--control); color: var(--text); border-color: var(--card-border);
+}
+.btn.danger { background: #c42b1c; }
+.btn:disabled { opacity: .45; cursor: default; }
+.wp-badge {
+  display: inline-block; margin-left: 6px; padding: 1px 8px;
+  font-size: 11px; border-radius: 10px;
+  background: var(--accent-weak); color: var(--accent);
+}
+
+/* ── 设置卡片 (expander) ───────────────── */
+.card {
+  border: 1px solid var(--card-border); border-radius: var(--radius);
+  background: var(--card); margin-bottom: 12px; box-shadow: var(--shadow);
+  overflow: hidden;
+}
+.card summary {
+  list-style: none; padding: 14px 16px; cursor: pointer;
+  font-weight: 600; display: flex; align-items: center; gap: 8px;
+}
+.card summary::before {
+  content: "▸"; color: var(--text-sec); transition: transform .15s;
+}
+.card[open] summary::before { transform: rotate(90deg); }
+.card summary::-webkit-details-marker { display: none; }
+.card-body { padding: 4px 16px 16px; }
+.row {
+  display: flex; align-items: center; gap: 12px; padding: 8px 0;
+}
+.row label:first-child { min-width: 110px; color: var(--text-sec); }
+.hint { color: var(--text-sec); font-size: 12px; }
+
+/* 滑块 */
+input[type="range"] {
+  -webkit-appearance: none; flex: 0 0 180px; height: 4px;
+  background: var(--control-hover); border-radius: 2px; outline: none;
+}
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none; width: 16px; height: 16px;
+  border-radius: 50%; background: var(--accent);
+  border: 3px solid var(--bg); cursor: pointer;
+}
+
+/* 开关 */
+.switch { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.switch input { display: none; }
+.switch i {
+  width: 36px; height: 18px; border-radius: 9px;
+  background: var(--control-hover); position: relative; transition: background .15s;
+}
+.switch i::after {
+  content: ""; position: absolute; top: 3px; left: 3px;
+  width: 12px; height: 12px; border-radius: 50%;
+  background: var(--text); transition: left .15s;
+}
+.switch input:checked + i { background: var(--accent); }
+.switch input:checked + i::after { left: 21px; background: #fff; }
+
+/* 规则表 */
+#ruleTable { width: 100%; border-collapse: collapse; }
+#ruleTable td, #ruleTable th {
+  padding: 8px 6px; text-align: left; border-bottom: 1px solid var(--card-border);
+}
+#ruleTable th { color: var(--text-sec); font-weight: 400; font-size: 12px; }
+#ruleTable select {
+  font: inherit; padding: 6px 10px; border-radius: var(--radius);
+  border: 1px solid var(--card-border);
+  background: var(--control); color: var(--text); outline: none;
+}
+#ruleTable select:focus { border-color: var(--accent); }
+.rules-hint { margin-top: 8px; }
+
+/* ── 设置页: 布局 + 侧边栏 ─────────────── */
+#settingsLayout { display: flex; gap: 16px; flex: 1; min-height: 0; }
+#settingsNav { display: flex; flex-direction: column; gap: 2px; width: 140px; flex: none; align-self: flex-start; }
+.set-nav {
+  appearance: none; border: 0; background: transparent; color: var(--text-sec);
+  font: inherit; font-size: 13px; padding: 10px 14px; border-radius: var(--radius);
+  cursor: pointer; text-align: left; transition: background .15s, color .15s;
+}
+.set-nav:hover { background: var(--layer-hover); color: var(--text); }
+.set-nav.active { background: var(--accent); color: #fff; }
+#settingsContent { flex: 1; overflow-y: auto; }
+.set-group { display: none; }
+.set-group.active { display: block; }
+/* 热键录制按钮 */
+.hotkey-btn { min-width: 140px; font-variant-numeric: tabular-nums; }
+.hotkey-recording { background: var(--accent-weak) !important; color: var(--accent) !important; border-color: var(--accent) !important; animation: pulse .6s infinite; }
+@keyframes pulse { 50% { opacity: .6; } }
+/* 设置页 row 内的输入框 */
+#settingsContent input[type="text"] {
+  flex: 1; padding: 8px 12px; font: inherit;
+  border: 1px solid var(--card-border); border-radius: var(--radius);
+  background: var(--control); color: var(--text); outline: none;
+}
+#settingsContent input[type="text"]:focus { border-color: var(--accent); }
+#settingsContent input[type="color"] {
+  width: 36px; height: 36px; padding: 2px; border: 1px solid var(--card-border);
+  border-radius: var(--radius); background: var(--control); cursor: pointer;
+}
+#settingsContent select {
+  flex: 1; padding: 8px 30px 8px 12px; font: inherit; font-size: 13px;
+  border: 1px solid var(--card-border); border-radius: var(--radius);
+  background: var(--control); color: var(--text); outline: none; cursor: pointer;
+  appearance: none;
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%23888' stroke-width='1.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 10px center;
+}
+#settingsContent select:focus { border-color: var(--accent); }
+#settingsContent select option { background: var(--card); color: var(--text); }
+
+/* ── 底部状态栏 ─────────────────────────── */
+#statusbar {
+  display: flex; align-items: center; gap: 10px;
+  height: 30px; padding: 0 14px; flex: none;
+  background: var(--layer); backdrop-filter: blur(30px);
+  color: var(--text-sec); font-size: 12px;
+}
+#statusbar .sep {
+  width: 1px; height: 14px; background: var(--card-border);
+}
+#sbPlay.playing { color: var(--accent); }
+
+/* ── 商店下载进度遮罩 + 进度环 ─────────── */
+.wp-thumb-wrap { position: relative; }
+.dl-mask {
+  position: absolute; inset: 0; z-index: 2;
+  display: flex; flex-direction: column; align-items: center;
+  justify-content: center; gap: 8px;
+  background: rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(2px);
+}
+.dl-ring { width: 64px; height: 64px; transform: rotate(-90deg); }
+.dl-ring-bg {
+  fill: none; stroke: rgba(255, 255, 255, 0.18); stroke-width: 3;
+}
+.dl-ring-fg {
+  fill: none; stroke: var(--accent); stroke-width: 3;
+  stroke-linecap: round;
+  /* r=15.9 → 周长≈100, dashoffset 由 --p(0-100) 驱动 */
+  stroke-dasharray: 100;
+  stroke-dashoffset: calc(100 - var(--p, 0));
+  transition: stroke-dashoffset .2s ease;
+}
+.dl-ring-label {
+  color: #fff; font-size: 12px; text-shadow: 0 1px 3px rgba(0,0,0,.6);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 已下载列表的占位缩略图 */
+.wp-thumb-placeholder {
+  display: flex; align-items: center; justify-content: center;
+  font-size: 40px; background: var(--control);
+}
+
+/* ── 已下载徽标 & 右键菜单 ─────────────── */
+.dl-done-badge {
+  position: absolute; top: 8px; right: 8px; z-index: 3;
+  padding: 2px 8px; border-radius: 10px;
+  background: rgba(0, 161, 214, 0.9); color: #fff;
+  font-size: 11px; pointer-events: none;
+}
+.ctx-menu {
+  position: fixed; z-index: 100; min-width: 180px;
+  background: var(--card); border: 1px solid var(--card-border);
+  border-radius: var(--radius); box-shadow: var(--shadow);
+  padding: 4px; font-size: 13px;
+}
+.ctx-item {
+  padding: 8px 12px; border-radius: 6px; cursor: pointer;
+  color: var(--text);
+}
+.ctx-item:hover { background: var(--layer-hover); }
+
+/* ── 分类筛选下拉美化 ───────────────── */
+#wpCategory {
+  padding: 8px 30px 8px 12px; font: inherit; font-size: 13px;
+  border: 1px solid var(--card-border); border-radius: var(--radius);
+  background: var(--control); color: var(--text); outline: none;
+  cursor: pointer; appearance: none;
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%23888' stroke-width='1.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  transition: border-color .15s, background-color .15s;
+}
+#wpCategory:hover { background-color: var(--control-hover); }
+#wpCategory:focus { border-color: var(--accent); }
+#wpCategory option {
+  background: var(--card); color: var(--text);
+}
+
+/* ── 本地文件夹管理面板 ───────────────── */
+.folder-manager {
+  grid-column: 1 / -1;
+  background: var(--card); border: 1px solid var(--card-border);
+  border-radius: var(--radius); padding: 14px 16px; margin-bottom: 4px;
+  box-shadow: var(--shadow);
+}
+.folder-manager-title {
+  font-size: 13px; color: var(--text-sec); margin-bottom: 10px;
+}
+.folder-row {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; padding: 8px 10px; border-radius: 6px;
+}
+.folder-row:hover { background: var(--layer); }
+.folder-path {
+  font-size: 13px; overflow: hidden; white-space: nowrap;
+  text-overflow: ellipsis; min-width: 0; flex: 1;
+}
+.btn-remove-folder { padding: 4px 12px; font-size: 12px; flex: none; }

@@ -501,6 +501,8 @@ pub type DockPreviewCallback = Box<dyn FnMut(&DockSettings)>;
 /// The settings window state and services.
 pub struct SettingsWindow {
     pub(crate) hwnd_: HWND,
+    pub(crate) instance_: windows::Win32::Foundation::HINSTANCE,
+    pub(crate) dpi_scale_: f32,
     pub(crate) web_ui_: Option<WebSettingsBridge>,
     pub(crate) widget_engine_: Option<*mut WidgetEngine>,
 
@@ -588,6 +590,8 @@ impl SettingsWindow {
     pub fn new() -> Self {
         Self {
             hwnd_: HWND::default(),
+            instance_: windows::Win32::Foundation::HINSTANCE::default(),
+            dpi_scale_: 1.0,
             web_ui_: None,
             widget_engine_: None,
             personalization_: PersonalizationSettings::default(),

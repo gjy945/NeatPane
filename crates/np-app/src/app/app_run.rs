@@ -426,15 +426,24 @@ impl DesktopApp {
             self.start_dock_foreground_monitor();
         }
 
-        // Settings window and the Lua widget engine follow with their
-        // translation units; the legacy ordering is kept here.
-        self.settings_window = None;
+        unsafe {
+            self.create_settings_window(instance);
+        }
         self.widget_engine = Some(Box::new(WidgetEngine::new()));
+        if let Some(engine) = self.widget_engine.as_mut() {
+            let engine_ptr: *mut WidgetEngine = &mut **engine;
+            if let Some(window) = self.settings_window.as_mut() {
+                window.set_widget_engine(engine_ptr);
+            }
+        }
 
         self.startup_initialization_complete = true;
         self.add_tray_icon(false);
-        if self.show_settings_pending && self.settings_window.is_some() {
-            self.show_settings_pending = false;
+        if self.show_settings_pending {
+            if let Some(window) = self.settings_window.as_mut() {
+                self.show_settings_pending = false;
+                window.show();
+            }
         }
         unsafe { self.set_software_desktop_enabled(self.custom_desktop_visible, false) };
         if self.custom_desktop_visible {

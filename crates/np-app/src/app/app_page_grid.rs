@@ -471,6 +471,47 @@ impl DesktopApp {
         }
     }
 
+    /// Legacy `SetComponentSpacing`.
+    pub(crate) fn set_component_spacing(&mut self, value: f32) {
+        let clamped = crate::widget_spacing_rules::clamp_component_scale(
+            value,
+            self.get_maximum_component_spacing_scale(),
+        );
+        if clamped == self.component_spacing_scale {
+            return;
+        }
+        self.component_spacing_scale = clamped;
+        self.apply_dock_work_area_reservation();
+        self.layout_items();
+        self.save_layout_slots();
+        if !self.hwnd.0.is_null() {
+            // SAFETY: plain invalidation of the overlay window.
+            unsafe {
+                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, true);
+            }
+        }
+    }
+
+    /// Legacy `SetShortcutArrowMode`.
+    pub(crate) fn set_shortcut_arrow_mode(&mut self, mode: i32) {
+        let mode = mode.clamp(0, 2);
+        if mode == self.shortcut_arrow_mode {
+            return;
+        }
+        self.shortcut_arrow_mode = mode;
+        self.invalidate_drag_static_scene();
+        self.save_layout_slots();
+        if !self.hwnd.0.is_null() {
+            // SAFETY: plain invalidation of the overlay window.
+            unsafe {
+                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, true);
+            }
+        }
+        if self.quick_navigation_open {
+            self.invalidate_quick_navigation_window(false);
+        }
+    }
+
     /// Legacy `AdjustIconSpacing`.
     pub(crate) fn adjust_icon_spacing(&mut self, delta: f32) {
         let new_value = (self.icon_spacing_scale + delta).clamp(
@@ -560,6 +601,78 @@ impl DesktopApp {
             unsafe {
                 let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, true);
             }
+        }
+    }
+
+    /// Legacy `SetIconBeautifySettings`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn set_icon_beautify_settings(
+        &mut self,
+        enabled: bool,
+        beautify_mode: i32,
+        background_opacity: f32,
+        gradient_enabled: bool,
+        background_start_r: f32,
+        background_start_g: f32,
+        background_start_b: f32,
+        background_end_r: f32,
+        background_end_g: f32,
+        background_end_b: f32,
+        gradient_direction: i32,
+    ) {
+        let beautify_mode = beautify_mode.clamp(0, 1);
+        let background_opacity = background_opacity.clamp(0.0, 1.0);
+        let background_start_r = background_start_r.clamp(0.0, 1.0);
+        let background_start_g = background_start_g.clamp(0.0, 1.0);
+        let background_start_b = background_start_b.clamp(0.0, 1.0);
+        let background_end_r = background_end_r.clamp(0.0, 1.0);
+        let background_end_g = background_end_g.clamp(0.0, 1.0);
+        let background_end_b = background_end_b.clamp(0.0, 1.0);
+        let gradient_direction = gradient_direction.clamp(0, 3);
+        let differs =
+            |lhs: f32, rhs: f32| (lhs - rhs).abs() > 0.0005;
+
+        if enabled == self.icon_beautify_enabled
+            && beautify_mode == self.icon_beautify_mode
+            && gradient_enabled == self.icon_beautify_gradient_enabled
+            && !differs(background_opacity, self.icon_beautify_bg_opacity)
+            && !differs(background_start_r, self.icon_beautify_bg_start_r)
+            && !differs(background_start_g, self.icon_beautify_bg_start_g)
+            && !differs(background_start_b, self.icon_beautify_bg_start_b)
+            && !differs(background_end_r, self.icon_beautify_bg_end_r)
+            && !differs(background_end_g, self.icon_beautify_bg_end_g)
+            && !differs(background_end_b, self.icon_beautify_bg_end_b)
+            && gradient_direction == self.icon_beautify_gradient_direction
+        {
+            return;
+        }
+
+        self.icon_beautify_enabled = enabled;
+        self.icon_beautify_mode = beautify_mode;
+        self.icon_beautify_bg_opacity = background_opacity;
+        self.icon_beautify_gradient_enabled = gradient_enabled;
+        self.icon_beautify_bg_start_r = background_start_r;
+        self.icon_beautify_bg_start_g = background_start_g;
+        self.icon_beautify_bg_start_b = background_start_b;
+        self.icon_beautify_bg_end_r = background_end_r;
+        self.icon_beautify_bg_end_g = background_end_g;
+        self.icon_beautify_bg_end_b = background_end_b;
+        self.icon_beautify_gradient_direction = gradient_direction;
+        self.d2d_icon_cache.borrow_mut().clear();
+        self.placeholder_icon_cache.borrow_mut().clear();
+        self.quick_nav_sys_icon_cache.borrow_mut().clear();
+        *self.privacy_file_icon_bitmap.borrow_mut() = None;
+        *self.privacy_folder_icon_bitmap.borrow_mut() = None;
+        self.invalidate_drag_static_scene();
+        self.save_layout_slots();
+        if !self.hwnd.0.is_null() {
+            // SAFETY: plain invalidation of the overlay window.
+            unsafe {
+                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, true);
+            }
+        }
+        if self.quick_navigation_open {
+            self.invalidate_quick_navigation_window(false);
         }
     }
 

@@ -4,14 +4,16 @@
 //! desktop visibility, the desktop passthrough hold and quick navigation
 //! appearance.
 
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, WPARAM};
+use windows::Win32::UI::Controls::EM_SETCUEBANNER;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_NOREPEAT,
     VK_CONTROL, VK_LBUTTON, VK_LWIN, VK_MBUTTON, VK_MENU, VK_RBUTTON, VK_RWIN, VK_SHIFT,
     VK_XBUTTON1, VK_XBUTTON2,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    IsWindow, KillTimer, SetTimer, ShowWindow, SW_HIDE, SW_SHOW, SW_SHOWNA, SW_SHOWNOACTIVATE,
+    IsWindow, KillTimer, SendMessageW, SetTimer, SetWindowTextW, ShowWindow, SW_HIDE, SW_SHOW,
+    SW_SHOWNA, SW_SHOWNOACTIVATE,
 };
 
 use crate::app::desktop_app::DesktopApp;
@@ -21,6 +23,7 @@ use crate::category_settings::{
 use crate::constants::{DESKTOP_PASSTHROUGH_HOLD_INTERVAL_MS, DESKTOP_PASSTHROUGH_HOLD_TIMER_ID};
 use crate::dock_settings::{
     get_dock_settings_path, load_dock_settings, normalize_dock_settings, DockSettings,
+    SystemTaskbarThemeMode,
 };
 use crate::general_settings::{get_general_settings_path, load_general_settings, GeneralSettings};
 use crate::l10n;
@@ -32,6 +35,8 @@ use crate::personalization::{
     PersonalizationSettings, APPEARANCE_PRESET_ACRYLIC_DARK, APPEARANCE_PRESET_ACRYLIC_LIGHT,
     APPEARANCE_PRESET_CUSTOM, APPEARANCE_PRESET_DARK, APPEARANCE_PRESET_LIGHT,
 };
+use crate::settings_window::{HotkeySettingTarget, SettingsWindow};
+use crate::types::DesktopWidgetType;
 use crate::utils::{write_diagnostic_log_entry, DiagnosticLogLevel};
 
 const MOD_ALT: u32 = 0x0001;
@@ -42,12 +47,502 @@ const MOD_WIN: u32 = 0x0008;
 impl DesktopApp {
     /// Legacy `ShowSettingsWindow`.
     pub(crate) fn show_settings_window(&mut self) {
-        if self.settings_window.is_some() {
+        if let Some(window) = self.settings_window.as_mut() {
             self.show_settings_pending = false;
-            // The web settings host owns the native window; its `show` port
-            // lands with `settings_window.cpp`.
+            window.show();
         } else {
             self.show_settings_pending = true;
+        }
+    }
+
+    /// Legacy `SettingsWindow` construction plus callback registration in
+    /// `app_run.cpp`.
+    ///
+    /// # Safety
+    /// `self` must stay boxed for the lifetime of the callbacks.
+    pub(crate) unsafe fn create_settings_window(&mut self, instance: HINSTANCE) -> bool {
+        let mut window = Box::new(SettingsWindow::new());
+        if !unsafe { window.init_host(instance) } {
+            write_diagnostic_log_entry("SettingsWindow::Init failed", DiagnosticLogLevel::Error);
+            return false;
+        }
+        let app_ptr = self.self_ptr.get();
+        if app_ptr.is_null() {
+            return false;
+        }
+        let settings_ptr = window.as_mut() as *mut SettingsWindow;
+
+        window.set_reload_callback(Box::new(move || unsafe {
+            if !app_ptr.is_null() {
+                (*app_ptr).on_settings_reload();
+            }
+        }));
+        window.set_exit_callback(Box::new(move || unsafe {
+            if !app_ptr.is_null() {
+                (*app_ptr).request_exit();
+            }
+        }));
+        window.set_restart_callback(Box::new(move || unsafe {
+            if !app_ptr.is_null() {
+                (*app_ptr).request_restart();
+            }
+        }));
+        window.set_invalidate_callback(Box::new(move || unsafe {
+            if !app_ptr.is_null() {
+                (*app_ptr).on_settings_invalidate();
+            }
+        }));
+        window.set_glass_status_provider(Box::new(move || {
+            if app_ptr.is_null() {
+                String::new()
+            } else {
+                unsafe { (*app_ptr).get_glass_backend_status_text() }
+            }
+        }));
+        window.set_animation_diagnostics_toggle_callback(Box::new(move |enabled| unsafe {
+            if !app_ptr.is_null() {
+                (*app_ptr).scheduler.set_diagnostics_enabled(enabled);
+            }
+        }));
+        window.set_animation_diagnostics_provider(Box::new(move || {
+            if app_ptr.is_null() {
+                return String::new();
+            }
+            let metrics = unsafe { (*app_ptr).scheduler.metrics() };
+            format!(
+                "Target {:.1} Hz | effective {:.1} Hz\n\
+                 frames requested {} | delivered {} | skipped {}\n\
+                 active animations {} | timers {}\n\
+                 interval p50/p95/p99 {:.2} / {:.2} / {:.2} ms\n\
+                 UI p50/p95/p99 {:.2} / {:.2} / {:.2} ms\n\
+                 Commit p50/p95/p99 {:.2} / {:.2} / {:.2} ms",
+                metrics.target_refresh_hz,
+                metrics.effective_refresh_hz,
+                metrics.requested_frames,
+                metrics.delivered_frames,
+                metrics.skipped_frames,
+                metrics.active_animations,
+                metrics.active_timers,
+                metrics.frame_interval_p50_ms,
+                metrics.frame_interval_p95_ms,
+                metrics.frame_interval_p99_ms,
+                metrics.ui_work_p50_ms,
+                metrics.ui_work_p95_ms,
+                metrics.ui_work_p99_ms,
+                metrics.commit_p50_ms,
+                metrics.commit_p95_ms,
+                metrics.commit_p99_ms,
+            )
+        }));
+        window.set_hotkey_availability_callback(Box::new(
+            move |target, modifiers, virtual_key| {
+                if app_ptr.is_null() {
+                    return false;
+                }
+                unsafe { (*app_ptr).settings_hotkey_available(target, modifiers, virtual_key) }
+            },
+        ));
+        window.set_navigation_settings_changed_callback(Box::new(move || unsafe {
+            if !app_ptr.is_null() {
+                (*app_ptr).load_navigation_settings_and_apply();
+            }
+        }));
+        window.set_general_settings_changed_callback(Box::new(move || unsafe {
+            if !app_ptr.is_null() {
+                let app = &mut *app_ptr;
+                app.load_general_settings_and_apply();
+                if app.quick_navigation_open {
+                    app.invalidate_quick_navigation_window(false);
+                }
+            }
+        }));
+        window.set_language_changed_callback(Box::new(move || unsafe {
+            if !app_ptr.is_null() {
+                (*app_ptr).apply_language_change();
+            }
+        }));
+        window.set_dock_enabled_changed_callback(Box::new(move |enabled| unsafe {
+            if !app_ptr.is_null() {
+                (*app_ptr).on_settings_dock_enabled_changed(enabled);
+            }
+        }));
+        window.set_dock_settings_preview_changed_callback(Box::new(move |settings| unsafe {
+            if !app_ptr.is_null() {
+                (*app_ptr).on_settings_dock_preview_changed(settings);
+            }
+        }));
+        window.set_dock_settings_changed_callback(Box::new(move || unsafe {
+            if !app_ptr.is_null() {
+                (*app_ptr).on_settings_dock_changed();
+            }
+        }));
+        window.set_personalization_changed_callback(Box::new(move || unsafe {
+            if !app_ptr.is_null() {
+                (*app_ptr).refresh_system_taskbar_appearance(false, false);
+            }
+        }));
+        window.set_display_settings_changed_callback(Box::new(move || unsafe {
+            if app_ptr.is_null() || settings_ptr.is_null() {
+                return;
+            }
+            let settings = &*settings_ptr;
+            let values = (
+                settings.icon_spacing_scale_,
+                settings.component_spacing_scale_,
+                settings.item_font_size_,
+                settings.item_font_weight_,
+                settings.shortcut_arrow_mode_,
+                settings.icon_beautify_enabled_,
+                settings.icon_beautify_mode_,
+                settings.icon_beautify_bg_opacity_,
+                settings.icon_beautify_gradient_enabled_,
+                settings.icon_beautify_bg_start_r_,
+                settings.icon_beautify_bg_start_g_,
+                settings.icon_beautify_bg_start_b_,
+                settings.icon_beautify_bg_end_r_,
+                settings.icon_beautify_bg_end_g_,
+                settings.icon_beautify_bg_end_b_,
+                settings.icon_beautify_gradient_direction_,
+            );
+            let app = &mut *app_ptr;
+            app.set_icon_spacing(values.0);
+            app.set_component_spacing(values.1);
+            app.set_item_font_size(values.2);
+            app.set_item_font_weight(values.3 as i32);
+            app.set_shortcut_arrow_mode(values.4);
+            app.set_icon_beautify_settings(
+                values.5, values.6, values.7, values.8, values.9, values.10, values.11, values.12,
+                values.13, values.14, values.15,
+            );
+        }));
+        window.set_category_settings_changed_callback(Box::new(move || unsafe {
+            if !app_ptr.is_null() {
+                (*app_ptr).load_category_settings_and_apply();
+            }
+        }));
+        window.set_component_spacing_maximum_provider(Box::new(move || {
+            if app_ptr.is_null() {
+                crate::widget_spacing_rules::MAXIMUM_COMPONENT_SCALE
+            } else {
+                unsafe { (*app_ptr).get_maximum_component_spacing_scale() }
+            }
+        }));
+
+        window.sync_display_settings(
+            self.icon_spacing_scale,
+            self.component_spacing_scale,
+            self.item_font_size,
+            self.item_font_weight as f32,
+            self.shortcut_arrow_mode,
+            self.icon_beautify_enabled,
+            self.icon_beautify_mode,
+            self.icon_beautify_bg_opacity,
+            self.icon_beautify_gradient_enabled,
+            self.icon_beautify_bg_start_r,
+            self.icon_beautify_bg_start_g,
+            self.icon_beautify_bg_start_b,
+            self.icon_beautify_bg_end_r,
+            self.icon_beautify_bg_end_g,
+            self.icon_beautify_bg_end_b,
+            self.icon_beautify_gradient_direction,
+        );
+        window.sync_dock_enabled(self.general_settings.dock_enabled);
+
+        self.settings_window = Some(window);
+        true
+    }
+
+    fn on_settings_reload(&mut self) {
+        let mut migrated_layout = false;
+        for widget in &mut self.widgets {
+            if widget.widget_type != DesktopWidgetType::LuaScript
+                || !widget.package_id.is_empty()
+                || widget.legacy_script_path.is_empty()
+            {
+                continue;
+            }
+            if let Some(package_id) =
+                crate::widget_engine::resolve_legacy_widget_package(&widget.legacy_script_path)
+            {
+                widget.package_id = package_id;
+                widget.legacy_script_path.clear();
+                migrated_layout = true;
+            }
+        }
+        if migrated_layout {
+            self.save_layout_slots();
+        }
+        self.reload_items();
+        if let Some(window) = self.settings_window.as_mut() {
+            window.sync_dock_enabled(self.general_settings.dock_enabled);
+        }
+    }
+
+    fn on_settings_invalidate(&mut self) {
+        self.apply_quick_navigation_appearance();
+        if self.quick_navigation_open {
+            self.invalidate_quick_navigation_window(false);
+        }
+        if self.dock_settings.system_taskbar_follow_personalization
+            || self.dock_settings.system_taskbar_visible_window.theme_mode
+                == SystemTaskbarThemeMode::FollowGlobal
+            || self.dock_settings.system_taskbar_maximized_window.theme_mode
+                == SystemTaskbarThemeMode::FollowGlobal
+            || self.dock_settings.system_taskbar_shell_ui.theme_mode
+                == SystemTaskbarThemeMode::FollowGlobal
+        {
+            self.refresh_system_taskbar_appearance(false, false);
+        }
+        if !self.hwnd.0.is_null() {
+            self.invalidate_all_widget_slots();
+            unsafe {
+                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);
+                let _ = windows::Win32::Graphics::Gdi::UpdateWindow(self.hwnd);
+            }
+        }
+    }
+
+    fn invalidate_all_widget_slots(&mut self) {
+        for container in &mut self.containers {
+            container.slot_cache().invalidate();
+        }
+    }
+
+    fn settings_hotkey_available(
+        &self,
+        target: HotkeySettingTarget,
+        modifiers: u32,
+        virtual_key: u32,
+    ) -> bool {
+        if virtual_key == 0 {
+            return false;
+        }
+        let normalized = modifiers & (MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_WIN);
+        let matches = |configured_modifiers: u32, configured_virtual_key: u32| {
+            normalized == (configured_modifiers & (MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_WIN))
+                && virtual_key == configured_virtual_key
+        };
+        match target {
+            HotkeySettingTarget::QuickNavigation => {
+                if self.navigation_settings.enabled
+                    && matches(
+                        self.navigation_settings.modifiers,
+                        self.navigation_settings.virtual_key,
+                    )
+                {
+                    return self.navigation_hotkey_registered;
+                }
+            }
+            HotkeySettingTarget::DesktopPassthrough => {
+                if self.general_settings.desktop_passthrough_hotkey_enabled
+                    && self.custom_desktop_visible
+                    && matches(
+                        self.general_settings.desktop_passthrough_hotkey_modifiers,
+                        self.general_settings.desktop_passthrough_hotkey_virtual_key,
+                    )
+                {
+                    return self.desktop_passthrough_hotkey_registered;
+                }
+            }
+            HotkeySettingTarget::FloatingDock => {
+                if self.general_settings.dock_enabled
+                    && self.dock_settings.floating_shortcut_mode
+                    && matches(
+                        self.dock_settings.floating_hotkey_modifiers,
+                        self.dock_settings.floating_hotkey_virtual_key,
+                    )
+                {
+                    return self.floating_dock_hotkey_registered;
+                }
+            }
+            HotkeySettingTarget::None => return false,
+        }
+
+        let probe = if window_valid(self.control_hwnd) {
+            self.control_hwnd
+        } else if window_valid(self.input_hwnd) {
+            self.input_hwnd
+        } else {
+            self.hwnd
+        };
+        if !window_valid(probe) {
+            return false;
+        }
+        let registered = unsafe {
+            RegisterHotKey(
+                Some(probe),
+                crate::constants::SETTINGS_HOTKEY_PROBE_ID,
+                HOT_KEY_MODIFIERS(normalized | MOD_NOREPEAT.0),
+                virtual_key,
+            )
+        }
+        .is_ok();
+        if registered {
+            let _ = unsafe {
+                UnregisterHotKey(Some(probe), crate::constants::SETTINGS_HOTKEY_PROBE_ID)
+            };
+        }
+        registered
+    }
+
+    fn on_settings_dock_enabled_changed(&mut self, enabled: bool) {
+        if self.general_settings.dock_enabled == enabled {
+            return;
+        }
+        self.general_settings.dock_enabled = enabled;
+        unsafe { self.apply_floating_dock_hotkey() };
+        self.update_layout_work_area(false);
+        if !enabled {
+            self.restore_dock_entries_to_desktop();
+        }
+        self.layout_items();
+        self.save_layout_slots();
+        self.invalidate_drag_static_scene();
+        if !self.hwnd.0.is_null() {
+            unsafe {
+                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, true);
+            }
+        }
+    }
+
+    fn on_settings_dock_preview_changed(&mut self, settings: &DockSettings) {
+        let mut normalized = settings.clone();
+        normalize_dock_settings(&mut normalized);
+
+        let mut previous_dock_rects = Vec::new();
+        for container in &self.dock_container_ptrs {
+            if container.is_null() {
+                continue;
+            }
+            // SAFETY: dock containers live in the app-owned runtime tree.
+            let dock = unsafe { &**container }
+                as *const dyn crate::core::container::Container
+                as *const crate::core::dock::DockContainer;
+            // SAFETY: `dock` points at the same live container.
+            let dock = unsafe { &*dock };
+            previous_dock_rects.push(dock.get_interactive_bounds());
+        }
+
+        let layout_changed = normalized.position != self.dock_settings.position
+            || normalized.edge_attached != self.dock_settings.edge_attached
+            || normalized.floating_shortcut_mode != self.dock_settings.floating_shortcut_mode
+            || normalized.monitor_scope != self.dock_settings.monitor_scope
+            || normalized.show_windows_button != self.dock_settings.show_windows_button
+            || normalized.show_frequent_items != self.dock_settings.show_frequent_items
+            || normalized.frequent_item_count != self.dock_settings.frequent_item_count
+            || (normalized.thickness_scale - self.dock_settings.thickness_scale).abs() > 0.0001;
+
+        self.dock_settings = normalized;
+        unsafe { self.apply_floating_dock_hotkey() };
+        self.dock_settings_layout_commit_pending |= layout_changed;
+        if layout_changed {
+            self.update_layout_work_area(false);
+            self.layout_items();
+            self.invalidate_drag_static_scene();
+            if !self.hwnd.0.is_null() {
+                for rect in previous_dock_rects {
+                    unsafe {
+                        let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
+                            Some(self.hwnd),
+                            Some(&rect),
+                            true,
+                        );
+                    }
+                }
+                self.invalidate_dock_rects(true);
+            }
+        }
+    }
+
+    fn on_settings_dock_changed(&mut self) {
+        let previous = self.dock_settings.clone();
+        unsafe { self.load_dock_settings_and_apply(false) };
+        if self.dock_settings_layout_commit_pending
+            || self.dock_settings.position != previous.position
+            || self.dock_settings.edge_attached != previous.edge_attached
+            || self.dock_settings.floating_shortcut_mode != previous.floating_shortcut_mode
+            || self.dock_settings.monitor_scope != previous.monitor_scope
+            || self.dock_settings.show_windows_button != previous.show_windows_button
+            || self.dock_settings.show_frequent_items != previous.show_frequent_items
+            || self.dock_settings.frequent_item_count != previous.frequent_item_count
+            || (self.dock_settings.thickness_scale - previous.thickness_scale).abs() > 0.0001
+            || self.dock_settings.system_taskbar_auto_hide != previous.system_taskbar_auto_hide
+            || self.dock_settings.system_taskbar_alignment != previous.system_taskbar_alignment
+        {
+            self.update_layout_work_area(false);
+            self.layout_items();
+            self.save_layout_slots();
+            self.invalidate_drag_static_scene();
+        }
+        self.dock_settings_layout_commit_pending = false;
+        if !self.hwnd.0.is_null() {
+            unsafe {
+                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, true);
+            }
+        }
+    }
+
+    /// Legacy `DesktopApp::ApplyLanguageChange`.
+    fn apply_language_change(&mut self) {
+        self.load_category_settings_and_apply();
+        if let Some(window) = self.settings_window.as_mut() {
+            window.apply_language_change();
+        }
+        if window_valid(self.quick_navigation_hwnd) {
+            let title = l10n::tr_w("app.interact.quick_nav_title");
+            unsafe {
+                let _ = SetWindowTextW(self.quick_navigation_hwnd, windows::core::PCWSTR(title.as_ptr()));
+            }
+        }
+        if window_valid(self.quick_navigation_search_edit) {
+            let hint = l10n::tr_w("app.nav.search_hint");
+            unsafe {
+                let _ = SendMessageW(
+                    self.quick_navigation_search_edit,
+                    EM_SETCUEBANNER,
+                    Some(WPARAM(1)),
+                    Some(LPARAM(hint.as_ptr() as isize)),
+                );
+            }
+        }
+
+        let mut title_changed = false;
+        for widget in &mut self.widgets {
+            let default_title = match widget.widget_type {
+                DesktopWidgetType::Collection => l10n::tr("widget.collection"),
+                DesktopWidgetType::CollectionGroup => l10n::tr("widget.collection_group"),
+                DesktopWidgetType::FileGroup => l10n::tr("widget.file_group"),
+                DesktopWidgetType::FileCategories => l10n::tr("widget.desktop_files"),
+                DesktopWidgetType::Guide => l10n::tr("app.guide.title"),
+                DesktopWidgetType::LuaScript => {
+                    if !widget.script_title.is_empty() {
+                        widget.script_title.clone()
+                    } else {
+                        String::new()
+                    }
+                }
+                _ => String::new(),
+            };
+            if widget.custom_title.is_empty()
+                && !default_title.is_empty()
+                && (widget.widget_type != DesktopWidgetType::LuaScript
+                    || widget.script_title.is_empty())
+                && widget.title != default_title
+            {
+                widget.title = default_title;
+                title_changed = true;
+            }
+        }
+        if title_changed {
+            self.save_layout_slots();
+        }
+        if self.quick_navigation_open {
+            self.invalidate_quick_navigation_window(false);
+        }
+        if !self.hwnd.0.is_null() {
+            unsafe {
+                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, true);
+            }
         }
     }
 
@@ -463,6 +958,10 @@ impl DesktopApp {
 
 fn point_inside_rect(rect: &windows::Win32::Foundation::RECT, point: windows::Win32::Foundation::POINT) -> bool {
     point.x >= rect.left && point.x < rect.right && point.y >= rect.top && point.y < rect.bottom
+}
+
+fn window_valid(window: HWND) -> bool {
+    !window.0.is_null() && unsafe { IsWindow(Some(window)).as_bool() }
 }
 
 impl DesktopApp {

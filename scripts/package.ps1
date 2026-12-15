@@ -80,6 +80,18 @@ try {
         Copy-Item $widgets (Join-Path $stage "widgets") -Recurse
     }
 
+    $lang = Join-Path $root "lang"
+    if (Test-Path $lang) {
+        Copy-Item $lang (Join-Path $stage "lang") -Recurse
+    }
+
+    $webSettings = Join-Path $root "assets\web-settings"
+    if (Test-Path $webSettings) {
+        $webSettingsStage = Join-Path $stage "data\web-settings"
+        New-Item -ItemType Directory -Force -Path $webSettingsStage | Out-Null
+        Copy-Item (Join-Path $webSettings "*") $webSettingsStage -Recurse
+    }
+
     $versionJson = @{ version = $Version; target = "win-x64"; executable = "NeatPane.exe" } |
         ConvertTo-Json -Compress
     [IO.File]::WriteAllText(

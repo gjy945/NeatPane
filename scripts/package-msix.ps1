@@ -46,6 +46,14 @@ try {
     if (Test-Path (Join-Path $root "widgets")) {
         Copy-Item (Join-Path $root "widgets") (Join-Path $stage "widgets") -Recurse
     }
+    if (Test-Path (Join-Path $root "lang")) {
+        Copy-Item (Join-Path $root "lang") (Join-Path $stage "lang") -Recurse
+    }
+    if (Test-Path (Join-Path $root "assets\web-settings")) {
+        $webSettingsStage = Join-Path $stage "data\web-settings"
+        New-Item -ItemType Directory -Force -Path $webSettingsStage | Out-Null
+        Copy-Item (Join-Path $root "assets\web-settings\*") $webSettingsStage -Recurse
+    }
     $manifest = Get-Content (Join-Path $root "packaging\AppxManifest.xml") -Raw
     $manifest = $manifest -replace 'Version="0\.1\.0\.0"', "Version=`"$Version`""
     [IO.File]::WriteAllText((Join-Path $stage "AppxManifest.xml"), $manifest, (New-Object System.Text.UTF8Encoding($false)))

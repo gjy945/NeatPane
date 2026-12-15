@@ -298,8 +298,8 @@
 - [x] `src/right_click_contract.h`（声明，并入对应 `.rs`）
 - [x] `src/search_match.cpp` → `crates/np-app/src/search_match.rs`
 - [x] `src/search_match.h`（声明，并入对应 `.rs`）
-- [ ] `src/settings_window.cpp` → `crates/np-app/src/settings_window.rs`
-- [ ] `src/settings_window.h`（声明，并入对应 `.rs`）
+- [x] `src/settings_window.cpp` → `crates/np-app/src/settings_window.rs` + `settings_window_host.rs`（窗口生命周期/回调/持久化；界面按新版权限使用 WebView2，`assets/web-settings` 与 `lang/` 随包分发）
+- [x] `src/settings_window.h`（声明，并入对应 `.rs`）
 - [x] `src/shell_context_menu_invoke.h`（声明，并入对应 `.rs`）
 - [x] `src/shell_context_menu_site.cpp` → `crates/np-app/src/shell_context_menu_site.rs`
 - [x] `src/shell_context_menu_site.h`（声明，并入对应 `.rs`）

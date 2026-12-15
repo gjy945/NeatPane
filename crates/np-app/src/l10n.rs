@@ -650,6 +650,12 @@ pub fn effective_language() -> String {
     LOCALE.with(|locale| locale.borrow().effective_language())
 }
 
+/// Whether a catalog exists for `language` (legacy `Locale::HasLanguage`).
+#[must_use]
+pub fn has_language(language: &str) -> bool {
+    LOCALE.with(|locale| locale.borrow().has_language(language))
+}
+
 /// Returns whether `value` is one of the catalogs' translations for `key`.
 #[must_use]
 pub fn is_translation_value(key: &str, value: &str) -> bool {
