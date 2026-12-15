@@ -6,7 +6,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, ReleaseCapture, SetCapture, VK_LBUTTON,
 };
 
-use crate::app::desktop_app::{DesktopApp, WidgetAction};
+use crate::app::desktop_app::{DesktopApp, FloatingDockCloseFocusPolicy, WidgetAction};
 use crate::core::item::Item;
 use crate::widgets::widget_base::WidgetHit;
 
@@ -215,6 +215,28 @@ impl DesktopApp {
                 return;
             }
             if dock_ref.contains_interactive_point(pt) {
+                if dock_ref.is_windows_button_point(pt) {
+                    self.mouse_down = false;
+                    self.close_floating_dock_then(
+                        Some(Box::new(|app: &mut DesktopApp| {
+                            let _ = app;
+                            DesktopApp::toggle_windows_start_menu();
+                        })),
+                        true,
+                        FloatingDockCloseFocusPolicy::PreserveCurrent,
+                    );
+                    if !self.hwnd.0.is_null() {
+                        // SAFETY: plain invalidation of the overlay window.
+                        unsafe {
+                            let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
+                                Some(self.hwnd),
+                                None,
+                                false,
+                            );
+                        }
+                    }
+                    return;
+                }
                 self.clear_selection();
                 if !self.hwnd.0.is_null() {
                     // SAFETY: plain invalidation of the overlay window.

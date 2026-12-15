@@ -43,6 +43,8 @@ impl DesktopApp {
         let current = point_from_lparam(lp);
         let old_mouse = self.last_mouse_point;
         self.last_mouse_point = current;
+        self.update_system_taskbar_reveal_guard();
+        self.update_dock_window_preview(current);
         self.update_collection_popup_dwell(current);
         self.update_collection_group_tab_dwell(current);
 

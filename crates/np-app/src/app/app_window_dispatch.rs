@@ -60,17 +60,25 @@ impl DesktopApp {
             return result;
         }
 
-        // Taskbar integration messages (`TaskbarCreated`, task-view state)
-        // are extended by `app_taskbar_integration.rs`; the shell-restart
-        // pipeline below is already live.
         if self.system_taskbar_task_view_state_message != 0
             && message == self.system_taskbar_task_view_state_message
         {
-            // Taskbar task-view state tracking lands with the taskbar suite.
+            let visible = wparam.0 != 0;
+            if self.system_taskbar_task_view_active != visible {
+                self.system_taskbar_task_view_active = visible;
+                crate::app::app_taskbar_integration::SYSTEM_TASKBAR_WINDOW_STATE_CHANGED_TICK
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
             return LRESULT(0);
         }
         if self.taskbar_restart_message != 0 && message == self.taskbar_restart_message {
             crate::dock_settings::notify_system_taskbar_created();
+            self.system_taskbar_backdrop_refresh_tick = 0;
+            self.system_taskbar_task_view_active = false;
+            self.system_taskbar_windows.clear();
+            self.restart_system_taskbar_shell_visibility_detectors();
+            crate::app::app_taskbar_integration::SYSTEM_TASKBAR_WINDOW_STATE_CHANGED_TICK
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let mut explorer_process_id = 0u32;
             if let Ok(taskbar) = unsafe { FindWindowW(w!("Shell_TrayWnd"), None) } {
                 unsafe { GetWindowThreadProcessId(taskbar, Some(&mut explorer_process_id)) };

@@ -57,6 +57,7 @@ impl DesktopApp {
             }
             self.revoke_ole_drop_target();
         }
+        self.stop_dock_foreground_monitor();
         self.scheduler.cancel_all();
         if let Some(transition) = self.dock_window_transition.as_mut() {
             transition.cancel();
@@ -306,7 +307,7 @@ impl DesktopApp {
             || !unsafe { IsWindow(Some(actual)) }.as_bool()
         {
             actual = HWND(
-                self.dock_foreground_window
+                crate::app::app_taskbar_integration::DOCK_FOREGROUND_WINDOW
                     .load(std::sync::atomic::Ordering::Relaxed) as *mut core::ffi::c_void,
             );
         }
@@ -464,6 +465,7 @@ impl DesktopApp {
             }
         }
 
+        unsafe { self.start_dock_foreground_monitor() };
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
             let _ = InvalidateRect(Some(self.hwnd), None, true);

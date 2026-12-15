@@ -286,11 +286,10 @@ impl DesktopApp {
     }
 
     /// Legacy `LoadDockSettingsAndApply`.
-    ///
-    /// The system taskbar policy/backdrop calls belong to
-    /// `app_taskbar_integration.rs` and are applied there once that
-    /// translation unit lands.
     pub(crate) unsafe fn load_dock_settings_and_apply(&mut self, capture_original: bool) {
+        // 记录软件启动前系统任务栏的原始状态，供退出时还原。
+        // 仅在启动早期捕获一次(captureOriginal=true); 设置变更回调中
+        // 不得重捕, 否则会把软件自身改过的状态误记为"原始", 导致退出还原错误。
         if capture_original {
             self.system_taskbar_original_auto_hide =
                 crate::dock_settings::is_system_taskbar_auto_hide_enabled();
@@ -301,8 +300,23 @@ impl DesktopApp {
         let mut settings = DockSettings::default();
         load_dock_settings(&get_dock_settings_path(), &mut settings);
         normalize_dock_settings(&mut settings);
+        crate::dock_settings::set_system_taskbar_policy(settings.system_taskbar_policy);
+        settings.system_taskbar_auto_hide =
+            crate::dock_settings::is_system_taskbar_auto_hide_enabled();
+        crate::dock_settings::set_system_taskbar_alignment_centered(
+            settings.system_taskbar_alignment == 1,
+        );
+        settings.system_taskbar_alignment =
+            if crate::dock_settings::is_system_taskbar_alignment_centered() {
+                1
+            } else {
+                0
+            };
         self.dock_settings = settings;
         unsafe { self.apply_floating_dock_hotkey() };
+        crate::app::app_taskbar_integration::SYSTEM_TASKBAR_WINDOW_STATE_CHANGED_TICK
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.refresh_system_taskbar_appearance(true, false);
         if !self.hwnd.0.is_null() {
             unsafe {
                 let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);

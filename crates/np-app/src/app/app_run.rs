@@ -404,6 +404,7 @@ impl DesktopApp {
                 TASKBAR_REVEAL_GUARD_INTERVAL_MS,
                 None,
             );
+            self.start_dock_foreground_monitor();
         }
 
         // Settings window and the Lua widget engine follow with their

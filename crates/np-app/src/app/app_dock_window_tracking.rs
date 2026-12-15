@@ -879,6 +879,15 @@ impl DesktopApp {
                 );
             }
         }
+        self.dock_running_windows_foreground_tick =
+            crate::app::app_taskbar_integration::DOCK_FOREGROUND_CHANGED_TICK
+                .load(std::sync::atomic::Ordering::Relaxed);
+        self.dock_running_windows_state_tick =
+            crate::app::app_taskbar_integration::DOCK_WINDOW_LIST_CHANGED_TICK
+                .load(std::sync::atomic::Ordering::Relaxed);
+        // SAFETY: reads the system tick counter.
+        self.dock_running_windows_refresh_tick =
+            unsafe { windows::Win32::System::SystemInformation::GetTickCount() };
     }
 
     /// Legacy `ActivateOrToggleDockItem`.

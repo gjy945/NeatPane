@@ -74,7 +74,78 @@ impl DesktopApp {
             self.recycle_bin_poll_interval_ms = next_interval;
             self.check_recycle_bin_status();
         } else if timer_id == crate::constants::DESKTOP_HOST_WATCH_TIMER_ID {
+            // Restore the Explorer-owned desktop host first. Hook injection can
+            // take time while the new taskbar XAML tree is still starting up.
             unsafe { self.watch_desktop_host() };
+            // SAFETY: reads the system tick counter.
+            let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount() };
+            if self.is_system_taskbar_hook_required(&self.dock_settings)
+                && (self.system_taskbar_backdrop_refresh_tick == 0
+                    || now.wrapping_sub(self.system_taskbar_backdrop_refresh_tick) >= 1500)
+            {
+                self.refresh_system_taskbar_appearance(true, false);
+            }
+        } else if timer_id == crate::constants::WIDGET_REFRESH_TIMER_ID {
+            // The desktop-hover reconciliation and widget-engine ticks land
+            // with their translation units; the display and Dock-window
+            // reconciliation below is independent of them.
+            self.poll_display_topology();
+            // SAFETY: reads the system tick counter.
+            let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount() };
+            let foreground_tick = crate::app::app_taskbar_integration::DOCK_FOREGROUND_CHANGED_TICK
+                .load(std::sync::atomic::Ordering::Relaxed);
+            let window_state_tick =
+                crate::app::app_taskbar_integration::DOCK_WINDOW_LIST_CHANGED_TICK
+                    .load(std::sync::atomic::Ordering::Relaxed);
+            let dock_state_changed = foreground_tick != self.dock_running_windows_foreground_tick
+                || window_state_tick != self.dock_running_windows_state_tick;
+            let fallback_refresh_due = self.dock_running_windows_refresh_tick == 0
+                || now.wrapping_sub(self.dock_running_windows_refresh_tick) >= 10000;
+            if self.general_settings.dock_enabled
+                && (dock_state_changed || fallback_refresh_due)
+            {
+                self.refresh_dock_running_windows(true, HWND::default());
+            }
+        } else if timer_id == crate::constants::TASKBAR_REVEAL_GUARD_TIMER_ID {
+            self.update_system_taskbar_reveal_guard();
+            // SAFETY: reads the system tick counter.
+            let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount() };
+            let foreground_tick = crate::app::app_taskbar_integration::DOCK_FOREGROUND_CHANGED_TICK
+                .load(std::sync::atomic::Ordering::Relaxed);
+            let window_state_tick = crate::app::app_taskbar_integration::SYSTEM_TASKBAR_WINDOW_STATE_CHANGED_TICK
+                .load(std::sync::atomic::Ordering::Relaxed);
+            let foreground_changed =
+                foreground_tick != 0 && foreground_tick != self.system_taskbar_backdrop_foreground_tick;
+            let window_state_changed =
+                window_state_tick != self.system_taskbar_window_state_observed_tick;
+            let window_state_refresh_due = window_state_changed
+                && (self.system_taskbar_window_scan_tick == 0
+                    || now.wrapping_sub(self.system_taskbar_window_scan_tick) >= 250);
+            let foreground_settling = foreground_tick != 0
+                && now.wrapping_sub(foreground_tick) <= 400
+                && now.wrapping_sub(self.system_taskbar_backdrop_refresh_tick) >= 100;
+            if self.is_system_taskbar_hook_required(&self.dock_settings)
+                && (foreground_changed || window_state_refresh_due || foreground_settling)
+            {
+                let taskbar_appearance_applied =
+                    self.refresh_system_taskbar_appearance(true, true);
+                self.system_taskbar_backdrop_foreground_tick = foreground_tick;
+                if taskbar_appearance_applied
+                    && !self.hwnd.0.is_null()
+                    && unsafe {
+                        windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(self.hwnd)).as_bool()
+                    }
+                {
+                    // SAFETY: plain invalidation of the overlay window.
+                    unsafe {
+                        let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
+                            Some(self.hwnd),
+                            None,
+                            false,
+                        );
+                    }
+                }
+            }
         } else if timer_id == HIDDEN_HINT_TIMER_ID {
             // SAFETY: reads the system tick counter.
             let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount() };
