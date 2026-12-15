@@ -7,6 +7,7 @@
 //! are ported in follow-up batches.
 
 mod runtime;
+mod shell_icon_loader;
 
 use std::cell::RefCell;
 use std::fs;
@@ -486,6 +487,7 @@ impl WidgetEngine {
             shared.preview_widgets.remove(widget_id);
             shared.uses_system_snapshot.remove(widget_id);
             shared.uses_media_snapshot.remove(widget_id);
+            shared.package_roots.remove(widget_id);
         }
         self.widgets.remove(index);
     }
@@ -703,6 +705,10 @@ impl WidgetEngine {
             for widget_id in dirty {
                 self.invalidate_widget_host(&widget_id);
             }
+        }
+        let ready_icon_widgets = self.text.borrow().take_ready_shell_icon_widgets();
+        for widget_id in ready_icon_widgets {
+            self.invalidate_widget_host(&widget_id);
         }
         for response in self.http_service.drain() {
             let Some(index) = self.find_widget_index(&response.widget_id) else {

@@ -10,18 +10,34 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
+use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime};
 
 use mlua::{HookTriggers, Lua, LuaOptions, MultiValue, RegistryKey, StdLib, Table, Value, VmState};
 use windows::core::PCWSTR;
-use windows::Win32::Foundation::RECT;
-use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
-use windows::Win32::Graphics::Direct2D::{
-    ID2D1DeviceContext, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE,
-    D2D1_ROUNDED_RECT,
+use windows::Win32::Foundation::{GENERIC_READ, RECT};
+use windows::Win32::Graphics::Direct2D::Common::{
+    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_SIZE_U, D2D_RECT_F,
 };
+use windows::Win32::Graphics::Direct2D::{
+    ID2D1Bitmap1, ID2D1Device, ID2D1DeviceContext, D2D1_BITMAP_OPTIONS_NONE,
+    D2D1_BITMAP_PROPERTIES1, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_DRAW_TEXT_OPTIONS_NONE,
+    D2D1_ELLIPSE, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_ROUNDED_RECT,
+};
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+use windows::Win32::Graphics::Gdi::{
+    DeleteObject, GetObjectW, BITMAP, HBITMAP, HGDIOBJ,
+};
+use windows::Win32::Graphics::Imaging::{
+    CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICImagingFactory,
+    WICBitmapDitherTypeNone, WICBitmapPaletteTypeMedianCut, WICDecodeMetadataCacheOnDemand,
+};
+use windows::Win32::Storage::FileSystem::{
+    GetFileAttributesW, FILE_ATTRIBUTE_REPARSE_POINT, INVALID_FILE_ATTRIBUTES,
+};
+use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout,
     DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
@@ -35,9 +51,10 @@ use windows_numerics::Vector2;
 
 use crate::data_paths::get_data_file_path;
 use crate::utils::calculate_widget_cell_scale;
-use crate::widget_package::PackageManifest;
+use crate::widget_package::{PackageManifest, WidgetPackageValidator};
 use crate::widgets::lua_script::{LuaCustomColors, LuaWidgetTheme};
 
+use super::shell_icon_loader::AsyncShellIconLoader;
 use super::{LuaDesktopItemInfo, LuaInlineTextEditRequest, LuaWidgetTheme as EngineTheme};
 
 /// Legacy `kCellWidth`.
@@ -135,6 +152,34 @@ pub(crate) enum DrawCommand {
         color: u32,
         text: String,
         fluent: bool,
+    },
+    /// Package-relative image (legacy `draw.image`), resolved before queuing.
+    Image {
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+        path: String,
+        alpha: f32,
+    },
+    /// Shell icon (legacy `draw.icon`).
+    ShellIcon {
+        widget_id: String,
+        path: String,
+        x: f32,
+        y: f32,
+        size: f32,
+        alpha: f32,
+    },
+    /// Simulated icon drawn for preview instances (legacy
+    /// `DrawSimulatedPreviewIcon`).
+    PreviewIcon {
+        path: String,
+        title: String,
+        x: f32,
+        y: f32,
+        size: f32,
+        alpha: f32,
     },
     /// Inline text field content with selection, composition and caret.
     InputText {
@@ -617,6 +662,8 @@ pub(crate) struct EngineShared {
     pub uses_media_snapshot: HashSet<String>,
     /// Notification rate windows (legacy `notificationWindow`).
     pub notification_windows: HashMap<String, (Instant, u32)>,
+    /// Package root per loaded widget (legacy `widgets_[].packageRoot`).
+    pub package_roots: HashMap<String, PathBuf>,
 }
 
 impl Default for EngineShared {
@@ -659,6 +706,7 @@ impl Default for EngineShared {
             uses_system_snapshot: HashSet::new(),
             uses_media_snapshot: HashSet::new(),
             notification_windows: HashMap::new(),
+            package_roots: HashMap::new(),
         }
     }
 }
@@ -794,6 +842,12 @@ pub(crate) fn rect_contains(rect: &RECT, x: i32, y: i32) -> bool {
 pub(crate) struct TextShared {
     pub factory: Option<IDWriteFactory>,
     pub formats: HashMap<u64, IDWriteTextFormat>,
+    /// Device the bitmap caches below were built for (legacy `bitmapDevice`).
+    pub bitmap_device: Option<ID2D1Device>,
+    pub images: HashMap<String, ID2D1Bitmap1>,
+    pub shell_icons: HashMap<String, ID2D1Bitmap1>,
+    pub shell_icon_failures: HashSet<String>,
+    pub shell_icon_loader: Option<Rc<AsyncShellIconLoader>>,
 }
 
 impl TextShared {
@@ -803,7 +857,27 @@ impl TextShared {
         Self {
             factory,
             formats: HashMap::new(),
+            bitmap_device: None,
+            images: HashMap::new(),
+            shell_icons: HashMap::new(),
+            shell_icon_failures: HashSet::new(),
+            shell_icon_loader: None,
         }
+    }
+
+    /// Lazily starts the shell icon worker (legacy `shellIconLoader`).
+    pub(crate) fn ensure_shell_icon_loader(&mut self) -> Rc<AsyncShellIconLoader> {
+        self.shell_icon_loader
+            .get_or_insert_with(|| Rc::new(AsyncShellIconLoader::new()))
+            .clone()
+    }
+
+    /// Widget ids whose icon finished loading since the last engine tick.
+    pub(crate) fn take_ready_shell_icon_widgets(&self) -> Vec<String> {
+        self.shell_icon_loader
+            .as_ref()
+            .map(|loader| loader.take_ready_widgets())
+            .unwrap_or_default()
     }
 }
 
@@ -1028,6 +1102,10 @@ impl WidgetRuntime {
             last_error: String::new(),
             consecutive_errors: 0,
         };
+        shared
+            .borrow_mut()
+            .package_roots
+            .insert(widget_id.to_owned(), runtime.package_root.clone());
 
         runtime.custom_style = runtime
             .globals_table()
@@ -1511,6 +1589,16 @@ fn arg_text(args: &mut impl Iterator<Item = Value>) -> String {
         Some(Value::String(text)) => text.to_string_lossy(),
         Some(Value::Integer(value)) => value.to_string(),
         Some(Value::Number(value)) => value.to_string(),
+        _ => String::new(),
+    }
+}
+
+/// `lua_isstring` semantics: strings and numbers coerce, everything else is empty.
+fn lua_string_value(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.to_string_lossy(),
+        Value::Integer(number) => number.to_string(),
+        Value::Number(number) => number.to_string(),
         _ => String::new(),
     }
 }
@@ -2353,6 +2441,98 @@ fn has_permission_set(permissions: &HashSet<String>, permission: &str) -> bool {
     permission.is_empty() || permissions.contains(permission)
 }
 
+/// Legacy `std::filesystem::weakly_canonical`: canonicalizes the longest
+/// existing prefix and appends the missing tail unchanged.
+fn weakly_canonical_path(path: &Path) -> Option<PathBuf> {
+    let mut existing = path.to_path_buf();
+    let mut tail: Vec<std::ffi::OsString> = Vec::new();
+    loop {
+        if existing.exists() {
+            let mut result = existing.canonicalize().ok()?;
+            for part in tail.iter().rev() {
+                result.push(part);
+            }
+            return Some(result);
+        }
+        tail.push(existing.file_name()?.to_owned());
+        existing = existing.parent()?.to_path_buf();
+    }
+}
+
+/// `_wcsicmp`-style component prefix check.
+fn path_starts_with_ignore_case(root: &Path, target: &Path) -> bool {
+    let mut target_components = target.components();
+    for root_component in root.components() {
+        let Some(target_component) = target_components.next() else {
+            return false;
+        };
+        let root_text = root_component.as_os_str().to_string_lossy();
+        let target_text = target_component.as_os_str().to_string_lossy();
+        if !root_text.eq_ignore_ascii_case(&target_text) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Rejects paths that traverse a reparse point below the package root.
+fn path_has_reparse_point(root: &Path, target: &Path) -> bool {
+    let mut current = root.to_path_buf();
+    while current != target {
+        let Ok(relative) = target.strip_prefix(&current) else {
+            break;
+        };
+        let Some(component) = relative.components().next() else {
+            break;
+        };
+        current.push(component.as_os_str());
+        let wide: Vec<u16> = current
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        // SAFETY: `wide` is nul-terminated.
+        let attributes = unsafe { GetFileAttributesW(PCWSTR(wide.as_ptr())) };
+        if attributes != INVALID_FILE_ATTRIBUTES
+            && attributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Legacy `WidgetEngine::RuntimeResolvePackageAsset`.
+fn resolve_package_asset(
+    state: &EngineShared,
+    widget_id: &str,
+    relative_path: &str,
+) -> Option<PathBuf> {
+    let relative = Path::new(relative_path);
+    if !WidgetPackageValidator::is_safe_relative_path(relative) {
+        return None;
+    }
+    let root = state.package_roots.get(widget_id)?;
+    if root.as_os_str().is_empty() {
+        return None;
+    }
+    let root = weakly_canonical_path(root)?;
+    let target = weakly_canonical_path(&root.join(relative))?;
+    if !path_starts_with_ignore_case(&root, &target) {
+        return None;
+    }
+    if path_has_reparse_point(&root, &target) {
+        return None;
+    }
+    Some(target)
+}
+
+/// Legacy `ReadLuaPreviewIconTitle` fallback: basename before the first dot.
+fn preview_icon_fallback_title(path: &str) -> String {
+    let basename = path.rsplit(['\\', '/']).next().unwrap_or(path);
+    basename.split('.').next().unwrap_or(basename).to_owned()
+}
+
 /// Legacy `RuntimeNotify` quota plus host callback.
 fn runtime_notify(shared: &Rc<RefCell<EngineShared>>, widget_id: &str, title: &str, message: &str) {
     {
@@ -2625,10 +2805,104 @@ fn install_host_api(
             })?,
         )?;
     }
-    // Image/icon drawing is ported with the icon subsystem.
-    for name in ["image", "icon"] {
-        draw.set(name, lua.create_function(|_, _args: MultiValue| Ok(()))?)?;
-    }
+    // Package image (legacy `lua_DrawImage`).
+    let sink = shared.clone();
+    let image_widget_id = widget_id.to_owned();
+    draw.set(
+        "image",
+        lua.create_function(move |_, args: MultiValue| {
+            let mut values = args.into_iter();
+            let path = arg_text(&mut values);
+            let x = arg_number(&mut values, 0.0) as f32;
+            let y = arg_number(&mut values, 0.0) as f32;
+            let width = arg_number(&mut values, 0.0) as f32;
+            let height = arg_number(&mut values, 0.0) as f32;
+            let alpha = arg_number(&mut values, 1.0) as f32;
+            if path.is_empty() {
+                return Ok(());
+            }
+            let resolved = {
+                let state = sink.borrow();
+                resolve_package_asset(&state, &image_widget_id, &path)
+            };
+            let Some(full_path) = resolved else {
+                return Ok(());
+            };
+            sink.borrow_mut().draw.push(DrawCommand::Image {
+                x,
+                y,
+                width,
+                height,
+                path: full_path.to_string_lossy().into_owned(),
+                alpha,
+            });
+            Ok(())
+        })?,
+    )?;
+    // Shell icon (legacy `lua_DrawIcon`).
+    let sink = shared.clone();
+    let icon_widget_id = widget_id.to_owned();
+    let icon_permissions = permissions.clone();
+    draw.set(
+        "icon",
+        lua.create_function(move |_, args: MultiValue| {
+            if !has_permission_set(&icon_permissions, "desktop.read") {
+                return Err(mlua::Error::RuntimeError(
+                    "Permission denied: desktop.read".to_owned(),
+                ));
+            }
+            let mut values = args.into_iter();
+            let first = values.next();
+            let (path, table_title) = match first {
+                Some(Value::Table(table)) => (
+                    table
+                        .get::<Value>("path")
+                        .ok()
+                        .map(|value| lua_string_value(&value))
+                        .unwrap_or_default(),
+                    table
+                        .get::<Value>("title")
+                        .ok()
+                        .map(|value| lua_string_value(&value))
+                        .unwrap_or_default(),
+                ),
+                Some(value) => (lua_string_value(&value), String::new()),
+                None => (String::new(), String::new()),
+            };
+            let x = arg_number(&mut values, 0.0) as f32;
+            let y = arg_number(&mut values, 0.0) as f32;
+            let size = arg_number(&mut values, 32.0) as f32;
+            let alpha = arg_number(&mut values, 1.0) as f32;
+            if path.is_empty() {
+                return Ok(());
+            }
+            if preview {
+                let title = if table_title.is_empty() {
+                    preview_icon_fallback_title(&path)
+                } else {
+                    table_title
+                };
+                sink.borrow_mut().draw.push(DrawCommand::PreviewIcon {
+                    path,
+                    title,
+                    x,
+                    y,
+                    size,
+                    alpha,
+                });
+            } else {
+                sink.borrow_mut().draw.push(DrawCommand::ShellIcon {
+                    widget_id: icon_widget_id.clone(),
+                    path,
+                    x,
+                    y,
+                    size,
+                    alpha,
+                });
+            }
+            Ok(())
+        })?,
+    )?;
     globals.set("draw", draw)?;
 
     // layout.*
@@ -4414,6 +4688,8 @@ pub(crate) fn render_commands(
     text_shared: &Rc<RefCell<TextShared>>,
     item_weight: i32,
 ) {
+    ensure_bitmap_caches_for_current_device(context, text_shared);
+    drain_shell_icon_results(context, text_shared);
     let origin_x = rect.left as f32;
     let origin_y = rect.top as f32;
     let mut clip_depth = 0usize;
@@ -4738,6 +5014,97 @@ pub(crate) fn render_commands(
                     );
                 }
             }
+            DrawCommand::Image {
+                x,
+                y,
+                width,
+                height,
+                path,
+                alpha,
+            } => {
+                let Some(bitmap) = load_image_bitmap(context, text_shared, path) else {
+                    continue;
+                };
+                let destination = D2D_RECT_F {
+                    left: origin_x + x,
+                    top: origin_y + y,
+                    right: origin_x + x + width,
+                    bottom: origin_y + y + height,
+                };
+                // SAFETY: the bitmap is owned by the shared cache.
+                unsafe {
+                    context.DrawBitmap(
+                        &bitmap,
+                        Some(&destination),
+                        *alpha,
+                        D2D1_INTERPOLATION_MODE_LINEAR,
+                        None,
+                        None,
+                    );
+                }
+            }
+            DrawCommand::ShellIcon {
+                widget_id,
+                path,
+                x,
+                y,
+                size,
+                alpha,
+            } => {
+                let cached = {
+                    let text = text_shared.borrow();
+                    if text.shell_icon_failures.contains(path) {
+                        continue;
+                    }
+                    text.shell_icons.get(path).cloned()
+                };
+                let Some(bitmap) = cached else {
+                    let loader = { text_shared.borrow_mut().ensure_shell_icon_loader() };
+                    loader.request(path, widget_id);
+                    continue;
+                };
+                let destination = D2D_RECT_F {
+                    left: origin_x + x,
+                    top: origin_y + y,
+                    right: origin_x + x + size,
+                    bottom: origin_y + y + size,
+                };
+                // SAFETY: the bitmap is owned by the shared cache.
+                unsafe {
+                    context.DrawBitmap(
+                        &bitmap,
+                        Some(&destination),
+                        *alpha,
+                        D2D1_INTERPOLATION_MODE_LINEAR,
+                        None,
+                        None,
+                    );
+                }
+            }
+            DrawCommand::PreviewIcon {
+                path,
+                title,
+                x,
+                y,
+                size,
+                alpha,
+            } => {
+                if *size <= 0.0 {
+                    continue;
+                }
+                draw_simulated_preview_icon(
+                    context,
+                    text_shared,
+                    path,
+                    title,
+                    *x,
+                    *y,
+                    *size,
+                    *alpha,
+                    origin_x,
+                    origin_y,
+                );
+            }
             DrawCommand::InputText {
                 x,
                 y,
@@ -4889,6 +5256,238 @@ fn solid_brush(
 ) -> Option<windows::Win32::Graphics::Direct2D::ID2D1SolidColorBrush> {
     // SAFETY: creating a brush on the frame context.
     unsafe { context.CreateSolidColorBrush(&color_f(color, alpha), None) }.ok()
+}
+
+/// Legacy `EnsureBitmapCachesForCurrentDevice`: drops every cached bitmap
+/// when the swap-chain device changed.
+fn ensure_bitmap_caches_for_current_device(
+    context: &ID2D1DeviceContext,
+    text_shared: &Rc<RefCell<TextShared>>,
+) {
+    // SAFETY: plain COM getter on the frame context.
+    let Ok(device) = (unsafe { context.GetDevice() }) else {
+        return;
+    };
+    let mut text = text_shared.borrow_mut();
+    let same = text.bitmap_device.as_ref().is_some_and(|stored| {
+        windows::core::Interface::as_raw(stored) == windows::core::Interface::as_raw(&device)
+    });
+    if same {
+        return;
+    }
+    text.bitmap_device = Some(device);
+    text.images.clear();
+    text.shell_icons.clear();
+    text.shell_icon_failures.clear();
+}
+
+/// Legacy `BitmapFromHBitmap`: wraps the DIB pixels of a shell icon.
+fn bitmap_from_hbitmap(
+    context: &ID2D1DeviceContext,
+    bitmap: HBITMAP,
+) -> Option<ID2D1Bitmap1> {
+    if bitmap.is_invalid() {
+        return None;
+    }
+    let mut info = BITMAP::default();
+    // SAFETY: `info` is a writable BITMAP buffer.
+    let copied = unsafe {
+        GetObjectW(
+            HGDIOBJ(bitmap.0),
+            std::mem::size_of::<BITMAP>() as i32,
+            Some((&mut info as *mut BITMAP).cast()),
+        )
+    };
+    if copied == 0 || info.bmBits.is_null() {
+        return None;
+    }
+    let properties = D2D1_BITMAP_PROPERTIES1 {
+        pixelFormat: D2D1_PIXEL_FORMAT {
+            format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+        },
+        bitmapOptions: D2D1_BITMAP_OPTIONS_NONE,
+        ..D2D1_BITMAP_PROPERTIES1::default()
+    };
+    // SAFETY: the DIB lives through the call; Direct2D copies the pixels.
+    unsafe {
+        context.CreateBitmap(
+            D2D_SIZE_U {
+                width: info.bmWidth as u32,
+                height: info.bmHeight as u32,
+            },
+            Some(info.bmBits),
+            info.bmWidthBytes as u32,
+            &properties,
+        )
+    }
+    .ok()
+}
+
+/// Legacy `DrainShellIconResults`.
+fn drain_shell_icon_results(
+    context: &ID2D1DeviceContext,
+    text_shared: &Rc<RefCell<TextShared>>,
+) {
+    let loader = text_shared.borrow().shell_icon_loader.clone();
+    let Some(loader) = loader else {
+        return;
+    };
+    for result in loader.drain() {
+        let bitmap = result.bitmap.and_then(|handle| {
+            let bitmap = bitmap_from_hbitmap(context, handle);
+            // SAFETY: the HBITMAP belongs to this loader and is consumed here.
+            unsafe {
+                let _ = DeleteObject(handle.into());
+            }
+            bitmap
+        });
+        let mut text = text_shared.borrow_mut();
+        match bitmap {
+            Some(bitmap) => {
+                if text.shell_icons.len() >= 512 {
+                    text.shell_icons.clear();
+                }
+                text.shell_icons.insert(result.path, bitmap);
+            }
+            None => {
+                text.shell_icon_failures.insert(result.path);
+            }
+        }
+    }
+}
+
+/// Legacy `LoadImageBitmap`: decodes one package image through WIC.
+fn decode_wic_bitmap(context: &ID2D1DeviceContext, path: &str) -> Option<ID2D1Bitmap1> {
+    let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+    // SAFETY: standard in-proc WIC factory activation.
+    let factory: IWICImagingFactory =
+        unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER) }.ok()?;
+    // SAFETY: COM calls on live WIC objects.
+    unsafe {
+        let decoder = factory
+            .CreateDecoderFromFilename(
+                PCWSTR(wide.as_ptr()),
+                None,
+                GENERIC_READ,
+                WICDecodeMetadataCacheOnDemand,
+            )
+            .ok()?;
+        let frame = decoder.GetFrame(0).ok()?;
+        let converter = factory.CreateFormatConverter().ok()?;
+        converter
+            .Initialize(
+                &frame,
+                &GUID_WICPixelFormat32bppPBGRA,
+                WICBitmapDitherTypeNone,
+                None,
+                0.0,
+                WICBitmapPaletteTypeMedianCut,
+            )
+            .ok()?;
+        context.CreateBitmapFromWicBitmap(&converter, None).ok()
+    }
+}
+
+/// Cached WIC image lookup (legacy `LoadImageBitmap` cache, cap 128).
+fn load_image_bitmap(
+    context: &ID2D1DeviceContext,
+    text_shared: &Rc<RefCell<TextShared>>,
+    path: &str,
+) -> Option<ID2D1Bitmap1> {
+    if path.is_empty() {
+        return None;
+    }
+    ensure_bitmap_caches_for_current_device(context, text_shared);
+    if let Some(cached) = text_shared.borrow().images.get(path) {
+        return Some(cached.clone());
+    }
+    let bitmap = decode_wic_bitmap(context, path)?;
+    let mut text = text_shared.borrow_mut();
+    if text.images.len() >= 128 {
+        text.images.clear();
+    }
+    text.images.insert(path.to_owned(), bitmap.clone());
+    Some(bitmap)
+}
+
+/// Legacy `DrawSimulatedPreviewIcon`: deterministic colored tile with the
+/// first title letter, used by settings previews.
+#[allow(clippy::too_many_arguments)]
+fn draw_simulated_preview_icon(
+    context: &ID2D1DeviceContext,
+    text_shared: &Rc<RefCell<TextShared>>,
+    identity: &str,
+    title: &str,
+    x: f32,
+    y: f32,
+    size: f32,
+    alpha: f32,
+    origin_x: f32,
+    origin_y: f32,
+) {
+    const COLORS: [u32; 8] = [
+        0x3B82F6, 0x8B5CF6, 0xEC4899, 0xF97316, 0x14B8A6, 0x22C55E, 0xEAB308, 0x6366F1,
+    ];
+    let mut hash = 2_166_136_261u32;
+    for value in identity.encode_utf16() {
+        hash ^= u32::from(value);
+        hash = hash.wrapping_mul(16_777_619);
+    }
+    let background = COLORS[(hash as usize) % COLORS.len()];
+    let alpha = alpha.clamp(0.0, 1.0);
+    let rect = D2D_RECT_F {
+        left: origin_x + x,
+        top: origin_y + y,
+        right: origin_x + x + size,
+        bottom: origin_y + y + size,
+    };
+    let radius = (size * 0.22).max(3.0);
+    let rounded = D2D1_ROUNDED_RECT {
+        rect,
+        radiusX: radius,
+        radiusY: radius,
+    };
+    if let Some(brush) = solid_brush(context, background, alpha) {
+        // SAFETY: drawing on the frame context with a live brush.
+        unsafe { context.FillRoundedRectangle(&rounded, &brush) };
+    }
+    if let Some(brush) = solid_brush(context, 0xFFFFFF, (alpha * 0.42).clamp(0.0, 1.0)) {
+        // SAFETY: drawing on the frame context with a live brush.
+        unsafe {
+            context.DrawRoundedRectangle(&rounded, &brush, (size / 24.0).max(1.0), None);
+        }
+    }
+    let letter: String = title
+        .chars()
+        .find(|value| !matches!(value, ' ' | '\t' | '\r' | '\n'))
+        .map(|value| value.to_uppercase().collect())
+        .unwrap_or_else(|| "?".to_owned());
+    let Some(format) = text_format(
+        text_shared,
+        (size * 0.46).max(11.0),
+        DWRITE_FONT_WEIGHT_BOLD,
+        DWRITE_WORD_WRAPPING_NO_WRAP,
+        true,
+        true,
+    ) else {
+        return;
+    };
+    let Some(brush) = solid_brush(context, 0xFFFFFF, alpha) else {
+        return;
+    };
+    let wide: Vec<u16> = letter.encode_utf16().collect();
+    // SAFETY: drawing on the frame context with a live format and brush.
+    unsafe {
+        context.DrawText(
+            &wide,
+            &format,
+            &rect,
+            &brush,
+            D2D1_DRAW_TEXT_OPTIONS_CLIP,
+            DWRITE_MEASURING_MODE_NATURAL,
+        );
+    }
 }
 
 /// Draws the legacy red "WIDGET ERROR" placeholder.
