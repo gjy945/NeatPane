@@ -262,6 +262,31 @@ pub(crate) type HttpRequestCallback =
 /// Legacy `RuntimeHttpCancel` bridge.
 pub(crate) type HttpCancelCallback = Rc<dyn Fn(&str, i32) -> bool>;
 
+/// Legacy `RuntimeCalendarEvents`.
+pub(crate) type CalendarEventsCallback = Rc<
+    dyn Fn(&str, &str) -> Vec<crate::calendar_service::CalendarEvent>,
+>;
+/// Legacy `RuntimeCalendarUpdate`.
+pub(crate) type CalendarUpdateCallback = Rc<
+    dyn Fn(
+        &str,
+        i32,
+        crate::calendar_service::CalendarEvent,
+    ) -> crate::calendar_service::MutationResult,
+>;
+
+/// Host bridges for the calendar service Lua API.
+pub(crate) struct CalendarHost {
+    pub selected_date: Rc<dyn Fn() -> String>,
+    pub set_selected_date: Rc<dyn Fn(&str) -> bool>,
+    pub events: CalendarEventsCallback,
+    pub create: Rc<
+        dyn Fn(crate::calendar_service::CalendarEvent) -> crate::calendar_service::MutationResult,
+    >,
+    pub update: CalendarUpdateCallback,
+    pub remove: Rc<dyn Fn(&str) -> crate::calendar_service::MutationResult>,
+}
+
 /// Host bridge for the asynchronous HTTP service.
 #[derive(Default)]
 pub(crate) struct HttpHost {
@@ -583,6 +608,7 @@ pub(crate) struct EngineShared {
     pub preview_widgets: HashSet<String>,
     pub system_host: Option<SystemSnapshotHost>,
     pub http_host: HttpHost,
+    pub calendar_host: Option<CalendarHost>,
     /// Whether the background snapshot service has been started.
     pub snapshot_started: bool,
     /// Widgets that queried the system snapshot (legacy `usesSystemSnapshot`).
@@ -628,6 +654,7 @@ impl Default for EngineShared {
             preview_widgets: HashSet::new(),
             system_host: None,
             http_host: HttpHost::default(),
+            calendar_host: None,
             snapshot_started: false,
             uses_system_snapshot: HashSet::new(),
             uses_media_snapshot: HashSet::new(),
@@ -1178,6 +1205,20 @@ impl WidgetRuntime {
         })
         .map_err(|error| error.to_string())?;
         Ok(true)
+    }
+
+    /// Invokes `onCalendarChanged(reason)`; reports whether it exists.
+    pub(crate) fn invoke_calendar_changed(&mut self, reason: &str) -> Result<bool, String> {
+        let table = self.globals_table().map_err(|error| error.to_string())?;
+        let value = table
+            .get::<Value>("onCalendarChanged")
+            .map_err(|error| error.to_string())?;
+        if let Value::Function(function) = value {
+            with_budget(&self.lua, || function.call::<()>((reason,)))
+                .map_err(|error| error.to_string())?;
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     /// Invokes the `renderPanel()` callback; reports whether it exists.
@@ -2236,6 +2277,64 @@ fn push_desktop_items(lua: &Lua, items: &[LuaDesktopItemInfo]) -> mlua::Result<T
         table.set(index + 1, entry)?;
     }
     Ok(table)
+}
+
+/// Legacy `PushCalendarEvent`.
+fn push_calendar_event(
+    lua: &Lua,
+    event: &crate::calendar_service::CalendarEvent,
+) -> mlua::Result<Table> {
+    let table = lua.create_table()?;
+    table.set("id", event.id.as_str())?;
+    table.set("revision", event.revision)?;
+    table.set("title", event.title.as_str())?;
+    table.set("date", event.date.as_str())?;
+    table.set("allDay", event.all_day)?;
+    table.set("startMinutes", event.start_minutes)?;
+    table.set("endMinutes", event.end_minutes)?;
+    table.set("notes", event.notes.as_str())?;
+    table.set("reminderMinutes", event.reminder_minutes)?;
+    Ok(table)
+}
+
+/// Legacy `PushCalendarMutation`.
+fn push_calendar_mutation(
+    lua: &Lua,
+    result: &crate::calendar_service::MutationResult,
+) -> mlua::Result<Table> {
+    let table = lua.create_table()?;
+    table.set("ok", result.ok)?;
+    table.set("id", result.id.as_str())?;
+    table.set("revision", result.revision)?;
+    table.set("error", result.error.as_str())?;
+    Ok(table)
+}
+
+/// Legacy `ReadCalendarEvent`.
+fn read_calendar_event(
+    table: &Table,
+) -> crate::calendar_service::CalendarEvent {
+    let read_string = |field: &str| match table.get::<Value>(field) {
+        Ok(Value::String(text)) => text.to_string_lossy(),
+        _ => String::new(),
+    };
+    let read_integer = |field: &str, fallback: i32| match table.get::<Value>(field) {
+        Ok(Value::Integer(value)) => value as i32,
+        _ => fallback,
+    };
+    crate::calendar_service::CalendarEvent {
+        title: read_string("title"),
+        date: read_string("date"),
+        all_day: table
+            .get::<Value>("allDay")
+            .map(|value| value.as_boolean() == Some(true))
+            .unwrap_or(false),
+        start_minutes: read_integer("startMinutes", 0),
+        end_minutes: read_integer("endMinutes", 0),
+        notes: read_string("notes"),
+        reminder_minutes: read_integer("reminderMinutes", -1),
+        ..Default::default()
+    }
 }
 
 /// Legacy `ReadLuaPathArg`: a string or a table with a `path` field.
@@ -3635,32 +3734,249 @@ fn install_host_api(
 
     // calendar.*
     let calendar = lua.create_table()?;
+    let state = shared.clone();
+    let perms = permissions.clone();
     calendar.set(
         "selectedDate",
-        lua.create_function(|_, ()| Ok(String::new()))?,
+        lua.create_function(move |lua, ()| {
+            if !has_permission_set(&perms, "calendar.read") {
+                return Ok(Value::Nil);
+            }
+            let date = if preview {
+                "2026-08-02".to_owned()
+            } else {
+                let callback = state
+                    .borrow()
+                    .calendar_host
+                    .as_ref()
+                    .map(|host| host.selected_date.clone());
+                callback.map(|callback| callback()).unwrap_or_default()
+            };
+            Ok(Value::String(lua.create_string(&date)?))
+        })?,
     )?;
+    let state = shared.clone();
+    let perms = permissions.clone();
     calendar.set(
         "setSelectedDate",
-        lua.create_function(|_, _: MultiValue| Ok(false))?,
+        lua.create_function(move |_, date: String| {
+            if !has_permission_set(&perms, "calendar.write") {
+                return Ok(Value::Nil);
+            }
+            if preview {
+                return Ok(Value::Boolean(
+                    crate::calendar_service::CalendarService::get_date_info(&date).is_some(),
+                ));
+            }
+            let callback = state
+                .borrow()
+                .calendar_host
+                .as_ref()
+                .map(|host| host.set_selected_date.clone());
+            Ok(Value::Boolean(
+                callback.map(|callback| callback(&date)).unwrap_or(false),
+            ))
+        })?,
     )?;
+    let perms = permissions.clone();
     calendar.set(
         "dateInfo",
-        lua.create_function(|lua, _: MultiValue| lua.create_table())?,
+        lua.create_function(move |lua, date: String| {
+            if !has_permission_set(&perms, "calendar.read") {
+                return Ok(Value::Nil);
+            }
+            let Some(info) = crate::calendar_service::CalendarService::get_date_info(&date)
+            else {
+                return Ok(Value::Nil);
+            };
+            let table = lua.create_table()?;
+            table.set("year", info.year)?;
+            table.set("month", info.month)?;
+            table.set("day", info.day)?;
+            table.set("weekday", info.weekday)?;
+            table.set("daysInMonth", info.days_in_month)?;
+            Ok(Value::Table(table))
+        })?,
     )?;
+    let perms = permissions.clone();
     calendar.set(
         "addDays",
-        lua.create_function(|_, _: MultiValue| Ok(String::new()))?,
+        lua.create_function(move |lua, (date, offset): (String, i64)| {
+            if !has_permission_set(&perms, "calendar.read") {
+                return Ok(Value::Nil);
+            }
+            match crate::calendar_service::CalendarService::add_days(&date, offset as i32) {
+                Some(result) => Ok(Value::String(lua.create_string(&result)?)),
+                None => Ok(Value::Nil),
+            }
+        })?,
     )?;
+    let state = shared.clone();
+    let perms = permissions.clone();
     calendar.set(
         "events",
-        lua.create_function(|lua, _: MultiValue| lua.create_table())?,
+        lua.create_function(move |lua, (from, to): (String, String)| {
+            if !has_permission_set(&perms, "calendar.read") {
+                return Ok(Value::Nil);
+            }
+            let events = if preview {
+                let samples = [
+                    crate::calendar_service::CalendarEvent {
+                        id: "preview-1".to_owned(),
+                        revision: 1,
+                        title: crate::l10n::tr("app.widget_preview.api.calendar_review"),
+                        date: "2026-08-02".to_owned(),
+                        all_day: false,
+                        start_minutes: 600,
+                        end_minutes: 660,
+                        notes: crate::l10n::tr(
+                            "app.widget_preview.api.calendar_review_notes",
+                        ),
+                        reminder_minutes: 15,
+                        ..Default::default()
+                    },
+                    crate::calendar_service::CalendarEvent {
+                        id: "preview-2".to_owned(),
+                        revision: 1,
+                        title: crate::l10n::tr("app.widget_preview.api.calendar_publish"),
+                        date: "2026-08-03".to_owned(),
+                        all_day: true,
+                        start_minutes: 0,
+                        end_minutes: 0,
+                        notes: String::new(),
+                        reminder_minutes: -1,
+                        ..Default::default()
+                    },
+                ];
+                samples
+                    .into_iter()
+                    .filter(|event| event.date >= from && event.date <= to)
+                    .collect()
+            } else {
+                let callback = state
+                    .borrow()
+                    .calendar_host
+                    .as_ref()
+                    .map(|host| host.events.clone());
+                callback
+                    .map(|callback| callback(&from, &to))
+                    .unwrap_or_default()
+            };
+            let table = lua.create_table()?;
+            for (index, event) in events.iter().enumerate() {
+                table.set(index + 1, push_calendar_event(lua, event)?)?;
+            }
+            Ok(Value::Table(table))
+        })?,
     )?;
-    for name in ["create", "update", "remove"] {
-        calendar.set(
-            name,
-            lua.create_function(|_, _: MultiValue| Ok(Value::Nil))?,
-        )?;
-    }
+    let state = shared.clone();
+    let perms = permissions.clone();
+    calendar.set(
+        "create",
+        lua.create_function(move |lua, table: Table| {
+            if !has_permission_set(&perms, "calendar.write") {
+                return Ok(Value::Nil);
+            }
+            let result = if preview {
+                crate::calendar_service::MutationResult {
+                    ok: false,
+                    id: String::new(),
+                    revision: 0,
+                    error: crate::l10n::tr("app.widget_preview.api.read_only"),
+                }
+            } else {
+                let event = read_calendar_event(&table);
+                let callback = state
+                    .borrow()
+                    .calendar_host
+                    .as_ref()
+                    .map(|host| host.create.clone());
+                callback
+                    .map(|callback| callback(event))
+                    .unwrap_or_else(|| crate::calendar_service::MutationResult {
+                        ok: false,
+                        id: String::new(),
+                        revision: 0,
+                        error: "unavailable".to_owned(),
+                    })
+            };
+            Ok(Value::Table(push_calendar_mutation(lua, &result)?))
+        })?,
+    )?;
+    let state = shared.clone();
+    let perms = permissions.clone();
+    calendar.set(
+        "update",
+        lua.create_function(move |lua, args: MultiValue| {
+            if !has_permission_set(&perms, "calendar.write") {
+                return Ok(Value::Nil);
+            }
+            let mut values = args.into_iter();
+            let id = arg_text(&mut values);
+            let revision = arg_integer(&mut values, 0) as i32;
+            let table = match values.next() {
+                Some(Value::Table(table)) => table,
+                _ => lua.create_table()?,
+            };
+            let result = if preview {
+                crate::calendar_service::MutationResult {
+                    ok: false,
+                    id,
+                    revision: 0,
+                    error: crate::l10n::tr("app.widget_preview.api.read_only"),
+                }
+            } else {
+                let event = read_calendar_event(&table);
+                let callback = state
+                    .borrow()
+                    .calendar_host
+                    .as_ref()
+                    .map(|host| host.update.clone());
+                callback
+                    .map(|callback| callback(&id, revision, event))
+                    .unwrap_or_else(|| crate::calendar_service::MutationResult {
+                        ok: false,
+                        id,
+                        revision: 0,
+                        error: "unavailable".to_owned(),
+                    })
+            };
+            Ok(Value::Table(push_calendar_mutation(lua, &result)?))
+        })?,
+    )?;
+    let state = shared.clone();
+    let perms = permissions.clone();
+    calendar.set(
+        "remove",
+        lua.create_function(move |lua, id: String| {
+            if !has_permission_set(&perms, "calendar.write") {
+                return Ok(Value::Nil);
+            }
+            let result = if preview {
+                crate::calendar_service::MutationResult {
+                    ok: false,
+                    id,
+                    revision: 0,
+                    error: crate::l10n::tr("app.widget_preview.api.read_only"),
+                }
+            } else {
+                let callback = state
+                    .borrow()
+                    .calendar_host
+                    .as_ref()
+                    .map(|host| host.remove.clone());
+                callback
+                    .map(|callback| callback(&id))
+                    .unwrap_or_else(|| crate::calendar_service::MutationResult {
+                        ok: false,
+                        id,
+                        revision: 0,
+                        error: "unavailable".to_owned(),
+                    })
+            };
+            Ok(Value::Table(push_calendar_mutation(lua, &result)?))
+        })?,
+    )?;
     globals.set("calendar", calendar)?;
 
     // l10n.*

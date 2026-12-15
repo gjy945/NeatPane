@@ -147,6 +147,9 @@ pub struct WidgetEngine {
     system_snapshot_changed: std::sync::Arc<std::sync::atomic::AtomicBool>,
     media_snapshot_changed: std::sync::Arc<std::sync::atomic::AtomicBool>,
     http_service: Rc<crate::http_runtime::AsyncHttpService>,
+    calendar_service: Rc<RefCell<crate::calendar_service::CalendarService>>,
+    calendar_events_changed: Rc<std::cell::Cell<bool>>,
+    calendar_selection_changed: Rc<std::cell::Cell<bool>>,
 }
 
 impl Default for WidgetEngine {
@@ -195,6 +198,60 @@ impl WidgetEngine {
             }
         };
         shared.borrow_mut().http_host = http_host;
+        let calendar_service = Rc::new(RefCell::new(
+            crate::calendar_service::CalendarService::new(
+                crate::data_paths::get_data_file_path("NeatPane.calendar.json"),
+                None,
+            ),
+        ));
+        let calendar_events_changed = Rc::new(std::cell::Cell::new(false));
+        let calendar_selection_changed = Rc::new(std::cell::Cell::new(false));
+        {
+            let events_flag = calendar_events_changed.clone();
+            let selection_flag = calendar_selection_changed.clone();
+            let notify_shared = shared.clone();
+            let mut service = calendar_service.borrow_mut();
+            service.set_changed_callback(Some(Box::new(move |reason| {
+                if reason == "selection" {
+                    selection_flag.set(true);
+                } else if reason == "events" {
+                    events_flag.set(true);
+                }
+            })));
+            service.set_notification_callback(Some(Box::new(move |event| {
+                let callback = notify_shared.borrow().desktop_host.notify.clone();
+                if let Some(callback) = callback {
+                    callback(
+                        &crate::l10n::tr("calendar.notification_title"),
+                        &event.title,
+                    );
+                }
+            })));
+            let _ = service.load();
+        }
+        let calendar_host = {
+            let selected_service = calendar_service.clone();
+            let set_selected_service = calendar_service.clone();
+            let events_service = calendar_service.clone();
+            let create_service = calendar_service.clone();
+            let update_service = calendar_service.clone();
+            let remove_service = calendar_service.clone();
+            runtime::CalendarHost {
+                selected_date: Rc::new(move || {
+                    selected_service.borrow().selected_date().to_owned()
+                }),
+                set_selected_date: Rc::new(move |date| {
+                    set_selected_service.borrow_mut().set_selected_date(date)
+                }),
+                events: Rc::new(move |from, to| events_service.borrow().events(from, to)),
+                create: Rc::new(move |event| create_service.borrow_mut().create(event)),
+                update: Rc::new(move |id, revision, event| {
+                    update_service.borrow_mut().update(id, revision, event)
+                }),
+                remove: Rc::new(move |id| remove_service.borrow_mut().remove(id)),
+            }
+        };
+        shared.borrow_mut().calendar_host = Some(calendar_host);
         Self {
             widgets: Vec::new(),
             shared,
@@ -202,6 +259,9 @@ impl WidgetEngine {
             system_snapshot_changed: system_changed,
             media_snapshot_changed: media_changed,
             http_service,
+            calendar_service,
+            calendar_events_changed,
+            calendar_selection_changed,
         }
     }
 
@@ -583,10 +643,49 @@ impl WidgetEngine {
         succeeded
     }
 
+    /// Legacy `NotifyCalendarChanged`.
+    fn notify_calendar_changed(&mut self, reason: &str) {
+        for index in 0..self.widgets.len() {
+            let Some(runtime) = self.widgets[index].runtime.as_ref() else {
+                continue;
+            };
+            let (valid, preview, has_permission, bounds) = (
+                runtime.valid,
+                runtime.preview,
+                runtime.permissions.contains("calendar.read"),
+                runtime.last_bounds,
+            );
+            if !valid || preview || !has_permission {
+                continue;
+            }
+            let widget_id = self.widgets[index].widget_id.clone();
+            {
+                let mut shared = self.shared.borrow_mut();
+                shared.current_widget = widget_id.clone();
+                shared.widget_rect = bounds;
+            }
+            let outcome = self.widgets[index]
+                .runtime
+                .as_mut()
+                .map(|runtime| runtime.invoke_calendar_changed(reason));
+            if let Some(Err(error)) = outcome {
+                self.record_load_error(&widget_id, &error);
+            }
+            self.invalidate_widget_host(&widget_id);
+        }
+    }
+
     /// Legacy `TickRuntime`: snapshot-change invalidation and the 2.5s
     /// visibility timeout.
     pub fn tick_runtime(&mut self) {
         use std::sync::atomic::Ordering;
+        self.calendar_service.borrow_mut().tick();
+        if self.calendar_events_changed.replace(false) {
+            self.notify_calendar_changed("events");
+        }
+        if self.calendar_selection_changed.replace(false) {
+            self.notify_calendar_changed("selection");
+        }
         let system_changed = self.system_snapshot_changed.swap(false, Ordering::SeqCst);
         let media_changed = self.media_snapshot_changed.swap(false, Ordering::SeqCst);
         if system_changed || media_changed {
