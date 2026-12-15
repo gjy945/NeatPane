@@ -537,6 +537,7 @@ impl WidgetEngine {
             shared.uses_system_snapshot.remove(widget_id);
             shared.uses_media_snapshot.remove(widget_id);
             shared.package_roots.remove(widget_id);
+            shared.declared_defaults.remove(widget_id);
         }
         self.widgets.remove(index);
     }

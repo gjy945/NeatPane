@@ -51,7 +51,10 @@ use windows_numerics::Vector2;
 
 use crate::data_paths::get_data_file_path;
 use crate::utils::calculate_widget_cell_scale;
-use crate::widget_package::{PackageManifest, WidgetPackageValidator};
+use crate::widget_package::{
+    is_host_appearance_setting_key, is_host_structure_setting_key, ManifestSetting,
+    ManifestSettingPreset, PackageManifest, WidgetPackageValidator,
+};
 use crate::widgets::lua_script::{LuaCustomColors, LuaWidgetTheme};
 
 use super::shell_icon_loader::AsyncShellIconLoader;
@@ -670,6 +673,8 @@ pub(crate) struct EngineShared {
     pub notification_windows: HashMap<String, (Instant, u32)>,
     /// Package root per loaded widget (legacy `widgets_[].packageRoot`).
     pub package_roots: HashMap<String, PathBuf>,
+    /// Declared setting defaults per widget (legacy `FindDeclaredDefaultValue`).
+    pub declared_defaults: HashMap<String, HashMap<String, String>>,
     /// Host keyboard-focus bridge (legacy `hostInputFocusCallback_`).
     pub host_input_focus: Option<HostInputFocusCallback>,
 }
@@ -715,6 +720,7 @@ impl Default for EngineShared {
             uses_media_snapshot: HashSet::new(),
             notification_windows: HashMap::new(),
             package_roots: HashMap::new(),
+            declared_defaults: HashMap::new(),
             host_input_focus: None,
         }
     }
@@ -778,8 +784,16 @@ impl EngineShared {
     }
 
     pub(crate) fn storage_value(&self, widget_id: &str, preview: bool, key: &str) -> String {
-        self.active(widget_id, preview)
+        if let Some(value) = self
+            .active(widget_id, preview)
             .and_then(|storage| storage.get(&format!("{widget_id}.{key}")).cloned())
+        {
+            return value;
+        }
+        self.declared_defaults
+            .get(widget_id)
+            .and_then(|defaults| defaults.get(key))
+            .cloned()
             .unwrap_or_default()
     }
 
@@ -1020,6 +1034,10 @@ pub(crate) struct WidgetRuntime {
     pub package_root: PathBuf,
     pub script_path: PathBuf,
     pub manifest: PackageManifest,
+    /// Script-declared settings (legacy `scriptSettings`).
+    pub script_settings: Vec<ManifestSetting>,
+    /// Script-declared presets (legacy `scriptPresets`).
+    pub script_presets: Vec<ManifestSettingPreset>,
     pub permissions: HashSet<String>,
     pub preview: bool,
     pub custom_style: bool,
@@ -1177,6 +1195,7 @@ impl WidgetRuntime {
             .map(|value| lua_string_value(&value))
             .filter(|name| !name.is_empty())
             .unwrap_or_else(|| "Unnamed".to_owned());
+        let (script_settings, script_presets) = read_lua_declared_settings(&sandbox);
         let globals_key = lua
             .create_registry_value(sandbox)
             .map_err(|error| error.to_string())?;
@@ -1188,6 +1207,8 @@ impl WidgetRuntime {
             package_root: package.root_directory.clone(),
             script_path: package.entry.clone(),
             manifest,
+            script_settings,
+            script_presets,
             permissions,
             preview,
             custom_style: false,
@@ -1205,10 +1226,45 @@ impl WidgetRuntime {
             last_error: String::new(),
             consecutive_errors: 0,
         };
-        shared
-            .borrow_mut()
-            .package_roots
-            .insert(widget_id.to_owned(), runtime.package_root.clone());
+        let mut declared_defaults: HashMap<String, String> = HashMap::new();
+        for preset in runtime
+            .manifest
+            .presets
+            .iter()
+            .chain(runtime.script_presets.iter())
+        {
+            if !preset.is_default && preset.id != "default" {
+                continue;
+            }
+            for (key, value) in &preset.values {
+                if !value.is_empty() {
+                    declared_defaults
+                        .entry(key.clone())
+                        .or_insert_with(|| value.clone());
+                }
+            }
+        }
+        for setting in runtime
+            .manifest
+            .settings
+            .iter()
+            .chain(runtime.script_settings.iter())
+        {
+            if !setting.default_value.is_empty() {
+                declared_defaults
+                    .entry(setting.key.clone())
+                    .or_insert_with(|| setting.default_value.clone());
+            }
+        }
+        {
+            let mut shared = shared.borrow_mut();
+            shared
+                .package_roots
+                .insert(widget_id.to_owned(), runtime.package_root.clone());
+            shared
+                .declared_defaults
+                .insert(widget_id.to_owned(), declared_defaults);
+        }
 
         runtime.custom_style = runtime
             .globals_table()
@@ -1669,7 +1725,12 @@ impl WidgetRuntime {
         {
             return "1".to_owned();
         }
-        String::new()
+        state
+            .declared_defaults
+            .get(&self.widget_id)
+            .and_then(|defaults| defaults.get(key))
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// Legacy `RuntimeHasPermission`.
@@ -1778,6 +1839,159 @@ fn lua_string_value(value: &Value) -> String {
         Value::Number(number) => number.to_string(),
         _ => String::new(),
     }
+}
+
+/// Legacy `LuaReadStorageField`.
+fn lua_storage_field(table: &Table, key: &str) -> String {
+    table
+        .get::<Value>(key)
+        .ok()
+        .map(|value| lua_storage_string(&value))
+        .unwrap_or_default()
+}
+
+/// Legacy `LuaReadBoolField`.
+fn lua_bool_field(table: &Table, key: &str, default: bool) -> bool {
+    match table.get::<Value>(key) {
+        Ok(Value::Nil) | Err(_) => default,
+        Ok(value) => value.as_boolean().unwrap_or(true),
+    }
+}
+
+/// Legacy `ReadLuaSettingTable`.
+fn read_lua_setting(table: &Table) -> ManifestSetting {
+    let mut setting = ManifestSetting {
+        key: lua_storage_field(table, "key"),
+        label: lua_storage_field(table, "label"),
+        setting_type: lua_storage_field(table, "type"),
+        default_value: lua_storage_field(table, "default"),
+        ..ManifestSetting::default()
+    };
+    match table.get::<Value>("min") {
+        Ok(Value::Integer(value)) => setting.min_value = value as f64,
+        Ok(Value::Number(value)) => setting.min_value = value,
+        _ => {}
+    }
+    match table.get::<Value>("max") {
+        Ok(Value::Integer(value)) => setting.max_value = value as f64,
+        Ok(Value::Number(value)) => setting.max_value = value,
+        _ => {}
+    }
+    if let Ok(Value::Table(options)) = table.get::<Value>("options") {
+        for index in 1..=options.raw_len() {
+            let Ok(value) = options.raw_get::<Value>(index) else {
+                break;
+            };
+            if value.is_nil() {
+                break;
+            }
+            let option = lua_storage_string(&value);
+            if !option.is_empty() {
+                setting.options.push(option);
+            }
+        }
+    }
+    if setting.label.is_empty() {
+        setting.label = setting.key.clone();
+    }
+    if setting.setting_type.is_empty() {
+        setting.setting_type = "text".to_owned();
+    }
+    setting
+}
+
+/// Legacy `ReadLuaSettingsArray`.
+fn read_lua_settings_array(array: &Table, out: &mut Vec<ManifestSetting>) {
+    for index in 1..=array.raw_len() {
+        let Ok(Value::Table(table)) = array.raw_get::<Value>(index) else {
+            continue;
+        };
+        let setting = read_lua_setting(&table);
+        if !setting.key.is_empty()
+            && !is_host_structure_setting_key(&setting.key)
+            && !is_host_appearance_setting_key(&setting.key)
+        {
+            out.push(setting);
+        }
+    }
+}
+
+/// Legacy `ReadLuaValueMap`.
+fn read_lua_value_map(table: &Table) -> HashMap<String, String> {
+    let mut values = HashMap::new();
+    for pair in table.pairs::<Value, Value>() {
+        let Ok((key, value)) = pair else {
+            continue;
+        };
+        let key = lua_string_value(&key);
+        if key.is_empty() || is_host_structure_setting_key(&key) {
+            continue;
+        }
+        let value = lua_storage_string(&value);
+        if !value.is_empty() {
+            values.insert(key, value);
+        }
+    }
+    values
+}
+
+/// Legacy `ReadLuaPresetTable`.
+fn read_lua_preset(table: &Table) -> ManifestSettingPreset {
+    let mut preset = ManifestSettingPreset {
+        id: lua_storage_field(table, "id"),
+        label: lua_storage_field(table, "label"),
+        ..ManifestSettingPreset::default()
+    };
+    if preset.label.is_empty() {
+        preset.label = lua_storage_field(table, "name");
+    }
+    preset.is_default =
+        lua_bool_field(table, "default", false) || lua_bool_field(table, "isDefault", false);
+    if let Ok(Value::Table(values)) = table.get::<Value>("values") {
+        preset.values = read_lua_value_map(&values);
+    }
+    if preset.id.is_empty() {
+        preset.id = preset.label.clone();
+    }
+    if preset.label.is_empty() {
+        preset.label = preset.id.clone();
+    }
+    preset
+}
+
+/// Legacy `ReadLuaPresetsArray`.
+fn read_lua_presets_array(array: &Table, out: &mut Vec<ManifestSettingPreset>) {
+    for index in 1..=array.raw_len() {
+        let Ok(Value::Table(table)) = array.raw_get::<Value>(index) else {
+            continue;
+        };
+        let preset = read_lua_preset(&table);
+        if !preset.id.is_empty() && !preset.label.is_empty() && !preset.values.is_empty() {
+            out.push(preset);
+        }
+    }
+}
+
+/// Legacy `ReadLuaDeclaredSettings`: script-declared settings and presets.
+fn read_lua_declared_settings(
+    widget: &Table,
+) -> (Vec<ManifestSetting>, Vec<ManifestSettingPreset>) {
+    let mut settings = Vec::new();
+    let mut presets = Vec::new();
+    if let Ok(Value::Table(settings_table)) = widget.get::<Value>("settings") {
+        if let Ok(Value::Table(fields)) = settings_table.get::<Value>("fields") {
+            read_lua_settings_array(&fields, &mut settings);
+        } else if matches!(settings_table.raw_get::<Value>(1), Ok(Value::Table(_))) {
+            read_lua_settings_array(&settings_table, &mut settings);
+        }
+        if let Ok(Value::Table(preset_table)) = settings_table.get::<Value>("presets") {
+            read_lua_presets_array(&preset_table, &mut presets);
+        }
+    }
+    if let Ok(Value::Table(preset_table)) = widget.get::<Value>("presets") {
+        read_lua_presets_array(&preset_table, &mut presets);
+    }
+    (settings, presets)
 }
 
 fn option_number(options: Option<&Table>, key: &str, fallback: f64) -> f64 {

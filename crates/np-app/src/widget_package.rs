@@ -91,6 +91,76 @@ pub struct PackageManifest {
     pub permissions: Vec<String>,
     pub network_domains: Vec<String>,
     pub locales: std::collections::HashMap<String, LocalizedMetadata>,
+    /// Legacy `LuaWidgetManifest::settings`: declarative widget settings.
+    pub settings: Vec<ManifestSetting>,
+    /// Legacy `LuaWidgetManifest::presets`: declarative setting presets.
+    pub presets: Vec<ManifestSettingPreset>,
+}
+
+/// Legacy `LuaWidgetManifest::Setting`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ManifestSetting {
+    pub key: String,
+    pub label: String,
+    pub setting_type: String,
+    pub default_value: String,
+    pub min_value: f64,
+    pub max_value: f64,
+    pub options: Vec<String>,
+}
+
+impl Default for ManifestSetting {
+    fn default() -> Self {
+        Self {
+            key: String::new(),
+            label: String::new(),
+            setting_type: String::new(),
+            default_value: String::new(),
+            min_value: 0.0,
+            max_value: 100.0,
+            options: Vec::new(),
+        }
+    }
+}
+
+impl Eq for ManifestSetting {}
+
+/// Legacy `LuaWidgetManifest::SettingPreset`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ManifestSettingPreset {
+    pub id: String,
+    pub label: String,
+    pub values: std::collections::HashMap<String, String>,
+    pub is_default: bool,
+}
+
+impl Eq for ManifestSettingPreset {}
+
+/// Legacy `IsHostStructureSettingKey`.
+#[must_use]
+pub fn is_host_structure_setting_key(key: &str) -> bool {
+    matches!(key, "cornerRadius" | "barHeight")
+}
+
+/// Legacy `IsHostAppearanceSettingKey`.
+#[must_use]
+pub fn is_host_appearance_setting_key(key: &str) -> bool {
+    matches!(
+        key,
+        "bg" | "border"
+            | "alpha"
+            | "borderAlpha"
+            | "gradientEndA"
+            | "glassEnabled"
+            | "glassBlurRadius"
+            | "acrylicEnabled"
+            | "followPersonalization"
+            | "shadowAlpha"
+            | "shadowBlur"
+            | "shadowOffsetY"
+            | "highlightAlpha"
+            | "noiseAlpha"
+    )
 }
 
 impl Default for PackageManifest {
@@ -126,6 +196,8 @@ impl Default for PackageManifest {
             permissions: Vec::new(),
             network_domains: Vec::new(),
             locales: std::collections::HashMap::new(),
+            settings: Vec::new(),
+            presets: Vec::new(),
         }
     }
 }
@@ -526,6 +598,20 @@ fn has_reparse_point(path: &Path) -> bool {
     let wide = path_wide(path);
     let attributes = unsafe { GetFileAttributesW(PCWSTR(wide.as_ptr())) };
     attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_REPARSE_POINT.0) != 0
+}
+
+/// Legacy `valueString`: strings pass through, booleans become `1`/`0`.
+fn json_value_string(value: &JsonValue) -> String {
+    if value.is_string() {
+        return value.string.clone();
+    }
+    if value.is_boolean() {
+        return if value.boolean { "1" } else { "0" }.to_owned();
+    }
+    if value.is_number() {
+        return format!("{}", value.number);
+    }
+    String::new()
 }
 
 fn read_string(object: &JsonValue, name: &str, output: &mut String) -> bool {
@@ -1813,6 +1899,86 @@ impl WidgetPackageValidator {
             "refreshIntervalMs",
             &mut manifest.refresh_interval_ms,
         );
+        if let Some(settings) = root.find("settings") {
+            if settings.is_array() {
+                for object in &settings.array {
+                    if !object.is_object() {
+                        continue;
+                    }
+                    let mut setting = ManifestSetting::default();
+                    read_string(object, "key", &mut setting.key);
+                    read_string(object, "label", &mut setting.label);
+                    read_string(object, "type", &mut setting.setting_type);
+                    if let Some(default_value) = object.find("default") {
+                        setting.default_value = json_value_string(default_value);
+                    }
+                    if let Some(value) = object.find("min") {
+                        if value.is_number() {
+                            setting.min_value = value.number;
+                        }
+                    }
+                    if let Some(value) = object.find("max") {
+                        if value.is_number() {
+                            setting.max_value = value.number;
+                        }
+                    }
+                    if let Some(options) = object.find("options") {
+                        if options.is_array() {
+                            for option in &options.array {
+                                if option.is_string() {
+                                    setting.options.push(option.string.clone());
+                                }
+                            }
+                        }
+                    }
+                    if !setting.key.is_empty() && !setting.label.is_empty() {
+                        if setting.setting_type.is_empty() {
+                            setting.setting_type = "text".to_owned();
+                        }
+                        if !is_host_structure_setting_key(&setting.key)
+                            && !is_host_appearance_setting_key(&setting.key)
+                        {
+                            manifest.settings.push(setting);
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(presets) = root.find("presets") {
+            if presets.is_array() {
+                for object in &presets.array {
+                    if !object.is_object() {
+                        continue;
+                    }
+                    let mut preset = ManifestSettingPreset::default();
+                    read_string(object, "id", &mut preset.id);
+                    read_string(object, "label", &mut preset.label);
+                    if preset.label.is_empty() {
+                        read_string(object, "name", &mut preset.label);
+                    }
+                    if let Some(value) = object.find("default") {
+                        if value.is_boolean() {
+                            preset.is_default = value.boolean;
+                        }
+                    }
+                    if let Some(values) = object.find("values") {
+                        if values.is_object() {
+                            for (key, value) in &values.object {
+                                if !is_host_structure_setting_key(key) {
+                                    preset.values.insert(key.clone(), json_value_string(value));
+                                }
+                            }
+                        }
+                    }
+                    if !preset.id.is_empty()
+                        && !preset.label.is_empty()
+                        && !preset.values.is_empty()
+                    {
+                        manifest.presets.push(preset);
+                    }
+                }
+            }
+        }
         read_size(
             &root,
             "defaultSize",
@@ -5256,4 +5422,67 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
+    #[test]
+    fn manifest_settings_and_presets_parse_like_legacy() {
+        let root = std::env::temp_dir().join(format!(
+            "np-widget-settings-{}",
+            WidgetPackageManager::generate_uuid()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("widget.json");
+        fs::write(
+            &path,
+            r##"{
+  "schemaVersion": 1,
+  "id": "11111111-1111-4111-8111-111111111111",
+  "slug": "settings-widget",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "dataVersion": 1,
+  "entry": "main.lua",
+  "name": "Settings",
+  "description": "Settings widget",
+  "license": "MIT",
+  "settings": [
+    {"key": "accent", "label": "Accent", "type": "color", "default": "#336699"},
+    {"key": "count", "label": "Count", "default": 3, "min": 1, "max": 9,
+     "options": ["one", 2, "three"]},
+    {"key": "cornerRadius", "label": "Radius", "default": 4},
+    {"key": "missingLabel", "default": "x"}
+  ],
+  "presets": [
+    {"id": "default", "label": "Default", "default": true,
+     "values": {"accent": "#112233", "enabled": true, "cornerRadius": 8}},
+    {"id": "compact", "name": "Compact", "values": {"accent": "#445566"}},
+    {"id": "empty", "label": "Empty", "values": {}}
+  ]
+}"##,
+        )
+        .unwrap();
+        let mut manifest = PackageManifest::default();
+        let mut report = ValidationReport::default();
+        assert!(
+            WidgetPackageValidator.read_manifest(&path, &mut manifest, &mut report),
+            "{report:?}"
+        );
+        assert_eq!(manifest.settings.len(), 2);
+        assert_eq!(manifest.settings[0].key, "accent");
+        assert_eq!(manifest.settings[0].default_value, "#336699");
+        assert_eq!(manifest.settings[1].default_value, "3");
+        assert_eq!(manifest.settings[1].min_value, 1.0);
+        assert_eq!(manifest.settings[1].max_value, 9.0);
+        assert_eq!(manifest.settings[1].options, vec!["one", "three"]);
+        assert_eq!(manifest.settings[1].setting_type, "text");
+
+        assert_eq!(manifest.presets.len(), 2);
+        assert_eq!(manifest.presets[0].id, "default");
+        assert!(manifest.presets[0].is_default);
+        assert_eq!(
+            manifest.presets[0].values.get("enabled").map(String::as_str),
+            Some("1")
+        );
+        assert!(!manifest.presets[0].values.contains_key("cornerRadius"));
+        assert_eq!(manifest.presets[1].label, "Compact");
+        let _ = fs::remove_dir_all(&root);
+    }
 }
