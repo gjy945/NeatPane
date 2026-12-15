@@ -1,23 +1,43 @@
 //! Port of the legacy `app_background_menu.cpp` module: grid adjustment and
 //! desktop-background context menus.
 //!
-//! The component-preview flyout and the Lua runtime engine are ported
-//! incrementally; preview rows are rendered but currently close the menu
-//! without opening a preview window.
+//! The component-preview flyout opens from the add-widget menu rows; the Lua
+//! runtime preview engine is wired once the Lua runtime port lands.
 
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use windows::Win32::Foundation::POINT;
-use windows::Win32::UI::Shell::{SHGetSpecialFolderPathW, CSIDL_DESKTOPDIRECTORY};
+use windows::Win32::Foundation::{FILETIME, POINT};
+use windows::Win32::Graphics::Direct2D::Common::{
+    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_SIZE_U,
+};
+use windows::Win32::Graphics::Direct2D::{
+    D2D1_BITMAP_OPTIONS_CANNOT_DRAW, D2D1_BITMAP_OPTIONS_CPU_READ, D2D1_BITMAP_OPTIONS_TARGET,
+    D2D1_BITMAP_PROPERTIES1, D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1_MAP_OPTIONS_READ,
+    D2D1_UNIT_MODE_PIXELS,
+};
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::ScreenToClient;
+use windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime;
+use windows::Win32::UI::Shell::{SHGetSpecialFolderPathW, CSIDL_DESKTOPDIRECTORY};
 
 use crate::app::app_context_commands::*;
 use crate::app::desktop_app::DesktopApp;
+use crate::component_preview::{
+    ApplyKind, ApplySettings, ApplyHandler, Bitmap as PreviewBitmap, Card as PreviewCard,
+    CardRender, Model as PreviewModel, OptionSetting, PreviewOption, Window as PreviewWindow,
+};
+use crate::constants::{CELL_WIDTH, MIN_CELL_HEIGHT};
+use crate::core::item::ItemRenderHost;
 use crate::menu_fluent_glyphs as glyphs;
-use crate::modern_menu::{self, Appearance, MenuItem, MenuOptions};
+use crate::modern_menu::{self, Appearance, HoverInfo, MenuItem, MenuOptions};
 use crate::search_match::{name_matches_query, name_search_match_rank};
+use crate::types::{
+    DesktopWidget, DesktopWidgetType, FolderEntry, GridCell, GridPage, GridSpan,
+};
+use crate::utils::{calculate_widget_cell_scale, is_rect_empty_rect, make_rect};
+use crate::widget_preview_scene::{WidgetPreviewItem, WidgetPreviewScene, WidgetRenderOptions};
 
 const LUA_WIDGET_MENU_PAGE_SIZE: usize = 8;
 const PREVIEW_LUA_WIDGET_LAST: u32 =
@@ -418,19 +438,362 @@ fn build_menu_options(app: &DesktopApp, screen_point: POINT) -> MenuOptions {
     options
 }
 
-fn store_lua_menu_command(
+/// Shared state between the add-widget menu callbacks and the preview window.
+#[derive(Default)]
+struct PreviewMenuShared {
+    window: PreviewWindow,
+    cache_command: u32,
+    cache_package: String,
+    cache: PreviewModel,
+    anchor: HoverInfo,
+    apply: Option<ApplySettings>,
+}
+
+impl PreviewMenuShared {
+    /// Clears the cached preview model, optionally closing the window.
+    fn reset_cache(&mut self, close_window: bool) {
+        if close_window {
+            self.window.close();
+        }
+        self.cache_command = 0;
+        self.cache_package.clear();
+        self.cache = PreviewModel::default();
+    }
+}
+
+fn preview_apply_handler(shared: Rc<RefCell<PreviewMenuShared>>) -> ApplyHandler {
+    Box::new(move |settings| {
+        shared.borrow_mut().apply = Some(settings.clone());
+        modern_menu::dismiss_active();
+    })
+}
+
+fn preview_option(
+    setting: OptionSetting,
+    label_key: &str,
+    off_key: &str,
+    on_key: &str,
+) -> PreviewOption {
+    PreviewOption {
+        setting,
+        label: crate::l10n::tr(label_key),
+        off_label: crate::l10n::tr(off_key),
+        on_label: crate::l10n::tr(on_key),
+    }
+}
+
+/// Builds the preview scene and cards for the add-widget menu.
+struct PreviewBuilder<'a> {
+    app: &'a DesktopApp,
+    preview_page: Option<GridPage>,
+    preview_cell: GridCell,
+    appearance_key: String,
+    model: PreviewModel,
+}
+
+impl PreviewBuilder<'_> {
+    /// Legacy `makeScene`.
+    fn make_scene(&self, applications: bool) -> Rc<RefCell<WidgetPreviewScene>> {
+        let file_titles = [
+            crate::l10n::tr("app.widget_preview.item_travel_plans"),
+            crate::l10n::tr("app.widget_preview.item_seaside_sunset"),
+            crate::l10n::tr("app.widget_preview.item_reading_list"),
+            crate::l10n::tr("app.widget_preview.item_weekend_photos"),
+            crate::l10n::tr("app.widget_preview.item_home_budget"),
+            crate::l10n::tr("app.widget_preview.item_favorite_cafe"),
+            crate::l10n::tr("app.widget_preview.item_birthday_list"),
+            crate::l10n::tr("app.widget_preview.item_travel_photos"),
+            crate::l10n::tr("app.widget_preview.item_fitness_notes"),
+            crate::l10n::tr("app.widget_preview.item_mountain_view"),
+            crate::l10n::tr("app.widget_preview.item_restaurants"),
+            crate::l10n::tr("app.widget_preview.item_city_lights"),
+        ];
+        let application_titles = [
+            crate::l10n::tr("app.widget_preview.app_music"),
+            crate::l10n::tr("app.widget_preview.app_maps"),
+            crate::l10n::tr("app.widget_preview.app_photos"),
+            crate::l10n::tr("app.widget_preview.app_mail"),
+            crate::l10n::tr("app.widget_preview.app_calendar"),
+            crate::l10n::tr("app.widget_preview.app_weather"),
+            crate::l10n::tr("app.widget_preview.app_notes"),
+            crate::l10n::tr("app.widget_preview.app_podcasts"),
+            crate::l10n::tr("app.widget_preview.app_books"),
+            crate::l10n::tr("app.widget_preview.app_calculator"),
+            crate::l10n::tr("app.widget_preview.app_camera"),
+            crate::l10n::tr("app.widget_preview.app_browser"),
+        ];
+        let mut scene = WidgetPreviewScene::default();
+        for index in 0..12usize {
+            let glyph = char::from_u32('A' as u32 + index as u32)
+                .map(String::from)
+                .unwrap_or_default();
+            let item = WidgetPreviewItem {
+                key: format!("__preview_item_{glyph}"),
+                glyph,
+                title: if applications {
+                    application_titles[index].clone()
+                } else {
+                    file_titles[index].clone()
+                },
+                category_id: if applications {
+                    "others".to_owned()
+                } else if index % 2 == 0 {
+                    "documents".to_owned()
+                } else {
+                    "images".to_owned()
+                },
+                date_group: if index < 3 {
+                    "today".to_owned()
+                } else {
+                    "earlier".to_owned()
+                },
+                directory: !applications && (index == 3 || index == 7),
+            };
+            scene.add_item(item);
+        }
+        let bitmap_size = self.preview_page.as_ref().map_or(128, |page| {
+            (self.app.get_grid_page_item_icon_size(page) * 2).max(64)
+        });
+        scene.prepare_placeholder_models(bitmap_size, self.app.is_light_content_theme());
+        Rc::new(RefCell::new(scene))
+    }
+
+    /// Legacy `fillItemKeys`.
+    fn fill_item_keys(widget: &mut DesktopWidget, scene: &WidgetPreviewScene, count: usize) {
+        let items = scene.items();
+        let limit = count.min(items.len());
+        for item in &items[..limit] {
+            widget.item_keys.push(item.key.clone());
+        }
+    }
+
+    /// Legacy `addCard`.
+    #[allow(clippy::too_many_arguments)]
+    fn add_card(
+        &mut self,
+        title_key: &str,
+        description_key: Option<&str>,
+        mode_key: &str,
+        scene: Rc<RefCell<WidgetPreviewScene>>,
+        mut root: DesktopWidget,
+        storage: HashMap<String, String>,
+    ) {
+        root.id = format!("__component_preview_{mode_key}");
+        root.selected = false;
+        root.show_title = true;
+        if let Some(page) = self.preview_page.as_ref() {
+            root.grid_span.columns = root.grid_span.columns.clamp(1, page.columns.max(1));
+            root.grid_span.rows = root.grid_span.rows.clamp(1, page.rows.max(1));
+            root.grid_cell = self.preview_cell.clone();
+            root.grid_cell.page_id = page.id.clone();
+            root.grid_cell.column = root
+                .grid_cell
+                .column
+                .clamp(0, (page.columns - root.grid_span.columns).max(0));
+            root.grid_cell.row = root
+                .grid_cell
+                .row
+                .clamp(0, (page.rows - root.grid_span.rows).max(0));
+            root.cell_scale = calculate_widget_cell_scale(page.cell_width, page.cell_height);
+            root.bounds =
+                crate::app::grid_geometry::get_grid_rect(&self.app.grid_pages, &root.grid_cell, root.grid_span);
+        } else {
+            root.grid_cell = GridCell::default();
+            root.cell_scale = 1.0;
+            root.bounds = make_rect(
+                0,
+                0,
+                root.grid_span.columns.max(1) * CELL_WIDTH,
+                root.grid_span.rows.max(1) * MIN_CELL_HEIGHT,
+            );
+        }
+        let desktop_frame = self.app.get_standalone_widget_frame_rect(&root);
+        let root_id = root.id.clone();
+        let (columns, rows, cell_scale, widget_type, package_id, list_mode, scroll_container_mode,
+            date_headers, show_file_categories, show_search_box) = {
+            let mut scene_ref = scene.borrow_mut();
+            let added = scene_ref.add_widget(root);
+            (
+                added.grid_span.columns.max(1),
+                added.grid_span.rows.max(1),
+                added.cell_scale,
+                added.widget_type,
+                added.package_id.clone(),
+                added.list_mode,
+                added.scroll_container_mode,
+                added.date_headers,
+                added.show_file_categories,
+                added.show_search_box,
+            )
+        };
+        let preview_width = (desktop_frame.right - desktop_frame.left).max(1);
+        let preview_height = (desktop_frame.bottom - desktop_frame.top).max(1);
+        let page_key = self
+            .preview_page
+            .as_ref()
+            .map_or("fallback", |page| page.id.as_str());
+        let appearance_key = self.appearance_key.clone();
+        let app_ptr = self.app.self_ptr.get();
+        let scene_for_render = scene.clone();
+        let root_id_for_render = root_id.clone();
+        let render: CardRender = Box::new(
+            move |width: i32,
+                  height: i32,
+                  dpi: u32,
+                  settings: &ApplySettings,
+                  hovered: bool|
+                  -> PreviewBitmap {
+                if let Some(preview) = scene_for_render.borrow_mut().find_widget(&root_id_for_render) {
+                    preview.list_mode = settings.list_mode;
+                    preview.scroll_container_mode = settings.scroll_container_mode;
+                    preview.date_headers = settings.date_headers;
+                    preview.show_file_categories = settings.show_file_categories;
+                    preview.show_search_box = settings.show_search_box;
+                }
+                if app_ptr.is_null() {
+                    return PreviewBitmap::default();
+                }
+                // SAFETY: the app outlives the preview window and this callback.
+                unsafe {
+                    (*app_ptr).render_widget_menu_preview(
+                        &scene_for_render,
+                        &root_id_for_render,
+                        &storage,
+                        width,
+                        height,
+                        dpi,
+                        hovered,
+                    )
+                }
+            },
+        );
+        let description = description_key
+            .filter(|key| !key.is_empty())
+            .map_or_else(String::new, crate::l10n::tr);
+        let mut card = PreviewCard {
+            title: crate::l10n::tr(title_key),
+            description,
+            size_label: crate::l10n::tr_format(
+                "app.widget_preview.size",
+                &[&columns.to_string(), &rows.to_string()],
+            ),
+            columns,
+            rows,
+            preview_width,
+            preview_height,
+            cache_key: format!(
+                "{mode_key}:{appearance_key}:{page_key}:{preview_width}x{preview_height}:{cell_scale}"
+            ),
+            render: Some(Rc::new(RefCell::new(render))),
+            apply_settings: ApplySettings::default(),
+            options: Vec::new(),
+        };
+        card.apply_settings.kind = match widget_type {
+            DesktopWidgetType::Collection => ApplyKind::Collection,
+            DesktopWidgetType::CollectionGroup => ApplyKind::CollectionGroup,
+            DesktopWidgetType::FileGroup => ApplyKind::FileGroup,
+            DesktopWidgetType::FileCategories => ApplyKind::FileCategories,
+            DesktopWidgetType::FolderMapping => ApplyKind::FolderMapping,
+            DesktopWidgetType::LuaScript => ApplyKind::LuaScript,
+            _ => ApplyKind::None,
+        };
+        card.apply_settings.package_id = package_id;
+        card.apply_settings.columns = card.columns;
+        card.apply_settings.rows = card.rows;
+        card.apply_settings.list_mode = list_mode;
+        card.apply_settings.scroll_container_mode = scroll_container_mode;
+        card.apply_settings.date_headers = date_headers;
+        card.apply_settings.show_file_categories = show_file_categories;
+        card.apply_settings.show_search_box = show_search_box;
+        self.model.cards.push(card);
+    }
+}
+
+/// Legacy `showPreview` lambda shared by both add-widget menus.
+fn show_widget_preview_for_command(
+    app_ptr: *mut DesktopApp,
+    shared_rc: &Rc<RefCell<PreviewMenuShared>>,
+    all: &[LuaWidgetMenuEntry],
+    state: &Rc<RefCell<LuaMenuState>>,
+    preview_command: u32,
+) -> bool {
+    let add_command = add_command_for_preview_command(preview_command);
+    if add_command == 0 {
+        return false;
+    }
+    let mut package_id = String::new();
+    if (CONTEXT_ADD_LUA_WIDGET_FIRST
+        ..CONTEXT_ADD_LUA_WIDGET_FIRST + LUA_WIDGET_MENU_PAGE_SIZE as u32)
+        .contains(&add_command)
+    {
+        let state = state.borrow();
+        let filtered = filter_lua_widget_menu_entries(all, &state.search, state.filter());
+        let index = state.page * LUA_WIDGET_MENU_PAGE_SIZE
+            + usize::try_from(add_command - CONTEXT_ADD_LUA_WIDGET_FIRST).unwrap_or(0);
+        if index >= filtered.len() {
+            return true;
+        }
+        package_id = filtered[index].package_id.clone();
+    }
+
+    let mut shared = shared_rc.borrow_mut();
+    if add_command != shared.cache_command || package_id != shared.cache_package {
+        shared.cache_command = add_command;
+        shared.cache_package = package_id.clone();
+        if app_ptr.is_null() {
+            shared.cache = PreviewModel::default();
+        } else {
+            // SAFETY: the app outlives the modal menu loop.
+            shared.cache = unsafe {
+                (*app_ptr).build_add_widget_menu_preview(add_command, &package_id)
+            };
+        }
+    }
+    if !shared.cache.is_empty() && !app_ptr.is_null() {
+        let model = shared.cache.clone();
+        let anchor = shared.anchor;
+        // SAFETY: the app outlives the modal menu loop.
+        let (owner, dpi, light_theme, appearance_style) = unsafe {
+            (
+                (*app_ptr).hwnd,
+                (*app_ptr).menu_dpi,
+                (*app_ptr).menu_light_theme,
+                (*app_ptr).menu_appearance_style,
+            )
+        };
+        let appearance =
+            Appearance::from_index(usize::try_from(appearance_style).unwrap_or(0));
+        let on_apply = preview_apply_handler(shared_rc.clone());
+        shared.window.show(
+            model,
+            anchor.popup_screen_rect,
+            owner,
+            dpi,
+            light_theme,
+            Some(on_apply),
+            anchor.item_screen_rect,
+            appearance,
+        );
+    }
+    true
+}
+
+/// Legacy `onCommand`/`onTextChanged` Lua pagination and filter handling.
+#[allow(clippy::too_many_arguments)]
+fn handle_lua_menu_command(
+    app_ptr: *mut DesktopApp,
     command: u32,
     current_items: &mut Vec<MenuItem>,
     all: &Rc<Vec<LuaWidgetMenuEntry>>,
     state: &Rc<RefCell<LuaMenuState>>,
     replace_submenu: bool,
+    preview: Option<&Rc<RefCell<PreviewMenuShared>>>,
 ) -> bool {
-    if add_command_for_preview_command(command) != 0 {
-        // Preview flyouts land with the component-preview suite; consuming
-        // the command keeps the menu open without changing the layout.
-        return true;
+    if let Some(preview) = preview {
+        if show_widget_preview_for_command(app_ptr, preview, all, state, command) {
+            return true;
+        }
     }
-    let mut changed = false;
     if (CONTEXT_ADD_LUA_WIDGET_FILTER_ALL..=CONTEXT_ADD_LUA_WIDGET_FILTER_DEVELOPMENT)
         .contains(&command)
     {
@@ -440,33 +803,47 @@ fn store_lua_menu_command(
             3 => LuaWidgetMenuFilter::Development,
             _ => LuaWidgetMenuFilter::All,
         };
-        let mut state = state.borrow_mut();
-        state.filter = Some(filter);
-        state.page = 0;
-        changed = true;
-    } else {
-        let page_count = {
-            let state = state.borrow();
-            let filtered = filter_lua_widget_menu_entries(all, &state.search, state.filter());
-            lua_widget_menu_page_count(filtered.len())
+        {
+            let mut state = state.borrow_mut();
+            state.filter = Some(filter);
+            state.page = 0;
+        }
+        if let Some(preview) = preview {
+            preview.borrow_mut().reset_cache(true);
+        }
+        let replacement = refresh_lua_menu(all, state);
+        return if replace_submenu {
+            replace_add_widget_submenu(current_items, replacement)
+        } else {
+            *current_items = replacement;
+            true
         };
+    }
+    let page_count = {
+        let state = state.borrow();
+        let filtered = filter_lua_widget_menu_entries(all, &state.search, state.filter());
+        lua_widget_menu_page_count(filtered.len())
+    };
+    {
         let mut state = state.borrow_mut();
         if command == CONTEXT_ADD_LUA_WIDGET_PREVIOUS_PAGE && state.page > 0 {
             state.page -= 1;
-            changed = true;
         } else if command == CONTEXT_ADD_LUA_WIDGET_NEXT_PAGE && state.page + 1 < page_count {
             state.page += 1;
-            changed = true;
+        } else {
+            return false;
         }
     }
-    if changed {
-        let replacement = refresh_lua_menu(all, state);
-        if replace_submenu {
-            return replace_add_widget_submenu(current_items, replacement);
-        }
+    if let Some(preview) = preview {
+        preview.borrow_mut().reset_cache(false);
+    }
+    let replacement = refresh_lua_menu(all, state);
+    if replace_submenu {
+        replace_add_widget_submenu(current_items, replacement)
+    } else {
         *current_items = replacement;
+        true
     }
-    changed
 }
 
 /// Snapshot of the right-clicked page used by the background menu.
@@ -886,6 +1263,624 @@ impl DesktopApp {
         items
     }
 
+    /// Legacy `RenderWidgetMenuPreview`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn render_widget_menu_preview(
+        &self,
+        scene: &Rc<RefCell<WidgetPreviewScene>>,
+        root_widget_id: &str,
+        _preview_storage: &HashMap<String, String>,
+        width: i32,
+        height: i32,
+        dpi: u32,
+        hovered: bool,
+    ) -> PreviewBitmap {
+        let Some(device) = self.d2d_device.as_ref() else {
+            return PreviewBitmap::default();
+        };
+        if self.dwrite_factory.is_none() || width <= 0 || height <= 0 {
+            return PreviewBitmap::default();
+        }
+        let data_ptr: *mut DesktopWidget =
+            match scene.borrow_mut().find_widget(root_widget_id) {
+                Some(widget) => widget as *mut DesktopWidget,
+                None => return PreviewBitmap::default(),
+            };
+        // SAFETY: the scene owns the widget data for the duration of the call.
+        if unsafe { (*data_ptr).widget_type } == DesktopWidgetType::LuaScript {
+            // The preview Lua engine lands with the Lua runtime port.
+            return PreviewBitmap::default();
+        }
+
+        let mut result = PreviewBitmap {
+            width,
+            height,
+            pixels: Vec::new(),
+        };
+        let Ok(context) = (unsafe { device.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE) })
+        else {
+            return PreviewBitmap::default();
+        };
+        let target_properties = D2D1_BITMAP_PROPERTIES1 {
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+            },
+            dpiX: 96.0,
+            dpiY: 96.0,
+            bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET,
+            colorContext: std::mem::ManuallyDrop::new(None),
+        };
+        let size = D2D_SIZE_U {
+            width: width as u32,
+            height: height as u32,
+        };
+        let Ok(target) =
+            (unsafe { context.CreateBitmap(size, None, 0, &target_properties) })
+        else {
+            return PreviewBitmap::default();
+        };
+        // SAFETY: plain D2D target configuration.
+        unsafe {
+            context.SetTarget(&target);
+            let render_dpi = if dpi == 0 { 96 } else { dpi } as f32;
+            context.SetDpi(render_dpi, render_dpi);
+            context.SetUnitMode(D2D1_UNIT_MODE_PIXELS);
+            (*data_ptr).selected = false;
+        }
+        // SAFETY: the scene owns the widget data.
+        let desktop_frame = self.get_standalone_widget_frame_rect(unsafe { &*data_ptr });
+        if is_rect_empty_rect(&desktop_frame)
+            || desktop_frame.right - desktop_frame.left != width
+            || desktop_frame.bottom - desktop_frame.top != height
+        {
+            return PreviewBitmap::default();
+        }
+        let app_ptr = self.self_ptr.get();
+        let widget_app = if app_ptr.is_null() {
+            None
+        } else {
+            Some(app_ptr as *mut dyn crate::widgets::widget_base::WidgetApp)
+        };
+        let Some(mut widget) =
+            crate::widgets::widget_base::create_widget(Some(data_ptr), widget_app)
+        else {
+            return PreviewBitmap::default();
+        };
+        let scene_ptr: *mut WidgetPreviewScene = &mut *scene.borrow_mut() as *mut _;
+        // SAFETY: plain D2D draw batch against the off-screen target.
+        unsafe {
+            context.BeginDraw();
+        }
+        let clear = D2D1_COLOR_F {
+            r: 0.0,
+            g: 0.0,
+            b: 0.0,
+            a: 0.0,
+        };
+        // SAFETY: plain D2D clear.
+        unsafe {
+            context.Clear(Some(&clear));
+        }
+        let transform = windows_numerics::Matrix3x2::translation(
+            -desktop_frame.left as f32,
+            -desktop_frame.top as f32,
+        );
+        // SAFETY: plain D2D transform update.
+        unsafe {
+            context.SetTransform(&transform);
+        }
+        let options = WidgetRenderOptions {
+            preview_scene: Some(scene_ptr),
+            lua_engine: None,
+            pointer: if hovered {
+                POINT {
+                    x: (desktop_frame.left + desktop_frame.right) / 2,
+                    y: (desktop_frame.top + desktop_frame.bottom) / 2,
+                }
+            } else {
+                POINT {
+                    x: -32000,
+                    y: -32000,
+                }
+            },
+            frame: desktop_frame,
+            interactive: true,
+            register_backdrop: false,
+        };
+        widget.draw_preview(&context, desktop_frame, &options);
+        let draw_result = unsafe { context.EndDraw(None, None) };
+        // SAFETY: restore context state after the preview batch.
+        unsafe {
+            context.SetTransform(&windows_numerics::Matrix3x2::identity());
+            context.SetTarget(None::<&windows::Win32::Graphics::Direct2D::ID2D1Image>);
+        }
+        let keys: Vec<String> = scene
+            .borrow()
+            .items()
+            .iter()
+            .map(|sample| sample.key.clone())
+            .collect();
+        {
+            let mut scene_ref = scene.borrow_mut();
+            for key in keys {
+                if let Some(item) = scene_ref.find_desktop_item(&key) {
+                    if let Some(bitmap) = &item.icon_bitmap {
+                        self.erase_d2d_icon_cache_for_bitmap(bitmap.handle());
+                    }
+                }
+                if let Some(entry) = scene_ref.find_folder_entry(&key) {
+                    if let Some(bitmap) = &entry.icon_bitmap {
+                        self.erase_d2d_icon_cache_for_bitmap(bitmap.handle());
+                    }
+                }
+            }
+        }
+        if draw_result.is_err() {
+            return PreviewBitmap::default();
+        }
+
+        let read_properties = D2D1_BITMAP_PROPERTIES1 {
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+            },
+            dpiX: 96.0,
+            dpiY: 96.0,
+            bitmapOptions: D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+            colorContext: std::mem::ManuallyDrop::new(None),
+        };
+        let Ok(readback) =
+            (unsafe { context.CreateBitmap(size, None, 0, &read_properties) })
+        else {
+            return PreviewBitmap::default();
+        };
+        // SAFETY: copies the rendered target into the CPU-readable bitmap.
+        if unsafe { readback.CopyFromBitmap(None, &target, None) }.is_err() {
+            return PreviewBitmap::default();
+        }
+        // SAFETY: maps the readback bitmap for CPU access.
+        let Ok(mapped) = (unsafe { readback.Map(D2D1_MAP_OPTIONS_READ) }) else {
+            return PreviewBitmap::default();
+        };
+        result
+            .pixels
+            .resize(width as usize * height as usize, 0);
+        let row_bytes = width as usize * std::mem::size_of::<u32>();
+        // SAFETY: the mapped buffer holds `height` rows of `mapped.pitch` bytes.
+        unsafe {
+            for row in 0..height as usize {
+                let source = mapped.bits.add(row * mapped.pitch as usize);
+                let destination = (result.pixels.as_mut_ptr() as *mut u8).add(row * row_bytes);
+                std::ptr::copy_nonoverlapping(source, destination, row_bytes);
+            }
+            let _ = readback.Unmap();
+        }
+        result
+    }
+
+    /// Legacy `BuildAddWidgetMenuPreview`.
+    #[allow(clippy::too_many_lines)]
+    pub(crate) fn build_add_widget_menu_preview(
+        &self,
+        command: u32,
+        package_id: &str,
+    ) -> PreviewModel {
+        let mut preview_point = self.last_context_menu_screen_point;
+        // SAFETY: plain coordinate conversion against the overlay.
+        unsafe {
+            let _ = ScreenToClient(self.hwnd, &mut preview_point);
+        }
+        let mut preview_page = self.grid_page_from_point(preview_point).cloned();
+        let mut preview_cell = self.cell_from_point(preview_point);
+        if preview_page.is_none() {
+            preview_page = self.get_first_page_grid_page().cloned();
+            if let Some(page) = preview_page.as_ref() {
+                preview_cell.page_id = page.id.clone();
+                preview_cell.column = 0;
+                preview_cell.row = 0;
+            }
+        }
+        let appearance = ItemRenderHost::resolved_personalization(self);
+        let appearance_key = format!(
+            "{}:{}:{:.6}:{:.6}:{:.6}:{:.6}:{:.6}:{:.6}:{:.6}:{:.6}:{}:{}:{}",
+            self.menu_dpi,
+            i32::from(self.menu_light_theme),
+            appearance.widget_bg_r,
+            appearance.widget_bg_g,
+            appearance.widget_bg_b,
+            appearance.widget_alpha,
+            appearance.widget_border_alpha,
+            appearance.corner_radius,
+            appearance.bar_height,
+            appearance.categorized_tab_font_size,
+            i32::from(appearance.glass_enabled),
+            i32::from(appearance.acrylic_enabled),
+            appearance.content_theme,
+        );
+        let mut builder = PreviewBuilder {
+            app: self,
+            preview_page,
+            preview_cell,
+            appearance_key,
+            model: PreviewModel {
+                resize_hint: crate::l10n::tr("app.widget_preview.resize_hint"),
+                apply_label: crate::l10n::tr("app.widget_preview.add_to_desktop"),
+                ..Default::default()
+            },
+        };
+        let layout_option = || {
+            preview_option(
+                OptionSetting::ListMode,
+                "app.widget_preview.setting_layout",
+                "app.widget_preview.mode_icons",
+                "app.widget_preview.mode_list",
+            )
+        };
+        let collection_mode_option = || {
+            preview_option(
+                OptionSetting::ScrollContainerMode,
+                "app.widget_preview.setting_collection_mode",
+                "app.widget_preview.mode_large_folder",
+                "app.widget_preview.mode_scroll_container",
+            )
+        };
+        let date_headers_option = || {
+            preview_option(
+                OptionSetting::DateHeaders,
+                "app.widget_preview.setting_date_headers",
+                "app.widget_preview.setting_hide",
+                "app.widget_preview.setting_show",
+            )
+        };
+        let category_tabs_option = || {
+            preview_option(
+                OptionSetting::ShowFileCategories,
+                "app.widget_preview.setting_category_tabs",
+                "app.widget_preview.setting_hide",
+                "app.widget_preview.setting_show",
+            )
+        };
+        let search_box_option = || {
+            preview_option(
+                OptionSetting::ShowSearchBox,
+                "app.widget_preview.setting_search_box",
+                "app.widget_preview.setting_hide",
+                "app.widget_preview.setting_show",
+            )
+        };
+
+        match command {
+            CONTEXT_ADD_COLLECTION_WIDGET => {
+                builder.model.title = crate::l10n::tr("app.menu.collection");
+                builder.model.introduction =
+                    crate::l10n::tr("app.widget_preview.collection_intro");
+                let compact_scene = builder.make_scene(true);
+                let mut compact = DesktopWidget {
+                    widget_type: DesktopWidgetType::Collection,
+                    title: builder.model.title.clone(),
+                    grid_span: GridSpan {
+                        columns: 1,
+                        rows: 1,
+                    },
+                    ..Default::default()
+                };
+                PreviewBuilder::fill_item_keys(&mut compact, &compact_scene.borrow(), 5);
+                builder.add_card(
+                    "app.widget_preview.collection_compact",
+                    Some("app.widget_preview.collection_compact_hint"),
+                    "collection:compact",
+                    compact_scene,
+                    compact,
+                    HashMap::new(),
+                );
+
+                let scroll_grid_scene = builder.make_scene(true);
+                let mut scroll_grid = DesktopWidget {
+                    widget_type: DesktopWidgetType::Collection,
+                    title: builder.model.title.clone(),
+                    grid_span: GridSpan {
+                        columns: 3,
+                        rows: 3,
+                    },
+                    ..Default::default()
+                };
+                PreviewBuilder::fill_item_keys(&mut scroll_grid, &scroll_grid_scene.borrow(), 12);
+                builder.add_card(
+                    "app.widget_preview.collection_scroll_grid",
+                    Some("app.widget_preview.collection_scroll_grid_hint"),
+                    "collection:scroll-grid",
+                    scroll_grid_scene,
+                    scroll_grid,
+                    HashMap::new(),
+                );
+                if let Some(card) = builder.model.cards.last_mut() {
+                    card.options = vec![collection_mode_option(), layout_option()];
+                }
+                return builder.model;
+            }
+            CONTEXT_ADD_FILE_CATEGORY_WIDGET => {
+                builder.model.title = crate::l10n::tr("app.menu.file_categories");
+                builder.model.introduction =
+                    crate::l10n::tr("app.widget_preview.file_categories_intro");
+                let grid_scene = builder.make_scene(false);
+                let mut grid = DesktopWidget {
+                    widget_type: DesktopWidgetType::FileCategories,
+                    title: builder.model.title.clone(),
+                    grid_span: GridSpan {
+                        columns: 3,
+                        rows: 3,
+                    },
+                    active_category_id: "documents".to_owned(),
+                    show_file_categories: true,
+                    show_search_box: true,
+                    ..Default::default()
+                };
+                PreviewBuilder::fill_item_keys(&mut grid, &grid_scene.borrow(), 8);
+                builder.add_card(
+                    "app.widget_preview.category_grid",
+                    Some("app.widget_preview.category_grid_hint"),
+                    "categories:grid",
+                    grid_scene,
+                    grid,
+                    HashMap::new(),
+                );
+                if let Some(card) = builder.model.cards.last_mut() {
+                    card.options = vec![
+                        layout_option(),
+                        date_headers_option(),
+                        category_tabs_option(),
+                        search_box_option(),
+                    ];
+                }
+                return builder.model;
+            }
+            CONTEXT_ADD_FOLDER_MAPPING_WIDGET => {
+                builder.model.title = crate::l10n::tr("app.menu.folder_mapping");
+                builder.model.introduction =
+                    crate::l10n::tr("app.widget_preview.folder_mapping_intro");
+                let grid_scene = builder.make_scene(false);
+                // SAFETY: plain system time query.
+                let now = unsafe { GetSystemTimeAsFileTime() };
+                let entries: Vec<FolderEntry> = {
+                    let scene_ref = grid_scene.borrow();
+                    scene_ref
+                        .items()
+                        .iter()
+                        .enumerate()
+                        .map(|(index, item)| FolderEntry {
+                            name: item.title.clone(),
+                            full_path: item.key.clone(),
+                            is_directory: item.directory,
+                            last_write_time: if index < 3 {
+                                now
+                            } else {
+                                FILETIME::default()
+                            },
+                            ..Default::default()
+                        })
+                        .collect()
+                };
+                let grid = DesktopWidget {
+                    widget_type: DesktopWidgetType::FolderMapping,
+                    title: builder.model.title.clone(),
+                    grid_span: GridSpan {
+                        columns: 3,
+                        rows: 3,
+                    },
+                    folder_entries: entries,
+                    ..Default::default()
+                };
+                builder.add_card(
+                    "app.widget_preview.folder_grid",
+                    Some("app.widget_preview.folder_grid_hint"),
+                    "folder:grid",
+                    grid_scene,
+                    grid,
+                    HashMap::new(),
+                );
+                if let Some(card) = builder.model.cards.last_mut() {
+                    card.options = vec![
+                        layout_option(),
+                        date_headers_option(),
+                        category_tabs_option(),
+                        search_box_option(),
+                    ];
+                }
+                return builder.model;
+            }
+            CONTEXT_ADD_COLLECTION_GROUP_WIDGET => {
+                builder.model.title = crate::l10n::tr("app.menu.collection_group");
+                builder.model.introduction =
+                    crate::l10n::tr("app.widget_preview.collection_group_intro");
+                let scene = builder.make_scene(true);
+                let mut first = DesktopWidget {
+                    id: "__preview_collection_a".to_owned(),
+                    widget_type: DesktopWidgetType::Collection,
+                    title: crate::l10n::tr("app.widget_preview.collection_a"),
+                    ..Default::default()
+                };
+                PreviewBuilder::fill_item_keys(&mut first, &scene.borrow(), 5);
+                let second = DesktopWidget {
+                    id: "__preview_collection_b".to_owned(),
+                    widget_type: DesktopWidgetType::Collection,
+                    title: crate::l10n::tr("app.widget_preview.collection_b"),
+                    item_keys: {
+                        let scene_ref = scene.borrow();
+                        scene_ref.items().iter().skip(3).map(|item| item.key.clone()).collect()
+                    },
+                    ..Default::default()
+                };
+                {
+                    let mut scene_ref = scene.borrow_mut();
+                    scene_ref.add_widget(first);
+                    scene_ref.add_widget(second);
+                }
+                let group = DesktopWidget {
+                    widget_type: DesktopWidgetType::CollectionGroup,
+                    title: builder.model.title.clone(),
+                    grid_span: GridSpan {
+                        columns: 3,
+                        rows: 3,
+                    },
+                    child_widget_ids: vec![
+                        "__preview_collection_a".to_owned(),
+                        "__preview_collection_b".to_owned(),
+                    ],
+                    active_category_id: "__preview_collection_a".to_owned(),
+                    ..Default::default()
+                };
+                builder.add_card(
+                    "app.widget_preview.group_grid",
+                    Some("app.widget_preview.group_grid_hint"),
+                    "collection-group:grid",
+                    scene,
+                    group,
+                    HashMap::new(),
+                );
+                if let Some(card) = builder.model.cards.last_mut() {
+                    card.options = vec![layout_option(), search_box_option()];
+                }
+                return builder.model;
+            }
+            CONTEXT_ADD_FILE_GROUP_WIDGET => {
+                builder.model.title = crate::l10n::tr("app.menu.file_group");
+                builder.model.introduction =
+                    crate::l10n::tr("app.widget_preview.file_group_intro");
+                let scene = builder.make_scene(false);
+                let mut categories = DesktopWidget {
+                    id: "__preview_file_categories".to_owned(),
+                    widget_type: DesktopWidgetType::FileCategories,
+                    title: crate::l10n::tr("app.widget_preview.desktop"),
+                    active_category_id: "documents".to_owned(),
+                    ..Default::default()
+                };
+                PreviewBuilder::fill_item_keys(&mut categories, &scene.borrow(), 8);
+                let entries: Vec<FolderEntry> = {
+                    let scene_ref = scene.borrow();
+                    scene_ref
+                        .items()
+                        .iter()
+                        .map(|item| FolderEntry {
+                            name: item.title.clone(),
+                            full_path: item.key.clone(),
+                            is_directory: item.directory,
+                            ..Default::default()
+                        })
+                        .collect()
+                };
+                let folder = DesktopWidget {
+                    id: "__preview_folder_source".to_owned(),
+                    widget_type: DesktopWidgetType::FolderMapping,
+                    title: crate::l10n::tr("app.widget_preview.folder"),
+                    folder_entries: entries,
+                    ..Default::default()
+                };
+                {
+                    let mut scene_ref = scene.borrow_mut();
+                    scene_ref.add_widget(categories);
+                    scene_ref.add_widget(folder);
+                }
+                let group = DesktopWidget {
+                    widget_type: DesktopWidgetType::FileGroup,
+                    title: builder.model.title.clone(),
+                    grid_span: GridSpan {
+                        columns: 3,
+                        rows: 3,
+                    },
+                    show_file_categories: true,
+                    show_search_box: false,
+                    child_widget_ids: vec![
+                        "__preview_file_categories".to_owned(),
+                        "__preview_folder_source".to_owned(),
+                    ],
+                    active_category_id: "__preview_file_categories".to_owned(),
+                    ..Default::default()
+                };
+                builder.add_card(
+                    "app.widget_preview.source_grid",
+                    Some("app.widget_preview.source_grid_hint"),
+                    "file-group:grid",
+                    scene,
+                    group,
+                    HashMap::new(),
+                );
+                if let Some(card) = builder.model.cards.last_mut() {
+                    card.options = vec![
+                        layout_option(),
+                        date_headers_option(),
+                        category_tabs_option(),
+                        search_box_option(),
+                    ];
+                }
+                return builder.model;
+            }
+            _ => {}
+        }
+
+        if package_id.is_empty() {
+            return builder.model;
+        }
+        let manifest = crate::widget_engine::get_widget_manifest(package_id).unwrap_or_default();
+        builder.model.title = manifest.name.clone();
+        if builder.model.title.is_empty() {
+            builder.model.title = package_id.to_owned();
+        }
+        builder.model.introduction = if manifest.preview_introduction.is_empty() {
+            manifest.description.clone()
+        } else {
+            manifest.preview_introduction.clone()
+        };
+        let mut variants = manifest.preview_variants.clone();
+        if variants.is_empty() {
+            variants.push(crate::widget_package::PreviewVariant {
+                id: "default".to_owned(),
+                title: crate::l10n::tr("app.widget_preview.default_mode"),
+                columns: manifest.default_columns,
+                rows: manifest.default_rows,
+                ..Default::default()
+            });
+        }
+        for (index, variant) in variants.into_iter().take(4).enumerate() {
+            let scene = builder.make_scene(false);
+            let root = DesktopWidget {
+                widget_type: DesktopWidgetType::LuaScript,
+                package_id: package_id.to_owned(),
+                title: builder.model.title.clone(),
+                grid_span: GridSpan {
+                    columns: variant.columns.clamp(1, 8),
+                    rows: variant.rows.clamp(1, 8),
+                },
+                ..Default::default()
+            };
+            let title = if variant.title.is_empty() {
+                crate::l10n::tr("app.widget_preview.default_mode")
+            } else {
+                variant.title.clone()
+            };
+            let description = variant.description.clone();
+            let variant_id = if variant.id.is_empty() {
+                index.to_string()
+            } else {
+                variant.id.clone()
+            };
+            let mode_key = format!("lua:{package_id}:{variant_id}");
+            builder.add_card(
+                "app.widget_preview.default_mode",
+                None,
+                &mode_key,
+                scene,
+                root,
+                variant.storage.clone(),
+            );
+            if let Some(card) = builder.model.cards.last_mut() {
+                card.title = title;
+                card.description = description;
+            }
+        }
+        builder.model
+    }
+
     /// Legacy `ShowAddWidgetMenu`.
     pub(crate) fn show_add_widget_menu(&mut self, screen_point: POINT) {
         self.last_context_menu_screen_point = screen_point;
@@ -897,17 +1892,29 @@ impl DesktopApp {
             build_add_widget_menu_items(&all, &filtered, &state)
         };
 
+        let shared = Rc::new(RefCell::new(PreviewMenuShared::default()));
+        let app_ptr = self.self_ptr.get();
         let mut options = build_menu_options(self, screen_point);
         {
             let all = all.clone();
             let state = state.clone();
+            let shared = shared.clone();
             options.on_command = Some(Box::new(move |command, current_items| {
-                store_lua_menu_command(command, current_items, &all, &state, false)
+                handle_lua_menu_command(
+                    app_ptr,
+                    command,
+                    current_items,
+                    &all,
+                    &state,
+                    false,
+                    Some(&shared),
+                )
             }));
         }
         {
             let all = all.clone();
             let state = state.clone();
+            let shared = shared.clone();
             options.on_text_changed = Some(Box::new(move |command, text, current_items| {
                 if command != CONTEXT_ADD_LUA_WIDGET_SEARCH {
                     return;
@@ -917,13 +1924,32 @@ impl DesktopApp {
                     state.search = text.to_owned();
                     state.page = 0;
                 }
+                shared.borrow_mut().reset_cache(true);
                 *current_items = refresh_lua_menu(&all, &state);
+            }));
+        }
+        {
+            let shared = shared.clone();
+            options.on_hover = Some(Box::new(move |hover| {
+                if hover.command != 0 {
+                    shared.borrow_mut().anchor = *hover;
+                }
             }));
         }
 
         let command = modern_menu::show(&items, options).command;
+        shared.borrow_mut().window.close();
         self.restore_desktop_window_layer();
+        let preview_apply = shared.borrow_mut().apply.take();
+        if let Some(settings) = preview_apply {
+            self.apply_widget_preview_settings(screen_point, &settings);
+            return;
+        }
         self.dispatch_add_widget_menu_command(command, screen_point, &all, &state);
+        // SAFETY: plain focus restore against the overlay window.
+        unsafe {
+            self.restore_interaction_input_focus();
+        }
     }
 
     fn dispatch_add_widget_menu_command(
@@ -1154,17 +2180,29 @@ impl DesktopApp {
             &snapshot,
         );
 
+        let shared = Rc::new(RefCell::new(PreviewMenuShared::default()));
+        let app_ptr = self.self_ptr.get();
         let mut options = build_menu_options(self, screen_point);
         {
             let all = all.clone();
             let state = state.clone();
+            let shared = shared.clone();
             options.on_command = Some(Box::new(move |command, current_items| {
-                store_lua_menu_command(command, current_items, &all, &state, true)
+                handle_lua_menu_command(
+                    app_ptr,
+                    command,
+                    current_items,
+                    &all,
+                    &state,
+                    true,
+                    Some(&shared),
+                )
             }));
         }
         {
             let all = all.clone();
             let state = state.clone();
+            let shared = shared.clone();
             options.on_text_changed = Some(Box::new(move |command, text, current_items| {
                 if command != CONTEXT_ADD_LUA_WIDGET_SEARCH {
                     return;
@@ -1174,13 +2212,52 @@ impl DesktopApp {
                     state.search = text.to_owned();
                     state.page = 0;
                 }
+                shared.borrow_mut().reset_cache(true);
                 let _ = replace_add_widget_submenu(current_items, refresh_lua_menu(&all, &state));
+            }));
+        }
+        {
+            let shared = shared.clone();
+            options.on_hover = Some(Box::new(move |hover| {
+                if hover.command != 0 {
+                    shared.borrow_mut().anchor = *hover;
+                }
             }));
         }
 
         let result = modern_menu::show(&items, options);
+        shared.borrow_mut().window.close();
+        let preview_apply = shared.borrow_mut().apply.take();
+        if let Some(settings) = preview_apply {
+            self.restore_desktop_window_layer();
+            self.apply_widget_preview_settings(screen_point, &settings);
+            return;
+        }
+        let needs_desktop_focus = !matches!(
+            result.command,
+            CONTEXT_GRID_ADJUSTMENT_MENU
+                | CONTEXT_GRID_ADD_ROW
+                | CONTEXT_GRID_REMOVE_ROW
+                | CONTEXT_GRID_ADD_COLUMN
+                | CONTEXT_GRID_REMOVE_COLUMN
+                | CONTEXT_MORE_COMMAND
+                | CONTEXT_SETTINGS_COMMAND
+                | CONTEXT_DISPLAY_APPEARANCE_MORE
+        );
+        self.dispatch_background_menu_command(
+            result.command,
+            screen_point,
+            &result.item_screen_rect,
+            &all,
+            &state,
+        );
         self.restore_desktop_window_layer();
-        self.dispatch_background_menu_command(result.command, screen_point, &result.item_screen_rect, &all, &state);
+        if needs_desktop_focus {
+            // SAFETY: plain focus restore against the overlay window.
+            unsafe {
+                self.restore_interaction_input_focus();
+            }
+        }
     }
 
     fn dispatch_background_menu_command(

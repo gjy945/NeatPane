@@ -260,6 +260,22 @@ pub fn list_widget_packages() -> Vec<InstalledPackage> {
     global_manager().list_packages()
 }
 
+/// Legacy `WidgetEngine::GetWidgetManifest` for an installed package id.
+#[must_use]
+pub fn get_widget_manifest(package_id: &str) -> Option<PackageManifest> {
+    if package_id.is_empty() {
+        return None;
+    }
+    let package = list_widget_packages()
+        .into_iter()
+        .find(|package| package.manifest.id == package_id)?;
+    let locale = crate::l10n::effective_language();
+    Some(crate::widget_package::localize_package_manifest(
+        package.manifest,
+        &locale,
+    ))
+}
+
 pub fn list_legacy_widget_packages() -> Vec<LegacyPackage> {
     global_manager().find_legacy_packages()
 }

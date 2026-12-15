@@ -644,6 +644,12 @@ pub fn tr(key: &str) -> String {
     LOCALE.with(|locale| locale.borrow().tr(key))
 }
 
+/// Returns the catalog language that is actually loaded.
+#[must_use]
+pub fn effective_language() -> String {
+    LOCALE.with(|locale| locale.borrow().effective_language())
+}
+
 /// Returns whether `value` is one of the catalogs' translations for `key`.
 #[must_use]
 pub fn is_translation_value(key: &str, value: &str) -> bool {

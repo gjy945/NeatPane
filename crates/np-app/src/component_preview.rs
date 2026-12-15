@@ -4,8 +4,10 @@
 //! It renders a GDI frame with paged cards, option capsules and an explicit
 //! apply button, and caches rendered component frames by settings identity.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::c_void;
+use std::rc::Rc;
 use std::sync::OnceLock;
 
 use windows::core::PCSTR;
@@ -497,6 +499,7 @@ pub type CardRender =
     Box<dyn FnMut(i32, i32, u32, &ApplySettings, bool) -> Bitmap + 'static>;
 
 /// One preview page.
+#[derive(Clone)]
 pub struct Card {
     /// Card title.
     pub title: String,
@@ -515,7 +518,7 @@ pub struct Card {
     /// Cache identity (component/mode/DPI/menu theme/personalization).
     pub cache_key: String,
     /// Frame renderer, called once the exact viewport is known.
-    pub render: Option<CardRender>,
+    pub render: Option<Rc<RefCell<CardRender>>>,
     /// Settings shown and applied by this card.
     pub apply_settings: ApplySettings,
     /// Boolean controls under the preview.
@@ -523,7 +526,7 @@ pub struct Card {
 }
 
 /// Whole preview page set.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Model {
     /// Panel title.
     pub title: String,
@@ -1616,8 +1619,9 @@ impl Window {
         let rendered: &Bitmap = if let Some(cached) = cached {
             cached
         } else {
-            if let Some(render) = card.render.as_mut() {
-                rendered_owned = render(
+            if let Some(render) = card.render.as_ref() {
+                let mut render = render.borrow_mut();
+                rendered_owned = (*render)(
                     preview_width,
                     preview_height,
                     self.dpi,

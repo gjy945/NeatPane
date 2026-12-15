@@ -3165,6 +3165,34 @@ impl WidgetInstance {
             Self::LuaScript(_) => None,
         }
     }
+
+    /// Legacy `Widget::DrawPreview` / `WidgetContainer::DrawPreview`.
+    pub fn draw_preview(
+        &mut self,
+        context: &ID2D1DeviceContext,
+        frame: RECT,
+        options: &WidgetRenderOptions,
+    ) {
+        if let Self::LuaScript(widget) = self {
+            widget.draw_script_preview(context, frame, options);
+            return;
+        }
+        if let Some(container) = self.widget_container_mut() {
+            container
+                .widget
+                .set_render_options(Some(options as *const WidgetRenderOptions));
+            container.set_hosted_frame(Some(frame));
+        }
+        if let Some(container) = self.container_ptr() {
+            // SAFETY: the container belongs to this instance and stays alive
+            // for the duration of the call.
+            unsafe { (&mut *container).draw_chrome(context, options.pointer) };
+        }
+        if let Some(container) = self.widget_container_mut() {
+            container.set_hosted_frame(None);
+            container.widget.set_render_options(None);
+        }
+    }
 }
 
 impl Item for WidgetInstance {
