@@ -235,9 +235,25 @@ impl DesktopApp {
                 }
             }
 
-            if dock.running_item_at_point(point).is_some() {
-                // `ShowDockRunningAppContextMenu` lands with `app_dock_menu.cpp`.
-                return;
+            if let Some(running_item) = dock.running_item_at_point(point) {
+                // SAFETY: the running item is cached by the dock container.
+                let running_index = unsafe { (*running_item).running_index() };
+                if running_index < self.dock_unpinned_running_apps.len() {
+                    self.clear_selection();
+                    self.dismiss_dock_window_preview_until_leave();
+                    if !self.hwnd.0.is_null() {
+                        // SAFETY: plain invalidation of the overlay window.
+                        unsafe {
+                            let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
+                                Some(self.hwnd),
+                                None,
+                                false,
+                            );
+                        }
+                    }
+                    self.show_dock_running_app_context_menu(screen_point, running_index);
+                    return;
+                }
             }
             if dock.contains_interactive_point(point) {
                 self.clear_selection();
@@ -247,7 +263,7 @@ impl DesktopApp {
                         let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);
                     }
                 }
-                // `ShowDockContextMenu` lands with `app_dock_menu.cpp`.
+                self.show_dock_context_menu(screen_point);
                 return;
             }
         }

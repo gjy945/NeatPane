@@ -35,7 +35,7 @@
 - [ ] `src/app/app_dock_drop.cpp` → `crates/np-app/src/app/app_dock_drop.rs`
 - [x] `src/app/app_dock_launch.cpp` → `crates/np-app/src/app/app_dock_launch.rs`
 - [~] `src/app/app_dock_layout.cpp` → `crates/np-app/src/app/app_dock_layout.rs`（工作区预留/失效已移，Dock 容器绘制待移）
-- [ ] `src/app/app_dock_menu.cpp` → `crates/np-app/src/app/app_dock_menu.rs`
+- [x] `src/app/app_dock_menu.cpp` → `crates/np-app/src/app/app_dock_menu.rs`
 - [x] `src/app/app_dock_model.cpp` → `crates/np-app/src/app/app_dock_model.rs`
 - [ ] `src/app/app_dock_render.cpp` → `crates/np-app/src/app/app_dock_render.rs`
 - [~] `src/app/app_dock_window_control.cpp` → `crates/np-app/src/app/app_dock_window_control.rs`（关闭跟踪/预览悬停已移，DockForegroundWinEventProc 随任务栏集成待移）

@@ -20,6 +20,7 @@ pub mod app_graphics_device;
 pub mod app_icon_loader;
 pub mod app_icon_beautify;
 pub mod app_data_object;
+pub mod app_dock_menu;
 pub mod app_dock_model;
 pub mod app_dock_window_control;
 pub mod app_dock_window_tracking;

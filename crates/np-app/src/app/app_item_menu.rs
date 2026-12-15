@@ -24,6 +24,8 @@ const GLYPH_CUT: &str = "\u{F33A}";
 const GLYPH_COPY: &str = "\u{F32B}";
 const GLYPH_DELETE: &str = "\u{F34C}";
 const GLYPH_DISMISS: &str = "\u{F369}";
+const GLYPH_TRASH: &str = "\u{F2ED}";
+const GLYPH_CLOSE: &str = "\u{F00D}";
 
 impl DesktopApp {
     /// Legacy `PrepareMenuIconsForPoint`.
@@ -42,7 +44,7 @@ impl DesktopApp {
     }
 
     /// Legacy `ShowModernMenu` for the Rust-owned menu item model.
-    fn show_app_menu(&mut self, items: &[MenuItem], screen_point: POINT) -> MenuResult {
+    pub(crate) fn show_app_menu(&mut self, items: &[MenuItem], screen_point: POINT) -> MenuResult {
         let mut options = MenuOptions {
             owner: self.hwnd,
             anchor: screen_point,
@@ -65,7 +67,7 @@ impl DesktopApp {
         keep_quick_navigation_open: bool,
         dock_rename_anchor: Option<RECT>,
         _dock_mapping_entry_index: Option<usize>,
-        _dock_application_item: bool,
+        dock_application_item: bool,
     ) {
         if item_index < 0 || item_index as usize >= self.items.len() {
             return;
@@ -97,8 +99,9 @@ impl DesktopApp {
         let can_run_as_administrator =
             selected_count == 1 && is_administrator_runnable_path(&item_path);
         let can_show_properties = selected_count == 1 && can_file && !item_path.is_empty();
-        // Dock window tracking adds the close-application row.
-        let can_close_dock_application = false;
+        let can_close_dock_application = dock_application_item
+            && self.get_dock_window_visual_state(item_index as usize)
+                != crate::app::desktop_app::DockWindowVisualState::Closed;
 
         let mut items: Vec<MenuItem> = Vec::new();
         items.push(menu_row(
@@ -181,7 +184,7 @@ impl DesktopApp {
                 CONTEXT_DOCK_REMOVE_FREQUENT_ITEM,
                 &crate::l10n::tr("app.dock.remove_frequent"),
                 true,
-                GLYPH_DELETE,
+                GLYPH_TRASH,
                 IconFont::FluentRegular,
             ));
         }
@@ -191,7 +194,7 @@ impl DesktopApp {
                 CONTEXT_DOCK_CLOSE_APPLICATION,
                 &crate::l10n::tr("app.dock.close_application"),
                 true,
-                GLYPH_DISMISS,
+                GLYPH_CLOSE,
                 IconFont::FluentRegular,
             ));
         }
@@ -224,6 +227,7 @@ impl DesktopApp {
 
         let result = self.show_app_menu(&items, screen_point);
         let command = result.command;
+        let mut inline_editor_started = false;
 
         match command {
             CONTEXT_OPEN_COMMAND => {
@@ -235,7 +239,7 @@ impl DesktopApp {
                     .map(|(index, _)| index)
                     .collect();
                 for index in selected {
-                    self.launch_desktop_item(index, false);
+                    self.launch_desktop_item(index, true);
                 }
             }
             CONTEXT_REVEAL_LOCATION_COMMAND => {
@@ -256,6 +260,7 @@ impl DesktopApp {
             }
             CONTEXT_RENAME_COMMAND => {
                 self.begin_rename_selected(dock_rename_anchor);
+                inline_editor_started = true;
             }
             CONTEXT_CUT_COMMAND | CONTEXT_COPY_COMMAND => {
                 self.copy_cut_selected_desktop_items(matches!(
@@ -296,11 +301,19 @@ impl DesktopApp {
                 }
             }
             CONTEXT_DOCK_CLOSE_APPLICATION => {
-                // `CloseDockApplicationWindows` lands with the dock window suite.
+                let identity = self.resolve_dock_app_identity(item_index as usize);
+                self.close_dock_application_windows(&identity);
             }
             _ => {}
         }
         self.restore_desktop_window_layer();
+        if crate::right_click_contract::should_restore_interaction_focus_after_menu(
+            keep_quick_navigation_open,
+            inline_editor_started,
+        ) {
+            // SAFETY: restores focus to the app-owned input proxy.
+            unsafe { self.focus_desktop_input_window() };
+        }
     }
 }
 
