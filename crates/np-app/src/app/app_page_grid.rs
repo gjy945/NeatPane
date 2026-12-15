@@ -1077,6 +1077,7 @@ impl DesktopApp {
 impl DesktopApp {
     /// Legacy `RestoreDesktopWindowLayer` (layer policy only).
     pub(crate) fn restore_desktop_window_layer(&mut self) {
+        self.apply_floating_dock_layer_policy();
         if self.hwnd.0.is_null() {
             return;
         }

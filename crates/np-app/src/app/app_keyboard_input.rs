@@ -344,6 +344,28 @@ impl DesktopApp {
             }
             _ => {}
         }
+        // Asynchronous Shell operations restore the floating input proxy after
+        // the final completion. Synchronous actions can retain it now.
+        let key_handled = matches!(
+            key,
+            k if k == VK_F2.0 as usize
+                || k == b'R' as usize
+                || k == VK_F5.0 as usize
+                || k == VK_DELETE.0 as usize
+                || k == b'C' as usize
+                || k == b'X' as usize
+                || k == b'V' as usize
+                || k == b'A' as usize
+                || k == VK_RETURN.0 as usize
+                || k == VK_ESCAPE.0 as usize
+                || k == VK_UP.0 as usize
+                || k == VK_DOWN.0 as usize
+                || k == VK_LEFT.0 as usize
+                || k == VK_RIGHT.0 as usize
+        );
+        if key_handled && self.shell_file_operation_in_flight == 0 {
+            unsafe { self.restore_interaction_input_focus() };
+        }
     }
 }
 

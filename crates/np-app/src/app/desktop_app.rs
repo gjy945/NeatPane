@@ -22,14 +22,16 @@ use windows::Win32::Graphics::DirectComposition::{
     IDCompositionDesktopDevice, IDCompositionEffectGroup, IDCompositionScaleTransform,
     IDCompositionSurface, IDCompositionTarget, IDCompositionVisual2,
 };
+use windows::Win32::Graphics::Gdi::InvalidateRect;
 use windows::Win32::Graphics::DirectWrite::{
     IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout, DWRITE_TEXT_METRICS,
 };
 use windows::Win32::UI::Accessibility::HWINEVENTHOOK;
 use windows::Win32::UI::Shell::IAppVisibility;
 use windows::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, GetCursorPos, GetWindowLongPtrW, PostQuitMessage, SetWindowLongPtrW,
-    GWLP_USERDATA, WM_CREATE, WM_DESTROY, WM_NCCREATE, WM_PAINT, WM_SIZE, WM_TIMER,
+    DefWindowProcW, GetCursorPos, GetWindowLongPtrW, PostQuitMessage,
+    SetWindowLongPtrW, GWLP_USERDATA, WM_CREATE, WM_DESTROY, WM_NCCREATE, WM_PAINT, WM_SIZE,
+    WM_TIMER,
 };
 
 use crate::app::tray_icon_controller::TrayIconController;
@@ -801,6 +803,95 @@ impl Default for DesktopApp {
 }
 
 impl DesktopApp {
+    /// Legacy `WM_LBUTTONDBLCLK` Dock branch. Returns `true` when the message
+    /// was consumed.
+    unsafe fn handle_dock_double_click(&mut self, point: POINT, wp: WPARAM, lp: LPARAM) -> bool {
+        use crate::dock_window_rules::should_dispatch_dock_double_click_press;
+
+        let Some(dock) = self.get_dock_container_at_point(point) else {
+            return false;
+        };
+        // SAFETY: the dock container lives in the runtime tree.
+        let dock_bounds = unsafe { (*dock).get_interactive_bounds() };
+        // SAFETY: the dock container lives in the runtime tree.
+        let dock_ref = unsafe { &mut *dock };
+        if !dock_ref.contains_interactive_point(point) {
+            return false;
+        }
+        // SAFETY: reads the system double-click interval.
+        let double_click_time =
+            unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime() };
+        // SAFETY: reads the system tick counter.
+        let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount() };
+        if let Some(dock_item) = dock_ref.entry_at_point(point) {
+            // SAFETY: the hit item lives in the Dock container.
+            let entry_index = unsafe { (*dock_item).entry_index() };
+            let elapsed = now.wrapping_sub(self.dock_pending_double_click_tick);
+            let mut special_double_click_handled = false;
+            if entry_index < self.dock_entries.len()
+                && self.dock_entries[entry_index].entry_type
+                    == crate::types::DockEntryType::DesktopItem
+                && self.dock_pending_double_click_entry == entry_index
+                && elapsed <= double_click_time
+            {
+                self.dock_pending_double_click_entry = usize::MAX;
+                self.dock_pending_double_click_frequent_item = usize::MAX;
+                self.dock_pending_double_click_tick = 0;
+                self.clear_selection();
+                let reference = self.dock_entries[entry_index].reference.clone();
+                if let Some(item_index) = self.find_item_index_by_key(&reference) {
+                    if item_index < self.items.len() {
+                        self.launch_desktop_item(item_index, true);
+                    }
+                }
+                if !self.hwnd.0.is_null() {
+                    // SAFETY: plain invalidation of the dock bounds.
+                    let _ = unsafe { InvalidateRect(Some(self.hwnd), Some(&dock_bounds), false) };
+                }
+                special_double_click_handled = true;
+            }
+            if should_dispatch_dock_double_click_press(special_double_click_handled) {
+                unsafe { self.on_left_button_down(wp, lp) };
+            }
+            return true;
+        }
+        if dock_ref.running_item_at_point(point).is_some() {
+            // WM_LBUTTONDBLCLK replaces the second button-down. Replay it so
+            // the following button-up can reverse an animation.
+            unsafe { self.on_left_button_down(wp, lp) };
+            return true;
+        }
+        if let Some(frequent_item) = dock_ref.frequent_item_at_point(point) {
+            // SAFETY: the hit item lives in the Dock container.
+            let item_index = unsafe { (*frequent_item).item_index() };
+            let elapsed = now.wrapping_sub(self.dock_pending_double_click_tick);
+            let mut special_double_click_handled = false;
+            if self.dock_pending_double_click_frequent_item == item_index
+                && elapsed <= double_click_time
+            {
+                self.dock_pending_double_click_entry = usize::MAX;
+                self.dock_pending_double_click_frequent_item = usize::MAX;
+                self.dock_pending_double_click_tick = 0;
+                self.clear_selection();
+                if item_index < self.items.len() {
+                    self.launch_desktop_item(item_index, true);
+                }
+                if !self.hwnd.0.is_null() {
+                    // SAFETY: plain invalidation of the dock bounds.
+                    let _ = unsafe { InvalidateRect(Some(self.hwnd), Some(&dock_bounds), false) };
+                }
+                special_double_click_handled = true;
+            }
+            if should_dispatch_dock_double_click_press(special_double_click_handled) {
+                unsafe { self.on_left_button_down(wp, lp) };
+            }
+            return true;
+        }
+        true
+    }
+}
+
+impl DesktopApp {
     /// Creates the application with the legacy default member state.
     #[must_use]
     pub fn new() -> Self {
@@ -1347,6 +1438,9 @@ impl DesktopApp {
                 let point = client_point_from_lparam(lparam.0);
                 if self.desktop_icons_hidden && !self.is_point_on_retained_element(point) {
                     self.toggle_desktop_icons_visibility();
+                    return LRESULT(0);
+                }
+                if unsafe { self.handle_dock_double_click(point, wparam, lparam) } {
                     return LRESULT(0);
                 }
                 if self.handle_collection_popup_double_click(point) {

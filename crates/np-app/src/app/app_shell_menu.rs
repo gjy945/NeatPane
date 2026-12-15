@@ -38,18 +38,74 @@ fn wide_z(text: &str) -> Vec<u16> {
 }
 
 impl DesktopApp {
-    /// Legacy `BeginShellPopupMenuLayer` (floating dock policy pending).
-    fn begin_shell_popup_menu_layer(&mut self) {
-        self.shell_popup_menu_layer_depth = self.shell_popup_menu_layer_depth.saturating_add(1);
+    /// Legacy `ApplyFloatingDockLayerPolicy`.
+    pub(crate) fn apply_floating_dock_layer_policy(&mut self) {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, HWND_NOTOPMOST, HWND_TOPMOST,
+            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WS_EX_TOPMOST,
+        };
+
+        if !self.floating_dock_visible
+            || self.floating_dock_hwnd.0.is_null()
+            || !unsafe {
+                windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(self.floating_dock_hwnd))
+            }
+            .as_bool()
+        {
+            return;
+        }
+        let should_be_topmost = crate::floating_dock_rules::should_floating_dock_be_topmost(
+            true,
+            self.shell_popup_menu_layer_depth,
+        );
+        // SAFETY: plain extended-style query.
+        let is_topmost = (unsafe { GetWindowLongPtrW(self.floating_dock_hwnd, GWL_EXSTYLE) }
+            & WS_EX_TOPMOST.0 as isize)
+            != 0;
+        if crate::floating_dock_rules::should_change_floating_dock_topmost(
+            is_topmost,
+            should_be_topmost,
+        ) {
+            // SAFETY: restacks the floating host without activating it.
+            let _ = unsafe {
+                SetWindowPos(
+                    self.floating_dock_hwnd,
+                    Some(if should_be_topmost {
+                        HWND_TOPMOST
+                    } else {
+                        HWND_NOTOPMOST
+                    }),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                )
+            };
+        }
+        self.floating_dock_backdrop_compositor
+            .set_popup_topmost(should_be_topmost);
     }
 
-    /// Legacy `EndShellPopupMenuLayer` (floating dock policy pending).
+    /// Legacy `BeginShellPopupMenuLayer`.
+    fn begin_shell_popup_menu_layer(&mut self) {
+        // TrackPopupMenuEx enters a private modal loop, so flush the frame that
+        // opened the native menu before the normal application loop stops.
+        let _ = self.flush_pending_composition_commit();
+        self.shell_popup_menu_layer_depth = self.shell_popup_menu_layer_depth.saturating_add(1);
+        self.apply_floating_dock_layer_policy();
+    }
+
+    /// Legacy `EndShellPopupMenuLayer`.
     fn end_shell_popup_menu_layer(&mut self) {
         if self.shell_popup_menu_layer_depth > 0 {
             self.shell_popup_menu_layer_depth -= 1;
         } else {
             self.shell_popup_menu_layer_depth = 0;
         }
+        self.apply_floating_dock_layer_policy();
+        unsafe { self.refocus_floating_dock_keyboard_session() };
+        let _ = self.flush_pending_composition_commit();
     }
 
     /// Legacy `IsProtectedDesktopIcon`.

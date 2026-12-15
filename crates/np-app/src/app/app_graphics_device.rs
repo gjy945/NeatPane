@@ -480,6 +480,18 @@ impl DesktopApp {
                     };
                     self.render_frame(&context, frame_update, self.desktop_icons_hidden);
                 }
+                if !crate::utils::is_rect_empty_rect(
+                    &self.floating_dock_desktop_backdrop_handoff_rect,
+                ) {
+                    // The D2D ownership switch and the native backdrop switch use
+                    // different composition APIs. Retain the source glass panel
+                    // for this one desktop frame so the shared backdrop compositor
+                    // can transfer its opacity atomically afterward.
+                    let handoff_rect = self.floating_dock_desktop_backdrop_handoff_rect;
+                    self.desktop_backdrop_compositor
+                        .borrow_mut()
+                        .keep_panel(handoff_rect);
+                }
                 self.desktop_backdrop_compositor
                     .borrow_mut()
                     .end_frame(true);

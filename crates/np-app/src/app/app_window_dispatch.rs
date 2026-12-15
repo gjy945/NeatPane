@@ -101,7 +101,7 @@ impl DesktopApp {
                 LRESULT(0)
             }
             crate::constants::FOREGROUND_INTERACTION_CHANGED_MESSAGE => {
-                // Hover-state reconciliation lands with the taskbar suite.
+                self.reconcile_desktop_hover_state();
                 LRESULT(0)
             }
             SHELL_FILE_OPERATION_COMPLETED_MESSAGE => {
