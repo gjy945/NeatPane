@@ -6,8 +6,11 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, ReleaseCapture, SetCapture, VK_LBUTTON,
 };
 
-use crate::app::desktop_app::{DesktopApp, FloatingDockCloseFocusPolicy, WidgetAction};
+use crate::app::desktop_app::{
+    DesktopApp, DockWindowVisualState, FloatingDockCloseFocusPolicy, WidgetAction,
+};
 use crate::core::item::Item;
+use crate::dock_window_rules::{resolve_dock_click_action, DockClickAction};
 use crate::widgets::widget_base::WidgetHit;
 
 fn point_from_lparam(lp: LPARAM) -> POINT {
@@ -76,15 +79,64 @@ impl DesktopApp {
             return;
         }
         let pt = point_from_lparam(lp);
+        self.popup_mouse_down_item = None;
+        self.popup_drag_target_slot = None;
+        self.pending_guide_action = WidgetHit::None;
+
+        // Resolve the Dock entry under the press before the popup-close pass so a
+        // press on the collection's own Dock icon toggles it instead of reopening.
+        let point_dock = self.get_dock_container_at_point(pt);
+        let point_in_dock = point_dock.is_some();
+        let mut pressed_dock_collection_widget_index = usize::MAX;
+        if let Some(dock) = point_dock {
+            // SAFETY: the container lives in the runtime tree.
+            let dock_ref = unsafe { &mut *dock };
+            if let Some(pressed_dock_item) = dock_ref.entry_at_point(pt) {
+                // SAFETY: the pressed item lives in the Dock container.
+                let pressed = unsafe { &mut *pressed_dock_item };
+                let entry_index = pressed.entry_index();
+                if entry_index < self.dock_entries.len()
+                    && self.dock_entries[entry_index].entry_type
+                        == crate::types::DockEntryType::Collection
+                {
+                    pressed_dock_collection_widget_index =
+                        self.find_widget_index_by_id(&self.dock_entries[entry_index].reference)
+                            .unwrap_or(usize::MAX);
+                }
+            }
+        }
+        let pressed_open_popup_dock_toggle = self.is_collection_popup_interactive()
+            && crate::floating_dock_rules::should_close_collection_popup(
+                self.popup_widget_index,
+                pressed_dock_collection_widget_index,
+            );
+        let mut collection_popup_closed_by_pointer_down = false;
+        let interaction_capture_hwnd = if self.handling_floating_dock_input
+            && !self.floating_dock_hwnd.0.is_null()
+            && unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(self.floating_dock_hwnd)) }
+                .as_bool()
+        {
+            self.floating_dock_hwnd
+        } else {
+            self.hwnd
+        };
+        self.dock_pressed_container = point_dock.unwrap_or(std::ptr::null_mut());
+        // Dock is an app switcher: do not move focus away from the current app
+        // before deciding whether this click should minimize or restore it.
+        if !point_in_dock {
+            unsafe { self.restore_interaction_input_focus() };
+        }
         self.mouse_down = true;
         self.mouse_down_point = pt;
         self.mouse_down_hit = None;
         self.mouse_down_hit_container = None;
         self.mouse_down_dock_entry_index = usize::MAX;
         self.pending_ctrl_toggle_desktop_index = usize::MAX;
+        self.pending_ctrl_toggle_widget_item = None;
         self.marquee_active = false;
         self.marquee_widget_index = usize::MAX;
         self.marquee_dock_folder_popup = false;
+        self.dock_folder_popup_marquee_initial_selection.clear();
         self.marquee_anchor_point = pt;
         self.marquee_initial_scroll_offset = 0;
         self.marquee_rect = RECT {
@@ -100,10 +152,11 @@ impl DesktopApp {
             let popup = self.get_collection_popup_rect(&popup_widget);
             if crate::floating_dock_rules::should_close_collection_popup_on_pointer_down(
                 self.popup_widget_index,
-                usize::MAX,
+                pressed_dock_collection_widget_index,
                 pt_in_rect(&popup, pt),
             ) {
                 self.close_collection_popup(true);
+                collection_popup_closed_by_pointer_down = true;
             }
         }
 
@@ -116,7 +169,10 @@ impl DesktopApp {
 
         // A press inside an interactive popup selects its item instead of the
         // widget target underneath.
-        if self.is_collection_popup_interactive() && self.popup_widget_index < self.widgets.len() {
+        if self.is_collection_popup_interactive()
+            && self.popup_widget_index < self.widgets.len()
+            && !pressed_open_popup_dock_toggle
+        {
             let popup_widget = self.widgets[self.popup_widget_index].clone();
             let popup = self.get_collection_popup_rect(&popup_widget);
             let popup_keys = Self::get_popup_item_keys(&popup_widget);
@@ -183,37 +239,15 @@ impl DesktopApp {
             return;
         }
 
-        // Dock press.
-        if let Some(dock) = self.get_dock_container_at_point(pt) {
+        // ── Dock hit-test（位于普通组件和桌面网格之上）──────────
+        self.dock_pressed_entry = usize::MAX;
+        self.dock_pressed_frequent_item = usize::MAX;
+        self.dock_pressed_running_app_key.clear();
+        self.dock_pressed_window_action = DockClickAction::None;
+        self.dock_pressed_target_window = windows::Win32::Foundation::HWND::default();
+        if let Some(dock) = point_dock {
             // SAFETY: the dock container lives in the runtime tree.
             let dock_ref = unsafe { &mut *dock };
-            if let Some(entry) = dock_ref.entry_at_point(pt) {
-                let entry_index = unsafe { (*entry).entry_index() };
-                self.mouse_down_dock_entry_index = entry_index;
-                self.select_widget_only(usize::MAX);
-                if entry_index < self.dock_entries.len() {
-                    for (index, dock_entry) in self.dock_entries.iter_mut().enumerate() {
-                        dock_entry.selected = index == entry_index;
-                    }
-                }
-                self.mouse_down_hit = Some(entry as *mut dyn Item);
-                self.mouse_down_hit_container = Some(dock as *mut dyn crate::core::container::Container);
-                // SAFETY: captures the pointer stream for the press.
-                unsafe {
-                    let _ = SetCapture(self.hwnd);
-                }
-                if !self.hwnd.0.is_null() {
-                    // SAFETY: plain invalidation of the overlay window.
-                    unsafe {
-                        let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
-                            Some(self.hwnd),
-                            None,
-                            false,
-                        );
-                    }
-                }
-                return;
-            }
             if dock_ref.contains_interactive_point(pt) {
                 if dock_ref.is_windows_button_point(pt) {
                     self.mouse_down = false;
@@ -237,15 +271,187 @@ impl DesktopApp {
                     }
                     return;
                 }
-                self.clear_selection();
+                if dock_ref.is_search_point(pt) {
+                    // Quick navigation lands with its suite; the Dock search
+                    // button keeps the press consumed.
+                    self.mouse_down = false;
+                    return;
+                }
+                if let Some(entry) = dock_ref.entry_at_point(pt) {
+                    // SAFETY: the pressed entry lives in the Dock container.
+                    let entry_ref = unsafe { &mut *entry };
+                    if !ctrl {
+                        self.clear_selection();
+                    }
+                    entry_ref.set_selected(true);
+                    self.dock_pressed_entry = entry_ref.entry_index();
+                    if self.dock_pressed_entry < self.dock_entries.len()
+                        && self.dock_entries[self.dock_pressed_entry].entry_type
+                            == crate::types::DockEntryType::DesktopItem
+                    {
+                        if let Some(item_index) = self
+                            .find_item_index_by_key(&self.dock_entries[self.dock_pressed_entry].reference)
+                        {
+                            if item_index < self.items.len() {
+                                let state = self.get_dock_window_visual_state(item_index);
+                                self.dock_pressed_window_action = resolve_dock_click_action(
+                                    state != DockWindowVisualState::Closed,
+                                    state == DockWindowVisualState::Minimized,
+                                    state == DockWindowVisualState::Foreground,
+                                );
+                                let key =
+                                    crate::app::app_dock_window_control::dock_item_window_key(
+                                        &self.items[item_index],
+                                    );
+                                if let Some(running) = self.dock_running_windows.get(&key) {
+                                    if !running.window.0.is_null()
+                                        && unsafe {
+                                            windows::Win32::UI::WindowsAndMessaging::IsWindow(
+                                                Some(running.window),
+                                            )
+                                        }
+                                        .as_bool()
+                                    {
+                                        self.dock_pressed_target_window = running.window;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    self.mouse_down_hit = Some(entry as *mut dyn Item);
+                    self.mouse_down_hit_container =
+                        Some(dock as *mut dyn crate::core::container::Container);
+                    // SAFETY: captures the pointer stream for the press.
+                    unsafe {
+                        let _ = SetCapture(interaction_capture_hwnd);
+                    }
+                    if !self.hwnd.0.is_null() {
+                        // SAFETY: plain invalidation of the overlay window.
+                        unsafe {
+                            let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
+                                Some(self.hwnd),
+                                None,
+                                false,
+                            );
+                        }
+                    }
+                    self.prime_dock_minimize_snapshot();
+                    return;
+                }
+                if let Some(running_item) = dock_ref.running_item_at_point(pt) {
+                    // SAFETY: the pressed running item lives in the Dock.
+                    let running_ref = unsafe { &mut *running_item };
+                    if !ctrl {
+                        self.clear_selection();
+                    }
+                    running_ref.set_selected(true);
+                    self.dock_pressed_running_app_key = running_ref.identity_key();
+                    if let Some(running) = self
+                        .dock_unpinned_running_apps
+                        .iter()
+                        .find(|app| app.identity_key == self.dock_pressed_running_app_key)
+                    {
+                        let has_live_window = !running.window.0.is_null()
+                            && unsafe {
+                                windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(running.window))
+                            }
+                            .as_bool();
+                        let minimized = if has_live_window {
+                            unsafe { windows::Win32::UI::WindowsAndMessaging::IsIconic(running.window) }
+                                .as_bool()
+                        } else {
+                            running.minimized
+                        };
+                        self.dock_pressed_window_action = resolve_dock_click_action(
+                            true,
+                            minimized,
+                            running.foreground,
+                        );
+                        if has_live_window {
+                            self.dock_pressed_target_window = running.window;
+                        }
+                    }
+                    self.mouse_down_hit = Some(running_item as *mut dyn Item);
+                    self.mouse_down_hit_container =
+                        Some(dock as *mut dyn crate::core::container::Container);
+                    // SAFETY: captures the pointer stream for the press.
+                    unsafe {
+                        let _ = SetCapture(interaction_capture_hwnd);
+                    }
+                    if !self.hwnd.0.is_null() {
+                        // SAFETY: plain invalidation of the overlay window.
+                        unsafe {
+                            let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
+                                Some(self.hwnd),
+                                None,
+                                false,
+                            );
+                        }
+                    }
+                    self.prime_dock_minimize_snapshot();
+                    return;
+                }
+                if let Some(frequent_item) = dock_ref.frequent_item_at_point(pt) {
+                    // SAFETY: the pressed frequent item lives in the Dock.
+                    let frequent_ref = unsafe { &mut *frequent_item };
+                    if !ctrl {
+                        self.clear_selection();
+                    }
+                    frequent_ref.set_selected(true);
+                    self.dock_pressed_frequent_item = frequent_ref.item_index();
+                    if self.dock_pressed_frequent_item < self.items.len() {
+                        let state =
+                            self.get_dock_window_visual_state(self.dock_pressed_frequent_item);
+                        self.dock_pressed_window_action = resolve_dock_click_action(
+                            state != DockWindowVisualState::Closed,
+                            state == DockWindowVisualState::Minimized,
+                            state == DockWindowVisualState::Foreground,
+                        );
+                        let key = crate::app::app_dock_window_control::dock_item_window_key(
+                            &self.items[self.dock_pressed_frequent_item],
+                        );
+                        if let Some(running) = self.dock_running_windows.get(&key) {
+                            if !running.window.0.is_null()
+                                && unsafe {
+                                    windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(
+                                        running.window,
+                                    ))
+                                }
+                                .as_bool()
+                            {
+                                self.dock_pressed_target_window = running.window;
+                            }
+                        }
+                    }
+                    self.mouse_down_hit = Some(frequent_item as *mut dyn Item);
+                    self.mouse_down_hit_container =
+                        Some(dock as *mut dyn crate::core::container::Container);
+                    // SAFETY: captures the pointer stream for the press.
+                    unsafe {
+                        let _ = SetCapture(interaction_capture_hwnd);
+                    }
+                    if !self.hwnd.0.is_null() {
+                        // SAFETY: plain invalidation of the overlay window.
+                        unsafe {
+                            let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
+                                Some(self.hwnd),
+                                None,
+                                false,
+                            );
+                        }
+                    }
+                    self.prime_dock_minimize_snapshot();
+                    return;
+                }
+                if !ctrl {
+                    self.clear_selection();
+                }
+                self.mouse_down = false;
                 if !self.hwnd.0.is_null() {
                     // SAFETY: plain invalidation of the overlay window.
                     unsafe {
-                        let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
-                            Some(self.hwnd),
-                            None,
-                            false,
-                        );
+                        let _ =
+                            windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);
                     }
                 }
                 return;
@@ -262,6 +468,26 @@ impl DesktopApp {
             self.widget_preview_span = self.widget_drag_original_span;
             self.drag_group_origin_x = self.widgets[widget_index].bounds.left;
             self.drag_group_origin_y = self.widgets[widget_index].bounds.top;
+            if hit == WidgetHit::CollectionOpenBtn {
+                self.select_widget_only(widget_index);
+                self.open_collection_popup_at_ex(
+                    widget_index,
+                    pt,
+                    "",
+                    collection_popup_closed_by_pointer_down,
+                );
+                self.mouse_down = false;
+                self.mouse_down_widget_index = usize::MAX;
+                self.mouse_down_hit = None;
+                if !self.hwnd.0.is_null() {
+                    // SAFETY: plain invalidation of the overlay window.
+                    unsafe {
+                        let _ =
+                            windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);
+                    }
+                }
+                return;
+            }
             self.widget_action = match hit {
                 WidgetHit::MoveHandle => WidgetAction::PendingMove,
                 WidgetHit::ResizeHandle => WidgetAction::PendingResize,
@@ -310,6 +536,27 @@ impl DesktopApp {
             unsafe {
                 let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);
             }
+        }
+    }
+
+    /// Legacy `PrimeDockMinimizeSnapshot` press-time helper.
+    pub(crate) fn prime_dock_minimize_snapshot(&mut self) {
+        if self.floating_dock_visible
+            || self.dock_pressed_window_action != DockClickAction::Minimize
+            || self.dock_pressed_target_window.0.is_null()
+            || self.dock_window_transition.is_none()
+        {
+            return;
+        }
+        if !self.hwnd.0.is_null()
+            && unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(self.hwnd)) }.as_bool()
+        {
+            // SAFETY: paints the pressed state before the snapshot capture.
+            let _ = unsafe { windows::Win32::Graphics::Gdi::UpdateWindow(self.hwnd) };
+        }
+        let target = self.dock_pressed_target_window;
+        if let Some(transition) = self.dock_window_transition.as_mut() {
+            transition.prime_minimize_snapshot(target);
         }
     }
 

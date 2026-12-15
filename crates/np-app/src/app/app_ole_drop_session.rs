@@ -1118,7 +1118,7 @@ impl DesktopApp {
     }
 
     /// Shell `IDropTarget` for a desktop icon child or any path-named item.
-    fn shell_drop_target_for_item(&self, target_item: *mut dyn Item) -> Option<IDropTarget> {
+    pub(crate) fn shell_drop_target_for_item(&self, target_item: *mut dyn Item) -> Option<IDropTarget> {
         if target_item.is_null() {
             return None;
         }

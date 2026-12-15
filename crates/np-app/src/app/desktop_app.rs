@@ -34,6 +34,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::app::tray_icon_controller::TrayIconController;
 use crate::category_settings::CategorySettings;
+use crate::dock_window_rules::DockClickAction;
 use crate::dock_settings::DockSettings;
 use crate::general_settings::GeneralSettings;
 use crate::navigation_settings::NavigationSettings;
@@ -679,6 +680,19 @@ pub struct DesktopApp {
     pub(crate) handling_floating_dock_input: bool,
     pub(crate) floating_dock_drop_target_registered: bool,
     pub(crate) dock_suppress_click_release_entry: usize,
+    pub(crate) dock_pressed_container: *mut crate::core::dock::DockContainer,
+    pub(crate) dock_pressed_entry: usize,
+    pub(crate) dock_pressed_frequent_item: usize,
+    pub(crate) dock_pressed_running_app_key: String,
+    pub(crate) dock_pressed_window_action: DockClickAction,
+    pub(crate) dock_pressed_target_window: HWND,
+    pub(crate) dock_pending_double_click_entry: usize,
+    pub(crate) dock_pending_double_click_frequent_item: usize,
+    pub(crate) dock_pending_double_click_tick: u32,
+    pub(crate) pending_guide_action: crate::widgets::widget_base::WidgetHit,
+    pub(crate) pending_ctrl_toggle_widget_item:
+        Option<*mut dyn crate::core::item::Item>,
+    pub(crate) dock_folder_popup_marquee_initial_selection: Vec<bool>,
     pub(crate) floating_dock_container: *mut crate::core::dock::DockContainer,
     pub(crate) floating_dock_desktop_copy_suppressed: bool,
     pub(crate) widget_action: WidgetAction,
@@ -1031,6 +1045,18 @@ impl DesktopApp {
             handling_floating_dock_input: false,
             floating_dock_drop_target_registered: false,
             dock_suppress_click_release_entry: usize::MAX,
+            dock_pressed_container: std::ptr::null_mut(),
+            dock_pressed_entry: usize::MAX,
+            dock_pressed_frequent_item: usize::MAX,
+            dock_pressed_running_app_key: String::new(),
+            dock_pressed_window_action: DockClickAction::None,
+            dock_pressed_target_window: HWND::default(),
+            dock_pending_double_click_entry: usize::MAX,
+            dock_pending_double_click_frequent_item: usize::MAX,
+            dock_pending_double_click_tick: 0,
+            pending_guide_action: crate::widgets::widget_base::WidgetHit::None,
+            pending_ctrl_toggle_widget_item: None,
+            dock_folder_popup_marquee_initial_selection: Vec::new(),
             floating_dock_container: std::ptr::null_mut(),
             floating_dock_desktop_copy_suppressed: false,
             widget_action: WidgetAction::None,

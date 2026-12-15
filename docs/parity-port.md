@@ -76,9 +76,9 @@
 - [~] `src/app/app_page_grid.cpp` → `crates/np-app/src/app/app_page_grid.rs`（页面映射/翻页/网格尺寸/首末屏锁定/引导组件/图标间距与字号字重设置已移）
 - [~] `src/app/app_paint.cpp` → 并入 `crates/np-app/src/app/app_graphics_device.rs`（合成表面绘制事务、局部更新裁剪、强制整帧收集、背景合成器 BeginFrame/AddPanel/EndFrame 与玻璃就绪日志完成；浮动 Dock 交接保留面板待浮动 Dock 套件）
 - [~] `src/app/app_pointer_context.cpp` → `crates/np-app/src/app/app_pointer_context.rs`（翻页点击、Dock 命中、组件右键与集合弹窗右键分发已移；Dock 菜单与文件组标签分支待移）
-- [~] `src/app/app_pointer_down.cpp` → `crates/np-app/src/app/app_pointer_down.rs`（桌面/组件/Dock(含 Windows 开始按钮)/集合弹窗按下已移，Dock 运行项/常用项按下状态与 Lua 分支待移）
+- [~] `src/app/app_pointer_down.cpp` → `crates/np-app/src/app/app_pointer_down.rs`（桌面/Dock 运行项/常用项/入口按下与点击动作捕获完成；组件内容/页签/搜索框/Lua/快速导航分支待对应套件）
 - [~] `src/app/app_pointer_move.cpp` → `crates/np-app/src/app/app_pointer_move.rs`（拖拽/组件移动缩放/集合与文件组目标/Dock 投放目标/框选/翻页悬停/OLE 自拖外移已移；浮动 Dock 悬停尾段待对应套件）
-- [~] `src/app/app_pointer_release.cpp` → `crates/np-app/src/app/app_pointer_release.rs`（组件提交/拖拽结束/离开已移，drop 执行待移）
+- [x] `src/app/app_pointer_release.cpp` → `crates/np-app/src/app/app_pointer_release.rs`（离开/悬停协调/Dock 点击释放/按钮释放/drop 执行/清理完成；Lua 面板与搜索选择释放分支待组件引擎套件）
 - [~] `src/app/app_popup_dwell_interaction.cpp` → `crates/np-app/src/app/app_popup_dwell_interaction.rs`（集合弹窗悬停开启、集合/文件组标签停留切换完成；Dock 文件夹弹窗右键菜单待 Dock 套件）
 - [~] `src/app/app_popup_geometry.cpp` → `crates/np-app/src/app/app_popup_geometry.rs`（集合弹窗模型/几何/命中、离屏动画缓存与合成叠加层完成；Dock 文件夹弹窗模型与选中项待对应套件）
 - [~] `src/app/app_popup_lifecycle.cpp` → `crates/np-app/src/app/app_popup_lifecycle.rs`（集合弹窗开/关/动画/双击与 Esc 完成；浮动 Dock 重定位完成；Dock 文件夹弹窗打开与合成动画待对应套件）
