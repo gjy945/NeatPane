@@ -34,10 +34,10 @@
 - [~] `src/app/app_desktop_reload.cpp` → `crates/np-app/src/app/app_desktop_reload.rs`（重载/Shell 通知/图标完成已移，控制窗口分发待移）
 - [x] `src/app/app_dock_drop.cpp` → `crates/np-app/src/app/app_dock_drop.rs`（Dock 排序提交、外部分组落地、外部映射执行、Dock 项目拖回桌面；文件夹弹窗交接待弹窗套件）
 - [x] `src/app/app_dock_launch.cpp` → `crates/np-app/src/app/app_dock_launch.rs`
-- [~] `src/app/app_dock_layout.cpp` → `crates/np-app/src/app/app_dock_layout.rs`（工作区预留/失效已移，Dock 容器绘制待移）
+- [~] `src/app/app_dock_layout.cpp` → `crates/np-app/src/app/app_dock_layout.rs`（工作区预留、Dock 容器查找/失效已移；PrepareDockBackdropForDragTransition 随背景合成器待移）
 - [x] `src/app/app_dock_menu.cpp` → `crates/np-app/src/app/app_dock_menu.rs`
 - [x] `src/app/app_dock_model.cpp` → `crates/np-app/src/app/app_dock_model.rs`
-- [ ] `src/app/app_dock_render.cpp` → `crates/np-app/src/app/app_dock_render.rs`
+- [x] `src/app/app_dock_render.cpp` → `crates/np-app/src/app/app_dock_render.rs`（Dock 控件背景、选中指示、桌面项/文件夹映射/集合/运行应用绘制与运行指示点完成）
 - [~] `src/app/app_dock_window_control.cpp` → `crates/np-app/src/app/app_dock_window_control.rs`（关闭跟踪/预览悬停已移，DockForegroundWinEventProc 随任务栏集成待移）
 - [x] `src/app/app_dock_window_tracking.cpp` → `crates/np-app/src/app/app_dock_window_tracking.rs`
 - [x] `src/app/app_drag_hint_window.cpp` → `crates/np-app/src/app/app_drag_hint_window.rs`
@@ -60,7 +60,7 @@
 - [~] `src/app/app_icon_render.cpp` → `crates/np-app/src/app/app_icon_render.rs`（占位图/快捷箭头/美化图标已移，美化边缘分支待移）
 - [~] `src/app/app_item_menu.cpp` → `crates/np-app/src/app/app_item_menu.rs`（项目右键菜单/复制路径/管理员运行/属性/删除已移，剪切复制与 Dock 关闭待移）
 - [~] `src/app/app_item_sorting.cpp` → `crates/np-app/src/app/app_item_sorting.rs`（桌面/组件排序与剪切状态完成；dock 弹窗条目剪切态待弹窗移植）
-- [~] `src/app/app_keyboard_input.cpp` → `crates/np-app/src/app/app_keyboard_input.rs`（按键/搜索框/IME/选择与打开已移，重命名/剪贴板/删除待移）
+- [~] `src/app/app_keyboard_input.cpp` → `crates/np-app/src/app/app_keyboard_input.rs`（按键/搜索框/IME/选择与打开/重命名/剪贴板/删除与 Dock 选中项回桌面完成；浮动 Dock 层级恢复待对应套件）
 - [~] `src/app/app_keyboard_navigation.cpp` → `crates/np-app/src/app/app_keyboard_navigation.rs`（桌面 2D 导航、组件成员与滚动、集合弹窗自动开合/滚动跟随已移）
 - [~] `src/app/app_layout.cpp` → `crates/np-app/src/app/app_layout.rs`
 - [~] `src/app/app_lifecycle.cpp` → `crates/np-app/src/app/app_lifecycle.rs`

@@ -580,6 +580,7 @@ pub struct DesktopApp {
     pub(crate) dock_app_identity_cache: HashMap<String, DockAppIdentity>,
     pub(crate) dock_running_windows: HashMap<String, DockWindowInfo>,
     pub(crate) dock_unpinned_running_apps: Vec<DockRunningAppInfo>,
+    pub(crate) dock_folder_icon_index_cache: RefCell<HashMap<String, i32>>,
     pub(crate) dock_pending_close_windows: HashMap<isize, u64>,
     pub(crate) dock_window_activation_observations:
         HashMap<isize, DockWindowActivationObservation>,
@@ -846,6 +847,7 @@ impl DesktopApp {
             dock_app_identity_cache: HashMap::new(),
             dock_running_windows: HashMap::new(),
             dock_unpinned_running_apps: Vec::new(),
+            dock_folder_icon_index_cache: RefCell::new(HashMap::new()),
             dock_pending_close_windows: HashMap::new(),
             dock_window_activation_observations: HashMap::new(),
             dock_window_activation_observation_token: 0,

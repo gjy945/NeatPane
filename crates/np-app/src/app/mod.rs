@@ -22,6 +22,7 @@ pub mod app_icon_beautify;
 pub mod app_data_object;
 pub mod app_dock_drop;
 pub mod app_dock_menu;
+pub mod app_dock_render;
 pub mod app_dock_model;
 pub mod app_dock_window_control;
 pub mod app_dock_window_tracking;

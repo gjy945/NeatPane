@@ -260,12 +260,28 @@ impl DesktopApp {
                 self.reload_items();
             }
             k if k == VK_DELETE.0 as usize => {
-                // Returning selected Dock items to the desktop lands with the
-                // Dock drop suite.
-                if self.delete_selected_folder_entries(shift) {
-                    // handled folder entries
-                } else {
-                    self.delete_selected_desktop_items(shift);
+                let mut handled = false;
+                if let Some(dock_ptr) = self.get_dock_container() {
+                    // SAFETY: the dock container is owned by the runtime tree.
+                    let selected_dock_items = unsafe { &*dock_ptr }.get_selected_items();
+                    if !selected_dock_items.is_empty() {
+                        let mut return_cell = crate::types::GridCell::default();
+                        if let Some(first_page) = self.get_first_page_grid_page() {
+                            return_cell.page_id = first_page.id.clone();
+                        }
+                        self.move_dock_items_to_desktop(&selected_dock_items, return_cell);
+                        self.save_layout_slots();
+                        self.clear_selection();
+                        self.invalidate_keyboard_window();
+                        handled = true;
+                    }
+                }
+                if !handled {
+                    if self.delete_selected_folder_entries(shift) {
+                        // handled folder entries
+                    } else {
+                        self.delete_selected_desktop_items(shift);
+                    }
                 }
             }
             k if k == b'C' as usize => {

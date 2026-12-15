@@ -89,6 +89,15 @@ impl DesktopApp {
                 as *const dyn crate::core::container::Container
                 as *const DockContainer;
             let dock = unsafe { &*dock };
+            let floating = self.floating_dock_visible
+                && !self.floating_dock_container.is_null()
+                && std::ptr::eq(dock as *const DockContainer, self.floating_dock_container);
+            if self.desktop_icons_hidden
+                && !self.dock_settings.keep_when_desktop_hidden
+                && !floating
+            {
+                continue;
+            }
             if dock.contains_interactive_point(pt) {
                 return Some(dock as *const DockContainer as *mut DockContainer);
             }

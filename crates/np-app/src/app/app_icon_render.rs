@@ -259,10 +259,28 @@ impl DesktopApp {
         icon_rect: RECT,
         alpha: f32,
     ) {
+        self.draw_placeholder_icon_allow_beautify(
+            context,
+            system_icon_index,
+            icon_rect,
+            alpha,
+            true,
+        );
+    }
+
+    /// Legacy `DrawPlaceholderIcon` with the `allowBeautify` argument.
+    pub(crate) fn draw_placeholder_icon_allow_beautify(
+        &self,
+        context: &ID2D1RenderTarget,
+        system_icon_index: i32,
+        icon_rect: RECT,
+        alpha: f32,
+        allow_beautify: bool,
+    ) {
         if system_icon_index < 0 {
             return;
         }
-        let beautify = self.icon_beautify_enabled;
+        let beautify = allow_beautify && self.icon_beautify_enabled;
         let cache_key = ((system_icon_index as u32 as u64) << 1) | u64::from(beautify);
         let bitmap = if let Some(cached) = self.placeholder_icon_cache.borrow().get(&cache_key) {
             cached.clone()

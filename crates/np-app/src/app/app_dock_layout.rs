@@ -10,6 +10,21 @@ use crate::utils::calculate_widget_cell_scale;
 use crate::widget_spacing_rules::effective_component_edge_gap;
 
 impl DesktopApp {
+    /// Legacy `GetDockContainer`.
+    #[must_use]
+    pub(crate) fn get_dock_container(&self) -> Option<*mut crate::core::dock::DockContainer> {
+        for container in &self.dock_container_ptrs {
+            if container.is_null() {
+                continue;
+            }
+            // SAFETY: dock containers live in the app-owned runtime tree.
+            let dock = unsafe { &**container } as *const dyn crate::core::container::Container
+                as *const crate::core::dock::DockContainer;
+            return Some(dock as *mut crate::core::dock::DockContainer);
+        }
+        None
+    }
+
     /// Legacy `GetGridPageItemIconSize`.
     #[must_use]
     pub(crate) fn get_grid_page_item_icon_size(&self, page: &GridPage) -> i32 {

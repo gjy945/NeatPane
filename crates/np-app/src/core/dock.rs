@@ -420,7 +420,7 @@ pub trait DockHost {
         _context: &ID2D1DeviceContext,
         _rect: RECT,
         _state: i32,
-        _dark: bool,
+        _force_white_style: bool,
     ) {
     }
     /// Draws a rounded rectangle.

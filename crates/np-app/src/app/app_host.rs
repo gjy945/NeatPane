@@ -12,7 +12,7 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_WORD_WRAPPING_NO_WRAP,
 };
 
-use crate::app::desktop_app::DesktopApp;
+use crate::app::desktop_app::{DesktopApp, DockWindowVisualState as AppDockWindowVisualState};
 use crate::core::container::ContainerPtr;
 use crate::core::desktop::{DesktopHost, DockEntryDragInfo};
 use crate::core::dock::{DockHost, DockWindowVisualState};
@@ -772,6 +772,33 @@ impl DockHost for DesktopApp {
         &self.dock_settings
     }
 
+    fn draw_dock_entry(
+        &self,
+        context: &ID2D1DeviceContext,
+        entry: &DockEntry,
+        rect: RECT,
+        state: i32,
+    ) {
+        DesktopApp::draw_dock_entry(self, context, entry, rect, state);
+    }
+
+    fn draw_dock_control_background(
+        &self,
+        context: &ID2D1DeviceContext,
+        rect: RECT,
+        state: i32,
+        force_white_style: bool,
+    ) {
+        let _ = DesktopApp::draw_dock_control_background(
+            self,
+            context,
+            rect,
+            state,
+            force_white_style,
+        );
+    }
+
+
     fn commit_dock_drop(
         &self,
         source_items: &[*mut dyn crate::core::item::Item],
@@ -794,6 +821,71 @@ impl DockHost for DesktopApp {
                 insert_index,
                 mods,
             );
+        }
+    }
+
+    fn dock_running_app_count(&self) -> usize {
+        self.dock_unpinned_running_apps.len()
+    }
+
+    fn dock_running_app_title(&self, index: usize) -> String {
+        self.dock_unpinned_running_apps
+            .get(index)
+            .map_or_else(String::new, |app| app.title.clone())
+    }
+
+    fn dock_running_app_path(&self, index: usize) -> String {
+        self.dock_unpinned_running_apps
+            .get(index)
+            .map_or_else(String::new, |app| app.executable_path.clone())
+    }
+
+    fn dock_running_app_icon(
+        &self,
+        index: usize,
+    ) -> Option<windows::Win32::Graphics::Gdi::HBITMAP> {
+        self.dock_unpinned_running_apps
+            .get(index)
+            .and_then(|app| app.icon_bitmap)
+    }
+
+    fn dock_running_app_identity_key(&self, index: usize) -> String {
+        self.dock_unpinned_running_apps
+            .get(index)
+            .map_or_else(String::new, |app| app.identity_key.clone())
+    }
+
+    fn clear_dock_running_app_selection(&self, index: usize) {
+        let Some(app) = self.host_mut() else {
+            return;
+        };
+        if let Some(running) = app.dock_unpinned_running_apps.get_mut(index) {
+            running.selected = false;
+        }
+    }
+
+    fn draw_dock_running_app(
+        &self,
+        context: &ID2D1DeviceContext,
+        index: usize,
+        rect: RECT,
+        state: i32,
+    ) {
+        let Some(running) = self.dock_unpinned_running_apps.get(index) else {
+            return;
+        };
+        DesktopApp::draw_dock_running_app(self, context, running, rect, state);
+    }
+
+    fn dock_window_visual_state(
+        &self,
+        item_index: usize,
+    ) -> DockWindowVisualState {
+        match DesktopApp::get_dock_window_visual_state(self, item_index) {
+            AppDockWindowVisualState::Closed => DockWindowVisualState::Closed,
+            AppDockWindowVisualState::Running => DockWindowVisualState::Running,
+            AppDockWindowVisualState::Foreground => DockWindowVisualState::Foreground,
+            AppDockWindowVisualState::Minimized => DockWindowVisualState::Minimized,
         }
     }
 
