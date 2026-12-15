@@ -6,11 +6,13 @@ use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_NOREPEAT,
 };
-use windows::Win32::UI::WindowsAndMessaging::{IsWindow, KillTimer};
+use windows::Win32::UI::WindowsAndMessaging::{IsWindow, IsWindowVisible, KillTimer};
 
-use crate::app::desktop_app::DesktopApp;
+use crate::app::desktop_app::{
+    DesktopApp, FloatingDockCloseFocusPolicy, FloatingDockPostCloseAction,
+};
 use crate::constants::{FLOATING_DOCK_EDGE_SWIPE_TIMER_ID, FLOATING_DOCK_HOTKEY_ID};
-use crate::floating_dock_rules::has_any_summon_trigger;
+use crate::floating_dock_rules::{can_run_post_close_action_immediately, has_any_summon_trigger};
 
 impl DesktopApp {
     /// Legacy `UnregisterFloatingDockHotkey`.
@@ -71,6 +73,34 @@ impl DesktopApp {
                 self.floating_dock_hotkey_hwnd = target;
             }
         }
+    }
+
+    /// Legacy `CloseFloatingDockThen`.
+    pub(crate) fn close_floating_dock_then(
+        &mut self,
+        action: Option<FloatingDockPostCloseAction>,
+        close_dock_popup: bool,
+        focus_policy: FloatingDockCloseFocusPolicy,
+    ) {
+        let floating_window_visible = !self.floating_dock_hwnd.0.is_null()
+            // SAFETY: plain window state query.
+            && unsafe { IsWindowVisible(self.floating_dock_hwnd) }.as_bool();
+        if can_run_post_close_action_immediately(
+            self.floating_dock_visible,
+            self.floating_dock_close_pending,
+            floating_window_visible,
+        ) {
+            if let Some(mut action) = action {
+                action(self);
+            }
+            return;
+        }
+
+        // The floating-window close handoff (`floatingDockPostCloseAction_`
+        // plus `CloseFloatingDock`) lands with the floating dock window suite.
+        // Until then the floating layer is never visible, so the immediate
+        // path above always runs.
+        let _ = (action, close_dock_popup, focus_policy);
     }
 }
 

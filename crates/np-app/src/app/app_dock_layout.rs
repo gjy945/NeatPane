@@ -244,4 +244,44 @@ impl DesktopApp {
         // The drag render cache and backdrop recollect flag land with
         // `app_drag_lifecycle.rs`.
     }
+
+    /// Legacy `InvalidateDockRects`.
+    pub(crate) fn invalidate_dock_rects(&mut self, erase: bool) {
+        if self.floating_dock_visible {
+            // `InvalidateFloatingDockWindow` lands with the floating dock
+            // suite; the desktop copy below is still invalidated.
+        }
+        if self.hwnd.0.is_null() {
+            return;
+        }
+        for container in &self.dock_container_ptrs {
+            if container.is_null() {
+                continue;
+            }
+            // SAFETY: dock containers live in the app-owned runtime tree.
+            let dock = unsafe { &**container }
+                as *const dyn crate::core::container::Container
+                as *const crate::core::dock::DockContainer;
+            // SAFETY: `dock` points at the same live container.
+            let dock = unsafe { &*dock };
+            if !crate::floating_dock_rules::should_render_desktop_dock(
+                self.floating_dock_desktop_copy_suppressed,
+                std::ptr::eq(
+                    dock as *const crate::core::dock::DockContainer,
+                    self.floating_dock_container,
+                ),
+            ) {
+                continue;
+            }
+            let bounds = dock.get_interactive_bounds();
+            // SAFETY: plain invalidation of the app-owned overlay window.
+            unsafe {
+                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
+                    Some(self.hwnd),
+                    Some(&bounds),
+                    erase,
+                );
+            }
+        }
+    }
 }

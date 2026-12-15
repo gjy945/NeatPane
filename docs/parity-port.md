@@ -22,7 +22,7 @@
 ## app（111 个文件）
 
 - [~] `src/app/app.h`（声明，并入对应 `.rs`）
-- [~] `src/app/app_animation_scheduler.cpp` → `crates/np-app/src/app/app_animation_scheduler.rs`（弹窗动画帧轨已移；Lua 面板/快速导航/Dock 弹跳/翻页提示/指针恢复轨待对应套件）
+- [~] `src/app/app_animation_scheduler.cpp` → `crates/np-app/src/app/app_animation_scheduler.rs`（弹窗/Dock 弹跳/指针恢复帧轨已移；Lua 面板/快速导航/翻页提示轨待对应套件）
 - [~] `src/app/app_background_menu.cpp` → `crates/np-app/src/app/app_background_menu.rs`（背景右键菜单/显示设置/字符与间距/添加组件子菜单/网格调整/分页已移；组件预览浮窗待 component_preview 窗口套件）
 - [~] `src/app/app_bitmap_cache.cpp` → `crates/np-app/src/app/app_bitmap_cache.rs`（HBITMAP→D2D 位图缓存与美化入口已移）
 - [~] `src/app/app_clipboard_interaction.cpp` → `crates/np-app/src/app/app_clipboard_interaction.rs`（剪贴板复制/剪切/粘贴/删除完成；dock 弹窗与浮动 dock 分支待对应套件）
@@ -33,13 +33,13 @@
 - [~] `src/app/app_desktop_layout.cpp` → `crates/np-app/src/app/app_desktop_layout.rs`（模型布局已移，运行时容器树待移）
 - [~] `src/app/app_desktop_reload.cpp` → `crates/np-app/src/app/app_desktop_reload.rs`（重载/Shell 通知/图标完成已移，控制窗口分发待移）
 - [ ] `src/app/app_dock_drop.cpp` → `crates/np-app/src/app/app_dock_drop.rs`
-- [~] `src/app/app_dock_launch.cpp` → `crates/np-app/src/app/app_dock_launch.rs`（基础 Shell 启动已移，Dock 窗口过渡/弹跳待移）
-- [~] `src/app/app_dock_layout.cpp` → `crates/np-app/src/app/app_dock_layout.rs`（工作区预留已完成，容器绘制待移）
+- [x] `src/app/app_dock_launch.cpp` → `crates/np-app/src/app/app_dock_launch.rs`
+- [~] `src/app/app_dock_layout.cpp` → `crates/np-app/src/app/app_dock_layout.rs`（工作区预留/失效已移，Dock 容器绘制待移）
 - [ ] `src/app/app_dock_menu.cpp` → `crates/np-app/src/app/app_dock_menu.rs`
-- [~] `src/app/app_dock_model.cpp` → `crates/np-app/src/app/app_dock_model.rs`（Dock 身份/文件夹目标/用量统计已移，运行中应用与频繁项待移）
+- [x] `src/app/app_dock_model.cpp` → `crates/np-app/src/app/app_dock_model.rs`
 - [ ] `src/app/app_dock_render.cpp` → `crates/np-app/src/app/app_dock_render.rs`
-- [ ] `src/app/app_dock_window_control.cpp` → `crates/np-app/src/app/app_dock_window_control.rs`
-- [ ] `src/app/app_dock_window_tracking.cpp` → `crates/np-app/src/app/app_dock_window_tracking.rs`
+- [~] `src/app/app_dock_window_control.cpp` → `crates/np-app/src/app/app_dock_window_control.rs`（关闭跟踪/预览悬停已移，DockForegroundWinEventProc 随任务栏集成待移）
+- [x] `src/app/app_dock_window_tracking.cpp` → `crates/np-app/src/app/app_dock_window_tracking.rs`
 - [x] `src/app/app_drag_hint_window.cpp` → `crates/np-app/src/app/app_drag_hint_window.rs`
 - [~] `src/app/app_drag_lifecycle.cpp` → `crates/np-app/src/app/app_drag_lifecycle.rs`（指针呈现/拖拽结束/视觉提交已完成；拖拽提示窗、DwmFlush 与浮动 Dock 悬停尾段待对应套件）
 - [~] `src/app/app_drag_target_update.cpp` → `crates/np-app/src/app/app_drag_target_update.rs`（拖拽目标解析/集合弹窗命中/翻页停留/重建重绑/拖拽提示完成；Dock 文件夹弹窗与 Dock 拖出移除提示待 Dock 套件）
@@ -106,7 +106,7 @@
 - [~] `src/app/app_shell_menu.cpp` → `crates/np-app/src/app/app_shell_menu.rs`（背景/路径 Shell 菜单、新建菜单与受保护图标已移，浮 Dock 层级待移）
 - [ ] `src/app/app_taskbar_integration.cpp` → `crates/np-app/src/app/app_taskbar_integration.rs`
 - [~] `src/app/app_text_render.cpp` → `crates/np-app/src/app/app_text_render.rs`（文字布局缓存/双行截断已移，高斯阴影简化为偏移阴影）
-- [~] `src/app/app_timer_dispatch.cpp` → `crates/np-app/src/app/app_timer_dispatch.rs`（提示/Shell/拓扑/宿主监视与 OLE 拖拽泵分支已移，弹窗与 Dock 计时器待对应套件）
+- [~] `src/app/app_timer_dispatch.cpp` → `crates/np-app/src/app/app_timer_dispatch.rs`（提示/Shell/拓扑/宿主监视、OLE 拖拽泵与 Dock 预览悬停分支已移，弹窗与其余 Dock 计时器待对应套件）
 - [~] `src/app/app_tray.cpp` → `crates/np-app/src/app/app_tray.rs`
 - [~] `src/app/app_widget_context_menu.cpp` → `crates/np-app/src/app/app_widget_context_menu.rs`（菜单构建/开关/排序/删除/集合弹窗打开完成；Lua 脚本菜单与设置页编辑器待对应套件，成员槽位右键待 right_click_contract）
 - [~] `src/app/app_widget_grouping.cpp` → `crates/np-app/src/app/app_widget_grouping.rs`（组件创建/分组增删/释放/集合弹窗关闭完成；Lua 引擎加载待对应套件）

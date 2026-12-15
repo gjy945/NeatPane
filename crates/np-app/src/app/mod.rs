@@ -21,6 +21,8 @@ pub mod app_icon_loader;
 pub mod app_icon_beautify;
 pub mod app_data_object;
 pub mod app_dock_model;
+pub mod app_dock_window_control;
+pub mod app_dock_window_tracking;
 pub mod app_hit_testing;
 pub mod app_host;
 pub mod app_navigation_render;

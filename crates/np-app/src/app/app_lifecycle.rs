@@ -58,6 +58,10 @@ impl DesktopApp {
             self.revoke_ole_drop_target();
         }
         self.scheduler.cancel_all();
+        if let Some(transition) = self.dock_window_transition.as_mut() {
+            transition.cancel();
+        }
+        self.cancel_all_dock_window_activation_observations();
         self.stop_icon_loader();
 
         if self.shell_change_registration_id != 0 {
@@ -289,6 +293,38 @@ impl DesktopApp {
                 SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW,
             );
         }
+    }
+
+    /// Legacy `ResolveDockSemanticForegroundWindow`.
+    #[must_use]
+    pub(crate) fn resolve_dock_semantic_foreground_window(&self) -> HWND {
+        // SAFETY: plain foreground query.
+        let mut actual =
+            unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+        if actual.0.is_null()
+            || !unsafe { IsWindow(Some(actual)) }.as_bool()
+        {
+            actual = HWND(
+                self.dock_foreground_window
+                    .load(std::sync::atomic::Ordering::Relaxed) as *mut core::ffi::c_void,
+            );
+        }
+        if !actual.0.is_null() {
+            // SAFETY: plain ancestor query.
+            let root = unsafe {
+                windows::Win32::UI::WindowsAndMessaging::GetAncestor(
+                    actual,
+                    windows::Win32::UI::WindowsAndMessaging::GA_ROOT,
+                )
+            };
+            if !root.0.is_null() {
+                actual = root;
+            }
+        }
+        // The floating-dock keyboard-session branch needs the floating dock
+        // host state and lands with that suite; without it the semantic
+        // foreground is the actual foreground root.
+        actual
     }
 
     /// Legacy `ShellDialogOwnerHwnd`.

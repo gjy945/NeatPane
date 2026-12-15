@@ -12,6 +12,32 @@ impl DesktopApp {
     pub(crate) fn ensure_ui_animation_frame(&mut self) {
         self.ensure_popup_animation_frame();
         self.ensure_pointer_recovery_frame();
+        self.ensure_dock_bounce_animation_frame();
+    }
+
+    /// Dock launch-bounce track of legacy `EnsureUiAnimationFrame`.
+    fn ensure_dock_bounce_animation_frame(&mut self) {
+        if self.dock_bounce_animation_frame_token != 0 || self.dock_launch_bounces.is_empty() {
+            return;
+        }
+        let app_ptr = self.self_ptr.get();
+        if app_ptr.is_null() {
+            return;
+        }
+        let token = self.scheduler.start_animation(
+            UiAnimationSurface::FloatingDock,
+            Some(Box::new(move |_now_milliseconds| {
+                // SAFETY: `self_ptr` is set once after boxing and never moves.
+                let app = unsafe { &mut *app_ptr };
+                app.on_dock_launch_bounce_timer();
+                let keep = !app.dock_launch_bounces.is_empty();
+                if !keep {
+                    app.dock_bounce_animation_frame_token = 0;
+                }
+                keep
+            })),
+        );
+        self.dock_bounce_animation_frame_token = token;
     }
 
     fn ensure_popup_animation_frame(&mut self) {
@@ -117,6 +143,10 @@ impl DesktopApp {
         if self.pointer_recovery_frame_token != 0 {
             self.scheduler.cancel(self.pointer_recovery_frame_token);
             self.pointer_recovery_frame_token = 0;
+        }
+        if self.dock_bounce_animation_frame_token != 0 {
+            self.scheduler.cancel(self.dock_bounce_animation_frame_token);
+            self.dock_bounce_animation_frame_token = 0;
         }
     }
 }

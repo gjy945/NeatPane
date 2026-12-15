@@ -218,6 +218,29 @@ impl DesktopApp {
         };
         self.hwnd = window;
         unsafe { self.attach_window_to_desktop_host(parent) };
+        {
+            let app_ptr = self.self_ptr.get();
+            let mut preview = crate::dock_window_preview::DockWindowPreview::default();
+            let activate_ptr = app_ptr;
+            let close_ptr = app_ptr;
+            let initialized = preview.initialize(
+                instance,
+                Some(Box::new(move |window| {
+                    // SAFETY: preview callbacks run on the UI thread and the
+                    // app outlives the preview.
+                    let app = unsafe { &mut *activate_ptr };
+                    app.activate_dock_window_from_preview_animated(window);
+                })),
+                Some(Box::new(move |window| {
+                    // SAFETY: same UI-thread lifetime as above.
+                    let app = unsafe { &mut *close_ptr };
+                    app.close_dock_window_from_preview(window);
+                })),
+            );
+            if initialized {
+                self.dock_window_preview = Some(preview);
+            }
+        }
         if !unsafe { self.create_desktop_input_window(parent) } {
             write_diagnostic_log_entry("CreateInputWindow FAILED", DiagnosticLogLevel::Error);
             return line!() as i32;
@@ -245,6 +268,20 @@ impl DesktopApp {
             return line!() as i32;
         }
         write_diagnostic_log_entry("InitGraphics ok", DiagnosticLogLevel::Info);
+        {
+            let mut transition =
+                Box::new(crate::dock_window_transition::DockWindowTransition::new());
+            let scheduler_ptr = std::ptr::from_mut(&mut self.scheduler);
+            let initialized = transition.initialize(
+                instance,
+                scheduler_ptr,
+                self.d2d_device.as_ref(),
+                self.dcomp_device.as_ref(),
+            );
+            if initialized {
+                self.dock_window_transition = Some(transition);
+            }
+        }
 
         // Control window: owns the tray icon and the desktop-host watchdog.
         let control_class = wide_z(CONTROL_WINDOW_CLASS_NAME);

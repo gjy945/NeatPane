@@ -66,6 +66,25 @@ use crate::types::{DefViewSearch, DesktopWindows, GridPage, MonitorEnumContext};
 // 窗口枚举回调函数
 // ============================================================================
 
+/// Enumerates every top-level window in Z-order.
+pub fn enum_top_level_windows() -> Vec<HWND> {
+    unsafe extern "system" fn collect(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        // SAFETY: the caller passes a live vector for the enumeration.
+        let windows = unsafe { &mut *(lparam.0 as *mut Vec<HWND>) };
+        windows.push(hwnd);
+        TRUE
+    }
+    let mut windows: Vec<HWND> = Vec::new();
+    // SAFETY: the vector outlives the synchronous enumeration.
+    let _ = unsafe {
+        EnumWindows(
+            Some(collect),
+            LPARAM((&mut windows as *mut Vec<HWND>) as isize),
+        )
+    };
+    windows
+}
+
 /// `EnumWindows` callback locating the Explorer `SHELLDLL_DefView` window.
 ///
 /// # Safety

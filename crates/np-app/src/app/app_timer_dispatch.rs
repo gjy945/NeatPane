@@ -164,6 +164,8 @@ impl DesktopApp {
                 self.scheduler.dispatch_due();
             }
             // `FlushPendingCompositionCommit` lands with the composition suite.
+        } else if timer_id == crate::constants::DOCK_WINDOW_PREVIEW_HOVER_TIMER_ID {
+            self.on_dock_window_preview_hover_timer();
         } else {
             let _ = DESKTOP_HOST_WATCH_TIMER_ID;
             // Remaining timers (dock handoff, quick navigation animation)

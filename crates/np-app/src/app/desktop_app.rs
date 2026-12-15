@@ -80,6 +80,9 @@ pub enum DockWindowVisualState {
     Minimized,
 }
 
+/// Deferred action run once the floating Dock finished closing.
+pub type FloatingDockPostCloseAction = Box<dyn FnMut(&mut DesktopApp)>;
+
 /// Legacy `FloatingDockCloseFocusPolicy`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FloatingDockCloseFocusPolicy {
@@ -368,6 +371,14 @@ pub struct DockWindowActivationObservation {
     pub activation_retry_deadline: u64,
 }
 
+/// Legacy `DesktopApp::DockWindowActivationOutcome`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DockWindowActivationOutcome {
+    pub restored: bool,
+    pub synchronous_activation_safe: bool,
+    pub foreground: bool,
+}
+
 /// Legacy `DockLaunchBounceState`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct DockLaunchBounceState {
@@ -547,6 +558,8 @@ pub struct DesktopApp {
     pub(crate) drop_target_registered: bool,
     pub(crate) desktop_pointer_present_pending: bool,
     pub(crate) pointer_recovery_frame_token: crate::ui_animation_scheduler::UiScheduleToken,
+    pub(crate) dock_bounce_animation_frame_token:
+        crate::ui_animation_scheduler::UiScheduleToken,
     pub(crate) cached_drop_preview: RefCell<crate::app::app_drop_render::DropPreviewCache>,
     pub(crate) pending_landing_cache: crate::core::drop_model::PendingLandingCache,
     pub(crate) external_drag_file_count: usize,
@@ -564,6 +577,29 @@ pub struct DesktopApp {
     pub(crate) dock_folder_target_cache:
         RefCell<HashMap<String, crate::item_location::FolderTarget>>,
     pub(crate) dock_usage_stats: HashMap<String, crate::types::DockUsageRecord>,
+    pub(crate) dock_app_identity_cache: HashMap<String, DockAppIdentity>,
+    pub(crate) dock_running_windows: HashMap<String, DockWindowInfo>,
+    pub(crate) dock_unpinned_running_apps: Vec<DockRunningAppInfo>,
+    pub(crate) dock_pending_close_windows: HashMap<isize, u64>,
+    pub(crate) dock_window_activation_observations:
+        HashMap<isize, DockWindowActivationObservation>,
+    pub(crate) dock_window_activation_observation_token:
+        crate::ui_animation_scheduler::UiScheduleToken,
+    pub(crate) dock_launch_bounces: HashMap<String, DockLaunchBounceState>,
+    pub(crate) dock_window_preview:
+        Option<crate::dock_window_preview::DockWindowPreview>,
+    pub(crate) dock_window_preview_hover:
+        crate::dock_window_preview::DockPreviewHoverController,
+    pub(crate) dock_window_preview_key: String,
+    pub(crate) dock_window_preview_anchor_screen: RECT,
+    pub(crate) dock_window_transition:
+        Option<Box<crate::dock_window_transition::DockWindowTransition>>,
+    pub(crate) dock_foreground_window: std::sync::atomic::AtomicIsize,
+    pub(crate) floating_dock_visible: bool,
+    pub(crate) floating_dock_hwnd: HWND,
+    pub(crate) floating_dock_close_pending: bool,
+    pub(crate) floating_dock_container: *mut crate::core::dock::DockContainer,
+    pub(crate) floating_dock_desktop_copy_suppressed: bool,
     pub(crate) widget_action: WidgetAction,
     pub(crate) mouse_down_widget_index: usize,
     pub(crate) popup_widget_index: usize,
@@ -789,6 +825,7 @@ impl DesktopApp {
             drop_target_registered: false,
             desktop_pointer_present_pending: false,
             pointer_recovery_frame_token: 0,
+            dock_bounce_animation_frame_token: 0,
             cached_drop_preview: RefCell::new(
                 crate::app::app_drop_render::DropPreviewCache::default(),
             ),
@@ -806,6 +843,25 @@ impl DesktopApp {
             dock_container_ptrs: Vec::new(),
             dock_folder_target_cache: RefCell::new(HashMap::new()),
             dock_usage_stats: HashMap::new(),
+            dock_app_identity_cache: HashMap::new(),
+            dock_running_windows: HashMap::new(),
+            dock_unpinned_running_apps: Vec::new(),
+            dock_pending_close_windows: HashMap::new(),
+            dock_window_activation_observations: HashMap::new(),
+            dock_window_activation_observation_token: 0,
+            dock_launch_bounces: HashMap::new(),
+            dock_window_preview: None,
+            dock_window_preview_hover:
+                crate::dock_window_preview::DockPreviewHoverController::default(),
+            dock_window_preview_key: String::new(),
+            dock_window_preview_anchor_screen: RECT::default(),
+            dock_window_transition: None,
+            dock_foreground_window: std::sync::atomic::AtomicIsize::new(0),
+            floating_dock_visible: false,
+            floating_dock_hwnd: HWND::default(),
+            floating_dock_close_pending: false,
+            floating_dock_container: std::ptr::null_mut(),
+            floating_dock_desktop_copy_suppressed: false,
             widget_action: WidgetAction::None,
             mouse_down_widget_index: usize::MAX,
             popup_widget_index: usize::MAX,
