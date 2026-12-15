@@ -55,7 +55,9 @@ use crate::widget_package::{PackageManifest, WidgetPackageValidator};
 use crate::widgets::lua_script::{LuaCustomColors, LuaWidgetTheme};
 
 use super::shell_icon_loader::AsyncShellIconLoader;
-use super::{LuaDesktopItemInfo, LuaInlineTextEditRequest, LuaWidgetTheme as EngineTheme};
+use super::{
+    LuaDesktopItemInfo, LuaInlineTextEditRequest, LuaWidgetMenuItem, LuaWidgetTheme as EngineTheme,
+};
 
 /// Legacy `kCellWidth`.
 const CELL_WIDTH: i32 = 92;
@@ -580,6 +582,10 @@ pub(crate) struct DesktopHost {
     pub edit_text: Option<InlineTextEditCallback>,
 }
 
+/// Legacy `HostInputFocusCallback`: returns keyboard focus to the host and
+/// drops any search-box focus.
+pub(crate) type HostInputFocusCallback = Rc<dyn Fn()>;
+
 /// Legacy `WidgetTimerRequestCallback`.
 pub(crate) type TimerRequestCallback = Box<dyn FnMut(&str, u32) -> u64>;
 /// Legacy `WidgetTimerKillCallback`.
@@ -664,6 +670,8 @@ pub(crate) struct EngineShared {
     pub notification_windows: HashMap<String, (Instant, u32)>,
     /// Package root per loaded widget (legacy `widgets_[].packageRoot`).
     pub package_roots: HashMap<String, PathBuf>,
+    /// Host keyboard-focus bridge (legacy `hostInputFocusCallback_`).
+    pub host_input_focus: Option<HostInputFocusCallback>,
 }
 
 impl Default for EngineShared {
@@ -707,6 +715,7 @@ impl Default for EngineShared {
             uses_media_snapshot: HashSet::new(),
             notification_windows: HashMap::new(),
             package_roots: HashMap::new(),
+            host_input_focus: None,
         }
     }
 }
@@ -772,6 +781,90 @@ impl EngineShared {
         self.active(widget_id, preview)
             .and_then(|storage| storage.get(&format!("{widget_id}.{key}")).cloned())
             .unwrap_or_default()
+    }
+
+    /// Legacy `BlurHostInput`: commits (or reverts) the focused text field.
+    pub(crate) fn blur_focused_input(&mut self, cancel: bool) {
+        let Some(focused) = self.focused_input.take() else {
+            return;
+        };
+        let write = if cancel {
+            focused
+                .live_update
+                .then(|| String::from_utf16_lossy(&focused.original_text))
+        } else {
+            Some(String::from_utf16_lossy(&focused.text))
+        };
+        if let Some(value) = write {
+            let preview = self.preview_widgets.contains(&focused.widget_id);
+            if self.write_storage(&focused.widget_id, preview, &focused.storage_key, &value)
+                && !preview
+            {
+                self.save();
+            }
+        }
+    }
+
+    fn notify_host_input_focus(&self) {
+        if let Some(callback) = &self.host_input_focus {
+            callback();
+        }
+    }
+
+    /// Legacy `RuntimeFocusHostInput`: returns `(focused, changed)`.
+    pub(crate) fn focus_host_input_by_id(
+        &mut self,
+        widget_id: &str,
+        control_id: &str,
+    ) -> (bool, bool) {
+        let Some(control) = self.host_controls.get(widget_id).and_then(|controls| {
+            controls
+                .iter()
+                .rev()
+                .find(|control| {
+                    control.kind == HostControlKind::Input && control.id == control_id
+                })
+                .cloned()
+        }) else {
+            return (false, false);
+        };
+        if control.storage_key.is_empty() {
+            return (false, false);
+        }
+        if self.focused_input.as_ref().is_some_and(|focused| {
+            focused.widget_id == widget_id && focused.id == control_id
+        }) {
+            if let Some(focused) = self.focused_input.as_mut() {
+                focused.multiline = control.multiline;
+            }
+            self.notify_host_input_focus();
+            return (true, false);
+        }
+        self.blur_focused_input(false);
+        let preview = self.preview_widgets.contains(widget_id);
+        let text: Vec<u16> = self
+            .storage_value(widget_id, preview, &control.storage_key)
+            .encode_utf16()
+            .collect();
+        let cursor = text.len();
+        let selection_anchor = if control.select_all { 0 } else { cursor };
+        self.focused_input = Some(FocusedHostInput {
+            widget_id: widget_id.to_owned(),
+            id: control_id.to_owned(),
+            storage_key: control.storage_key,
+            text: text.clone(),
+            cursor,
+            selection_anchor,
+            select_all: control.select_all,
+            live_update: control.live_update,
+            multiline: control.multiline,
+            pointer_selecting: false,
+            original_text: text,
+            composition_text: Vec::new(),
+            composition_cursor: 0,
+        });
+        self.notify_host_input_focus();
+        (true, true)
     }
 
     /// Legacy `RuntimeRegisterHostControl`.
@@ -933,6 +1026,8 @@ pub(crate) struct WidgetRuntime {
     pub follow_personalization_default: bool,
     pub valid: bool,
     pub host_visible: bool,
+    /// Script-declared name (legacy `LuaWidget::name`).
+    pub name: String,
     /// Last successful script render (legacy `lastRenderTime`).
     pub last_render_time: Option<Instant>,
     pub last_modified: Option<SystemTime>,
@@ -1075,6 +1170,13 @@ impl WidgetRuntime {
             .set_environment(sandbox.clone());
         with_budget(&lua, || chunk.exec()).map_err(|error| error.to_string())?;
 
+        // Legacy reads the sandbox `name` field after the chunk ran.
+        let script_name = sandbox
+            .get::<Value>("name")
+            .ok()
+            .map(|value| lua_string_value(&value))
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| "Unnamed".to_owned());
         let globals_key = lua
             .create_registry_value(sandbox)
             .map_err(|error| error.to_string())?;
@@ -1092,6 +1194,7 @@ impl WidgetRuntime {
             follow_personalization_default: false,
             valid: true,
             host_visible: false,
+            name: script_name,
             last_render_time: None,
             last_modified: fs::metadata(&package.entry)
                 .and_then(|metadata| metadata.modified())
@@ -1353,6 +1456,80 @@ impl WidgetRuntime {
         Ok(())
     }
 
+    /// Legacy `GetContextMenu`: evaluates `getContextMenu()` and collects
+    /// the returned rows.
+    pub(crate) fn invoke_context_menu(&mut self) -> Result<Vec<LuaWidgetMenuItem>, String> {
+        let table = self.globals_table().map_err(|error| error.to_string())?;
+        let value = table
+            .get::<Value>("getContextMenu")
+            .map_err(|error| error.to_string())?;
+        let Value::Function(function) = value else {
+            return Ok(Vec::new());
+        };
+        let result = with_budget(&self.lua, || function.call::<Value>(()))
+            .map_err(|error| error.to_string())?;
+        let Value::Table(rows) = result else {
+            return Ok(Vec::new());
+        };
+        let mut menu = Vec::new();
+        let count = rows.raw_len();
+        for index in 1..=count {
+            let Ok(Value::Table(row)) = rows.raw_get::<Value>(index) else {
+                continue;
+            };
+            let id = match row.get::<Value>("id") {
+                Ok(Value::Integer(value)) => value as i32,
+                _ => index as i32,
+            };
+            let label = row
+                .get::<Value>("label")
+                .ok()
+                .map(|value| lua_string_value(&value))
+                .unwrap_or_default();
+            let icon = row
+                .get::<Value>("icon")
+                .ok()
+                .map(|value| lua_string_value(&value))
+                .unwrap_or_default();
+            let icon_font = match row.get::<Value>("iconFont") {
+                Ok(value @ (Value::String(_) | Value::Integer(_) | Value::Number(_))) => {
+                    lua_string_value(&value)
+                }
+                _ => "fa".to_owned(),
+            };
+            let enabled = !matches!(row.get::<Value>("enabled"), Ok(Value::Boolean(false)));
+            let separator = match row.get::<Value>("separator") {
+                Ok(Value::Boolean(value)) => value,
+                Ok(Value::Nil) | Err(_) => false,
+                Ok(_) => true,
+            };
+            if separator || !label.is_empty() {
+                menu.push(LuaWidgetMenuItem {
+                    id,
+                    label,
+                    icon,
+                    icon_font,
+                    enabled,
+                    separator,
+                });
+            }
+        }
+        Ok(menu)
+    }
+
+    /// Legacy `InvokeMenu`: runs `onMenu(id)`.
+    pub(crate) fn invoke_menu(&mut self, menu_id: i32) -> Result<(), String> {
+        let table = self.globals_table().map_err(|error| error.to_string())?;
+        let value = table
+            .get::<Value>("onMenu")
+            .map_err(|error| error.to_string())?;
+        if let Value::Function(function) = value {
+            with_budget(&self.lua, || function.call::<()>((menu_id,)))
+                .map_err(|error| error.to_string())?;
+        }
+        Ok(())
+    }
+
     /// Invokes `onUiAction(id, value)` for a host button/toggle.
     pub(crate) fn invoke_ui_action(&mut self, id: &str, value: bool) -> Result<(), String> {
         let table = self.globals_table().map_err(|error| error.to_string())?;
@@ -1496,7 +1673,7 @@ impl WidgetRuntime {
     }
 
     /// Legacy `RuntimeHasPermission`.
-    fn has_permission(&self, permission: &str) -> bool {
+    pub(crate) fn has_permission(&self, permission: &str) -> bool {
         permission.is_empty() || self.permissions.contains(permission)
     }
 }
@@ -3591,43 +3768,17 @@ fn install_host_api(
             if control_id.is_empty() {
                 return Ok(false);
             }
-            let mut state = store.borrow_mut();
-            let Some(control) = state.host_controls.get(&id).and_then(|controls| {
-                controls
-                    .iter()
-                    .rev()
-                    .find(|control| {
-                        control.kind == HostControlKind::Input && control.id == control_id
-                    })
-                    .cloned()
-            }) else {
-                return Ok(false);
+            let (focused, changed) = {
+                let mut state = store.borrow_mut();
+                state.focus_host_input_by_id(&id, &control_id)
             };
-            if control.storage_key.is_empty() {
-                return Ok(false);
+            if changed {
+                let invalidate = store.borrow().desktop_host.invalidate.clone();
+                if let Some(callback) = invalidate {
+                    callback(&id);
+                }
             }
-            let text: Vec<u16> = state
-                .storage_value(&id, preview, &control.storage_key)
-                .encode_utf16()
-                .collect();
-            let cursor = text.len();
-            let selection_anchor = if control.select_all { 0 } else { cursor };
-            state.focused_input = Some(FocusedHostInput {
-                widget_id: id.clone(),
-                id: control_id,
-                storage_key: control.storage_key,
-                text: text.clone(),
-                cursor,
-                selection_anchor,
-                select_all: control.select_all,
-                live_update: control.live_update,
-                multiline: control.multiline,
-                pointer_selecting: false,
-                original_text: text,
-                composition_text: Vec::new(),
-                composition_cursor: 0,
-            });
-            Ok(true)
+            Ok(focused)
         })?,
     )?;
     let store = shared.clone();

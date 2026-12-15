@@ -369,6 +369,16 @@ impl DesktopApp {
         self.clear_selection();
         self.selection_controller
             .select_widget(&mut self.widgets, index);
+        let widget = &self.widgets[index];
+        if widget.widget_type == DesktopWidgetType::LuaScript && !widget.package_id.is_empty() {
+            let widget_id = widget.id.clone();
+            let package_id = widget.package_id.clone();
+            if let Some(engine) = self.widget_engine.as_mut() {
+                if engine.ensure_widget_loaded(&widget_id, &package_id) {
+                    engine.invoke_selected(&widget_id);
+                }
+            }
+        }
     }
 }
 

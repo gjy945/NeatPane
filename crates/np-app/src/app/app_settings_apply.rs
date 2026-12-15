@@ -519,6 +519,38 @@ impl DesktopApp {
             }
         }
 
+        // Reload every Lua runtime so localized manifests and the
+        // `onLanguageChanged` callback observe the new language (legacy
+        // `ReloadWidget` + `NotifyLanguageChanged`).
+        let lua_widgets: Vec<(String, String)> = self
+            .widgets
+            .iter()
+            .filter(|widget| {
+                widget.widget_type == DesktopWidgetType::LuaScript
+                    && !widget.package_id.is_empty()
+            })
+            .map(|widget| (widget.id.clone(), widget.package_id.clone()))
+            .collect();
+        for (widget_id, package_id) in lua_widgets {
+            let Some(engine) = self.widget_engine.as_mut() else {
+                break;
+            };
+            if !engine.reload_widget(&widget_id) {
+                engine.ensure_widget_loaded(&widget_id, &package_id);
+            }
+            engine.notify_language_changed(&widget_id);
+            let name = engine.runtime_name(&widget_id);
+            if !name.is_empty() {
+                if let Some(widget) = self
+                    .widgets
+                    .iter_mut()
+                    .find(|widget| widget.id == widget_id)
+                {
+                    widget.script_title = name;
+                }
+            }
+        }
+
         let mut title_changed = false;
         for widget in &mut self.widgets {
             let default_title = match widget.widget_type {

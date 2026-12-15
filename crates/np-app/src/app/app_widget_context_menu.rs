@@ -200,6 +200,24 @@ impl DesktopApp {
         }
         self.prepare_menu_appearance(screen_point);
 
+        // Script-provided rows are computed once and reused by the command
+        // half (legacy `GetContextMenu` before `ShowModernMenu`).
+        let lua_menu_items = if self.widgets[widget_index].widget_type
+            == DesktopWidgetType::LuaScript
+        {
+            let widget_id = self.widgets[widget_index].id.clone();
+            let package_id = self.widgets[widget_index].package_id.clone();
+            match self.widget_engine.as_mut() {
+                Some(engine) => {
+                    engine.ensure_widget_loaded(&widget_id, &package_id);
+                    engine.get_context_menu(&widget_id)
+                }
+                None => Vec::new(),
+            }
+        } else {
+            Vec::new()
+        };
+
         let widget = &self.widgets[widget_index];
         let mut effective_source_index = widget_index;
         if widget.widget_type == DesktopWidgetType::FileGroup {
@@ -527,7 +545,30 @@ impl DesktopApp {
                     GLYPH_EDIT,
                     IconFont::FluentRegular,
                 ));
-                // Script-provided menu rows land with the Lua widget engine.
+                for (index, item) in lua_menu_items.iter().enumerate() {
+                    let command =
+                        CONTEXT_LUA_WIDGET_MENU_FIRST.saturating_add(index as u32);
+                    if command > CONTEXT_LUA_WIDGET_MENU_LAST {
+                        break;
+                    }
+                    if item.separator {
+                        items.push(menu_separator());
+                        continue;
+                    }
+                    let fluent = item.icon_font.eq_ignore_ascii_case("fluent")
+                        || item.icon_font.eq_ignore_ascii_case("fluent-regular");
+                    items.push(menu_row(
+                        command,
+                        &item.label,
+                        item.enabled,
+                        &item.icon,
+                        if fluent {
+                            IconFont::FluentRegular
+                        } else {
+                            IconFont::FontAwesomeSolid
+                        },
+                    ));
+                }
             }
             DesktopWidgetType::Guide | DesktopWidgetType::Count => {}
         }
@@ -722,6 +763,24 @@ impl DesktopApp {
         self.configure_modern_menu_event_pump(&mut options);
         let command = modern_menu::show(&items, options).command;
 
+        if (CONTEXT_LUA_WIDGET_MENU_FIRST..=CONTEXT_LUA_WIDGET_MENU_LAST).contains(&command) {
+            let item_index = (command - CONTEXT_LUA_WIDGET_MENU_FIRST) as usize;
+            if let Some(item) = lua_menu_items.get(item_index) {
+                let widget_id = self.widgets[widget_index].id.clone();
+                if let Some(engine) = self.widget_engine.as_mut() {
+                    engine.invoke_menu(&widget_id, item.id);
+                }
+                // SAFETY: plain invalidation of the app-owned overlay window.
+                unsafe {
+                    let _ = InvalidateRect(Some(self.hwnd), None, false);
+                }
+            }
+            self.restore_desktop_window_layer();
+            // SAFETY: returns focus to the desktop interaction window.
+            unsafe { self.restore_interaction_input_focus() };
+            return;
+        }
+
         self.apply_widget_menu_command(
             command,
             widget_index,
@@ -741,10 +800,6 @@ impl DesktopApp {
         screen_point: POINT,
         dock_rename_anchor: Option<RECT>,
     ) {
-        if (CONTEXT_LUA_WIDGET_MENU_FIRST..=CONTEXT_LUA_WIDGET_MENU_LAST).contains(&command) {
-            // Script menu rows land with the Lua widget engine.
-            return;
-        }
         match command {
             CONTEXT_WIDGET_OPEN => {
                 let mut client_point = screen_point;
@@ -1032,8 +1087,12 @@ impl DesktopApp {
         } else if widget_type == DesktopWidgetType::FileGroup {
             self.release_file_group_children(widget_index);
         }
+        if widget_type == DesktopWidgetType::LuaScript {
+            if let Some(engine) = self.widget_engine.as_mut() {
+                engine.delete_widget_instance(&deleted_widget_id);
+            }
+        }
         self.release_desktop_items_from_widget(widget_index);
-        // Lua widget engine deletion lands with the Lua engine port.
         for group in &mut self.widgets {
             if group.id == deleted_widget_id
                 || !matches!(

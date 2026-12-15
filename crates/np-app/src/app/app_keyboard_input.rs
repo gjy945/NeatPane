@@ -101,6 +101,28 @@ impl DesktopApp {
         None
     }
 
+    /// Legacy `hostInputFocusCallback_`: a Lua text field took the keyboard,
+    /// so every search box is blurred and the IME anchor is refreshed.
+    pub(crate) fn on_host_input_focus(&mut self) {
+        for instance in &mut self.widget_instances {
+            let searchable = match &mut **instance {
+                WidgetInstance::Collection(widget) => Some(&mut widget.scrolling),
+                WidgetInstance::CollectionGroup(widget) => Some(&mut widget.scrolling),
+                WidgetInstance::FileGroup(widget) => Some(&mut widget.scrolling),
+                WidgetInstance::FileCategories(widget) => Some(&mut widget.scrolling),
+                WidgetInstance::FolderMapping(widget) => Some(&mut widget.scrolling),
+                WidgetInstance::LuaScript(_) | WidgetInstance::Guide(_) => None,
+            };
+            if let Some(searchable) = searchable {
+                searchable.set_search_focused(false);
+            }
+        }
+        // SAFETY: host input focus follows the desktop interaction window.
+        unsafe { self.restore_interaction_input_focus() };
+        // SAFETY: refreshes the IME candidate window position.
+        unsafe { self.update_host_input_ime_position() };
+    }
+
     /// Legacy `WM_IME_STARTCOMPOSITION` for the widget search box.
     pub(crate) unsafe fn handle_ime_start_composition(&mut self, _hwnd: HWND) -> bool {
         if self

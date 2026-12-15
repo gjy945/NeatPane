@@ -49,6 +49,30 @@ pub struct LuaWidget {
     pub(crate) runtime: Option<Box<WidgetRuntime>>,
 }
 
+/// Legacy `LuaWidgetMenuItem`: one script-provided context-menu row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LuaWidgetMenuItem {
+    pub id: i32,
+    pub label: String,
+    pub icon: String,
+    pub icon_font: String,
+    pub enabled: bool,
+    pub separator: bool,
+}
+
+impl Default for LuaWidgetMenuItem {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            label: String::new(),
+            icon: String::new(),
+            icon_font: "fa".to_owned(),
+            enabled: true,
+            separator: false,
+        }
+    }
+}
+
 /// Legacy `LuaDesktopItemInfo`: one desktop entry handed to Lua scripts.
 #[derive(Clone, Debug, Default)]
 pub struct LuaDesktopItemInfo {
@@ -471,6 +495,31 @@ impl WidgetEngine {
             .filter(|value| !value.is_empty())
     }
 
+    /// Script-declared widget name (legacy `LuaWidget::name`).
+    #[must_use]
+    pub fn runtime_name(&self, widget_id: &str) -> String {
+        self.runtime(widget_id)
+            .map(|runtime| runtime.name.clone())
+            .unwrap_or_default()
+    }
+
+    /// Legacy `DeleteWidgetInstance`: unloads the runtime and drops every
+    /// storage key of the deleted instance.
+    pub fn delete_widget_instance(&mut self, widget_id: &str) {
+        self.unload_widget(widget_id);
+        let prefix = format!("{widget_id}.");
+        let mut shared = self.shared.borrow_mut();
+        let overlay_active = shared.overlay.is_some();
+        if let Some(overlay) = shared.overlay.as_mut() {
+            overlay.retain(|key, _| !key.starts_with(&prefix));
+        } else {
+            shared.storage.retain(|key, _| !key.starts_with(&prefix));
+        }
+        if !overlay_active {
+            shared.save();
+        }
+    }
+
     pub fn unload_widget(&mut self, widget_id: &str) {
         let Some(index) = self.find_widget_index(widget_id) else {
             return;
@@ -787,58 +836,139 @@ impl WidgetEngine {
         }
     }
 
+    /// Legacy `InvokeSimpleCallback`: runs one no-argument widget callback
+    /// with the widget frame context installed.
+    fn invoke_simple_callback(&mut self, widget_id: &str, callback: &str) {
+        let Some(bounds) = self.runtime(widget_id).map(|runtime| runtime.last_bounds) else {
+            return;
+        };
+        {
+            let mut shared = self.shared.borrow_mut();
+            shared.current_widget = widget_id.to_owned();
+            shared.widget_rect = bounds;
+        }
+        let result = self
+            .runtime_mut(widget_id)
+            .map(|runtime| runtime.invoke(callback));
+        if let Some(Err(error)) = result {
+            self.record_load_error(widget_id, &error);
+        }
+    }
+
+    /// Legacy `InvokeOpen`.
+    pub fn invoke_open(&mut self, widget_id: &str) {
+        self.invoke_simple_callback(widget_id, "onOpen");
+    }
+
+    /// Legacy `InvokeSelected`.
+    pub fn invoke_selected(&mut self, widget_id: &str) {
+        self.invoke_simple_callback(widget_id, "onSelected");
+    }
+
+    /// Legacy `GetContextMenu`: script-provided context-menu rows.
+    pub fn get_context_menu(&mut self, widget_id: &str) -> Vec<LuaWidgetMenuItem> {
+        let Some(index) = self.find_widget_index(widget_id) else {
+            return Vec::new();
+        };
+        if !self.widgets[index]
+            .runtime
+            .as_ref()
+            .is_some_and(|runtime| runtime.has_permission("ui.contextMenu"))
+        {
+            return Vec::new();
+        }
+        let Some(bounds) = self.widgets[index]
+            .runtime
+            .as_ref()
+            .map(|runtime| runtime.last_bounds)
+        else {
+            return Vec::new();
+        };
+        {
+            let mut shared = self.shared.borrow_mut();
+            shared.current_widget = widget_id.to_owned();
+            shared.widget_rect = bounds;
+        }
+        let result = self.widgets[index]
+            .runtime
+            .as_mut()
+            .map(|runtime| runtime.invoke_context_menu());
+        match result {
+            Some(Ok(menu)) => menu,
+            Some(Err(error)) => {
+                self.record_load_error(widget_id, &error);
+                Vec::new()
+            }
+            None => Vec::new(),
+        }
+    }
+
+    /// Legacy `InvokeMenu`: relays one chosen script menu row.
+    pub fn invoke_menu(&mut self, widget_id: &str, menu_id: i32) {
+        let Some(index) = self.find_widget_index(widget_id) else {
+            return;
+        };
+        if !self.widgets[index]
+            .runtime
+            .as_ref()
+            .is_some_and(|runtime| runtime.has_permission("ui.contextMenu"))
+        {
+            return;
+        }
+        let Some(bounds) = self.widgets[index]
+            .runtime
+            .as_ref()
+            .map(|runtime| runtime.last_bounds)
+        else {
+            return;
+        };
+        {
+            let mut shared = self.shared.borrow_mut();
+            shared.current_widget = widget_id.to_owned();
+            shared.widget_rect = bounds;
+        }
+        let result = self.widgets[index]
+            .runtime
+            .as_mut()
+            .map(|runtime| runtime.invoke_menu(menu_id));
+        if let Some(Err(error)) = result {
+            self.record_load_error(widget_id, &error);
+        }
+    }
+
+    /// Legacy `NotifyLanguageChanged`.
+    pub fn notify_language_changed(&mut self, widget_id: &str) {
+        if self.find_widget_index(widget_id).is_none() {
+            return;
+        }
+        self.invoke_simple_callback(widget_id, "onLanguageChanged");
+        self.invalidate_widget_host(widget_id);
+    }
+
     /// Legacy `RuntimeFocusHostInput` for an already registered control.
     fn focus_host_input(&mut self, widget_id: &str, control: &runtime::HostControl) -> bool {
-        if control.storage_key.is_empty() {
-            return false;
+        let (focused, changed) = {
+            let mut shared = self.shared.borrow_mut();
+            shared.focus_host_input_by_id(widget_id, &control.id)
+        };
+        if changed {
+            self.invalidate_widget_host(widget_id);
         }
-        let preview = self.is_preview(widget_id);
-        let mut shared = self.shared.borrow_mut();
-        let text: Vec<u16> = shared
-            .storage_value(widget_id, preview, &control.storage_key)
-            .encode_utf16()
-            .collect();
-        let cursor = text.len();
-        let selection_anchor = if control.select_all { 0 } else { cursor };
-        shared.focused_input = Some(FocusedHostInput {
-            widget_id: widget_id.to_owned(),
-            id: control.id.clone(),
-            storage_key: control.storage_key.clone(),
-            text: text.clone(),
-            cursor,
-            selection_anchor,
-            select_all: control.select_all,
-            live_update: control.live_update,
-            multiline: control.multiline,
-            pointer_selecting: false,
-            original_text: text,
-            composition_text: Vec::new(),
-            composition_cursor: 0,
-        });
-        true
+        focused
     }
 
     /// Legacy `BlurHostInput`.
     pub fn blur_host_input(&mut self, cancel: bool) {
-        let Some(focused) = self.shared.borrow_mut().focused_input.take() else {
-            return;
-        };
-        let write = if cancel {
-            focused
-                .live_update
-                .then(|| String::from_utf16_lossy(&focused.original_text))
-        } else {
-            Some(String::from_utf16_lossy(&focused.text))
-        };
-        if let Some(value) = write {
-            let preview = self.is_preview(&focused.widget_id);
-            let mut state = self.shared.borrow_mut();
-            if state.write_storage(&focused.widget_id, preview, &focused.storage_key, &value)
-                && !preview
-            {
-                state.save();
-            }
-        }
+        self.shared.borrow_mut().blur_focused_input(cancel);
+    }
+
+    /// Installs the host keyboard-focus bridge (legacy
+    /// `SetHostInputFocusCallback`).
+    pub fn set_host_input_focus_callback(
+        &mut self,
+        callback: runtime::HostInputFocusCallback,
+    ) {
+        self.shared.borrow_mut().host_input_focus = Some(callback);
     }
 
     fn store_focused_text(&mut self, widget_id: &str, storage_key: &str, text: &[u16]) {

@@ -572,6 +572,11 @@ impl DesktopApp {
                     let app = unsafe { &mut *app_ptr };
                     app.close_lua_widget_panel(widget_id, "widget");
                 }));
+                engine.set_host_input_focus_callback(std::rc::Rc::new(move || {
+                    // SAFETY: same stable app pointer.
+                    let app = unsafe { &mut *app_ptr };
+                    app.on_host_input_focus();
+                }));
             }
         }
 
