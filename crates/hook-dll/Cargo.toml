@@ -1,15 +1,21 @@
 [package]
 name = "hook-dll"
-version.workspace = true
-edition.workspace = true
-rust-version.workspace = true
-license.workspace = true
-repository.workspace = true
-authors.workspace = true
-description = "Minimal taskbar hook DLL for NeatPane"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/gjy945/NeatPane"
+authors = ["gjy"]
+description = "Taskbar XAML TAP hook DLL for NeatPane"
+links = "neatpane_taskbar_hook"
+build = "build.rs"
 
 [lib]
 crate-type = ["cdylib"]
 
-[dependencies]
-td-core = { path = "../td-core" }
+[build-dependencies]
+cc = "1"
+
+# Standalone workspace: the hook DLL is linked with the static CRT, unlike
+# the main workspace (whose vendored Lua C build uses the dynamic CRT).
+[workspace]

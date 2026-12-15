@@ -1,27 +1,40 @@
-//! Minimal taskbar hook DLL for NeatPane.
+//! NeatPane taskbar hook DLL.
 //!
-//! The DLL currently exports the shared-memory protocol identity so the
-//! application can verify the loaded module before injecting it. The window
-//! subclassing and appearance application are wired up in the taskbar-hook
-//! milestone; the mapping format itself lives in `td_core::hook` and is tested
-//! there.
+//! This cdylib is injected into Explorer by the host application. The XAML TAP
+//! (visual-tree watcher, composition brushes and taskbar subclassing) is ported
+//! from the legacy `src/taskbar_hook/taskbar_hook.cpp` and lives in `cpp/`:
+//! C++/WinRT is required because `windows-rs` does not project the XAML
+//! namespaces and cannot implement WinRT runtime classes deriving from
+//! `XamlCompositionBrushBase`. Everything around it (protocol layout, host
+//! controller, injection) is Rust.
 
-use td_core::hook::{HOOK_MAGIC, HOOK_PROTOCOL_VERSION, HOOK_STATE_LEN};
+use std::ffi::c_void;
 
-/// Protocol version implemented by this DLL.
-#[no_mangle]
-pub extern "system" fn NeatPaneHookProtocolVersion() -> u32 {
-    HOOK_PROTOCOL_VERSION
+const DLL_PROCESS_ATTACH: u32 = 1;
+
+extern "system" {
+    /// `cpp/taskbar_hook.cpp`: sets up the module and starts the TAP
+    /// installation thread when loaded inside Explorer.
+    fn NeatPaneHookDllAttach(instance: *mut c_void) -> i32;
 }
 
-/// Magic value expected at the start of every shared-memory state.
+/// DLL entry point. Rust now owns `DllMain`; the C++ side receives the
+/// process-attach notification through [`NeatPaneHookDllAttach`].
+///
+/// # Safety
+/// Called by the Windows loader with the module handle it loaded; `instance`
+/// must be a valid `HINSTANCE` for this module.
 #[no_mangle]
-pub extern "system" fn NeatPaneHookMagic() -> u32 {
-    HOOK_MAGIC
-}
-
-/// Size of the shared-memory state in bytes.
-#[no_mangle]
-pub extern "system" fn NeatPaneHookStateLength() -> u32 {
-    HOOK_STATE_LEN as u32
+pub unsafe extern "system" fn DllMain(
+    instance: *mut c_void,
+    reason: u32,
+    _reserved: *mut c_void,
+) -> i32 {
+    if reason == DLL_PROCESS_ATTACH {
+        // SAFETY: `instance` is the module handle supplied by the loader.
+        unsafe {
+            NeatPaneHookDllAttach(instance);
+        }
+    }
+    1
 }

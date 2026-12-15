@@ -40,9 +40,21 @@ try {
     }
 
     if (-not $SkipBuild) {
-        cargo build --release -p td-app -p hook-dll
+        cargo build --release -p td-app
         if ($LASTEXITCODE -ne 0) {
             throw "release build failed"
+        }
+        # The hook DLL is a standalone workspace with a static CRT; share the
+        # main target directory so packaging picks it up from one place.
+        Push-Location (Join-Path $root "crates/hook-dll")
+        try {
+            cargo build --release --target-dir (Join-Path $root "target")
+            if ($LASTEXITCODE -ne 0) {
+                throw "taskbar hook build failed"
+            }
+        }
+        finally {
+            Pop-Location
         }
     }
 

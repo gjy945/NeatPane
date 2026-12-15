@@ -8,9 +8,12 @@ members = [
     "crates/td-search",
     "crates/td-settings-ui",
     "crates/td-app",
-    "crates/hook-dll",
     "crates/np-app",
 ]
+# The hook DLL is its own workspace so it can be built with a static CRT
+# (Explorer does not guarantee the Visual C++ redistributable); the rest of
+# the workspace keeps the default dynamic CRT for the Lua C build.
+exclude = ["crates/hook-dll"]
 
 [workspace.package]
 version = "0.1.0"

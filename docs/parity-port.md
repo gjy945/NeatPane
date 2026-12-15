@@ -207,7 +207,7 @@
 
 ## taskbar_hook（3 个文件）
 
-- [ ] `src/taskbar_hook/taskbar_hook.cpp` → `crates/np-app/src/taskbar_hook/taskbar_hook.rs`
+- [x] `src/taskbar_hook/taskbar_hook.cpp` → `crates/hook-dll/cpp/taskbar_hook.cpp`（C++/WinRT TAP 原样编入 Rust cdylib；windows-rs 无 XAML 投影且不支持 `XamlCompositionBrushBase` 运行时类。入口 `DllMain` 在 `crates/hook-dll/src/lib.rs`，宿主/协议/注入为 Rust，静态 CRT）
 - [x] `src/taskbar_hook/taskbar_hook_protocol.h`（声明，并入对应 `.rs`）
 - [x] `src/taskbar_hook/taskview_visibility.h`（声明，并入对应 `.rs`）
 

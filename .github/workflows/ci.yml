@@ -29,3 +29,6 @@ jobs:
         run: cargo test --workspace
       - name: Build
         run: cargo build --workspace
+      - name: Build taskbar hook
+        working-directory: crates/hook-dll
+        run: cargo build

@@ -1,0 +1,5 @@
+# The hook DLL is injected into Explorer, where the Visual C++ runtime is not
+# guaranteed to be installed. Link the Rust standard library with the static
+# CRT so the DLL only depends on Windows system libraries.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

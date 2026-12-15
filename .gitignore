@@ -1,4 +1,5 @@
 /target
+/crates/hook-dll/target
 **/*.rs.bk
 *.pdb
 .vs/
