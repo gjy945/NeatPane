@@ -30,6 +30,9 @@ impl DesktopApp {
         // SAFETY: paints the current desktop frame synchronously.
         unsafe { self.on_paint(None) };
         // Floating-dock invalidation lands with the floating-dock suite.
+        // Submit this frame here so leave/re-enter hit feedback never remains
+        // frozen at the last committed frame inside the OLE nested loop.
+        let _ = self.flush_pending_composition_commit();
     }
 
     /// Legacy `PresentPointerInteractionFrame`.
@@ -74,6 +77,8 @@ impl DesktopApp {
         self.collection_group_tab_dwell_id.clear();
         self.collection_group_tab_dwell_tick = 0;
         self.drag_session.end();
+        *self.cached_drop_preview.borrow_mut() =
+            crate::app::app_drop_render::DropPreviewCache::default();
         self.invalidate_drag_static_scene();
         if !self.hwnd.0.is_null() {
             // SAFETY: plain invalidation of the overlay window.
@@ -85,12 +90,18 @@ impl DesktopApp {
     pub(crate) fn commit_drag_visual_end_before_shell_operation(&mut self) {
         self.present_passive_hover_visual_change();
         // The ordinary hover path must never wait for DWM. Shell operations
-        // are a real presentation boundary, though: the batched DComp flush
-        // and DwmFlush wait land with the composition suite.
+        // are a real presentation boundary, though: submit the batched DComp
+        // work first and only then wait for the drag-end frame.
+        let _ = self.flush_pending_composition_commit();
+        // SAFETY: plain DWM flush.
+        let _ = unsafe { windows::Win32::Graphics::Dwm::DwmFlush() };
     }
 
     /// Legacy `PresentPassiveHoverVisualChange`.
     pub(crate) fn present_passive_hover_visual_change(&mut self) {
+        // Content and backdrop are collected from the same full render pass,
+        // so stale blur pixels cannot outlive the content frame.
+        self.desktop_backdrop_full_collection_pending = true;
         if !self.hwnd.0.is_null() && unsafe { IsWindow(Some(self.hwnd)) }.as_bool() {
             // SAFETY: plain invalidation of the overlay window.
             let _ = unsafe { InvalidateRect(Some(self.hwnd), None, false) };

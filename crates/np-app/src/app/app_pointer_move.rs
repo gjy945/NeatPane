@@ -468,8 +468,7 @@ impl DesktopApp {
                             windows::Win32::Graphics::Gdi::UpdateWindow(self.hwnd)
                         };
                     }
-                    // `FlushPendingCompositionCommit` lands with the
-                    // composition suite.
+                    let _ = self.flush_pending_composition_commit();
                     let ui_pump_started = !self.hwnd.0.is_null()
                         && unsafe {
                             windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(self.hwnd))

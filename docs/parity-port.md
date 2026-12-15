@@ -41,8 +41,8 @@
 - [~] `src/app/app_dock_window_control.cpp` → `crates/np-app/src/app/app_dock_window_control.rs`（关闭跟踪/预览悬停已移，DockForegroundWinEventProc 随任务栏集成待移）
 - [x] `src/app/app_dock_window_tracking.cpp` → `crates/np-app/src/app/app_dock_window_tracking.rs`
 - [x] `src/app/app_drag_hint_window.cpp` → `crates/np-app/src/app/app_drag_hint_window.rs`
-- [~] `src/app/app_drag_lifecycle.cpp` → `crates/np-app/src/app/app_drag_lifecycle.rs`（指针呈现/拖拽结束/视觉提交已完成；拖拽提示窗、DwmFlush 与浮动 Dock 悬停尾段待对应套件）
-- [~] `src/app/app_drag_target_update.cpp` → `crates/np-app/src/app/app_drag_target_update.rs`（拖拽目标解析/集合弹窗命中/翻页停留/重建重绑/拖拽提示完成；Dock 文件夹弹窗与 Dock 拖出移除提示待 Dock 套件）
+- [~] `src/app/app_drag_lifecycle.cpp` → `crates/np-app/src/app/app_drag_lifecycle.rs`（指针呈现/拖拽结束/视觉提交/DWM 刷新完成；浮动 Dock 悬停尾段待对应套件）
+- [~] `src/app/app_drag_target_update.cpp` → `crates/np-app/src/app/app_drag_target_update.rs`（拖拽目标解析/集合弹窗命中/翻页停留/重建重绑/拖拽提示完成；Dock 文件夹弹窗待弹窗套件）
 - [x] `src/app/app_drop_data_extraction.cpp` → `crates/np-app/src/app/app_drop_data_extraction.rs`（IDataObject 文件/URL/图片/文本提取、URL 下载与 .lnk 生成完成；FileNameFromPath/MatchPendingName 已在执行与渲染模块）
 - [x] `src/app/app_drop_execution.cpp` → `crates/np-app/src/app/app_drop_execution.rs`（内部拖放计划、文件落地、pending landing 与 Dock 消费项清理完成；Dock 文件夹弹窗刷新待 Dock 套件）
 - [x] `src/app/app_drop_preview.cpp` → `crates/np-app/src/app/app_drop_preview.rs`
