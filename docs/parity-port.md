@@ -32,7 +32,7 @@
 - [~] `src/app/app_desktop_enumeration.cpp` → `crates/np-app/src/app/app_desktop_enumeration.rs`（枚举与显示拓扑已移，背包扫描待移）
 - [~] `src/app/app_desktop_layout.cpp` → `crates/np-app/src/app/app_desktop_layout.rs`（模型布局已移，运行时容器树待移）
 - [~] `src/app/app_desktop_reload.cpp` → `crates/np-app/src/app/app_desktop_reload.rs`（重载/Shell 通知/图标完成已移，控制窗口分发待移）
-- [ ] `src/app/app_dock_drop.cpp` → `crates/np-app/src/app/app_dock_drop.rs`
+- [x] `src/app/app_dock_drop.cpp` → `crates/np-app/src/app/app_dock_drop.rs`（Dock 排序提交、外部分组落地、外部映射执行、Dock 项目拖回桌面；文件夹弹窗交接待弹窗套件）
 - [x] `src/app/app_dock_launch.cpp` → `crates/np-app/src/app/app_dock_launch.rs`
 - [~] `src/app/app_dock_layout.cpp` → `crates/np-app/src/app/app_dock_layout.rs`（工作区预留/失效已移，Dock 容器绘制待移）
 - [x] `src/app/app_dock_menu.cpp` → `crates/np-app/src/app/app_dock_menu.rs`
@@ -71,7 +71,7 @@
 - [~] `src/app/app_message_dispatch.cpp` → 并入 `desktop_app.rs` 的 `handle_message`（指针/键盘/滚轮/右键已移，Dock/Lua/快捷导航分支待移）
 - [~] `src/app/app_navigation_render.cpp` → `crates/np-app/src/app/app_navigation_render.rs`（翻页按钮与换页通知已移，动画叠加层待移）
 - [~] `src/app/app_ole_drop_routing.cpp` → `crates/np-app/src/app/app_ole_drop_routing.rs`（桌面表层/外部窗口判定、悬停点、效果选择与坐标转换完成；浮动 Dock/快捷导航/背景合成窗口归属待对应套件）
-- [~] `src/app/app_ole_drop_session.cpp` → `crates/np-app/src/app/app_ole_drop_session.rs`（自拖与外拖的进入/悬停/离开/放置、回收站与文件夹落地、Shell 交接完成；Dock 文件夹弹窗、Dock 映射与 Dock 拖出移除待 Dock 套件）
+- [~] `src/app/app_ole_drop_session.cpp` → `crates/np-app/src/app/app_ole_drop_session.rs`（自拖与外拖的进入/悬停/离开/放置、回收站与文件夹落地、Shell 交接完成、Dock 文件夹交接、外部 Dock 映射、Dock 拖出移除；Dock 文件夹弹窗刷新待弹窗套件）
 - [~] `src/app/app_overlay_render.cpp` → 并入 `app_navigation_render.rs`（翻页提示、隐藏图标/新增组件提示已移，动画缓存待移）
 - [~] `src/app/app_page_grid.cpp` → `crates/np-app/src/app/app_page_grid.rs`（页面映射/翻页/网格尺寸/首末屏锁定/引导组件/图标间距与字号字重设置已移）
 - [ ] `src/app/app_paint.cpp` → `crates/np-app/src/app/app_paint.rs`

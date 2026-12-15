@@ -772,6 +772,31 @@ impl DockHost for DesktopApp {
         &self.dock_settings
     }
 
+    fn commit_dock_drop(
+        &self,
+        source_items: &[*mut dyn crate::core::item::Item],
+        origin: ContainerPtr,
+        target: ContainerPtr,
+        insert_index: usize,
+        mods: i32,
+    ) {
+        if let Some(app) = self.host_mut() {
+            // SAFETY: the dock host is only called while the app owns the
+            // drag session, so the borrowing rules match the legacy raw
+            // pointer list.
+            let items: &[crate::core::item::ItemPtr] =
+                unsafe { std::mem::transmute(source_items) };
+            DesktopApp::commit_dock_drop(
+                app,
+                items,
+                origin,
+                target as *mut crate::core::dock::DockContainer,
+                insert_index,
+                mods,
+            );
+        }
+    }
+
     fn dock_entry_count(&self) -> usize {
         self.dock_entries.len()
     }

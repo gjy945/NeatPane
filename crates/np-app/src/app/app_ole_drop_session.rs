@@ -15,10 +15,13 @@ use windows::Win32::System::Ole::{
     IDropTarget, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE, DROPEFFECT_NONE,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
+use windows::Win32::Graphics::Gdi::InvalidateRect;
+use windows::Win32::System::Diagnostics::Debug::MessageBeep;
 use windows::Win32::UI::Shell::{
     IShellItem, BHID_SFUIObject, FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION,
     SHCreateItemFromParsingName,
 };
+use windows::Win32::UI::WindowsAndMessaging::MB_ICONWARNING;
 
 use crate::app::desktop_app::{wide_z, DesktopApp};
 use crate::core::container::ContainerPtr;
@@ -534,7 +537,26 @@ impl DesktopApp {
                 self.commit_drag_visual_end_before_shell_operation();
             }
 
-            // The Dock drag-out removal branch lands with the Dock suite.
+            if !self.get_dock_drag_out_removal_hint(client_point).is_empty() {
+                let source_items = self.drag_session.items().to_vec();
+                let removed = self.remove_dock_drag_out_items(&source_items);
+                self.clear_selection();
+                self.end_drag_session();
+                if removed {
+                    self.save_layout_slots();
+                    self.rebuild_containers_and_items();
+                    self.layout_items();
+                    if !self.hwnd.0.is_null() {
+                        // SAFETY: plain invalidation of the overlay window.
+                        unsafe {
+                            let _ = InvalidateRect(Some(self.hwnd), None, false);
+                        }
+                    }
+                }
+                // SAFETY: `effect` is a valid out-parameter.
+                unsafe { *effect = DROPEFFECT_MOVE };
+                return HRESULT(0);
+            }
 
             if self.drag_session.target_region() == HitRegion::Handoff {
                 let target_item = self.drag_session.target_slot().and_then(|slot| {
@@ -549,7 +571,58 @@ impl DesktopApp {
                     }
                     _ => std::ptr::null_mut(),
                 };
-                // A Dock collection handoff target lands with the Dock suite.
+                let dock_collection_target = match target_item {
+                    Some(item)
+                        if unsafe { (*item).kind() } == ItemKind::DockEntry =>
+                    {
+                        // SAFETY: kind checked above; the item lives during the drop.
+                        let dock_item = item as *mut crate::core::dock::DockEntryItem;
+                        if unsafe { (*dock_item).entry_type() }
+                            == crate::types::DockEntryType::Collection
+                        {
+                            Some(dock_item)
+                        } else {
+                            None
+                        }
+                    }
+                    _ => None,
+                };
+                if let Some(dock_target) = dock_collection_target {
+                    let source_items = self.drag_session.items().to_vec();
+                    let source_origin = self
+                        .drag_session
+                        .source()
+                        .unwrap_or_else(crate::app::app_host::null_container_ptr);
+                    let executed = self.drop_items_into_dock_collection(
+                        &source_items,
+                        source_origin,
+                        dock_target,
+                        drop_preview_mods,
+                    );
+                    self.save_layout_slots();
+                    self.clear_selection();
+                    self.end_drag_session();
+                    if executed {
+                        self.rebuild_containers_and_items();
+                        self.layout_items();
+                        // `RefreshDockFolderPopup` lands with the folder popup suite.
+                        if !self.hwnd.0.is_null() {
+                            // SAFETY: plain invalidation of the overlay window.
+                            unsafe {
+                                let _ = InvalidateRect(Some(self.hwnd), None, false);
+                            }
+                        }
+                    }
+                    // SAFETY: `effect` is a valid out-parameter.
+                    unsafe {
+                        *effect = if executed {
+                            DROPEFFECT_MOVE
+                        } else {
+                            DROPEFFECT_NONE
+                        };
+                    }
+                    return HRESULT(0);
+                }
 
                 let source_paths = self.drag_session.source_list().file_paths();
                 let recycle_bin_target = !target_desktop_item.is_null()
@@ -891,7 +964,89 @@ impl DesktopApp {
                 None
             };
 
-            // External Dock mapping lands with the Dock suite.
+            let dock_target = target_container.and_then(|container| {
+                if self
+                    .dock_container_ptrs
+                    .iter()
+                    .any(|dock| !dock.is_null() && std::ptr::eq(*dock, container))
+                {
+                    Some(container as *mut crate::core::dock::DockContainer)
+                } else {
+                    None
+                }
+            });
+            if let Some(dock) = dock_target {
+                if self.drag_session.target_region() != HitRegion::Handoff {
+                    // SAFETY: the dock container is owned by the runtime tree.
+                    let dock = unsafe { &*dock };
+                    if !dock.has_capacity(source_items.len()) {
+                        // SAFETY: standard warning beep.
+                        let _ = unsafe { MessageBeep(MB_ICONWARNING) };
+                        // SAFETY: `effect` is a valid out-parameter.
+                        unsafe { *effect = DROPEFFECT_NONE };
+                        self.end_drag_session();
+                        return HRESULT(0);
+                    }
+
+                    // SAFETY: `effect` is a valid out-parameter.
+                    let mapping_effect =
+                        crate::dock_drop_rules::choose_external_mapping_effect(
+                            unsafe { *effect }.0,
+                        );
+                    if mapping_effect == DROPEFFECT_NONE.0 {
+                        // SAFETY: `effect` is a valid out-parameter.
+                        unsafe { *effect = DROPEFFECT_NONE };
+                        self.end_drag_session();
+                        return HRESULT(0);
+                    }
+
+                    let insert_index = dock.get_drop_insert_index(
+                        self.drag_session.target_slot().unwrap_or(std::ptr::null_mut()),
+                        target_region,
+                    );
+                    let existing_keys = self.snapshot_desktop_keys();
+                    let mut desktop_preview = self.build_drop_preview_list_full(
+                        &source_list,
+                        self.desktop_grid_ptr,
+                        None,
+                        HitRegion::Empty,
+                        mods,
+                        client_point,
+                    );
+                    desktop_preview.action = crate::dock_drop_rules::external_mapping_action();
+                    let completion: crate::app::app_shell_file_operation::ShellFileCompletion =
+                        Box::new(move |app, succeeded| {
+                            if !succeeded {
+                                return;
+                            }
+                            let new_keys = app.new_desktop_keys_since(&existing_keys);
+                            app.add_external_items_to_dock(&new_keys, insert_index);
+                            app.save_layout_slots();
+                            app.rebuild_containers_and_items();
+                            app.layout_items();
+                            if !app.hwnd.0.is_null() {
+                                // SAFETY: plain invalidation of the overlay window.
+                                unsafe {
+                                    let _ = InvalidateRect(Some(app.hwnd), None, false);
+                                }
+                            }
+                        });
+                    let executed =
+                        self.execute_drop_pipeline_full(&source_list, &desktop_preview, Some(completion));
+                    if executed {
+                        self.end_drag_session();
+                        if !self.hwnd.0.is_null() {
+                            // SAFETY: plain invalidation of the overlay window.
+                            unsafe {
+                                let _ = InvalidateRect(Some(self.hwnd), None, false);
+                            }
+                        }
+                        // SAFETY: `effect` is a valid out-parameter.
+                        unsafe { *effect = DROPEFFECT(mapping_effect) };
+                        return HRESULT(0);
+                    }
+                }
+            }
 
             let preview = self.build_drop_preview_list_full(
                 &source_list,
