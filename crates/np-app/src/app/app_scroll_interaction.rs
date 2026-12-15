@@ -122,10 +122,35 @@ impl DesktopApp {
                 .update_action_from_mods(mods, default_action);
         }
 
-        // Lua widget panel and quick navigation wheel routing is ported with
-        // those suites.
-
         let delta = wheel_delta(wparam);
+
+        if self.quick_navigation_open {
+            let overlay = self.quick_navigation_rect;
+            if point_inside_rect(&overlay, point) {
+                if self.quick_navigation_initial_jump_open {
+                    self.invalidate_quick_navigation_window(true);
+                    return;
+                }
+                let tabs = self.get_quick_navigation_tabs_rect(overlay);
+                if self.get_quick_navigation_effective_search_text().is_empty()
+                    && point_inside_rect(&tabs, point)
+                {
+                    if point.x >= self.get_quick_navigation_tabs_start(overlay) {
+                        let max_tab_scroll =
+                            self.get_quick_navigation_max_tab_scroll_offset(overlay);
+                        self.quick_navigation_tab_scroll_offset =
+                            (self.quick_navigation_tab_scroll_offset - delta / 2)
+                                .clamp(0, max_tab_scroll);
+                    }
+                } else {
+                    let max_scroll = self.get_quick_navigation_max_scroll_offset(overlay);
+                    self.quick_navigation_scroll_offset =
+                        (self.quick_navigation_scroll_offset - delta / 2).clamp(0, max_scroll);
+                }
+                self.invalidate_quick_navigation_window(true);
+                return;
+            }
+        }
 
         // Dock wheel scrolling.
         let dock = self.get_dock_container_at_point(point);

@@ -2,9 +2,7 @@
 //! press handling; popup/Lua layers land with their subsystems).
 
 use windows::Win32::Foundation::{LPARAM, POINT, RECT, WPARAM};
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, ReleaseCapture, SetCapture, VK_LBUTTON,
-};
+use windows::Win32::UI::Input::KeyboardAndMouse::SetCapture;
 
 use crate::app::desktop_app::{
     DesktopApp, DockWindowVisualState, FloatingDockCloseFocusPolicy, WidgetAction,
@@ -575,11 +573,67 @@ impl DesktopApp {
 
     /// Legacy `OnMiddleButtonDown`.
     pub(crate) unsafe fn on_middle_button_down(&mut self, _wp: WPARAM, lp: LPARAM) {
-        let _ = VK_LBUTTON;
-        let _ = GetAsyncKeyState;
-        let _ = ReleaseCapture;
-        let _ = pt_in_rect;
-        let _ = point_from_lparam(lp);
-        // Middle-button widget moves land with the pointer subsystem pass.
+        if !self.rename_edit.is_invalid()
+            || self.mouse_down
+            || self.drag_session.is_active()
+            || self.widget_action != WidgetAction::None
+        {
+            return;
+        }
+
+        let pt = point_from_lparam(lp);
+        if self.quick_navigation_open {
+            return;
+        }
+        if self.get_dock_container_at_point(pt).is_some() {
+            return;
+        }
+        if self.is_collection_popup_interactive() && self.popup_widget_index < self.widgets.len() {
+            let popup_widget = self.widgets[self.popup_widget_index].clone();
+            let popup = self.get_collection_popup_rect(&popup_widget);
+            if pt_in_rect(&popup, pt) {
+                return;
+            }
+            self.close_collection_popup(true);
+        }
+
+        let Some((widget_index, _hit)) = self.hit_test_widget_at(pt) else {
+            return;
+        };
+
+        unsafe { self.restore_interaction_input_focus() };
+        self.select_widget_only(widget_index);
+        self.mouse_down = true;
+        self.mouse_down_point = pt;
+        self.mouse_down_hit = None;
+        self.mouse_down_widget_index = widget_index;
+        self.marquee_active = false;
+        self.marquee_widget_index = usize::MAX;
+        self.marquee_dock_folder_popup = false;
+        self.pending_ctrl_toggle_desktop_index = usize::MAX;
+        self.pending_ctrl_toggle_widget_item = None;
+        self.widget_action = WidgetAction::PendingMove;
+        self.middle_button_widget_move = true;
+        self.invalidate_drag_static_scene();
+        self.widget_drag_original_cell = self.widgets[widget_index].grid_cell.clone();
+        self.widget_drag_original_span = self.widgets[widget_index].grid_span;
+        self.widget_preview_cell = self.widget_drag_original_cell.clone();
+        self.widget_preview_span = self.widget_drag_original_span;
+        self.drag_group_origin_x = self.widgets[widget_index].bounds.left;
+        self.drag_group_origin_y = self.widgets[widget_index].bounds.top;
+        // SAFETY: captures the pointer stream for the move gesture.
+        unsafe {
+            let _ = SetCapture(self.hwnd);
+        }
+        if !self.hwnd.0.is_null() {
+            // SAFETY: plain invalidation of the overlay window.
+            unsafe {
+                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
+                    Some(self.hwnd),
+                    None,
+                    false,
+                );
+            }
+        }
     }
 }

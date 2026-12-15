@@ -1602,6 +1602,9 @@ impl DesktopApp {
                     self.toggle_desktop_icons_visibility();
                     return LRESULT(0);
                 }
+                if self.quick_navigation_open && self.handle_quick_navigation_click(point) {
+                    return LRESULT(0);
+                }
                 if unsafe { self.handle_dock_double_click(point, wparam, lparam) } {
                     return LRESULT(0);
                 }
