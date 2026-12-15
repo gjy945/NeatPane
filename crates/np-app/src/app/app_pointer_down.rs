@@ -81,6 +81,73 @@ impl DesktopApp {
         self.popup_drag_target_slot = None;
         self.pending_guide_action = WidgetHit::None;
 
+        if !self.lua_widget_panel_request.widget_id.is_empty()
+            && self.lua_widget_panel_animation.is_interactive()
+        {
+            let panel = self.get_lua_widget_panel_rect();
+            if !pt_in_rect(&panel, pt) {
+                let widget_id = self.lua_widget_panel_request.widget_id.clone();
+                self.close_lua_widget_panel(&widget_id, "outside");
+            } else {
+                unsafe { self.restore_interaction_input_focus() };
+                let close_rect = self.get_lua_widget_panel_close_rect();
+                if pt_in_rect(&close_rect, pt) {
+                    let widget_id = self.lua_widget_panel_request.widget_id.clone();
+                    self.close_lua_widget_panel(&widget_id, "close");
+                    return;
+                }
+                let content = self.get_lua_widget_panel_content_rect();
+                if !pt_in_rect(&content, pt) {
+                    return;
+                }
+                let local_x = pt.x - content.left;
+                let local_y = pt.y - content.top;
+                let widget_id = self.lua_widget_panel_request.widget_id.clone();
+                if let Some(engine) = self.widget_engine.as_mut() {
+                    if engine.has_focused_host_input()
+                        && !engine.is_focused_host_input_at(&widget_id, local_x, local_y)
+                    {
+                        engine.blur_host_input(false);
+                    }
+                }
+                self.mouse_down = true;
+                self.mouse_down_point = pt;
+                self.lua_widget_panel_mouse_down = true;
+                // SAFETY: captures the pointer for the panel drag.
+                unsafe {
+                    let _ = SetCapture(self.hwnd);
+                }
+                if let Some(engine) = self.widget_engine.as_mut() {
+                    let handled = engine.handle_host_ui_pointer(
+                        &widget_id, local_x, local_y, 0, false,
+                    );
+                    if !handled {
+                        engine.invoke_mouse_event(
+                            &widget_id,
+                            "onPanelMouseDown",
+                            local_x,
+                            local_y,
+                            1,
+                            0,
+                        );
+                    }
+                }
+                // SAFETY: parks the IME at the host input position.
+                unsafe { self.update_host_input_ime_position() };
+                if !self.hwnd.0.is_null() {
+                    // SAFETY: plain invalidation of the panel rectangle.
+                    unsafe {
+                        let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
+                            Some(self.hwnd),
+                            Some(&panel),
+                            false,
+                        );
+                    }
+                }
+                return;
+            }
+        }
+
         // Resolve the Dock entry under the press before the popup-close pass so a
         // press on the collection's own Dock icon toggles it instead of reopening.
         let point_dock = self.get_dock_container_at_point(pt);

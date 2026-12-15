@@ -279,6 +279,7 @@ impl DesktopApp {
     /// Legacy `ResetCompositionRenderCaches`.
     pub(crate) fn reset_composition_render_caches(&mut self) {
         self.composition_render_recovery_pending = false;
+        self.reset_lua_widget_panel_animation_cache();
     }
 
     /// Legacy `RecoverCompositionRenderFailure`.
@@ -569,6 +570,21 @@ impl DesktopApp {
         // A target resolved inside the open popup stays visible above it while
         // every other target remains covered by the popup.
         unsafe { self.draw_popup_drop_preview_layer(context, hidden_mode) };
+        if !self.rendering_floating_dock
+            && !self.lua_widget_panel_request.widget_id.is_empty()
+        {
+            let mut render_lua_panel = !hidden_mode;
+            if hidden_mode {
+                render_lua_panel = self
+                    .widgets
+                    .iter()
+                    .find(|widget| widget.id == self.lua_widget_panel_request.widget_id)
+                    .is_some_and(|widget| widget.keep_when_desktop_hidden);
+            }
+            if render_lua_panel {
+                self.draw_lua_widget_panel(context, true);
+            }
+        }
         unsafe { self.draw_dynamic_overlays(context, hidden_mode) };
         if hidden_mode && self.show_hidden_hint {
             unsafe { self.draw_hidden_hint_overlay(context) };

@@ -1078,6 +1078,16 @@ impl DesktopApp {
             if !widget.keep_when_desktop_hidden {
                 continue;
             }
+            if self.lua_widget_panel_request.widget_id == widget.id
+                && self.lua_widget_panel_animation.is_interactive()
+            {
+                let panel = self.get_lua_widget_panel_rect();
+                if !crate::utils::is_rect_empty_rect(&panel)
+                    && point_inside_rect(&panel, point)
+                {
+                    return true;
+                }
+            }
             if self.hit_test_standalone_widget_index(point) == Some(widget_index) {
                 return true;
             }

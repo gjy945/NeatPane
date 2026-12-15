@@ -49,6 +49,8 @@ pub mod app_layout;
 pub mod app_lifecycle;
 pub mod app_quick_navigation_layout;
 pub mod app_lua_bridge;
+pub mod app_lua_panel;
+pub mod app_lua_panel_render;
 pub mod app_quick_navigation_interaction;
 pub mod app_quick_navigation_messages;
 pub mod app_quick_navigation_model;

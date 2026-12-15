@@ -617,4 +617,152 @@ impl DesktopApp {
         self.popup_animation_completion_token = token;
         true
     }
+
+    /// Legacy `UpdateLuaWidgetPanelCompositionAnimation`.
+    pub(crate) fn update_lua_widget_panel_composition_animation(&mut self, commit: bool) -> bool {
+        if !self.lua_widget_panel_animation_overlay.active {
+            return false;
+        }
+        let visual = self.lua_widget_panel_animation.get_visual();
+        let panel = self.get_lua_widget_panel_rect();
+        let anchor = POINT {
+            x: self
+                .lua_widget_panel_anchor_point
+                .x
+                .clamp(panel.left, panel.right),
+            y: self
+                .lua_widget_panel_anchor_point
+                .y
+                .clamp(panel.top, panel.bottom),
+        };
+        if !Self::update_composition_animation_overlay(
+            &mut self.lua_widget_panel_animation_overlay,
+            visual.scale,
+            anchor,
+            if visual.visible { 1.0 } else { 0.0 },
+            false,
+        ) {
+            return false;
+        }
+        !commit || self.commit_composition_animation_frame()
+    }
+
+    /// Legacy `StartLuaWidgetPanelCompositionAnimation`.
+    pub(crate) fn start_lua_widget_panel_composition_animation(&mut self) -> bool {
+        if !self.lua_widget_panel_animation_overlay.active
+            || !self.lua_widget_panel_animation.is_animating()
+        {
+            return false;
+        }
+        if self.lua_widget_panel_animation_completion_token != 0 {
+            self.scheduler
+                .cancel(self.lua_widget_panel_animation_completion_token);
+        }
+        self.lua_widget_panel_animation_completion_token = 0;
+
+        let visual = self.lua_widget_panel_animation.get_visual();
+        let opening = self.lua_widget_panel_animation.is_interactive();
+        let remaining = if opening {
+            1.0 - visual.progress
+        } else {
+            visual.progress
+        };
+        let duration = (remaining
+            * if opening {
+                crate::popup_animation_rules::OPEN_DURATION_MS as f32
+            } else {
+                crate::popup_animation_rules::CLOSE_DURATION_MS as f32
+            })
+        .round()
+        .max(1.0) as u32;
+        let panel = self.get_lua_widget_panel_rect();
+        let anchor = POINT {
+            x: self
+                .lua_widget_panel_anchor_point
+                .x
+                .clamp(panel.left, panel.right),
+            y: self
+                .lua_widget_panel_anchor_point
+                .y
+                .clamp(panel.top, panel.bottom),
+        };
+        let device = self.dcomp_device.clone();
+        if !Self::animate_composition_animation_overlay(
+            &mut self.lua_widget_panel_animation_overlay,
+            device.as_ref(),
+            visual.scale,
+            if opening {
+                1.0
+            } else {
+                crate::popup_animation_rules::MINIMUM_SCALE
+            },
+            anchor,
+            1.0,
+            1.0,
+            duration,
+        ) || !self.commit_composition_animation_frame()
+        {
+            return false;
+        }
+
+        let app_ptr = self.self_ptr.get();
+        if app_ptr.is_null() {
+            return false;
+        }
+        let token = self.scheduler.schedule_once(
+            duration.saturating_add(2),
+            Some(Box::new(move |token| {
+                // SAFETY: `self_ptr` is set once after boxing and never moves.
+                let app = unsafe { &mut *app_ptr };
+                if app.lua_widget_panel_animation_completion_token != token {
+                    return;
+                }
+                app.lua_widget_panel_animation_completion_token = 0;
+                app.lua_widget_panel_animation_compositor_driven = false;
+                app.lua_widget_panel_animation.advance(
+                    UiAnimationScheduler::monotonic_milliseconds().max(0.0) as u64,
+                );
+                if app.lua_widget_panel_animation.is_animating() {
+                    if app.start_lua_widget_panel_composition_animation() {
+                        return;
+                    }
+                    app.ensure_ui_animation_frame();
+                    return;
+                }
+                if app.lua_widget_panel_animation.is_hidden() {
+                    app.finalize_close_lua_widget_panel();
+                    return;
+                }
+                let dirty = app.lua_widget_panel_animation_cache_rect;
+                if DesktopApp::prepare_composition_animation_overlay_retirement(
+                    &mut app.lua_widget_panel_animation_overlay,
+                    dirty,
+                ) {
+                    app.clear_desktop_behind_composition_animation(dirty);
+                }
+                app.reset_lua_widget_panel_animation_cache();
+                if !app.hwnd.0.is_null()
+                    && unsafe {
+                        windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(app.hwnd)).as_bool()
+                    }
+                {
+                    // SAFETY: plain invalidation of the overlay window.
+                    let _ = unsafe {
+                        windows::Win32::Graphics::Gdi::InvalidateRect(
+                            Some(app.hwnd),
+                            Some(&dirty),
+                            false,
+                        )
+                    };
+                }
+            })),
+        );
+        if token == 0 {
+            self.lua_widget_panel_animation_compositor_driven = false;
+            return false;
+        }
+        self.lua_widget_panel_animation_compositor_driven = true;
+        self.lua_widget_panel_animation_completion_token = token;
+        true
+    }
 }

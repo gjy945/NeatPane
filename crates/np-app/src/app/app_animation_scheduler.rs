@@ -11,10 +11,75 @@ impl DesktopApp {
     /// Legacy `EnsureUiAnimationFrame`.
     pub(crate) fn ensure_ui_animation_frame(&mut self) {
         self.ensure_popup_animation_frame();
+        self.ensure_lua_widget_panel_animation_frame();
         self.ensure_quick_navigation_animation_frame();
         self.ensure_pointer_recovery_frame();
         self.ensure_dock_bounce_animation_frame();
         self.ensure_page_notify_animation_frame();
+    }
+
+    /// Lua widget panel track of legacy `EnsureUiAnimationFrame`.
+    fn ensure_lua_widget_panel_animation_frame(&mut self) {
+        if self.lua_widget_panel_animation_frame_token != 0
+            || !self.lua_widget_panel_animation.is_animating()
+            || self.lua_widget_panel_animation_compositor_driven
+        {
+            return;
+        }
+        let app_ptr = self.self_ptr.get();
+        if app_ptr.is_null() {
+            return;
+        }
+        let token = self.scheduler.start_animation(
+            UiAnimationSurface::Popup,
+            Some(Box::new(move |now_milliseconds| {
+                // SAFETY: `self_ptr` is set once after boxing and never moves.
+                let app = unsafe { &mut *app_ptr };
+                let tick = if now_milliseconds > 0.0 {
+                    now_milliseconds.floor() as u64
+                } else {
+                    0
+                };
+                app.lua_widget_panel_animation.advance(tick);
+                if !app.lua_widget_panel_animation.is_animating()
+                    && app.lua_widget_panel_animation.is_hidden()
+                {
+                    app.finalize_close_lua_widget_panel();
+                } else if !app.hwnd.0.is_null()
+                    && unsafe {
+                        windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(app.hwnd)).as_bool()
+                    }
+                {
+                    if !app.lua_widget_panel_animation.is_animating() {
+                        let dirty = app.lua_widget_panel_animation_cache_rect;
+                        if DesktopApp::prepare_composition_animation_overlay_retirement(
+                            &mut app.lua_widget_panel_animation_overlay,
+                            dirty,
+                        ) {
+                            app.clear_desktop_behind_composition_animation(dirty);
+                        }
+                        app.reset_lua_widget_panel_animation_cache();
+                        // SAFETY: plain invalidation of the overlay window.
+                        let _ = unsafe { InvalidateRect(Some(app.hwnd), Some(&dirty), false) };
+                    } else if app.update_lua_widget_panel_composition_animation(false) {
+                        let _ = app.commit_composition_animation_frame();
+                    } else {
+                        let mut dirty = app.get_lua_widget_panel_rect();
+                        crate::app::app_rename_editor::inflate_rect(&mut dirty, 3, 3);
+                        // SAFETY: plain invalidation of the overlay window.
+                        let _ = unsafe { InvalidateRect(Some(app.hwnd), Some(&dirty), false) };
+                    }
+                }
+
+                let keep = app.lua_widget_panel_animation.is_animating()
+                    && !app.lua_widget_panel_animation_compositor_driven;
+                if !keep {
+                    app.lua_widget_panel_animation_frame_token = 0;
+                }
+                keep
+            })),
+        );
+        self.lua_widget_panel_animation_frame_token = token;
     }
 
     /// Page-notify fade track of legacy `EnsureUiAnimationFrame`.

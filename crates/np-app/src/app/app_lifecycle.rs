@@ -49,6 +49,11 @@ impl DesktopApp {
         if !self.lua_inline_edit.is_invalid() {
             self.commit_lua_inline_text_edit(false);
         }
+        if !self.lua_widget_panel_request.widget_id.is_empty() {
+            self.finalize_close_lua_widget_panel();
+        } else {
+            self.lua_widget_panel_animation.reset_hidden();
+        }
         self.desktop_backdrop_compositor.borrow_mut().reset();
         self.desktop_passthrough_hold_active = false;
         if !self.hwnd.0.is_null() && unsafe { IsWindow(Some(self.hwnd)).as_bool() } {

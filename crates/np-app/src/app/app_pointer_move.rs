@@ -48,6 +48,42 @@ impl DesktopApp {
         self.update_collection_popup_dwell(current);
         self.update_collection_group_tab_dwell(current);
 
+        if self.lua_widget_panel_mouse_down
+            && !self.lua_widget_panel_request.widget_id.is_empty()
+        {
+            let widget_id = self.lua_widget_panel_request.widget_id.clone();
+            let content = self.get_lua_widget_panel_content_rect();
+            let local_x = current.x - content.left;
+            let local_y = current.y - content.top;
+            if let Some(engine) = self.widget_engine.as_mut() {
+                let handled =
+                    engine.handle_host_input_pointer_move(&widget_id, local_x, local_y);
+                if !handled && pt_in_rect(&content, current) {
+                    engine.invoke_mouse_event(
+                        &widget_id,
+                        "onPanelMouseMove",
+                        local_x,
+                        local_y,
+                        1,
+                        0,
+                    );
+                }
+            }
+            // SAFETY: parks the IME at the host input position.
+            unsafe { self.update_host_input_ime_position() };
+            if !self.hwnd.0.is_null() {
+                // SAFETY: plain invalidation of the overlay window.
+                unsafe {
+                    let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
+                        Some(self.hwnd),
+                        None,
+                        false,
+                    );
+                }
+            }
+            return;
+        }
+
         // Drag start once a selected item is moved past the threshold.
         if !self.drag_session.is_active() && self.mouse_down && self.mouse_down_hit.is_some() {
             // SAFETY: the mouse-down hit points into the live runtime tree.

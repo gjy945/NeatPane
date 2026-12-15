@@ -33,6 +33,52 @@ pub struct LuaDesktopItemInfo {
     pub selected: bool,
 }
 
+/// Legacy `LuaWidgetTheme`: widget styling reported by the Lua runtime.
+#[derive(Clone, Debug)]
+pub struct LuaWidgetTheme {
+    pub bg: i32,
+    pub border: i32,
+    pub alpha: f32,
+    pub border_alpha: f32,
+    pub gradient_end_a: f32,
+    pub corner_radius: f32,
+    pub content_theme: i32,
+}
+
+impl Default for LuaWidgetTheme {
+    fn default() -> Self {
+        Self {
+            bg: 0x151A21,
+            border: 0xFFFFFF,
+            alpha: 0.36,
+            border_alpha: 0.40,
+            gradient_end_a: 0.65,
+            corner_radius: 12.0,
+            content_theme: 0,
+        }
+    }
+}
+
+/// Legacy `LuaWidgetPanelRequest`: panel opened by a Lua widget.
+#[derive(Clone, Debug)]
+pub struct LuaWidgetPanelRequest {
+    pub widget_id: String,
+    pub title: String,
+    pub width: i32,
+    pub height: i32,
+}
+
+impl Default for LuaWidgetPanelRequest {
+    fn default() -> Self {
+        Self {
+            widget_id: String::new(),
+            title: String::new(),
+            width: 520,
+            height: 620,
+        }
+    }
+}
+
 /// Legacy `LuaInlineTextEditRequest`: inline editor requested by a script.
 #[derive(Clone, Debug)]
 pub struct LuaInlineTextEditRequest {
@@ -121,6 +167,86 @@ impl WidgetEngine {
     #[must_use]
     pub fn get_system_snapshot_error(&self) -> String {
         String::new()
+    }
+
+    /// Legacy `EnsureWidgetLoaded`.
+    pub fn ensure_widget_loaded(&mut self, widget_id: &str, _package_id: &str) -> bool {
+        self.widgets.iter().any(|widget| widget.widget_id == widget_id)
+    }
+
+    /// Legacy `RuntimeGetWidgetTheme`.
+    #[must_use]
+    pub fn runtime_get_widget_theme(&self, _widget_id: &str) -> LuaWidgetTheme {
+        LuaWidgetTheme::default()
+    }
+
+    /// Legacy `RenderWidgetPanel`.
+    pub fn render_widget_panel(
+        &mut self,
+        _widget_id: &str,
+        _context: &windows::Win32::Graphics::Direct2D::ID2D1DeviceContext,
+        _content: RECT,
+    ) -> bool {
+        false
+    }
+
+    /// Legacy `InvokeMouseEvent`.
+    pub fn invoke_mouse_event(
+        &mut self,
+        _widget_id: &str,
+        _callback_name: &str,
+        _x: i32,
+        _y: i32,
+        _width: i32,
+        _height: i32,
+    ) {
+    }
+
+    /// Legacy `BlurHostInput`.
+    pub fn blur_host_input(&mut self, _cancel: bool) {}
+
+    /// Legacy `HasFocusedHostInput`.
+    #[must_use]
+    pub fn has_focused_host_input(&self) -> bool {
+        false
+    }
+
+    /// Legacy `IsFocusedHostInputAt`.
+    #[must_use]
+    pub fn is_focused_host_input_at(&self, _widget_id: &str, _x: i32, _y: i32) -> bool {
+        false
+    }
+
+    /// Legacy `HandleHostUiPointer`.
+    pub fn handle_host_ui_pointer(
+        &mut self,
+        _widget_id: &str,
+        _x: i32,
+        _y: i32,
+        _button: i32,
+        _pressed: bool,
+    ) -> bool {
+        false
+    }
+
+    /// Legacy `HandleHostInputPointerMove`.
+    pub fn handle_host_input_pointer_move(
+        &mut self,
+        _widget_id: &str,
+        _x: i32,
+        _y: i32,
+    ) -> bool {
+        false
+    }
+
+    /// Legacy `HandleHostInputPointerUp`.
+    pub fn handle_host_input_pointer_up(
+        &mut self,
+        _widget_id: &str,
+        _x: i32,
+        _y: i32,
+    ) -> bool {
+        false
     }
 
     pub fn install_and_verify_widget_package(

@@ -170,7 +170,10 @@ impl DesktopApp {
 
     /// Legacy `Escape` cascade for the ported subsystems.
     fn handle_escape_key(&mut self) {
-        if self.is_collection_popup_interactive() {
+        if !self.lua_widget_panel_request.widget_id.is_empty() {
+            let widget_id = self.lua_widget_panel_request.widget_id.clone();
+            self.close_lua_widget_panel(&widget_id, "escape");
+        } else if self.is_collection_popup_interactive() {
             self.close_collection_popup(true);
         } else if self.keyboard_nav_inside_widget {
             self.exit_widget();

@@ -734,6 +734,20 @@ pub struct DesktopApp {
     pub(crate) popup_animation_render_cache: crate::app::drag_render_cache::DragRenderCache,
     pub(crate) popup_animation_cache_rect: RECT,
     pub(crate) popup_animation_frame_token: crate::ui_animation_scheduler::UiScheduleToken,
+    pub(crate) lua_widget_panel_request: crate::widget_engine::LuaWidgetPanelRequest,
+    pub(crate) lua_widget_panel_animation: crate::popup_animation_rules::State,
+    pub(crate) lua_widget_panel_animation_render_cache:
+        crate::app::drag_render_cache::DragRenderCache,
+    pub(crate) lua_widget_panel_animation_cache_rect: RECT,
+    pub(crate) lua_widget_panel_animation_overlay: UiCompositionAnimationOverlay,
+    pub(crate) lua_widget_panel_animation_completion_token:
+        crate::ui_animation_scheduler::UiScheduleToken,
+    pub(crate) lua_widget_panel_animation_compositor_driven: bool,
+    pub(crate) lua_widget_panel_animation_frame_token:
+        crate::ui_animation_scheduler::UiScheduleToken,
+    pub(crate) lua_widget_panel_rect: RECT,
+    pub(crate) lua_widget_panel_anchor_point: POINT,
+    pub(crate) lua_widget_panel_mouse_down: bool,
     pub(crate) popup_dwell_controller: crate::app::popup_dwell_controller::PopupDwellController,
     pub(crate) collection_group_tab_dwell_widget_index: usize,
     pub(crate) collection_group_tab_dwell_id: String,
@@ -1271,6 +1285,18 @@ impl DesktopApp {
             popup_animation_render_cache: crate::app::drag_render_cache::DragRenderCache::default(),
             popup_animation_cache_rect: RECT::default(),
             popup_animation_frame_token: 0,
+            lua_widget_panel_request: crate::widget_engine::LuaWidgetPanelRequest::default(),
+            lua_widget_panel_animation: crate::popup_animation_rules::State::default(),
+            lua_widget_panel_animation_render_cache:
+                crate::app::drag_render_cache::DragRenderCache::default(),
+            lua_widget_panel_animation_cache_rect: RECT::default(),
+            lua_widget_panel_animation_overlay: UiCompositionAnimationOverlay::default(),
+            lua_widget_panel_animation_completion_token: 0,
+            lua_widget_panel_animation_compositor_driven: false,
+            lua_widget_panel_animation_frame_token: 0,
+            lua_widget_panel_rect: RECT::default(),
+            lua_widget_panel_anchor_point: POINT { x: 0, y: 0 },
+            lua_widget_panel_mouse_down: false,
             popup_dwell_controller: crate::app::popup_dwell_controller::PopupDwellController::new(),
             collection_group_tab_dwell_widget_index: usize::MAX,
             collection_group_tab_dwell_id: String::new(),
@@ -1595,6 +1621,7 @@ impl DesktopApp {
                     && !self.middle_button_widget_move
                     && !self.drag_session.is_active()
                     && self.widget_action == WidgetAction::None
+                    && !self.lua_widget_panel_mouse_down
                 {
                     if self.is_point_on_retained_element(POINT {
                         x: self.last_mouse_point.x,
@@ -1646,6 +1673,7 @@ impl DesktopApp {
                     && !self.mouse_down
                     && !self.drag_session.is_active()
                     && self.widget_action == WidgetAction::None
+                    && !self.lua_widget_panel_mouse_down
                 {
                     return LRESULT(0);
                 }

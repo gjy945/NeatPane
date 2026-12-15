@@ -102,7 +102,8 @@ impl DesktopApp {
             self.mouse_down,
             self.drag_session.is_active(),
             self.widget_action != WidgetAction::None
-                || self.middle_button_widget_move,
+                || self.middle_button_widget_move
+                || self.lua_widget_panel_mouse_down,
         ) {
             self.last_mouse_point = POINT {
                 x: i32::MIN,
@@ -152,7 +153,9 @@ impl DesktopApp {
             owns_capture,
             self.mouse_down,
             self.drag_session.is_active(),
-            self.widget_action != WidgetAction::None || self.middle_button_widget_move,
+            self.widget_action != WidgetAction::None
+                || self.middle_button_widget_move
+                || self.lua_widget_panel_mouse_down,
         ) {
             // Do not mark this foreground state as reconciled. The periodic
             // fallback will retry after the active interaction has ended.
@@ -515,7 +518,55 @@ impl DesktopApp {
         let mut commit_visual_before_drop = false;
         self.hide_drag_hint_window();
 
-        // Lua-panel and search-pointer release branches land with their suites.
+        if self.lua_widget_panel_mouse_down
+            && !self.lua_widget_panel_request.widget_id.is_empty()
+        {
+            let widget_id = self.lua_widget_panel_request.widget_id.clone();
+            let content = self.get_lua_widget_panel_content_rect();
+            let local_x = up_point.x - content.left;
+            let local_y = up_point.y - content.top;
+            if let Some(engine) = self.widget_engine.as_mut() {
+                let host_input_handled =
+                    engine.handle_host_input_pointer_up(&widget_id, local_x, local_y);
+                if !host_input_handled && pt_in_rect(&content, up_point) {
+                    engine.invoke_mouse_event(
+                        &widget_id,
+                        "onPanelMouseUp",
+                        local_x,
+                        local_y,
+                        1,
+                        0,
+                    );
+                    engine.invoke_mouse_event(
+                        &widget_id,
+                        "onPanelClick",
+                        local_x,
+                        local_y,
+                        1,
+                        0,
+                    );
+                }
+            }
+            self.lua_widget_panel_mouse_down = false;
+            self.mouse_down = false;
+            // SAFETY: releases the pointer capture owned by the press.
+            let _ = unsafe { ReleaseCapture() };
+            // SAFETY: parks the IME at the host input position.
+            unsafe { self.update_host_input_ime_position() };
+            if !self.hwnd.0.is_null() {
+                // SAFETY: plain invalidation of the overlay window.
+                unsafe {
+                    let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
+                        Some(self.hwnd),
+                        None,
+                        false,
+                    );
+                }
+            }
+            return;
+        }
+
+        // Search-pointer release branches land with their suites.
 
         // Guide buttons open modal UI only after the initiating click releases.
         if self.pending_guide_action != WidgetHit::None {

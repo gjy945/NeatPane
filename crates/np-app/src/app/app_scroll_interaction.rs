@@ -124,6 +124,44 @@ impl DesktopApp {
 
         let delta = wheel_delta(wparam);
 
+        if !self.lua_widget_panel_request.widget_id.is_empty()
+            && self.lua_widget_panel_animation.is_interactive()
+        {
+            let content = self.get_lua_widget_panel_content_rect();
+            if point_inside_rect(&content, point) {
+                let widget_id = self.lua_widget_panel_request.widget_id.clone();
+                let local_x = point.x - content.left;
+                let local_y = point.y - content.top;
+                if let Some(engine) = self.widget_engine.as_mut() {
+                    let handled =
+                        engine.handle_host_ui_pointer(&widget_id, local_x, local_y, delta, true);
+                    if !handled {
+                        engine.invoke_mouse_event(
+                            &widget_id,
+                            "onPanelWheel",
+                            local_x,
+                            local_y,
+                            0,
+                            delta,
+                        );
+                    }
+                }
+                // SAFETY: parks the IME at the host input position.
+                unsafe { self.update_host_input_ime_position() };
+                if !self.hwnd.0.is_null() {
+                    // SAFETY: plain invalidation of the overlay window.
+                    unsafe {
+                        let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
+                            Some(self.hwnd),
+                            None,
+                            false,
+                        );
+                    }
+                }
+            }
+            return;
+        }
+
         if self.quick_navigation_open {
             let overlay = self.quick_navigation_rect;
             if point_inside_rect(&overlay, point) {
