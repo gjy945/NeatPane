@@ -138,7 +138,7 @@ impl DesktopApp {
                 }
                 let hotkey_id = wparam.0 as i32;
                 if hotkey_id == QUICK_NAVIGATION_HOTKEY_ID {
-                    // ToggleQuickNavigation is ported with its suite.
+                    self.toggle_quick_navigation();
                 } else if hotkey_id == FLOATING_DOCK_HOTKEY_ID {
                     unsafe { self.toggle_floating_dock() };
                 } else if hotkey_id == DESKTOP_PASSTHROUGH_HOTKEY_ID {

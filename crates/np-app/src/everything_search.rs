@@ -306,7 +306,7 @@ fn list2_date_modified(bytes: &[u8], index: usize) -> Option<FILETIME> {
     })
 }
 
-fn file_name_from_path(path: &str) -> String {
+pub(crate) fn file_name_from_path(path: &str) -> String {
     if path.is_empty() {
         return String::new();
     }

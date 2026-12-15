@@ -39,7 +39,7 @@ use crate::types::DesktopItem;
 use crate::utils::to_upper_invariant;
 
 /// `CLSID_ShellLink`.
-const CLSID_SHELL_LINK: windows::core::GUID =
+pub(crate) const CLSID_SHELL_LINK: windows::core::GUID =
     windows::core::GUID::from_u128(0x00021401_0000_0000_c000_000000000046);
 
 fn wide_z(text: &str) -> Vec<u16> {

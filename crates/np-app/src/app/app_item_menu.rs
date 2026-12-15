@@ -281,8 +281,12 @@ impl DesktopApp {
                 }
             }
             CONTEXT_RENAME_COMMAND => {
-                self.begin_rename_selected(dock_rename_anchor);
-                inline_editor_started = true;
+                if keep_quick_navigation_open {
+                    self.begin_quick_navigation_desktop_item_rename(item_index as usize);
+                } else {
+                    self.begin_rename_selected(dock_rename_anchor);
+                }
+                inline_editor_started = !self.rename_edit.is_invalid();
             }
             CONTEXT_CUT_COMMAND | CONTEXT_COPY_COMMAND => {
                 self.copy_cut_selected_desktop_items(matches!(

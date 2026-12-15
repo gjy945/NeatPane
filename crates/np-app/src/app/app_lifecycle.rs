@@ -89,6 +89,7 @@ impl DesktopApp {
         self.input_hwnd = HWND::default();
         self.destroy_drag_hint_window();
         unsafe { self.destroy_floating_dock_window() };
+        self.destroy_quick_navigation_window();
 
         self.dcomp_surface = None;
         self.dcomp_visual = None;

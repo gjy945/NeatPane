@@ -11,6 +11,7 @@ impl DesktopApp {
     /// Legacy `EnsureUiAnimationFrame`.
     pub(crate) fn ensure_ui_animation_frame(&mut self) {
         self.ensure_popup_animation_frame();
+        self.ensure_quick_navigation_animation_frame();
         self.ensure_pointer_recovery_frame();
         self.ensure_dock_bounce_animation_frame();
         self.ensure_page_notify_animation_frame();
@@ -118,6 +119,44 @@ impl DesktopApp {
             })),
         );
         self.page_notify_animation_frame_token = token;
+    }
+
+    /// Quick-navigation open/close track of legacy `EnsureUiAnimationFrame`.
+    fn ensure_quick_navigation_animation_frame(&mut self) {
+        if self.quick_navigation_animation_frame_token != 0
+            || !self.quick_navigation_animation.is_animating()
+        {
+            return;
+        }
+        let app_ptr = self.self_ptr.get();
+        if app_ptr.is_null() {
+            return;
+        }
+        let token = self.scheduler.start_animation(
+            UiAnimationSurface::QuickNavigation,
+            Some(Box::new(move |now_milliseconds| {
+                // SAFETY: `self_ptr` is set once after boxing and never moves.
+                let app = unsafe { &mut *app_ptr };
+                let tick = if now_milliseconds > 0.0 {
+                    now_milliseconds.floor() as u64
+                } else {
+                    0
+                };
+                app.quick_navigation_animation.advance(tick);
+                app.apply_quick_navigation_animation_frame();
+                if !app.quick_navigation_animation.is_animating()
+                    && app.quick_navigation_animation.is_hidden()
+                {
+                    app.finalize_close_quick_navigation();
+                }
+                let keep = app.quick_navigation_animation.is_animating();
+                if !keep {
+                    app.quick_navigation_animation_frame_token = 0;
+                }
+                keep
+            })),
+        );
+        self.quick_navigation_animation_frame_token = token;
     }
 
     /// Dock launch-bounce track of legacy `EnsureUiAnimationFrame`.
@@ -297,6 +336,10 @@ impl DesktopApp {
         if self.dock_bounce_animation_frame_token != 0 {
             self.scheduler.cancel(self.dock_bounce_animation_frame_token);
             self.dock_bounce_animation_frame_token = 0;
+        }
+        if self.quick_navigation_animation_frame_token != 0 {
+            self.scheduler.cancel(self.quick_navigation_animation_frame_token);
+            self.quick_navigation_animation_frame_token = 0;
         }
         if self.page_notify_animation_frame_token != 0 {
             self.scheduler.cancel(self.page_notify_animation_frame_token);

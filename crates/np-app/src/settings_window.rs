@@ -683,6 +683,11 @@ impl SettingsWindow {
         self.language_changed_callback_ = Some(callback);
     }
 
+    /// Legacy `SyncNavigationSettings`.
+    pub fn sync_navigation_settings(&mut self, settings: NavigationSettings) {
+        self.navigation_settings_ = settings;
+    }
+
     pub fn set_dock_enabled_changed_callback(&mut self, callback: BoolCallback) {
         self.dock_enabled_changed_callback_ = Some(callback);
     }

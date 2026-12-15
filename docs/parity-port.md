@@ -68,7 +68,7 @@
 - [ ] `src/app/app_lua_panel.cpp` → `crates/np-app/src/app/app_lua_panel.rs`
 - [ ] `src/app/app_lua_panel_render.cpp` → `crates/np-app/src/app/app_lua_panel_render.rs`
 - [~] `src/app/app_menu_icons.cpp` → `crates/np-app/src/app/app_menu_icons.rs`（改用 MenuItem 直建与现代菜单选项，HMENU 桥待移）
-- [~] `src/app/app_message_dispatch.cpp` → 并入 `desktop_app.rs` 的 `handle_message`（指针/键盘/滚轮/右键已移，Dock/Lua/快捷导航分支待移）
+- [~] `src/app/app_message_dispatch.cpp` → 并入 `desktop_app.rs` 的 `handle_message`（指针/键盘/滚轮/右键与快捷导航分支已移，Dock/Lua 分支待移）
 - [x] `src/app/app_navigation_render.cpp` → `crates/np-app/src/app/app_navigation_render.rs`（翻页按钮、换页通知、离屏快照与合成叠加动画完成）
 - [~] `src/app/app_ole_drop_routing.cpp` → `crates/np-app/src/app/app_ole_drop_routing.rs`（桌面表层/外部窗口判定、悬停点、效果选择与坐标转换完成；浮动 Dock/快捷导航/背景合成窗口归属待对应套件）
 - [~] `src/app/app_ole_drop_session.cpp` → `crates/np-app/src/app/app_ole_drop_session.rs`（自拖与外拖的进入/悬停/离开/放置、回收站与文件夹落地、Shell 交接完成、Dock 文件夹交接、外部 Dock 映射、Dock 拖出移除；Dock 文件夹弹窗刷新待弹窗套件）
@@ -84,12 +84,12 @@
 - [~] `src/app/app_popup_lifecycle.cpp` → `crates/np-app/src/app/app_popup_lifecycle.rs`（集合弹窗开/关/动画/双击与 Esc 完成；浮动 Dock 重定位完成；Dock 文件夹弹窗打开与合成动画待对应套件）
 - [~] `src/app/app_popup_render.cpp` → `crates/np-app/src/app/app_popup_render.rs`（集合弹窗绘制/缩放动画/滚动条完成；Dock 文件夹弹窗条目与离屏缓存分支待对应套件）
 - [~] `src/app/app_popup_transition.cpp` → `crates/np-app/src/app/app_popup_transition.rs`（集合弹窗打开/几何刷新完成；Dock 文件夹弹窗排序菜单/刷新/提交/拖拽源快照待 Dock/拖拽套件）
-- [ ] `src/app/app_quick_navigation_interaction.cpp` → `crates/np-app/src/app/app_quick_navigation_interaction.rs`
-- [ ] `src/app/app_quick_navigation_layout.cpp` → `crates/np-app/src/app/app_quick_navigation_layout.rs`
-- [ ] `src/app/app_quick_navigation_messages.cpp` → `crates/np-app/src/app/app_quick_navigation_messages.rs`
-- [ ] `src/app/app_quick_navigation_model.cpp` → `crates/np-app/src/app/app_quick_navigation_model.rs`
-- [ ] `src/app/app_quick_navigation_render.cpp` → `crates/np-app/src/app/app_quick_navigation_render.rs`
-- [~] `src/app/app_quick_navigation_window.cpp` → `crates/np-app/src/app/app_quick_navigation_window.rs`
+- [x] `src/app/app_quick_navigation_interaction.cpp` → `crates/np-app/src/app/app_quick_navigation_interaction.rs`
+- [x] `src/app/app_quick_navigation_layout.cpp` → `crates/np-app/src/app/app_quick_navigation_layout.rs`
+- [x] `src/app/app_quick_navigation_messages.cpp` → `crates/np-app/src/app/app_quick_navigation_messages.rs`
+- [x] `src/app/app_quick_navigation_model.cpp` → `crates/np-app/src/app/app_quick_navigation_model.rs`
+- [x] `src/app/app_quick_navigation_render.cpp` → `crates/np-app/src/app/app_quick_navigation_render.rs`
+- [x] `src/app/app_quick_navigation_window.cpp` → `crates/np-app/src/app/app_quick_navigation_window.rs`
 - [~] `src/app/app_rename_begin.cpp` → `crates/np-app/src/app/app_rename_begin.rs`（桌面项/组件/文件夹条目与 dock 锚定重命名完成；dock 弹窗分支待弹窗移植）
 - [~] `src/app/app_rename_commit.cpp` → `crates/np-app/src/app/app_rename_commit.rs`（组件/文件夹条目/桌面项提交与布局键迁移完成；dock 弹窗条目待弹窗移植）
 - [~] `src/app/app_rename_editor.cpp` → `crates/np-app/src/app/app_rename_editor.rs`（编辑框创建/字体/子类与 dock 锚定布局完成；dock 弹窗条目编辑框待弹窗移植）
@@ -98,7 +98,7 @@
 - [~] `src/app/app_render_primitives.cpp` → `crates/np-app/src/app/app_render_primitives.rs`
 - [~] `src/app/app_run.cpp` → `crates/np-app/src/app/app_run.rs`
 - [~] `src/app/app_scene_render.cpp` → `crates/np-app/src/app/app_scene_render.rs`（图标/组件/Dock/拖拽/框选/集合弹窗/组件移动预览与拖放预览层已移；Lua 面板、弹窗内框选动画、页面导航待移）
-- [~] `src/app/app_scroll_interaction.cpp` → `crates/np-app/src/app/app_scroll_interaction.rs`（Dock/组件/集合弹窗滚轮已移，Lua 面板/快捷导航待移）
+- [~] `src/app/app_scroll_interaction.cpp` → `crates/np-app/src/app/app_scroll_interaction.rs`（Dock/组件/集合弹窗/快捷导航面板滚轮已移，Lua 面板待移）
 - [~] `src/app/app_selection_interaction.cpp` → `crates/np-app/src/app/app_selection_interaction.rs`（选择/框选/键盘导航上下文已移，组件内框选选择细节待移）
 - [~] `src/app/app_settings_apply.cpp` → `crates/np-app/src/app/app_settings_apply.rs`（设置应用/保留元素/隐藏提示已移，Lua 面板联动待移）
 - [~] `src/app/app_shell_context_menu.cpp` → `crates/np-app/src/app/app_shell_context_menu.rs`（Shell 右键菜单/重命名删除识别已移，文件夹条目菜单待移）
@@ -112,7 +112,7 @@
 - [~] `src/app/app_widget_grouping.cpp` → `crates/np-app/src/app/app_widget_grouping.rs`（组件创建/分组增删/释放/集合弹窗关闭完成；Lua 引擎加载待对应套件）
 - [~] `src/app/app_widget_placement.cpp` → `crates/np-app/src/app/app_widget_placement.rs`（占位与挤出已移）
 - [~] `src/app/app_widget_refresh.cpp` → `crates/np-app/src/app/app_widget_refresh.rs`（文件夹枚举已移，自动收集待移）
-- [~] `src/app/app_window_dispatch.cpp` → `desktop_app.rs` + `app_window_dispatch.rs`（主窗口/输入窗口/控制窗口过程与消息、IME/按键/字符/热键捕获与销毁清理完成；Lua 宿主输入、快捷导航/浮动 Dock 热键切换与消息过程待对应套件）
+- [~] `src/app/app_window_dispatch.cpp` → `desktop_app.rs` + `app_window_dispatch.rs`（主窗口/输入窗口/控制窗口过程与消息、IME/按键/字符/热键捕获与销毁清理、快捷导航/浮动 Dock 热键切换与快捷导航窗口过程完成；Lua 宿主输入待对应套件）
 - [x] `src/app/desktop_backdrop_compositor.cpp` → `crates/np-app/src/app/desktop_backdrop_compositor.rs`
 - [x] `src/app/desktop_backdrop_compositor.h`（声明，并入对应 `.rs`）
 - [x] `src/app/desktop_backdrop_update_rules.h`（声明，并入对应 `.rs`）

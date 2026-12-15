@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 
+use windows::core::Interface;
 use windows::Win32::Foundation::{POINT, RECT};
 use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 use windows::Win32::Graphics::Direct2D::{
@@ -9,7 +10,6 @@ use windows::Win32::Graphics::Direct2D::{
 };
 use windows::Win32::Graphics::DirectWrite::{
     IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout, DWRITE_WORD_WRAPPING,
-    DWRITE_WORD_WRAPPING_NO_WRAP,
 };
 
 use crate::app::desktop_app::{DesktopApp, DockWindowVisualState as AppDockWindowVisualState};
@@ -1134,18 +1134,24 @@ impl DockHost for DesktopApp {
         rect: RECT,
         format: Option<&IDWriteTextFormat>,
         color: D2D1_COLOR_F,
-        _text_alignment: windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_ALIGNMENT,
-        _paragraph_alignment: windows::Win32::Graphics::DirectWrite::DWRITE_PARAGRAPH_ALIGNMENT,
-        _single_line: bool,
+        text_alignment: windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_ALIGNMENT,
+        paragraph_alignment: windows::Win32::Graphics::DirectWrite::DWRITE_PARAGRAPH_ALIGNMENT,
+        single_line: bool,
     ) {
-        DesktopApp::draw_d2d_text(
+        let Ok(target) = context.cast::<windows::Win32::Graphics::Direct2D::ID2D1RenderTarget>()
+        else {
+            return;
+        };
+        DesktopApp::draw_d2d_text_ellipsis(
             self,
-            context,
+            &target,
             text,
             rect,
             format,
             color,
-            DWRITE_WORD_WRAPPING_NO_WRAP,
+            text_alignment,
+            paragraph_alignment,
+            single_line,
         );
     }
 }

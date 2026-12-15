@@ -491,6 +491,8 @@ impl DesktopApp {
                     let _ = TranslateMessage(&message);
                     DispatchMessageW(&message);
                 }
+                let _ = self.flush_pending_composition_commit();
+                let _ = self.flush_pending_quick_navigation_composition_commit();
                 processed_messages += 1;
             }
             if animation_was_ready
@@ -500,6 +502,8 @@ impl DesktopApp {
                     } == WAIT_OBJECT_0)
             {
                 self.scheduler.dispatch_due();
+                let _ = self.flush_pending_composition_commit();
+                let _ = self.flush_pending_quick_navigation_composition_commit();
             }
         }
         self.scheduler.shutdown();
@@ -551,7 +555,7 @@ impl DesktopApp {
         register(
             QUICK_NAVIGATION_WINDOW_CLASS_NAME,
             CS_DBLCLKS,
-            Some(default_wnd_proc),
+            Some(Self::quick_navigation_wnd_proc),
             self.instance,
         );
         register(

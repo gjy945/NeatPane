@@ -388,10 +388,14 @@ impl DesktopApp {
             }
             CONTEXT_RENAME_COMMAND => {
                 if single_selection {
-                    // Quick Navigation folder-entry rename uses the same
-                    // inline editor target once the Quick Navigation suite
-                    // supplies its window.
-                    self.begin_rename_folder_entry(widget_index, member_index);
+                    if keep_quick_navigation_open {
+                        self.begin_quick_navigation_folder_entry_rename(
+                            widget_index,
+                            member_index,
+                        );
+                    } else {
+                        self.begin_rename_folder_entry(widget_index, member_index);
+                    }
                     inline_editor_started = !self.rename_edit.is_invalid();
                 }
             }
@@ -424,7 +428,7 @@ impl DesktopApp {
         &mut self,
         screen_point: POINT,
         item_index: i32,
-        _keep_quick_navigation_open: bool,
+        keep_quick_navigation_open: bool,
         _dock_rename_anchor: Option<RECT>,
         _dock_mapping_entry_index: Option<usize>,
     ) {
@@ -537,7 +541,11 @@ impl DesktopApp {
             }
 
             if rename_command {
-                self.begin_rename_selected(None);
+                if keep_quick_navigation_open {
+                    self.begin_quick_navigation_desktop_item_rename(item_index as usize);
+                } else {
+                    self.begin_rename_selected(None);
+                }
             } else if delete_command {
                 self.queue_selected_desktop_delete(item_index);
             } else {

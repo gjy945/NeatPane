@@ -5,12 +5,17 @@
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct2D::{ID2D1RenderTarget, D2D1_DRAW_TEXT_OPTIONS_CLIP};
 use windows::Win32::Graphics::DirectWrite::{
-    IDWriteTextLayout, DWRITE_FONT_WEIGHT, DWRITE_LINE_METRICS, DWRITE_LINE_SPACING_METHOD_UNIFORM,
-    DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_METRICS,
-    DWRITE_TEXT_RANGE, DWRITE_WORD_WRAPPING, DWRITE_WORD_WRAPPING_NO_WRAP,
+    IDWriteTextFormat, IDWriteTextLayout, DWRITE_FONT_WEIGHT, DWRITE_LINE_METRICS,
+    DWRITE_LINE_SPACING_METHOD_UNIFORM, DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT,
+    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT,
+    DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_METRICS, DWRITE_TEXT_RANGE, DWRITE_TRIMMING,
+    DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING, DWRITE_WORD_WRAPPING_NO_WRAP,
+    DWRITE_WORD_WRAPPING_WRAP,
 };
 
 use crate::app::desktop_app::DesktopApp;
+use crate::app::quick_navigation_theme::{K_QUICK_NAV_DARK, K_QUICK_NAV_LIGHT};
+use crate::app::app_render_primitives::to_d2d_color;
 use crate::item_layout_rules::{visible_text_length_for_line_limit, LineMetric};
 use crate::utils::is_rect_empty_rect;
 
@@ -307,5 +312,165 @@ impl DesktopApp {
             opacity,
             light_theme,
         );
+    }
+
+    /// Legacy `DrawD2DTextEllipsis`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn draw_d2d_text_ellipsis(
+        &self,
+        context: &ID2D1RenderTarget,
+        text: &str,
+        rect: RECT,
+        format: Option<&IDWriteTextFormat>,
+        fill: windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F,
+        h_align: DWRITE_TEXT_ALIGNMENT,
+        v_align: DWRITE_PARAGRAPH_ALIGNMENT,
+        ellipsis: bool,
+    ) {
+        let (Some(format), Some(factory)) = (format, self.dwrite_factory.as_ref()) else {
+            return;
+        };
+        if text.is_empty() || is_rect_empty_rect(&rect) {
+            return;
+        }
+        self.ensure_brush_cache(context);
+        let Some(brush) = self.cached_brush(context, fill) else {
+            return;
+        };
+        let w = (rect.right - rect.left).max(1) as f32;
+        let h = (rect.bottom - rect.top).max(1) as f32;
+        let wide: Vec<u16> = text.encode_utf16().collect();
+        // SAFETY: COM call with valid buffers.
+        let Ok(layout) = (unsafe { factory.CreateTextLayout(&wide, format, w, h) }) else {
+            return;
+        };
+        // SAFETY: COM setters on a live layout.
+        unsafe {
+            let _ = layout.SetTextAlignment(h_align);
+            let _ = layout.SetParagraphAlignment(v_align);
+            if ellipsis {
+                let trimming = DWRITE_TRIMMING {
+                    granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                    delimiter: 0,
+                    delimiterCount: 0,
+                };
+                if let Ok(sign) = factory.CreateEllipsisTrimmingSign(format) {
+                    let _ = layout.SetTrimming(&trimming, &sign);
+                }
+            }
+        }
+        // SAFETY: drawing on the render target that owns the brush.
+        unsafe {
+            context.DrawTextLayout(
+                windows_numerics::Vector2 {
+                    X: rect.left as f32,
+                    Y: rect.top as f32,
+                },
+                &layout,
+                &brush,
+                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+            );
+        }
+    }
+
+    /// Legacy `DrawQuickNavItemText`.
+    pub(crate) fn draw_quick_nav_item_text(
+        &self,
+        context: &ID2D1RenderTarget,
+        bounds: RECT,
+        text: &str,
+        _selected: bool,
+        light_theme: bool,
+    ) {
+        let (Some(format), Some(factory)) =
+            (self.quick_nav_item_text_format.as_ref(), self.dwrite_factory.as_ref())
+        else {
+            return;
+        };
+        if text.is_empty() {
+            return;
+        }
+        // SAFETY: COM getter.
+        let font_size = unsafe { format.GetFontSize() };
+        let line_spacing = (font_size * 1.08).floor().max(1.0);
+        let baseline = (font_size * 0.84).floor().max(1.0);
+        let text_height = ((line_spacing * 2.0).ceil() as i32).max(1);
+        let icon_rect = self.get_quick_nav_item_icon_rect(bounds);
+        let horizontal_pad = self.quick_nav_scale(4);
+        let top_gap = self.quick_nav_scale(2).max(1);
+        let text_top = bounds.top.max(icon_rect.bottom + top_gap);
+        let text_rect = RECT {
+            left: bounds.left + horizontal_pad,
+            top: text_top,
+            right: bounds.right - horizontal_pad,
+            bottom: bounds.bottom.min(text_top + text_height),
+        };
+        if is_rect_empty_rect(&text_rect) {
+            return;
+        }
+        let tw = (text_rect.right - text_rect.left).max(1) as f32;
+        let th = (text_rect.bottom - text_rect.top).max(1) as f32;
+        let wide: Vec<u16> = text.encode_utf16().collect();
+        // SAFETY: COM call with valid buffers.
+        let Ok(layout) = (unsafe { factory.CreateTextLayout(&wide, format, tw, th) }) else {
+            return;
+        };
+        // SAFETY: COM setters on a live layout.
+        unsafe {
+            let _ = layout.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+            let _ = layout.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+            let _ = layout.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+            let _ =
+                layout.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, line_spacing, baseline);
+            let trimming = DWRITE_TRIMMING {
+                granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                delimiter: 0,
+                delimiterCount: 0,
+            };
+            if let Ok(sign) = factory.CreateEllipsisTrimmingSign(format) {
+                let _ = layout.SetTrimming(&trimming, &sign);
+            }
+        }
+        let mut metrics = DWRITE_TEXT_METRICS::default();
+        // SAFETY: COM getter with a writable structure.
+        let _ = unsafe { layout.GetMetrics(&mut metrics) };
+        if metrics.lineCount == 1 {
+            // SAFETY: COM setter on a live layout.
+            let _ = unsafe { layout.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER) };
+        }
+
+        self.ensure_brush_cache(context);
+        let theme = if light_theme {
+            &K_QUICK_NAV_LIGHT
+        } else {
+            &K_QUICK_NAV_DARK
+        };
+        let Some(text_brush) = self.cached_brush(context, to_d2d_color(theme.item_text, 1.0)) else {
+            return;
+        };
+        let origin = windows_numerics::Vector2 {
+            X: text_rect.left as f32,
+            Y: text_rect.top as f32,
+        };
+        if !light_theme {
+            if let Some(shadow) = self.cached_brush(context, color(0.0, 0.0, 0.0, 0.38)) {
+                // SAFETY: drawing on the render target that owns the brush.
+                unsafe {
+                    context.DrawTextLayout(
+                        windows_numerics::Vector2 {
+                            X: origin.X + 1.0,
+                            Y: origin.Y + 1.0,
+                        },
+                        &layout,
+                        &shadow,
+                        D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                    );
+                }
+            }
+        }
+        // SAFETY: drawing on the render target that owns the brush.
+        unsafe {
+            context.DrawTextLayout(origin, &layout, &text_brush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+        }
     }
 }

@@ -239,6 +239,14 @@ impl DesktopApp {
             return;
         }
 
+        let quick_navigation_was_open = self.quick_navigation_open;
+        if self.handle_quick_navigation_click(pt) {
+            self.mouse_down = false;
+            return;
+        }
+        let quick_navigation_dismissed_by_this_press =
+            quick_navigation_was_open && !self.quick_navigation_open;
+
         // ── Dock hit-test（位于普通组件和桌面网格之上）──────────
         self.dock_pressed_entry = usize::MAX;
         self.dock_pressed_frequent_item = usize::MAX;
@@ -272,9 +280,14 @@ impl DesktopApp {
                     return;
                 }
                 if dock_ref.is_search_point(pt) {
-                    // Quick navigation lands with its suite; the Dock search
-                    // button keeps the press consumed.
                     self.mouse_down = false;
+                    if crate::quick_navigation_rules::should_open_from_dock_search_press(
+                        quick_navigation_dismissed_by_this_press,
+                    ) {
+                        self.open_quick_navigation(
+                            crate::app::desktop_app::QuickNavigationInvocationSource::DockSearch,
+                        );
+                    }
                     return;
                 }
                 if let Some(entry) = dock_ref.entry_at_point(pt) {
