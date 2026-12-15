@@ -39,6 +39,40 @@ impl DesktopApp {
             if !self.mouse_down && !self.reloading {
                 self.reload_items_with_layout(false);
             }
+        } else if timer_id == crate::constants::RECYCLE_BIN_POLL_TIMER_ID {
+            let duration = self
+                .recycle_bin_poll_state
+                .last_query_duration_ms
+                .load(std::sync::atomic::Ordering::SeqCst);
+            let next_interval = if duration >= 30000 {
+                crate::constants::RECYCLE_BIN_POLL_HUGE_INTERVAL_MS
+            } else if duration >= 5000 {
+                crate::constants::RECYCLE_BIN_POLL_VERY_LONG_INTERVAL_MS
+            } else if duration >= 1000 {
+                crate::constants::RECYCLE_BIN_POLL_LONG_INTERVAL_MS
+            } else if duration >= 200 {
+                crate::constants::RECYCLE_BIN_POLL_MEDIUM_INTERVAL_MS
+            } else {
+                crate::constants::RECYCLE_BIN_POLL_INTERVAL_MS
+            };
+            if next_interval != self.recycle_bin_poll_interval_ms
+                && !self.hwnd.0.is_null()
+                && unsafe {
+                    windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(self.hwnd)).as_bool()
+                }
+            {
+                // SAFETY: the overlay window owns the poll timer.
+                unsafe {
+                    windows::Win32::UI::WindowsAndMessaging::SetTimer(
+                        Some(self.hwnd),
+                        crate::constants::RECYCLE_BIN_POLL_TIMER_ID,
+                        next_interval,
+                        None,
+                    );
+                }
+            }
+            self.recycle_bin_poll_interval_ms = next_interval;
+            self.check_recycle_bin_status();
         } else if timer_id == crate::constants::DESKTOP_HOST_WATCH_TIMER_ID {
             unsafe { self.watch_desktop_host() };
         } else if timer_id == HIDDEN_HINT_TIMER_ID {

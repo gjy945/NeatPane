@@ -385,6 +385,7 @@ impl DesktopApp {
                 RECYCLE_BIN_POLL_INTERVAL_MS,
                 None,
             );
+            self.start_recycle_bin_watcher();
             SetTimer(
                 Some(self.control_hwnd),
                 DESKTOP_HOST_WATCH_TIMER_ID,
@@ -542,7 +543,7 @@ impl DesktopApp {
         register(
             CONTROL_WINDOW_CLASS_NAME,
             Default::default(),
-            Some(Self::wnd_proc),
+            Some(Self::control_wnd_proc),
             self.instance,
         );
     }

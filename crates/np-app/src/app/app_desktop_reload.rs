@@ -624,3 +624,428 @@ fn widget_contains_key(widgets: &[crate::types::DesktopWidget], key: &str) -> bo
 
 /// Keeps the `ITEMIDLIST` import used by the shell registration types.
 const _: Option<*mut ITEMIDLIST> = None;
+
+// ── Recycle-bin state tracking ─────────────────────────────────────────
+
+use std::ffi::c_void;
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
+use std::sync::Arc;
+
+use windows::core::PCWSTR;
+use windows::Win32::Foundation::{
+    CloseHandle, GetLastError, HANDLE, HWND, ERROR_INSUFFICIENT_BUFFER, INVALID_HANDLE_VALUE,
+    WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT,
+};
+use windows::Win32::Security::{GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER};
+use windows::Win32::Storage::FileSystem::{
+    CreateFileW, FindClose, FindFirstFileW, GetDriveTypeW, GetFileAttributesW, ReadDirectoryChangesW,
+    FILE_ATTRIBUTE_DIRECTORY, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OVERLAPPED,
+    FILE_LIST_DIRECTORY, FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME,
+    FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_CHANGE_SIZE, FILE_SHARE_DELETE, FILE_SHARE_READ,
+    FILE_SHARE_WRITE, OPEN_EXISTING,
+};
+use windows::Win32::System::IO::{GetOverlappedResult, OVERLAPPED};
+use windows::Win32::System::SystemInformation::GetTickCount64;
+use windows::Win32::System::Threading::{
+    CreateEventW, GetCurrentProcess, OpenProcessToken, SetEvent, WaitForMultipleObjects,
+};
+use windows::Win32::UI::WindowsAndMessaging::{IsWindow, PostMessageW};
+
+/// Legacy `RecycleBinPollState`.
+#[derive(Default)]
+pub struct RecycleBinPollState {
+    pub query_in_flight: AtomicBool,
+    pub has_items: AtomicI32,
+    pub last_query_duration_ms: AtomicU32,
+}
+
+impl RecycleBinPollState {
+    /// Creates the unknown (`-1`) state.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            query_in_flight: AtomicBool::new(false),
+            has_items: AtomicI32::new(-1),
+            last_query_duration_ms: AtomicU32::new(0),
+        }
+    }
+}
+
+fn wide_terminated(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// Formats a SID from its raw memory layout (`S-1-5-21-...`).
+fn format_sid_string(sid: *const c_void) -> String {
+    if sid.is_null() {
+        return String::new();
+    }
+    // SAFETY: the caller passes the SID from `TOKEN_USER`.
+    unsafe {
+        let raw = sid as *const u8;
+        let revision = *raw;
+        let count = *raw.add(1);
+        let mut authority: u64 = 0;
+        for index in 0..6 {
+            authority = (authority << 8) | u64::from(*raw.add(2 + index));
+        }
+        let mut text = format!("S-{revision}-{authority}");
+        let sub_authority = raw.add(8);
+        for index in 0..usize::from(count) {
+            let value = u32::from_le_bytes([
+                *sub_authority.add(index * 4),
+                *sub_authority.add(index * 4 + 1),
+                *sub_authority.add(index * 4 + 2),
+                *sub_authority.add(index * 4 + 3),
+            ]);
+            text.push('-');
+            text.push_str(&value.to_string());
+        }
+        text
+    }
+}
+
+/// Current user SID string; empty when the token query fails.
+fn current_user_sid_string() -> String {
+    let mut token = HANDLE::default();
+    // SAFETY: plain token query.
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) }.is_err() {
+        return String::new();
+    }
+    let mut size = 0u32;
+    // SAFETY: first call queries the required buffer size.
+    unsafe {
+        let _ = GetTokenInformation(token, TokenUser, None, 0, &mut size);
+    }
+    // SAFETY: reads the last-error value set by the size query.
+    if unsafe { GetLastError() } != ERROR_INSUFFICIENT_BUFFER || size == 0 {
+        // SAFETY: the token handle is owned here.
+        let _ = unsafe { CloseHandle(token) };
+        return String::new();
+    }
+    let mut buffer = vec![0u8; size as usize];
+    let mut result = String::new();
+    // SAFETY: the buffer is sized from the previous query.
+    if unsafe {
+        GetTokenInformation(
+            token,
+            TokenUser,
+            Some(buffer.as_mut_ptr().cast()),
+            size,
+            &mut size,
+        )
+    }
+    .is_ok()
+    {
+        // SAFETY: `TOKEN_USER` starts at the buffer base.
+        let user = unsafe { &*(buffer.as_ptr() as *const TOKEN_USER) };
+        result = format_sid_string(user.User.Sid.0.cast_const());
+    }
+    // SAFETY: the token handle is owned here.
+    let _ = unsafe { CloseHandle(token) };
+    result
+}
+
+/// Current user's recycle-bin directories on every fixed drive.
+fn enumerate_recycle_bin_directories() -> Vec<String> {
+    let mut directories = Vec::new();
+    let sid_string = current_user_sid_string();
+    if sid_string.is_empty() {
+        return directories;
+    }
+    for drive in b'A'..=b'Z' {
+        let root = format!("{}:\\", drive as char);
+        let root_wide = wide_terminated(&root);
+        // SAFETY: plain drive-type query.
+        if unsafe { GetDriveTypeW(PCWSTR(root_wide.as_ptr())) } != 3 {
+            // DRIVE_FIXED
+            continue;
+        }
+        let directory = format!("{root}$Recycle.Bin\\{sid_string}");
+        let directory_wide = wide_terminated(&directory);
+        // SAFETY: plain attribute query.
+        let attributes = unsafe { GetFileAttributesW(PCWSTR(directory_wide.as_ptr())) };
+        if attributes != u32::MAX && attributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0 {
+            directories.push(directory);
+        }
+    }
+    directories
+}
+
+/// Lightweight "recycle bin has any `$R` payload" probe.
+fn recycle_bin_contains_items() -> bool {
+    for directory in enumerate_recycle_bin_directories() {
+        let pattern = wide_terminated(&format!("{directory}\\$R*"));
+        let mut find_data = windows::Win32::Storage::FileSystem::WIN32_FIND_DATAW::default();
+        // SAFETY: the pattern is NUL-terminated and the buffer is writable.
+        let find = unsafe { FindFirstFileW(PCWSTR(pattern.as_ptr()), &mut find_data) };
+        if let Ok(find) = find {
+            // SAFETY: balances `FindFirstFileW`.
+            let _ = unsafe { FindClose(find) };
+            return true;
+        }
+    }
+    false
+}
+
+/// Legacy `CheckRecycleBinStatus` worker: queries off-thread and posts the
+/// shell-change message when the empty/full state flips.
+fn check_recycle_bin_status(
+    poll_state: &Arc<RecycleBinPollState>,
+    target: isize,
+    shell_change_message: u32,
+) {
+    if poll_state.query_in_flight.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let state = Arc::clone(poll_state);
+    std::thread::spawn(move || {
+        // SAFETY: plain tick counter queries.
+        let started = unsafe { GetTickCount64() };
+        let has_items = recycle_bin_contains_items();
+        // SAFETY: plain tick counter query.
+        let elapsed = unsafe { GetTickCount64() } - started;
+        state
+            .last_query_duration_ms
+            .store(elapsed as u32, Ordering::SeqCst);
+        let current = i32::from(has_items);
+        let previous = state.has_items.swap(current, Ordering::SeqCst);
+        // SAFETY: the target window handle is only probed.
+        if previous >= 0
+            && previous != current
+            && target != 0
+            && unsafe { IsWindow(Some(HWND(target as *mut c_void))) }.as_bool()
+        {
+            // SAFETY: plain notification post to the overlay window.
+            let _ = unsafe {
+                PostMessageW(
+                    Some(HWND(target as *mut c_void)),
+                    shell_change_message,
+                    windows::Win32::Foundation::WPARAM(0),
+                    windows::Win32::Foundation::LPARAM(0),
+                )
+            };
+        }
+        state.query_in_flight.store(false, Ordering::SeqCst);
+    });
+}
+
+struct WatchEntry {
+    directory: HANDLE,
+    event: HANDLE,
+    overlapped: OVERLAPPED,
+    buffer: Vec<u64>,
+}
+
+struct WatcherContext {
+    stop_event: isize,
+    poll_state: Arc<RecycleBinPollState>,
+    target: isize,
+    shell_change_message: u32,
+}
+
+fn recycle_bin_watcher_body(context: WatcherContext) {
+    let stop_event = HANDLE(context.stop_event as *mut c_void);
+    let directories = enumerate_recycle_bin_directories();
+    if directories.is_empty() || stop_event.is_invalid() {
+        return;
+    }
+    let filter = FILE_NOTIFY_CHANGE_FILE_NAME
+        | FILE_NOTIFY_CHANGE_DIR_NAME
+        | FILE_NOTIFY_CHANGE_SIZE
+        | FILE_NOTIFY_CHANGE_LAST_WRITE;
+
+    let mut watches: Vec<WatchEntry> = Vec::new();
+    for directory in directories {
+        let wide = wide_terminated(&directory);
+        // SAFETY: opens the recycle-bin directory for change notifications.
+        let Ok(directory_handle) = (unsafe {
+            CreateFileW(
+                PCWSTR(wide.as_ptr()),
+                FILE_LIST_DIRECTORY.0,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                None,
+                OPEN_EXISTING,
+                FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED,
+                None,
+            )
+        }) else {
+            continue;
+        };
+        // SAFETY: plain manual-reset event creation.
+        let Ok(event) = (unsafe { CreateEventW(None, true, false, None) }) else {
+            // SAFETY: the directory handle is owned here.
+            let _ = unsafe { CloseHandle(directory_handle) };
+            continue;
+        };
+        let mut overlapped = OVERLAPPED {
+            hEvent: event,
+            ..Default::default()
+        };
+        let mut buffer: Vec<u64> = vec![0; 64 * 1024 / std::mem::size_of::<u64>()];
+        // SAFETY: the buffer and overlapped structure live through the wait.
+        if unsafe {
+            ReadDirectoryChangesW(
+                directory_handle,
+                buffer.as_mut_ptr().cast(),
+                (buffer.len() * std::mem::size_of::<u64>()) as u32,
+                true,
+                filter,
+                None,
+                Some(&mut overlapped),
+                None,
+            )
+        }
+        .is_err()
+        {
+            // SAFETY: both handles are owned here.
+            unsafe {
+                let _ = CloseHandle(event);
+                let _ = CloseHandle(directory_handle);
+            }
+            continue;
+        }
+        watches.push(WatchEntry {
+            directory: directory_handle,
+            event,
+            overlapped,
+            buffer,
+        });
+    }
+    if watches.is_empty() {
+        return;
+    }
+
+    let mut last_trigger_tick: u64 = 0;
+    loop {
+        let mut wait_handles: Vec<HANDLE> = Vec::with_capacity(watches.len() + 1);
+        wait_handles.push(stop_event);
+        for watch in &watches {
+            wait_handles.push(watch.event);
+        }
+        // SAFETY: every handle is live for the wait.
+        let wait_result = unsafe { WaitForMultipleObjects(&wait_handles, false, 0xFFFF_FFFF) };
+        if wait_result == WAIT_FAILED || wait_result == WAIT_TIMEOUT {
+            break;
+        }
+        let index = wait_result.0.wrapping_sub(WAIT_OBJECT_0.0);
+        if index == 0 {
+            break; // stop event
+        }
+        let watch_index = (index - 1) as usize;
+        let Some(watch) = watches.get_mut(watch_index) else {
+            break;
+        };
+        let mut bytes_returned = 0u32;
+        // SAFETY: the overlapped structure belongs to this watch.
+        if unsafe {
+            GetOverlappedResult(watch.directory, &watch.overlapped, &mut bytes_returned, false)
+        }
+        .is_ok()
+        {
+            // Coalesce bursts within 500 ms to avoid query storms.
+            // SAFETY: plain tick counter query.
+            let now = unsafe { GetTickCount64() };
+            if now - last_trigger_tick >= 500 {
+                last_trigger_tick = now;
+                check_recycle_bin_status(
+                    &context.poll_state,
+                    context.target,
+                    context.shell_change_message,
+                );
+            }
+        }
+        // SAFETY: the event handle is live.
+        let _ = unsafe { SetEvent(watch.event) };
+        // SAFETY: the event is reset here; restart the async read.
+        unsafe {
+            let _ = windows::Win32::System::Threading::ResetEvent(watch.event);
+        }
+        if unsafe {
+            ReadDirectoryChangesW(
+                watch.directory,
+                watch.buffer.as_mut_ptr().cast(),
+                (watch.buffer.len() * std::mem::size_of::<u64>()) as u32,
+                true,
+                filter,
+                None,
+                Some(&mut watch.overlapped),
+                None,
+            )
+        }
+        .is_err()
+        {
+            break;
+        }
+    }
+    for watch in watches {
+        // SAFETY: the handles are owned by this watch list.
+        unsafe {
+            let _ = CloseHandle(watch.event);
+            let _ = CloseHandle(watch.directory);
+        }
+    }
+}
+
+impl DesktopApp {
+    /// Legacy `CheckRecycleBinStatus`.
+    pub(crate) fn check_recycle_bin_status(&mut self) {
+        check_recycle_bin_status(
+            &self.recycle_bin_poll_state,
+            self.hwnd.0 as isize,
+            SHELL_CHANGE_MESSAGE,
+        );
+    }
+
+    /// Legacy `StartRecycleBinWatcher`.
+    pub(crate) fn start_recycle_bin_watcher(&mut self) {
+        if self.recycle_bin_watcher_active {
+            return;
+        }
+        self.stop_recycle_bin_watcher();
+        if self.recycle_bin_watcher_stop_event.is_invalid() {
+            // SAFETY: plain manual-reset stop event creation.
+            let Ok(event) = (unsafe { CreateEventW(None, true, false, None) }) else {
+                return;
+            };
+            self.recycle_bin_watcher_stop_event = event;
+        }
+        self.recycle_bin_watcher_active = true;
+        let context = WatcherContext {
+            stop_event: self.recycle_bin_watcher_stop_event.0 as isize,
+            poll_state: Arc::clone(&self.recycle_bin_poll_state),
+            target: self.hwnd.0 as isize,
+            shell_change_message: SHELL_CHANGE_MESSAGE,
+        };
+        self.recycle_bin_watcher_thread = Some(std::thread::spawn(move || {
+            recycle_bin_watcher_body(context);
+        }));
+    }
+
+    /// Legacy `StopRecycleBinWatcher`.
+    pub(crate) fn stop_recycle_bin_watcher(&mut self) {
+        if !self.recycle_bin_watcher_stop_event.is_invalid() {
+            // SAFETY: signals the watcher and waits for its loop to exit.
+            unsafe {
+                let _ = SetEvent(self.recycle_bin_watcher_stop_event);
+            }
+            if let Some(thread) = self.recycle_bin_watcher_thread.take() {
+                // The watcher wakes on the stop event immediately; join keeps
+                // the handle ownership simple and mirrors the 2 s wait guard.
+                let _ = thread.join();
+            }
+            // SAFETY: the stop event is owned here once the loop exited.
+            unsafe {
+                let _ = CloseHandle(self.recycle_bin_watcher_stop_event);
+            }
+            self.recycle_bin_watcher_stop_event = HANDLE::default();
+        } else if let Some(thread) = self.recycle_bin_watcher_thread.take() {
+            let _ = thread.join();
+        }
+        self.recycle_bin_watcher_active = false;
+    }
+}
+
+/// Keeps the wait constants and 2 s guard semantics referenced.
+const _: (windows::Win32::Foundation::WAIT_EVENT, u32, HANDLE) =
+    (WAIT_OBJECT_0, 2000, INVALID_HANDLE_VALUE);

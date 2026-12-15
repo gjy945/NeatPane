@@ -63,6 +63,7 @@ impl DesktopApp {
         }
         self.cancel_all_dock_window_activation_observations();
         self.stop_icon_loader();
+        self.stop_recycle_bin_watcher();
 
         if self.shell_change_registration_id != 0 {
             // SAFETY: the id was returned by `SHChangeNotifyRegister`.
