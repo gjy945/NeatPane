@@ -208,7 +208,7 @@ impl DesktopApp {
     }
 
     /// Legacy `IsPointOverWidgetChrome` for the ported widget chrome.
-    fn is_point_over_widget_chrome(&self, pt: POINT) -> bool {
+    pub(crate) fn is_point_over_widget_chrome(&self, pt: POINT) -> bool {
         if pt.x == i32::MIN && pt.y == i32::MIN {
             return false;
         }

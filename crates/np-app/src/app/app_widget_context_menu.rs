@@ -77,6 +77,116 @@ impl DesktopApp {
         // ported 1:1 from legacy `settings_window.cpp`.
     }
 
+    /// Legacy `ShowCollectionGroupTabContextMenu`.
+    pub(crate) fn show_collection_group_tab_context_menu(
+        &mut self,
+        screen_point: POINT,
+        group_index: usize,
+        collection_id: &str,
+    ) {
+        if group_index >= self.widgets.len()
+            || self.widgets[group_index].widget_type != DesktopWidgetType::CollectionGroup
+        {
+            return;
+        }
+        let Some(child_index) = self.find_widget_index_by_id(collection_id) else {
+            return;
+        };
+        if self.widgets[child_index].widget_type != DesktopWidgetType::Collection
+            || !self.widgets[group_index]
+                .child_widget_ids
+                .iter()
+                .any(|child_id| child_id == collection_id)
+        {
+            return;
+        }
+
+        self.prepare_menu_appearance(screen_point);
+        let items = vec![menu_row(
+            CONTEXT_WIDGET_RENAME,
+            &crate::l10n::tr("app.menu.rename"),
+            true,
+            GLYPH_RENAME,
+            IconFont::FluentRegular,
+        )];
+        let command = self.show_app_menu(&items, screen_point).command;
+        self.restore_desktop_window_layer();
+
+        if command == CONTEXT_WIDGET_RENAME {
+            self.clear_selection();
+            self.widgets[child_index].selected = true;
+            self.keyboard_nav_inside_widget = true;
+            self.keyboard_nav_widget_index = group_index;
+            let member_index = self.widgets[group_index]
+                .child_widget_ids
+                .iter()
+                .position(|child_id| child_id == collection_id)
+                .unwrap_or(0);
+            self.keyboard_nav_member_index = i32::try_from(member_index).unwrap_or(i32::MAX);
+            self.keyboard_nav_collection_group_tabs = true;
+            self.begin_rename_selected(None);
+        } else {
+            // SAFETY: restores focus to the app-owned input proxy.
+            unsafe { self.restore_interaction_input_focus() };
+        }
+    }
+
+    /// Legacy `ShowFileGroupSourceTabContextMenu`.
+    pub(crate) fn show_file_group_source_tab_context_menu(
+        &mut self,
+        screen_point: POINT,
+        group_index: usize,
+        child_id: &str,
+    ) {
+        if group_index >= self.widgets.len()
+            || self.widgets[group_index].widget_type != DesktopWidgetType::FileGroup
+        {
+            return;
+        }
+        let Some(child_index) = self.find_widget_index_by_id(child_id) else {
+            return;
+        };
+        if !matches!(
+            self.widgets[child_index].widget_type,
+            DesktopWidgetType::FileCategories | DesktopWidgetType::FolderMapping
+        ) || !self.widgets[group_index]
+            .child_widget_ids
+            .iter()
+            .any(|id| id == child_id)
+        {
+            return;
+        }
+
+        self.prepare_menu_appearance(screen_point);
+        let items = vec![menu_row(
+            CONTEXT_WIDGET_RENAME,
+            &crate::l10n::tr("app.menu.rename"),
+            true,
+            GLYPH_RENAME,
+            IconFont::FluentRegular,
+        )];
+        let command = self.show_app_menu(&items, screen_point).command;
+        self.restore_desktop_window_layer();
+
+        if command == CONTEXT_WIDGET_RENAME {
+            self.clear_selection();
+            self.widgets[child_index].selected = true;
+            self.keyboard_nav_inside_widget = true;
+            self.keyboard_nav_widget_index = group_index;
+            let member_index = self.widgets[group_index]
+                .child_widget_ids
+                .iter()
+                .position(|id| id == child_id)
+                .unwrap_or(0);
+            self.keyboard_nav_member_index = i32::try_from(member_index).unwrap_or(i32::MAX);
+            self.keyboard_nav_collection_group_tabs = true;
+            self.begin_rename_selected(None);
+        } else {
+            // SAFETY: restores focus to the app-owned input proxy.
+            unsafe { self.restore_interaction_input_focus() };
+        }
+    }
+
     /// Legacy `ShowWidgetContextMenu`.
     #[allow(clippy::too_many_lines)]
     pub(crate) fn show_widget_context_menu(

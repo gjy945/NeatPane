@@ -4,7 +4,7 @@ use windows::core::{Interface, PCSTR, PCWSTR, PSTR};
 use windows::Win32::Foundation::{LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{CreatePopupMenu, DestroyMenu};
 use windows::Win32::UI::Shell::{
-    IContextMenu, IContextMenu2, IContextMenu3, CMF_CANRENAME,
+    IContextMenu, IContextMenu2, IContextMenu3, ShellExecuteW, CMF_CANRENAME,
     CMF_NORMAL, CMF_SYNCCASCADEMENU, CMINVOKECOMMANDINFOEX, FOF_ALLOWUNDO, FOF_NOCONFIRMATION,
     FO_DELETE, SHGetPathFromIDListW,
 };
@@ -12,7 +12,24 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetMenuStringW, TrackPopupMenuEx, MF_BYCOMMAND, SW_SHOWNORMAL, TPM_RETURNCMD, TPM_RIGHTBUTTON,
 };
 
-use crate::app::desktop_app::DesktopApp;
+use crate::app::app_context_commands::{
+    copy_paths_to_clipboard, is_administrator_runnable_path, menu_row, menu_separator,
+    run_path_as_administrator, show_path_properties, with_quick_action, CONTEXT_COPY_COMMAND,
+    CONTEXT_COPY_PATH_COMMAND, CONTEXT_CUT_COMMAND, CONTEXT_DELETE_COMMAND, CONTEXT_MORE_COMMAND,
+    CONTEXT_OPEN_COMMAND, CONTEXT_PROPERTIES_COMMAND, CONTEXT_RENAME_COMMAND,
+    CONTEXT_REVEAL_LOCATION_COMMAND, CONTEXT_RUN_AS_ADMINISTRATOR_COMMAND,
+};
+use crate::app::desktop_app::{wide_z, DesktopApp};
+use crate::menu_fluent_glyphs;
+use crate::menu_quick_icon::MenuQuickIcon;
+use crate::modern_menu::{IconFont, MenuItem};
+
+const GLYPH_OPEN: &str = "\u{F582}";
+const GLYPH_FOLDER_OPEN: &str = "\u{F42E}";
+const GLYPH_RENAME: &str = "\u{F669}";
+const GLYPH_CUT: &str = "\u{F33A}";
+const GLYPH_COPY: &str = "\u{F32B}";
+const GLYPH_DELETE: &str = "\u{F34C}";
 use crate::shell_context_menu_invoke::{
     set_shell_invocation_directory, ShellInvocationDirectoryStorage,
 };
@@ -206,6 +223,200 @@ impl DesktopApp {
                 app.reload_items();
             })),
         );
+    }
+
+    /// Legacy `ShowFolderEntryContextMenu`.
+    pub(crate) fn show_folder_entry_context_menu(
+        &mut self,
+        screen_point: POINT,
+        widget_index: usize,
+        member_index: usize,
+        keep_quick_navigation_open: bool,
+    ) {
+        if widget_index >= self.widgets.len()
+            || self.widgets[widget_index].widget_type
+                != crate::types::DesktopWidgetType::FolderMapping
+            || member_index >= self.widgets[widget_index].folder_entries.len()
+        {
+            return;
+        }
+        self.prepare_menu_appearance(screen_point);
+
+        let full_path = self.widgets[widget_index].folder_entries[member_index]
+            .full_path
+            .clone();
+        let (selected_paths, _) = self.get_selected_folder_entry_paths();
+        let has_selection = !selected_paths.is_empty();
+        let single_selection = selected_paths.len() == 1;
+        let can_run_as_administrator = single_selection
+            && selected_paths
+                .first()
+                .is_some_and(|path| is_administrator_runnable_path(path));
+        let can_show_properties = single_selection;
+
+        let items: Vec<MenuItem> = vec![
+            menu_row(
+                CONTEXT_OPEN_COMMAND,
+                &crate::l10n::tr("app.menu.open"),
+                has_selection,
+                GLYPH_OPEN,
+                IconFont::FluentRegular,
+            ),
+            menu_row(
+                CONTEXT_COPY_PATH_COMMAND,
+                &crate::l10n::tr("app.menu.copy_path"),
+                has_selection,
+                menu_fluent_glyphs::K_COPY,
+                IconFont::FluentRegular,
+            ),
+            menu_row(
+                CONTEXT_REVEAL_LOCATION_COMMAND,
+                &crate::l10n::tr("app.menu.open_file_location"),
+                single_selection && crate::item_location::can_reveal(&full_path),
+                GLYPH_FOLDER_OPEN,
+                IconFont::FluentRegular,
+            ),
+            menu_separator(),
+            menu_row(
+                CONTEXT_RUN_AS_ADMINISTRATOR_COMMAND,
+                &crate::l10n::tr("app.menu.run_as_administrator"),
+                can_run_as_administrator,
+                menu_fluent_glyphs::K_SHIELD,
+                IconFont::FluentRegular,
+            ),
+            menu_row(
+                CONTEXT_PROPERTIES_COMMAND,
+                &crate::l10n::tr("app.menu.properties"),
+                can_show_properties,
+                menu_fluent_glyphs::K_INFO,
+                IconFont::FluentRegular,
+            ),
+            menu_separator(),
+            with_quick_action(
+                menu_row(
+                    CONTEXT_RENAME_COMMAND,
+                    &crate::l10n::tr("app.menu.rename"),
+                    single_selection,
+                    GLYPH_RENAME,
+                    IconFont::FluentRegular,
+                ),
+                MenuQuickIcon::Rename,
+            ),
+            menu_separator(),
+            with_quick_action(
+                menu_row(
+                    CONTEXT_CUT_COMMAND,
+                    &crate::l10n::tr("app.menu.cut"),
+                    has_selection,
+                    GLYPH_CUT,
+                    IconFont::FluentRegular,
+                ),
+                MenuQuickIcon::Cut,
+            ),
+            with_quick_action(
+                menu_row(
+                    CONTEXT_COPY_COMMAND,
+                    &crate::l10n::tr("app.menu.copy"),
+                    has_selection,
+                    GLYPH_COPY,
+                    IconFont::FluentRegular,
+                ),
+                MenuQuickIcon::Copy,
+            ),
+            with_quick_action(
+                menu_row(
+                    CONTEXT_DELETE_COMMAND,
+                    &crate::l10n::tr("app.settings.delete"),
+                    has_selection,
+                    GLYPH_DELETE,
+                    IconFont::FluentRegular,
+                ),
+                MenuQuickIcon::Delete,
+            ),
+            menu_separator(),
+            menu_row(
+                CONTEXT_MORE_COMMAND,
+                &crate::l10n::tr("app.menu.more_options"),
+                single_selection,
+                menu_fluent_glyphs::K_MORE_OPTIONS,
+                IconFont::FluentRegular,
+            ),
+        ];
+
+        let command = self.show_app_menu(&items, screen_point).command;
+        let mut inline_editor_started = false;
+
+        match command {
+            CONTEXT_OPEN_COMMAND => {
+                let operation = wide_z("open");
+                for path in &selected_paths {
+                    let path_wide = wide_z(path);
+                    // SAFETY: the strings are NUL-terminated.
+                    unsafe {
+                        ShellExecuteW(
+                            Some(self.hwnd),
+                            PCWSTR(operation.as_ptr()),
+                            PCWSTR(path_wide.as_ptr()),
+                            PCWSTR::null(),
+                            PCWSTR::null(),
+                            SW_SHOWNORMAL,
+                        );
+                    }
+                }
+            }
+            CONTEXT_REVEAL_LOCATION_COMMAND => {
+                if single_selection {
+                    let _ = crate::item_location::reveal(self.hwnd, &full_path);
+                }
+            }
+            CONTEXT_COPY_PATH_COMMAND => {
+                copy_paths_to_clipboard(self.shell_dialog_owner_hwnd(), &selected_paths);
+            }
+            CONTEXT_RUN_AS_ADMINISTRATOR_COMMAND => {
+                if can_run_as_administrator {
+                    if let Some(path) = selected_paths.first() {
+                        run_path_as_administrator(self.shell_dialog_owner_hwnd(), path);
+                    }
+                }
+            }
+            CONTEXT_PROPERTIES_COMMAND => {
+                if can_show_properties {
+                    if let Some(path) = selected_paths.first() {
+                        show_path_properties(self.shell_dialog_owner_hwnd(), path);
+                    }
+                }
+            }
+            CONTEXT_RENAME_COMMAND => {
+                if single_selection {
+                    // Quick Navigation folder-entry rename uses the same
+                    // inline editor target once the Quick Navigation suite
+                    // supplies its window.
+                    self.begin_rename_folder_entry(widget_index, member_index);
+                    inline_editor_started = !self.rename_edit.is_invalid();
+                }
+            }
+            CONTEXT_CUT_COMMAND => {
+                self.copy_cut_selected_folder_entries(true);
+            }
+            CONTEXT_COPY_COMMAND => {
+                self.copy_cut_selected_folder_entries(false);
+            }
+            CONTEXT_DELETE_COMMAND => {
+                self.delete_selected_folder_entries(false);
+            }
+            CONTEXT_MORE_COMMAND if single_selection => {
+                self.show_shell_item_context_menu_for_path(&full_path, screen_point);
+            }
+            _ => {}
+        }
+        self.restore_desktop_window_layer();
+        if crate::right_click_contract::should_restore_interaction_focus_after_menu(
+            keep_quick_navigation_open,
+            inline_editor_started,
+        ) {
+            // SAFETY: restores focus to the app-owned input proxy.
+            unsafe { self.restore_interaction_input_focus() };
+        }
     }
 
     /// Legacy `ShowShellContextMenu`.
