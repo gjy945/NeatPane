@@ -24,10 +24,10 @@ use windows::Win32::Graphics::Direct2D::{
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout,
     DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-    DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_BOLD, DWRITE_MEASURING_MODE_NATURAL,
-    DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TRIMMING,
-    DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING, DWRITE_WORD_WRAPPING_NO_WRAP,
-    DWRITE_WORD_WRAPPING_WRAP,
+    DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+    DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_LEADING,
+    DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING,
+    DWRITE_WORD_WRAPPING_NO_WRAP, DWRITE_WORD_WRAPPING_WRAP,
 };
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows_numerics::Vector2;
@@ -115,6 +115,17 @@ pub(crate) enum DrawCommand {
         requested_height: f32,
         alpha: f32,
     },
+    /// Host single-line text (vertically centered, optional horizontal centering).
+    HostText {
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+        text: String,
+        size: f32,
+        color: u32,
+        center: bool,
+    },
     /// Clip push.
     PushClip {
         x: f32,
@@ -132,6 +143,65 @@ pub struct WidgetLogEntry {
     pub widget_id: String,
     pub level: String,
     pub message: String,
+}
+
+/// Host control kind (legacy `LuaWidget::HostControl::Type`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HostControlKind {
+    Input,
+    Button,
+    Toggle,
+    Scroll,
+}
+
+/// One host control registered by a script (legacy `LuaWidget::HostControl`).
+#[derive(Debug, Clone)]
+pub(crate) struct HostControl {
+    pub kind: HostControlKind,
+    pub id: String,
+    pub storage_key: String,
+    pub rect: RECT,
+    pub select_all: bool,
+    pub live_update: bool,
+    pub multiline: bool,
+    pub value: bool,
+    pub font_size: f32,
+    pub padding: f32,
+    pub content_height: i32,
+    pub viewport_height: i32,
+}
+
+impl Default for HostControl {
+    fn default() -> Self {
+        Self {
+            kind: HostControlKind::Input,
+            id: String::new(),
+            storage_key: String::new(),
+            rect: RECT::default(),
+            select_all: false,
+            live_update: true,
+            multiline: false,
+            value: false,
+            font_size: 15.0,
+            padding: 8.0,
+            content_height: 0,
+            viewport_height: 0,
+        }
+    }
+}
+
+/// Focused inline text input (legacy `FocusedHostInput`).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct FocusedHostInput {
+    pub widget_id: String,
+    pub id: String,
+    pub storage_key: String,
+    pub text: String,
+    pub select_all: bool,
+    pub live_update: bool,
+    pub multiline: bool,
+    pub pointer_selecting: bool,
+    pub original_text: String,
 }
 
 /// Per-frame runtime context handed to the Lua host API.
@@ -154,6 +224,9 @@ pub(crate) struct EngineShared {
     pub current_widget: String,
     pub draw: Vec<DrawCommand>,
     pub clip_depth: i32,
+    pub host_controls: HashMap<String, Vec<HostControl>>,
+    pub scroll_offsets: HashMap<String, HashMap<String, i32>>,
+    pub focused_input: Option<FocusedHostInput>,
 }
 
 impl Default for EngineShared {
@@ -176,6 +249,9 @@ impl Default for EngineShared {
             current_widget: String::new(),
             draw: Vec::new(),
             clip_depth: 0,
+            host_controls: HashMap::new(),
+            scroll_offsets: HashMap::new(),
+            focused_input: None,
         }
     }
 }
@@ -236,6 +312,74 @@ impl EngineShared {
     pub(crate) fn save(&self) {
         let _ = save_storage(&self.storage);
     }
+
+    pub(crate) fn storage_value(&self, widget_id: &str, preview: bool, key: &str) -> String {
+        self.active(widget_id, preview)
+            .and_then(|storage| storage.get(&format!("{widget_id}.{key}")).cloned())
+            .unwrap_or_default()
+    }
+
+    /// Legacy `RuntimeRegisterHostControl`.
+    pub(crate) fn register_host_control(&mut self, widget_id: &str, control: HostControl) {
+        if control.kind == HostControlKind::Scroll
+            || (control.kind == HostControlKind::Input && control.multiline)
+        {
+            let maximum = (control.content_height - control.viewport_height).max(0);
+            let offsets = self.scroll_offsets.entry(widget_id.to_owned()).or_default();
+            let offset = offsets.entry(control.id.clone()).or_insert(0);
+            *offset = (*offset).clamp(0, maximum);
+        }
+        let controls = self.host_controls.entry(widget_id.to_owned()).or_default();
+        if controls.len() < 128 {
+            controls.push(control);
+        }
+    }
+
+    pub(crate) fn scroll_offset(&self, widget_id: &str, id: &str) -> i32 {
+        self.scroll_offsets
+            .get(widget_id)
+            .and_then(|offsets| offsets.get(id))
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// Legacy `RuntimeSetScrollOffset`.
+    pub(crate) fn set_scroll_offset(&mut self, widget_id: &str, id: &str, offset: i32) {
+        if id.is_empty() {
+            return;
+        }
+        let maximum = {
+            let Some(controls) = self.host_controls.get(widget_id) else {
+                return;
+            };
+            let Some(control) = controls.iter().rev().find(|control| {
+                control.id == id
+                    && (control.kind == HostControlKind::Scroll
+                        || (control.kind == HostControlKind::Input && control.multiline))
+            }) else {
+                return;
+            };
+            (control.content_height - control.viewport_height).max(0)
+        };
+        self.scroll_offsets
+            .entry(widget_id.to_owned())
+            .or_default()
+            .insert(id.to_owned(), offset.clamp(0, maximum));
+    }
+
+    /// Legacy `IsHostInputAt`.
+    pub(crate) fn host_input_at(&self, widget_id: &str, x: i32, y: i32) -> bool {
+        let Some(controls) = self.host_controls.get(widget_id) else {
+            return false;
+        };
+        controls.iter().rev().any(|control| {
+            control.kind == HostControlKind::Input && rect_contains(&control.rect, x, y)
+        })
+    }
+}
+
+pub(crate) fn rect_contains(rect: &RECT, x: i32, y: i32) -> bool {
+    x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom
 }
 
 /// DWrite objects shared between the script-side `measureText` and the
@@ -611,6 +755,39 @@ impl WidgetRuntime {
         Ok(())
     }
 
+    /// Invokes one `onMouse*` / `onClick` / `onWheel` callback.
+    pub(crate) fn invoke_mouse_event(
+        &mut self,
+        callback: &str,
+        x: i32,
+        y: i32,
+        button: i32,
+        delta: i32,
+    ) -> Result<(), String> {
+        let table = self.globals_table().map_err(|error| error.to_string())?;
+        let value = table
+            .get::<Value>(callback)
+            .map_err(|error| error.to_string())?;
+        if let Value::Function(function) = value {
+            with_budget(&self.lua, || function.call::<()>((x, y, button, delta)))
+                .map_err(|error| error.to_string())?;
+        }
+        Ok(())
+    }
+
+    /// Invokes `onUiAction(id, value)` for a host button/toggle.
+    pub(crate) fn invoke_ui_action(&mut self, id: &str, value: bool) -> Result<(), String> {
+        let table = self.globals_table().map_err(|error| error.to_string())?;
+        let callback = table
+            .get::<Value>("onUiAction")
+            .map_err(|error| error.to_string())?;
+        if let Value::Function(function) = callback {
+            with_budget(&self.lua, || function.call::<()>((id, value)))
+                .map_err(|error| error.to_string())?;
+        }
+        Ok(())
+    }
+
     /// Reads one boolean global flag (legacy `ReadBoolFlag`).
     pub(crate) fn read_bool_flag(&self, name: &str, default: bool) -> bool {
         let Ok(table) = self.globals_table() else {
@@ -836,6 +1013,267 @@ fn arg_text(args: &mut impl Iterator<Item = Value>) -> String {
         Some(Value::Number(value)) => value.to_string(),
         _ => String::new(),
     }
+}
+
+fn option_number(options: Option<&Table>, key: &str, fallback: f64) -> f64 {
+    let Some(options) = options else {
+        return fallback;
+    };
+    match options.get::<Value>(key) {
+        Ok(Value::Integer(value)) => value as f64,
+        Ok(Value::Number(value)) => value,
+        _ => fallback,
+    }
+}
+
+fn option_integer(options: Option<&Table>, key: &str, fallback: i32) -> i32 {
+    option_number(options, key, f64::from(fallback)) as i32
+}
+
+fn option_boolean(options: Option<&Table>, key: &str, fallback: bool) -> bool {
+    let Some(options) = options else {
+        return fallback;
+    };
+    match options.get::<Value>(key) {
+        Ok(Value::Nil) | Err(_) => fallback,
+        Ok(value) => value.as_boolean().unwrap_or(fallback),
+    }
+}
+
+fn option_string(options: Option<&Table>, key: &str, fallback: &str) -> String {
+    let Some(options) = options else {
+        return fallback.to_owned();
+    };
+    match options.get::<Value>(key) {
+        Ok(Value::String(text)) => text.to_string_lossy(),
+        _ => fallback.to_owned(),
+    }
+}
+
+fn host_rect(x: f32, y: f32, width: f32, height: f32) -> RECT {
+    RECT {
+        left: x.round() as i32,
+        top: y.round() as i32,
+        right: (x + width).round() as i32,
+        bottom: (y + height).round() as i32,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_host_rect(
+    shared: &Rc<RefCell<EngineShared>>,
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+    color: u32,
+    radius: f32,
+    alpha: f32,
+) {
+    shared.borrow_mut().draw.push(DrawCommand::Rect {
+        x,
+        y,
+        width,
+        height,
+        color,
+        radius,
+        alpha,
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_host_stroke_rect(
+    shared: &Rc<RefCell<EngineShared>>,
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+    color: u32,
+    radius: f32,
+    thickness: f32,
+    alpha: f32,
+) {
+    shared.borrow_mut().draw.push(DrawCommand::StrokeRect {
+        x,
+        y,
+        width,
+        height,
+        color,
+        radius,
+        thickness,
+        alpha,
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_host_text(
+    shared: &Rc<RefCell<EngineShared>>,
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+    text: &str,
+    size: f32,
+    color: u32,
+    center: bool,
+    scale: bool,
+) {
+    let mut state = shared.borrow_mut();
+    let size = if scale {
+        (size * calculate_widget_cell_scale(state.cell_width.max(4), state.cell_height.max(4)))
+            .max(9.0)
+    } else {
+        size.max(9.0)
+    };
+    state.draw.push(DrawCommand::HostText {
+        x,
+        y,
+        width,
+        height,
+        text: text.to_owned(),
+        size,
+        color,
+        center,
+    });
+}
+
+/// Draws and registers one `ui.textInput` / `ui.textArea` control.
+fn host_input_control(
+    shared: &Rc<RefCell<EngineShared>>,
+    widget_id: &str,
+    preview: bool,
+    args: MultiValue,
+    multiline: bool,
+) -> String {
+    let mut values = args.into_iter();
+    let control_id = arg_text(&mut values);
+    let storage_key = arg_text(&mut values);
+    let x = arg_number(&mut values, 0.0) as f32;
+    let y = arg_number(&mut values, 0.0) as f32;
+    let width = arg_number(&mut values, 0.0) as f32;
+    let height = arg_number(&mut values, 0.0) as f32;
+    let options = match values.next() {
+        Some(Value::Table(table)) => Some(table),
+        _ => None,
+    };
+    let options = options.as_ref();
+    let placeholder = option_string(options, "placeholder", "");
+    let font_size = (option_number(options, "fontSize", 15.0) as f32).clamp(9.0, 96.0);
+    let text_color = option_integer(options, "textColor", 0xFFFFFF) as u32;
+    let placeholder_color = option_integer(options, "placeholderColor", 0x94A3B8) as u32;
+    let background_color = option_integer(options, "backgroundColor", 0xFFFFFF) as u32;
+    let border_color = option_integer(options, "borderColor", 0xFFFFFF) as u32;
+    let focused_border_color = option_integer(options, "focusedBorderColor", 0x64A8FF) as u32;
+    let background_alpha = (option_number(options, "backgroundAlpha", 0.05) as f32).clamp(0.0, 1.0);
+    let focused_background_alpha = (option_number(
+        options,
+        "focusedBackgroundAlpha",
+        if multiline { 0.08 } else { 0.12 },
+    ) as f32)
+        .clamp(0.0, 1.0);
+    let border_alpha = (option_number(options, "borderAlpha", if multiline { 0.0 } else { 0.12 })
+        as f32)
+        .clamp(0.0, 1.0);
+    let focused_border_alpha = (option_number(
+        options,
+        "focusedBorderAlpha",
+        if multiline { 0.35 } else { 0.70 },
+    ) as f32)
+        .clamp(0.0, 1.0);
+    let radius = (option_number(options, "radius", 6.0) as f32).max(0.0);
+    let padding =
+        (option_number(options, "padding", if multiline { 8.0 } else { 10.0 }) as f32).max(0.0);
+    let border_thickness = (option_number(options, "borderThickness", 1.0) as f32).max(0.5);
+    let select_all = option_boolean(options, "selectAll", false);
+    let live_update = option_boolean(options, "liveUpdate", true);
+
+    let focused_text = {
+        let state = shared.borrow();
+        state
+            .focused_input
+            .as_ref()
+            .filter(|input| input.widget_id == widget_id && input.id == control_id)
+            .map(|input| input.text.clone())
+    };
+    let focused = focused_text.is_some();
+    let value = focused_text.unwrap_or_else(|| {
+        shared
+            .borrow()
+            .storage_value(widget_id, preview, &storage_key)
+    });
+    push_host_rect(
+        shared,
+        x,
+        y,
+        width,
+        height,
+        background_color,
+        radius,
+        if focused {
+            focused_background_alpha
+        } else {
+            background_alpha
+        },
+    );
+    push_host_stroke_rect(
+        shared,
+        x,
+        y,
+        width,
+        height,
+        if focused {
+            focused_border_color
+        } else {
+            border_color
+        },
+        radius,
+        border_thickness,
+        if focused {
+            focused_border_alpha
+        } else {
+            border_alpha
+        },
+    );
+    let showing_placeholder = value.is_empty() && !focused;
+    let display = if showing_placeholder {
+        placeholder.as_str()
+    } else {
+        value.as_str()
+    };
+    push_host_text(
+        shared,
+        x + padding,
+        y,
+        (width - padding * 2.0).max(1.0),
+        height,
+        display,
+        font_size,
+        if showing_placeholder {
+            placeholder_color
+        } else {
+            text_color
+        },
+        false,
+        false,
+    );
+    shared.borrow_mut().register_host_control(
+        widget_id,
+        HostControl {
+            kind: HostControlKind::Input,
+            id: control_id,
+            storage_key,
+            rect: host_rect(x, y, width, height),
+            select_all,
+            live_update,
+            multiline,
+            font_size,
+            padding,
+            content_height: height as i32,
+            viewport_height: height as i32,
+            ..Default::default()
+        },
+    );
+    value
 }
 
 fn value_text(value: &Value) -> String {
@@ -1346,22 +1784,264 @@ fn install_host_api(
 
     // ui.*
     let ui = lua.create_table()?;
-    for name in [
+    let store = shared.clone();
+    let id = widget_id.to_owned();
+    ui.set(
         "textInput",
+        lua.create_function(move |_, args: MultiValue| {
+            Ok(host_input_control(&store, &id, preview, args, false))
+        })?,
+    )?;
+    let store = shared.clone();
+    let id = widget_id.to_owned();
+    ui.set(
         "textArea",
+        lua.create_function(move |_, args: MultiValue| {
+            Ok(host_input_control(&store, &id, preview, args, true))
+        })?,
+    )?;
+    let store = shared.clone();
+    let id = widget_id.to_owned();
+    ui.set(
         "focusInput",
+        lua.create_function(move |_, control_id: String| {
+            if control_id.is_empty() {
+                return Ok(false);
+            }
+            let mut state = store.borrow_mut();
+            let Some(control) = state.host_controls.get(&id).and_then(|controls| {
+                controls
+                    .iter()
+                    .rev()
+                    .find(|control| {
+                        control.kind == HostControlKind::Input && control.id == control_id
+                    })
+                    .cloned()
+            }) else {
+                return Ok(false);
+            };
+            if control.storage_key.is_empty() {
+                return Ok(false);
+            }
+            let text = state.storage_value(&id, preview, &control.storage_key);
+            state.focused_input = Some(FocusedHostInput {
+                widget_id: id.clone(),
+                id: control_id,
+                storage_key: control.storage_key,
+                text: text.clone(),
+                select_all: control.select_all,
+                live_update: control.live_update,
+                multiline: control.multiline,
+                pointer_selecting: false,
+                original_text: text,
+            });
+            Ok(true)
+        })?,
+    )?;
+    let store = shared.clone();
+    let id = widget_id.to_owned();
+    ui.set(
         "button",
+        lua.create_function(move |_, args: MultiValue| {
+            let mut values = args.into_iter();
+            let control_id = arg_text(&mut values);
+            let label = arg_text(&mut values);
+            let x = arg_number(&mut values, 0.0) as f32;
+            let y = arg_number(&mut values, 0.0) as f32;
+            let width = arg_number(&mut values, 0.0) as f32;
+            let height = arg_number(&mut values, 0.0) as f32;
+            let enabled = arg_boolean(&mut values, true);
+            push_host_rect(
+                &store,
+                x,
+                y,
+                width,
+                height,
+                if enabled { 0x3478D4 } else { 0x555B65 },
+                6.0,
+                if enabled { 0.95 } else { 0.55 },
+            );
+            push_host_text(
+                &store, x, y, width, height, &label, 13.0, 0xFFFFFF, true, true,
+            );
+            if enabled {
+                store.borrow_mut().register_host_control(
+                    &id,
+                    HostControl {
+                        kind: HostControlKind::Button,
+                        id: control_id,
+                        rect: host_rect(x, y, width, height),
+                        ..Default::default()
+                    },
+                );
+            }
+            Ok(())
+        })?,
+    )?;
+    let store = shared.clone();
+    let id = widget_id.to_owned();
+    ui.set(
         "toggle",
+        lua.create_function(move |_, args: MultiValue| {
+            let mut values = args.into_iter();
+            let control_id = arg_text(&mut values);
+            let label = arg_text(&mut values);
+            let x = arg_number(&mut values, 0.0) as f32;
+            let y = arg_number(&mut values, 0.0) as f32;
+            let width = arg_number(&mut values, 0.0) as f32;
+            let height = arg_number(&mut values, 0.0) as f32;
+            let value = arg_boolean(&mut values, false);
+            push_host_rect(&store, x, y, width, height, 0x29323B, 6.0, 0.95);
+            push_host_text(
+                &store,
+                x + 6.0,
+                y,
+                width - height - 8.0,
+                height,
+                &label,
+                12.0,
+                0xFFFFFF,
+                false,
+                true,
+            );
+            push_host_rect(
+                &store,
+                x + width - height + 3.0,
+                y + 3.0,
+                height - 6.0,
+                height - 6.0,
+                if value { 0x39B980 } else { 0x69717A },
+                (height - 6.0) / 2.0,
+                1.0,
+            );
+            store.borrow_mut().register_host_control(
+                &id,
+                HostControl {
+                    kind: HostControlKind::Toggle,
+                    id: control_id,
+                    value,
+                    rect: host_rect(x, y, width, height),
+                    ..Default::default()
+                },
+            );
+            Ok(())
+        })?,
+    )?;
+    let store = shared.clone();
+    ui.set(
         "progress",
+        lua.create_function(move |_, args: MultiValue| {
+            let mut values = args.into_iter();
+            let x = arg_number(&mut values, 0.0) as f32;
+            let y = arg_number(&mut values, 0.0) as f32;
+            let width = arg_number(&mut values, 0.0) as f32;
+            let height = arg_number(&mut values, 0.0) as f32;
+            let value = (arg_number(&mut values, 0.0) as f32).clamp(0.0, 1.0);
+            let color = arg_integer(&mut values, 0x4EA1FF) as u32;
+            push_host_rect(&store, x, y, width, height, 0x26313A, height / 2.0, 1.0);
+            push_host_rect(
+                &store,
+                x,
+                y,
+                width * value,
+                height,
+                color,
+                height / 2.0,
+                1.0,
+            );
+            Ok(())
+        })?,
+    )?;
+    let store = shared.clone();
+    let id = widget_id.to_owned();
+    ui.set(
         "scrollArea",
+        lua.create_function(move |_, args: MultiValue| {
+            let mut values = args.into_iter();
+            let control_id = arg_text(&mut values);
+            let x = arg_number(&mut values, 0.0) as f32;
+            let y = arg_number(&mut values, 0.0) as f32;
+            let width = arg_number(&mut values, 0.0) as f32;
+            let height = arg_number(&mut values, 0.0) as f32;
+            let content_height = arg_integer(&mut values, 0) as i32;
+            let mut state = store.borrow_mut();
+            state.register_host_control(
+                &id,
+                HostControl {
+                    kind: HostControlKind::Scroll,
+                    id: control_id.clone(),
+                    content_height: content_height.max(height as i32),
+                    viewport_height: height as i32,
+                    rect: host_rect(x, y, width, height),
+                    ..Default::default()
+                },
+            );
+            let offset = state.scroll_offset(&id, &control_id);
+            state.set_scroll_offset(&id, &control_id, offset);
+            Ok(state.scroll_offset(&id, &control_id))
+        })?,
+    )?;
+    let store = shared.clone();
+    let id = widget_id.to_owned();
+    ui.set(
         "virtualList",
+        lua.create_function(move |lua, args: MultiValue| {
+            let mut values = args.into_iter();
+            let control_id = arg_text(&mut values);
+            let x = arg_number(&mut values, 0.0) as f32;
+            let y = arg_number(&mut values, 0.0) as f32;
+            let width = arg_number(&mut values, 0.0) as f32;
+            let height = arg_number(&mut values, 0.0) as f32;
+            let item_height = (arg_integer(&mut values, 0) as i32).max(1);
+            let count = (arg_integer(&mut values, 0) as i32).max(0);
+            let viewport_height = (height as i32).max(1);
+            let (offset, first, last) = {
+                let mut state = store.borrow_mut();
+                state.register_host_control(
+                    &id,
+                    HostControl {
+                        kind: HostControlKind::Scroll,
+                        id: control_id.clone(),
+                        content_height: count * item_height,
+                        viewport_height,
+                        rect: host_rect(x, y, width, height),
+                        ..Default::default()
+                    },
+                );
+                let offset = state.scroll_offset(&id, &control_id);
+                state.set_scroll_offset(&id, &control_id, offset);
+                let offset = state.scroll_offset(&id, &control_id);
+                let first = if count == 0 {
+                    0
+                } else {
+                    offset / item_height + 1
+                };
+                let last = if count == 0 {
+                    0
+                } else {
+                    count.min((offset + viewport_height + item_height - 1) / item_height)
+                };
+                (offset, first, last)
+            };
+            let table = lua.create_table()?;
+            table.set("first", first)?;
+            table.set("last", last)?;
+            table.set("offset", offset)?;
+            Ok(table)
+        })?,
+    )?;
+    let store = shared.clone();
+    let id = widget_id.to_owned();
+    ui.set(
         "setScrollOffset",
-    ] {
-        ui.set(
-            name,
-            lua.create_function(|_, _: MultiValue| Ok(Value::Nil))?,
-        )?;
-    }
+        lua.create_function(move |_, (control_id, offset): (String, i64)| {
+            let offset = offset.max(0) as i32;
+            store
+                .borrow_mut()
+                .set_scroll_offset(&id, &control_id, offset);
+            Ok(())
+        })?,
+    )?;
     globals.set("ui", ui)?;
 
     // desktop.*
@@ -1607,9 +2287,13 @@ fn text_format(
     size: f32,
     weight: DWRITE_FONT_WEIGHT,
     wrapping: DWRITE_WORD_WRAPPING,
+    centered: bool,
 ) -> Option<IDWriteTextFormat> {
     let size_key = (size * 100.0).round().clamp(1.0, 0x00FF_FFFF as f32) as u64;
-    let key = size_key | ((weight.0 as u64) << 24) | ((wrapping.0 as u64) << 32);
+    let key = size_key
+        | ((weight.0 as u64) << 24)
+        | ((wrapping.0 as u64) << 32)
+        | ((u64::from(centered)) << 40);
     let mut text = text_shared.borrow_mut();
     if let Some(format) = text.formats.get(&key) {
         return Some(format.clone());
@@ -1631,8 +2315,16 @@ fn text_format(
     .ok()?;
     // SAFETY: `format` is a live COM interface.
     unsafe {
-        let _ = format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
-        let _ = format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+        let _ = format.SetTextAlignment(if centered {
+            windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_ALIGNMENT_CENTER
+        } else {
+            DWRITE_TEXT_ALIGNMENT_LEADING
+        });
+        let _ = format.SetParagraphAlignment(if centered {
+            windows::Win32::Graphics::DirectWrite::DWRITE_PARAGRAPH_ALIGNMENT_CENTER
+        } else {
+            DWRITE_PARAGRAPH_ALIGNMENT_NEAR
+        });
         let _ = format.SetWordWrapping(wrapping);
     }
     if text.formats.len() >= 128 {
@@ -1649,7 +2341,8 @@ fn measure_text(
     weight: DWRITE_FONT_WEIGHT,
     max_width: f32,
 ) -> (f64, f64) {
-    let Some(format) = text_format(text_shared, size, weight, DWRITE_WORD_WRAPPING_WRAP) else {
+    let Some(format) = text_format(text_shared, size, weight, DWRITE_WORD_WRAPPING_WRAP, false)
+    else {
         return (0.0, 0.0);
     };
     let wide: Vec<u16> = text.encode_utf16().collect();
@@ -1828,7 +2521,7 @@ pub(crate) fn render_commands(
                 } else {
                     DWRITE_WORD_WRAPPING_WRAP
                 };
-                let Some(format) = text_format(text_shared, *size, weight, wrapping) else {
+                let Some(format) = text_format(text_shared, *size, weight, wrapping, false) else {
                     continue;
                 };
                 let wide: Vec<u16> = text.encode_utf16().collect();
@@ -1894,6 +2587,49 @@ pub(crate) fn render_commands(
                             DWRITE_MEASURING_MODE_NATURAL,
                         );
                     }
+                }
+            }
+            DrawCommand::HostText {
+                x,
+                y,
+                width,
+                height,
+                text,
+                size,
+                color,
+                center,
+            } => {
+                if text.is_empty() {
+                    continue;
+                }
+                let brush = solid_brush(context, *color, 1.0);
+                let Some(brush) = brush else { continue };
+                let Some(format) = text_format(
+                    text_shared,
+                    *size,
+                    DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                    DWRITE_WORD_WRAPPING_NO_WRAP,
+                    *center,
+                ) else {
+                    continue;
+                };
+                let wide: Vec<u16> = text.encode_utf16().collect();
+                let Some(layout) =
+                    create_layout(text_shared, &wide, &format, width.max(1.0), height.max(1.0))
+                else {
+                    continue;
+                };
+                // SAFETY: drawing on the frame context with a live layout.
+                unsafe {
+                    context.DrawTextLayout(
+                        Vector2 {
+                            X: origin_x + x,
+                            Y: origin_y + y,
+                        },
+                        &layout,
+                        &brush,
+                        D2D1_DRAW_TEXT_OPTIONS_NONE,
+                    );
                 }
             }
             DrawCommand::PushClip {
@@ -1967,6 +2703,7 @@ pub(crate) fn draw_error_placeholder(
         size,
         DWRITE_FONT_WEIGHT_BOLD,
         DWRITE_WORD_WRAPPING_WRAP,
+        false,
     ) else {
         return;
     };

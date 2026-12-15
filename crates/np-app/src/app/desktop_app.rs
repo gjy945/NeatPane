@@ -918,6 +918,38 @@ impl Default for DesktopApp {
 }
 
 impl DesktopApp {
+    /// Legacy `WM_LBUTTONDBLCLK` Lua widget branch. Returns `true` when the
+    /// message was consumed.
+    unsafe fn handle_lua_widget_double_click(&mut self, point: POINT) -> bool {
+        let Some(widget_index) = self.hit_test_standalone_widget_index(point) else {
+            return false;
+        };
+        if self.widgets[widget_index].widget_type
+            != crate::types::DesktopWidgetType::LuaScript
+        {
+            return false;
+        }
+        if self.hit_test_standalone_widget(widget_index, point)
+            != crate::widgets::widget_base::WidgetHit::Content
+        {
+            return false;
+        }
+        let widget = self.widgets[widget_index].clone();
+        let frame = self.get_standalone_widget_frame_rect(&widget);
+        if let Some(engine) = self.widget_engine.as_mut() {
+            engine.ensure_widget_loaded(&widget.id, &widget.package_id);
+            engine.invoke_mouse_event(
+                &widget.id,
+                "onDoubleClick",
+                point.x - frame.left,
+                point.y - frame.top,
+                1,
+                0,
+            );
+        }
+        true
+    }
+
     /// Legacy `WM_LBUTTONDBLCLK` Dock branch. Returns `true` when the message
     /// was consumed.
     unsafe fn handle_dock_double_click(&mut self, point: POINT, wp: WPARAM, lp: LPARAM) -> bool {
@@ -1652,6 +1684,9 @@ impl DesktopApp {
                     return LRESULT(0);
                 }
                 if self.quick_navigation_open && self.handle_quick_navigation_click(point) {
+                    return LRESULT(0);
+                }
+                if unsafe { self.handle_lua_widget_double_click(point) } {
                     return LRESULT(0);
                 }
                 if unsafe { self.handle_dock_double_click(point, wparam, lparam) } {

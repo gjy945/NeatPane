@@ -4,12 +4,13 @@
 
 use windows::Win32::Foundation::{LPARAM, POINT, RECT};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_LBUTTON,
+    GetAsyncKeyState, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_LBUTTON,
 };
 
 use crate::app::desktop_app::{DesktopApp, WidgetAction};
 use crate::core::desktop::DesktopHost;
 use crate::core::item::Item;
+use crate::widgets::widget_base::WidgetHit;
 use crate::shell_file_operation_worker::ShellFileOperationStep;
 
 fn point_from_lparam(lp: LPARAM) -> POINT {
@@ -71,6 +72,65 @@ impl DesktopApp {
             }
             // SAFETY: parks the IME at the host input position.
             unsafe { self.update_host_input_ime_position() };
+            if !self.hwnd.0.is_null() {
+                // SAFETY: plain invalidation of the overlay window.
+                unsafe {
+                    let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
+                        Some(self.hwnd),
+                        None,
+                        false,
+                    );
+                }
+            }
+            return;
+        }
+
+        if !self.drag_session.is_active()
+            && self.widget_action == WidgetAction::None
+            && self.mouse_down_widget_index < self.widgets.len()
+            && self.widgets[self.mouse_down_widget_index].widget_type
+                == crate::types::DesktopWidgetType::LuaScript
+        {
+            let widget_index = self.mouse_down_widget_index;
+            let widget = self.widgets[widget_index].clone();
+            let frame = self.get_standalone_widget_frame_rect(&widget);
+            let hit = self.hit_test_standalone_widget(widget_index, current);
+            if let Some(engine) = self.widget_engine.as_mut() {
+                engine.ensure_widget_loaded(&widget.id, &widget.package_id);
+            }
+            let handled = self.widget_engine.as_mut().is_some_and(|engine| {
+                engine.handle_host_input_pointer_move(
+                    &widget.id,
+                    current.x - frame.left,
+                    current.y - frame.top,
+                )
+            });
+            if handled {
+                // SAFETY: parks the IME at the host input position.
+                unsafe { self.update_host_input_ime_position() };
+            }
+            if !handled && hit == WidgetHit::Content {
+                if let Some(engine) = self.widget_engine.as_mut() {
+                    // SAFETY: plain key-state query.
+                    let button = if unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } as u16
+                        & 0x8000
+                        != 0
+                    {
+                        1
+                    } else {
+                        0
+                    };
+                    engine.invoke_mouse_event(
+                        &widget.id,
+                        "onMouseMove",
+                        current.x - frame.left,
+                        current.y - frame.top,
+                        button,
+                        0,
+                    );
+                }
+            }
+            // Lua content owns the pointer interaction; no marquee fallthrough.
             if !self.hwnd.0.is_null() {
                 // SAFETY: plain invalidation of the overlay window.
                 unsafe {

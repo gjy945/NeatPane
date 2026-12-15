@@ -623,6 +623,63 @@ impl DesktopApp {
             return;
         }
 
+        // Lua widget click: host input first, then the script callbacks.
+        if !self.drag_session.is_active()
+            && self.widget_action == WidgetAction::None
+            && self.mouse_down
+            && self.mouse_down_widget_index < self.widgets.len()
+            && self.widgets[self.mouse_down_widget_index].widget_type
+                == crate::types::DesktopWidgetType::LuaScript
+        {
+            let widget_index = self.mouse_down_widget_index;
+            let widget = self.widgets[widget_index].clone();
+            let frame = self.get_standalone_widget_frame_rect(&widget);
+            let local_x = up_point.x - frame.left;
+            let local_y = up_point.y - frame.top;
+            if let Some(engine) = self.widget_engine.as_mut() {
+                engine.ensure_widget_loaded(&widget.id, &widget.package_id);
+            }
+            let handled = self.widget_engine.as_mut().is_some_and(|engine| {
+                engine.handle_host_input_pointer_up(&widget.id, local_x, local_y)
+            });
+            if handled {
+                // SAFETY: parks the IME at the host input position.
+                unsafe { self.update_host_input_ime_position() };
+            } else if self.hit_test_standalone_widget(widget_index, up_point) == WidgetHit::Content
+            {
+                if let Some(engine) = self.widget_engine.as_mut() {
+                    engine.invoke_mouse_event(
+                        &widget.id,
+                        "onMouseUp",
+                        local_x,
+                        local_y,
+                        1,
+                        0,
+                    );
+                    engine.invoke_mouse_event(
+                        &widget.id,
+                        "onClick",
+                        local_x,
+                        local_y,
+                        1,
+                        0,
+                    );
+                }
+            }
+            self.mouse_down = false;
+            self.mouse_down_hit = None;
+            self.mouse_down_widget_index = usize::MAX;
+            self.marquee_active = false;
+            self.marquee_widget_index = usize::MAX;
+            // SAFETY: releases the pointer capture owned by the press.
+            let _ = unsafe { ReleaseCapture() };
+            if !self.hwnd.0.is_null() {
+                // SAFETY: plain invalidation of the overlay window.
+                unsafe { let _ = InvalidateRect(Some(self.hwnd), None, false); };
+            }
+            return;
+        }
+
         // ── Widget action completion ────────────────────────────
         if self.widget_action != WidgetAction::None && self.mouse_down_widget_index < self.widgets.len()
         {

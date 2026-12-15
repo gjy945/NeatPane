@@ -190,6 +190,49 @@ impl DesktopApp {
             }
         }
 
+        // Lua widget wheel: host scroll controls first, then `onWheel`.
+        if let Some(widget_index) = self.hit_test_standalone_widget_index(point) {
+            if self.widgets[widget_index].widget_type == crate::types::DesktopWidgetType::LuaScript
+                && self.hit_test_standalone_widget(widget_index, point)
+                    == crate::widgets::widget_base::WidgetHit::Content
+            {
+                let widget = self.widgets[widget_index].clone();
+                let frame = self.get_standalone_widget_frame_rect(&widget);
+                let local_x = point.x - frame.left;
+                let local_y = point.y - frame.top;
+                if let Some(engine) = self.widget_engine.as_mut() {
+                    engine.ensure_widget_loaded(&widget.id, &widget.package_id);
+                }
+                let handled = self.widget_engine.as_mut().is_some_and(|engine| {
+                    engine.handle_host_ui_pointer(&widget.id, local_x, local_y, delta, true)
+                });
+                if handled {
+                    // SAFETY: parks the IME at the host input position.
+                    unsafe { self.update_host_input_ime_position() };
+                } else if let Some(engine) = self.widget_engine.as_mut() {
+                    engine.invoke_mouse_event(
+                        &widget.id,
+                        "onWheel",
+                        local_x,
+                        local_y,
+                        0,
+                        delta,
+                    );
+                }
+                if !self.hwnd.0.is_null() {
+                    // SAFETY: plain invalidation of the overlay window.
+                    unsafe {
+                        let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
+                            Some(self.hwnd),
+                            None,
+                            false,
+                        );
+                    }
+                }
+                return;
+            }
+        }
+
         // Dock wheel scrolling.
         let dock = self.get_dock_container_at_point(point);
         if let Some(dock) = dock {

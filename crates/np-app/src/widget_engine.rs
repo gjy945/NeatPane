@@ -23,7 +23,7 @@ use crate::widget_package::{
 };
 use crate::widgets::lua_script::{LuaCustomColors, LuaScrollControl, LuaWidgetEngine};
 
-use runtime::{EngineShared, TextShared, WidgetRuntime};
+use runtime::{EngineShared, FocusedHostInput, HostControlKind, TextShared, WidgetRuntime};
 
 /// Runtime widget instance.
 pub struct LuaWidget {
@@ -344,50 +344,195 @@ impl WidgetEngine {
     /// Legacy `InvokeMouseEvent`.
     pub fn invoke_mouse_event(
         &mut self,
-        _widget_id: &str,
-        _callback_name: &str,
-        _x: i32,
-        _y: i32,
-        _width: i32,
-        _height: i32,
+        widget_id: &str,
+        callback_name: &str,
+        x: i32,
+        y: i32,
+        button: i32,
+        delta: i32,
     ) {
+        if widget_id.is_empty() || callback_name.is_empty() {
+            return;
+        }
+        let Some(bounds) = self.runtime(widget_id).map(|runtime| runtime.last_bounds) else {
+            return;
+        };
+        {
+            let mut shared = self.shared.borrow_mut();
+            shared.current_widget = widget_id.to_owned();
+            shared.widget_rect = bounds;
+        }
+        let result = self
+            .runtime_mut(widget_id)
+            .map(|runtime| runtime.invoke_mouse_event(callback_name, x, y, button, delta));
+        if let Some(Err(error)) = result {
+            self.record_load_error(widget_id, &error);
+        }
+    }
+
+    /// Legacy `RuntimeFocusHostInput` for an already registered control.
+    fn focus_host_input(&mut self, widget_id: &str, control: &runtime::HostControl) -> bool {
+        if control.storage_key.is_empty() {
+            return false;
+        }
+        let preview = self.is_preview(widget_id);
+        let mut shared = self.shared.borrow_mut();
+        let text = shared.storage_value(widget_id, preview, &control.storage_key);
+        shared.focused_input = Some(FocusedHostInput {
+            widget_id: widget_id.to_owned(),
+            id: control.id.clone(),
+            storage_key: control.storage_key.clone(),
+            text: text.clone(),
+            select_all: control.select_all,
+            live_update: control.live_update,
+            multiline: control.multiline,
+            pointer_selecting: false,
+            original_text: text,
+        });
+        true
     }
 
     /// Legacy `BlurHostInput`.
-    pub fn blur_host_input(&mut self, _cancel: bool) {}
+    pub fn blur_host_input(&mut self, cancel: bool) {
+        let Some(focused) = self.shared.borrow_mut().focused_input.take() else {
+            return;
+        };
+        let write = if cancel {
+            focused.live_update.then(|| focused.original_text.clone())
+        } else {
+            Some(focused.text.clone())
+        };
+        if let Some(value) = write {
+            let preview = self.is_preview(&focused.widget_id);
+            let mut state = self.shared.borrow_mut();
+            if state.write_storage(&focused.widget_id, preview, &focused.storage_key, &value)
+                && !preview
+            {
+                state.save();
+            }
+        }
+    }
 
     /// Legacy `HasFocusedHostInput`.
     #[must_use]
     pub fn has_focused_host_input(&self) -> bool {
-        false
+        self.shared.borrow().focused_input.is_some()
     }
 
     /// Legacy `IsFocusedHostInputAt`.
     #[must_use]
-    pub fn is_focused_host_input_at(&self, _widget_id: &str, _x: i32, _y: i32) -> bool {
-        false
+    pub fn is_focused_host_input_at(&self, widget_id: &str, x: i32, y: i32) -> bool {
+        let shared = self.shared.borrow();
+        let Some(focused) = shared.focused_input.as_ref() else {
+            return false;
+        };
+        if focused.widget_id != widget_id {
+            return false;
+        }
+        let Some(controls) = shared.host_controls.get(widget_id) else {
+            return false;
+        };
+        controls.iter().rev().any(|control| {
+            control.kind == HostControlKind::Input
+                && control.id == focused.id
+                && runtime::rect_contains(&control.rect, x, y)
+        })
+    }
+
+    /// Legacy `IsHostInputAt`.
+    #[must_use]
+    pub fn is_host_input_at(&self, widget_id: &str, x: i32, y: i32) -> bool {
+        self.shared.borrow().host_input_at(widget_id, x, y)
     }
 
     /// Legacy `HandleHostUiPointer`.
     pub fn handle_host_ui_pointer(
         &mut self,
-        _widget_id: &str,
-        _x: i32,
-        _y: i32,
-        _button: i32,
-        _pressed: bool,
+        widget_id: &str,
+        x: i32,
+        y: i32,
+        delta: i32,
+        wheel: bool,
     ) -> bool {
+        let controls = self
+            .shared
+            .borrow()
+            .host_controls
+            .get(widget_id)
+            .cloned()
+            .unwrap_or_default();
+        for control in controls.iter().rev() {
+            if !runtime::rect_contains(&control.rect, x, y) {
+                continue;
+            }
+            let scrollable = control.kind == HostControlKind::Scroll
+                || (control.kind == HostControlKind::Input && control.multiline);
+            if wheel {
+                if !scrollable {
+                    continue;
+                }
+                let maximum = (control.content_height - control.viewport_height).max(0);
+                let offset = self.shared.borrow().scroll_offset(widget_id, &control.id);
+                let result =
+                    crate::widget_scroll_rules::apply_wheel_delta(offset, maximum, delta, 48);
+                if !result.moved {
+                    continue;
+                }
+                self.shared
+                    .borrow_mut()
+                    .set_scroll_offset(widget_id, &control.id, result.offset);
+                return true;
+            }
+            match control.kind {
+                HostControlKind::Input => {
+                    self.focus_host_input(widget_id, control);
+                    if let Some(focused) = self.shared.borrow_mut().focused_input.as_mut() {
+                        if focused.widget_id == widget_id && focused.id == control.id {
+                            focused.pointer_selecting = true;
+                        }
+                    }
+                    return true;
+                }
+                HostControlKind::Button | HostControlKind::Toggle => {
+                    let value = if control.kind == HostControlKind::Toggle {
+                        !control.value
+                    } else {
+                        true
+                    };
+                    let result = self
+                        .runtime_mut(widget_id)
+                        .map(|runtime| runtime.invoke_ui_action(&control.id, value));
+                    if let Some(Err(error)) = result {
+                        self.record_load_error(widget_id, &error);
+                    }
+                    return true;
+                }
+                HostControlKind::Scroll => continue,
+            }
+        }
         false
     }
 
     /// Legacy `HandleHostInputPointerMove`.
-    pub fn handle_host_input_pointer_move(&mut self, _widget_id: &str, _x: i32, _y: i32) -> bool {
-        false
+    pub fn handle_host_input_pointer_move(&mut self, widget_id: &str, _x: i32, _y: i32) -> bool {
+        let mut shared = self.shared.borrow_mut();
+        let Some(focused) = shared.focused_input.as_mut() else {
+            return false;
+        };
+        focused.pointer_selecting && focused.widget_id == widget_id
     }
 
     /// Legacy `HandleHostInputPointerUp`.
-    pub fn handle_host_input_pointer_up(&mut self, _widget_id: &str, _x: i32, _y: i32) -> bool {
-        false
+    pub fn handle_host_input_pointer_up(&mut self, widget_id: &str, _x: i32, _y: i32) -> bool {
+        let mut shared = self.shared.borrow_mut();
+        let Some(focused) = shared.focused_input.as_mut() else {
+            return false;
+        };
+        if !focused.pointer_selecting || focused.widget_id != widget_id {
+            return false;
+        }
+        focused.pointer_selecting = false;
+        true
     }
 
     pub fn install_and_verify_widget_package(
@@ -496,6 +641,7 @@ impl LuaWidgetEngine for WidgetEngine {
                 shared.rows = rows.max(1);
                 shared.draw.clear();
                 shared.clip_depth = 0;
+                shared.host_controls.remove(id);
             }
             if !runtime.host_visible {
                 runtime.host_visible = true;

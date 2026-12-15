@@ -538,7 +538,30 @@ impl DesktopApp {
 
         // Widget press (move/resize handles, contents and standalone widgets).
         if let Some((widget_index, hit)) = self.hit_test_widget_at(pt) {
-            self.select_widget_only(widget_index);
+            let mut host_input_area = false;
+            let mut lua_frame = RECT::default();
+            if self.widget_engine.is_some()
+                && self.widgets[widget_index].widget_type
+                    == crate::types::DesktopWidgetType::LuaScript
+            {
+                let widget = self.widgets[widget_index].clone();
+                lua_frame = self.get_standalone_widget_frame_rect(&widget);
+                if let Some(engine) = self.widget_engine.as_mut() {
+                    engine.ensure_widget_loaded(&widget.id, &widget.package_id);
+                    host_input_area = engine.is_host_input_at(
+                        &widget.id,
+                        pt.x - lua_frame.left,
+                        pt.y - lua_frame.top,
+                    );
+                }
+            }
+            // An input field owns its pointer interaction; do not select the
+            // containing Lua widget, otherwise the selection frame overlaps it.
+            if host_input_area {
+                self.clear_selection();
+            } else {
+                self.select_widget_only(widget_index);
+            }
             self.mouse_down_widget_index = widget_index;
             self.widget_drag_original_cell = self.widgets[widget_index].grid_cell.clone();
             self.widget_drag_original_span = self.widgets[widget_index].grid_span;
@@ -578,6 +601,35 @@ impl DesktopApp {
             // SAFETY: captures the pointer stream for the press.
             unsafe {
                 let _ = SetCapture(self.hwnd);
+            }
+            if self.widget_engine.is_some()
+                && self.widgets[widget_index].widget_type
+                    == crate::types::DesktopWidgetType::LuaScript
+            {
+                let widget = self.widgets[widget_index].clone();
+                let frame = if lua_frame.right > lua_frame.left {
+                    lua_frame
+                } else {
+                    self.get_standalone_widget_frame_rect(&widget)
+                };
+                let local_x = pt.x - frame.left;
+                let local_y = pt.y - frame.top;
+                let handled = self.widget_engine.as_mut().is_some_and(|engine| {
+                    engine.handle_host_ui_pointer(&widget.id, local_x, local_y, 0, false)
+                });
+                if handled {
+                    // SAFETY: parks the IME at the host input position.
+                    unsafe { self.update_host_input_ime_position() };
+                } else if let Some(engine) = self.widget_engine.as_mut() {
+                    engine.invoke_mouse_event(
+                        &widget.id,
+                        "onMouseDown",
+                        local_x,
+                        local_y,
+                        1,
+                        0,
+                    );
+                }
             }
             if !self.hwnd.0.is_null() {
                 // SAFETY: plain invalidation of the overlay window.
