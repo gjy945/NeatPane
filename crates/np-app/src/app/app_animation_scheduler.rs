@@ -199,7 +199,10 @@ impl DesktopApp {
 
     /// Pointer-recovery track of legacy `EnsureUiAnimationFrame`.
     fn ensure_pointer_recovery_frame(&mut self) {
-        if self.pointer_recovery_frame_token != 0 || !self.desktop_pointer_present_pending {
+        if self.pointer_recovery_frame_token != 0
+            || (!self.desktop_pointer_present_pending
+                && !self.floating_dock_pointer_present_pending)
+        {
             return;
         }
         let app_ptr = self.self_ptr.get();
@@ -234,7 +237,44 @@ impl DesktopApp {
                     }
                 }
 
-                let keep = app.desktop_pointer_present_pending;
+                if app.floating_dock_pointer_present_pending
+                    && (!app.floating_dock_visible
+                        || app.floating_dock_hwnd.0.is_null()
+                        || !unsafe { IsWindow(Some(app.floating_dock_hwnd)) }.as_bool())
+                {
+                    app.floating_dock_pointer_present_pending = false;
+                }
+                if app.floating_dock_pointer_present_pending
+                    && app.floating_dock_visible
+                    && !app.floating_dock_hwnd.0.is_null()
+                    && unsafe { IsWindow(Some(app.floating_dock_hwnd)) }.as_bool()
+                    && !app.floating_dock_composition_paint_in_progress
+                {
+                    app.floating_dock_pointer_present_pending = false;
+                    let mut update = RECT::default();
+                    // SAFETY: plain update-region query and repaint.
+                    if unsafe {
+                        GetUpdateRect(app.floating_dock_hwnd, Some(&mut update), false)
+                    }
+                    .as_bool()
+                    {
+                        let _ = unsafe { ValidateRect(Some(app.floating_dock_hwnd), Some(&update)) };
+                        if !unsafe { app.render_floating_dock_composition_frame() } {
+                            // SAFETY: plain invalidation of the floating host.
+                            let _ = unsafe {
+                                windows::Win32::Graphics::Gdi::InvalidateRect(
+                                    Some(app.floating_dock_hwnd),
+                                    None,
+                                    false,
+                                )
+                            };
+                            app.floating_dock_pointer_present_pending = true;
+                        }
+                    }
+                }
+
+                let keep = app.desktop_pointer_present_pending
+                    || app.floating_dock_pointer_present_pending;
                 if !keep {
                     app.pointer_recovery_frame_token = 0;
                 }

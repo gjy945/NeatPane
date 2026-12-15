@@ -41,16 +41,16 @@
 - [~] `src/app/app_dock_window_control.cpp` → `crates/np-app/src/app/app_dock_window_control.rs`（关闭跟踪/预览悬停/DockForegroundWinEventProc 已移，其余窗口控制分支待对应套件）
 - [x] `src/app/app_dock_window_tracking.cpp` → `crates/np-app/src/app/app_dock_window_tracking.rs`
 - [x] `src/app/app_drag_hint_window.cpp` → `crates/np-app/src/app/app_drag_hint_window.rs`
-- [~] `src/app/app_drag_lifecycle.cpp` → `crates/np-app/src/app/app_drag_lifecycle.rs`（指针呈现/拖拽结束/视觉提交/DWM 刷新完成；浮动 Dock 悬停尾段待对应套件）
+- [~] `src/app/app_drag_lifecycle.cpp` → `crates/np-app/src/app/app_drag_lifecycle.rs`（指针呈现/拖拽结束/视觉提交/DWM 刷新完成；浮动 Dock 悬停尾段完成）
 - [~] `src/app/app_drag_target_update.cpp` → `crates/np-app/src/app/app_drag_target_update.rs`（拖拽目标解析/集合弹窗命中/翻页停留/重建重绑/拖拽提示完成；Dock 文件夹弹窗待弹窗套件）
 - [x] `src/app/app_drop_data_extraction.cpp` → `crates/np-app/src/app/app_drop_data_extraction.rs`（IDataObject 文件/URL/图片/文本提取、URL 下载与 .lnk 生成完成；FileNameFromPath/MatchPendingName 已在执行与渲染模块）
 - [x] `src/app/app_drop_execution.cpp` → `crates/np-app/src/app/app_drop_execution.rs`（内部拖放计划、文件落地、pending landing 与 Dock 消费项清理完成；Dock 文件夹弹窗刷新待 Dock 套件）
 - [x] `src/app/app_drop_preview.cpp` → `crates/np-app/src/app/app_drop_preview.rs`
 - [x] `src/app/app_drop_render.cpp` → `crates/np-app/src/app/app_drop_render.rs`（预览绘制/缓存/挂起落地完成；OLE 外拖数量由 OLE 会话写入）
-- [ ] `src/app/app_floating_dock_interaction.cpp` → `crates/np-app/src/app/app_floating_dock_interaction.rs`
-- [~] `src/app/app_floating_dock_lifecycle.cpp` → `crates/np-app/src/app/app_floating_dock_lifecycle.rs`
-- [ ] `src/app/app_floating_dock_render.cpp` → `crates/np-app/src/app/app_floating_dock_render.rs`
-- [ ] `src/app/app_floating_dock_window.cpp` → `crates/np-app/src/app/app_floating_dock_window.rs`
+- [x] `src/app/app_floating_dock_interaction.cpp` → `crates/np-app/src/app/app_floating_dock_interaction.rs`（显示/关闭/交接/切换/指针映射/合成表面/故障恢复完成；Dock 文件夹弹窗按压缩放待 Dock 文件夹弹窗套件）
+- [x] `src/app/app_floating_dock_lifecycle.cpp` → `crates/np-app/src/app/app_floating_dock_lifecycle.rs`（热键/边缘滑动采样/外点关闭/关闭后动作完成；快速导航交互区待其套件）
+- [x] `src/app/app_floating_dock_render.cpp` → `crates/np-app/src/app/app_floating_dock_render.rs`
+- [x] `src/app/app_floating_dock_window.cpp` → `crates/np-app/src/app/app_floating_dock_window.rs`
 - [x] `src/app/app_glass_render.cpp` → `crates/np-app/src/app/app_glass_render.rs`（径向渐变玻璃描边与原生毛玻璃状态文本完成）
 - [~] `src/app/app_graphics_device.cpp` → `crates/np-app/src/app/app_graphics_device.rs`
 - [~] `src/app/app_grid_drag.cpp` → `crates/np-app/src/app/app_grid_drag.rs`（工作区/图标间距/网格拖拽规划已移）
@@ -76,12 +76,12 @@
 - [~] `src/app/app_page_grid.cpp` → `crates/np-app/src/app/app_page_grid.rs`（页面映射/翻页/网格尺寸/首末屏锁定/引导组件/图标间距与字号字重设置已移）
 - [~] `src/app/app_paint.cpp` → 并入 `crates/np-app/src/app/app_graphics_device.rs`（合成表面绘制事务、局部更新裁剪、强制整帧收集、背景合成器 BeginFrame/AddPanel/EndFrame 与玻璃就绪日志完成；浮动 Dock 交接保留面板待浮动 Dock 套件）
 - [~] `src/app/app_pointer_context.cpp` → `crates/np-app/src/app/app_pointer_context.rs`（翻页点击、Dock 命中、组件右键与集合弹窗右键分发已移；Dock 菜单与文件组标签分支待移）
-- [~] `src/app/app_pointer_down.cpp` → `crates/np-app/src/app/app_pointer_down.rs`（桌面/组件/Dock(含 Windows 开始按钮)/集合弹窗按下已移，Dock 文件夹弹窗与 Lua 分支待移）
+- [~] `src/app/app_pointer_down.cpp` → `crates/np-app/src/app/app_pointer_down.rs`（桌面/组件/Dock(含 Windows 开始按钮)/集合弹窗按下已移，Dock 运行项/常用项按下状态与 Lua 分支待移）
 - [~] `src/app/app_pointer_move.cpp` → `crates/np-app/src/app/app_pointer_move.rs`（拖拽/组件移动缩放/集合与文件组目标/Dock 投放目标/框选/翻页悬停/OLE 自拖外移已移；浮动 Dock 悬停尾段待对应套件）
 - [~] `src/app/app_pointer_release.cpp` → `crates/np-app/src/app/app_pointer_release.rs`（组件提交/拖拽结束/离开已移，drop 执行待移）
 - [~] `src/app/app_popup_dwell_interaction.cpp` → `crates/np-app/src/app/app_popup_dwell_interaction.rs`（集合弹窗悬停开启、集合/文件组标签停留切换完成；Dock 文件夹弹窗右键菜单待 Dock 套件）
 - [~] `src/app/app_popup_geometry.cpp` → `crates/np-app/src/app/app_popup_geometry.rs`（集合弹窗模型/几何/命中、离屏动画缓存与合成叠加层完成；Dock 文件夹弹窗模型与选中项待对应套件）
-- [~] `src/app/app_popup_lifecycle.cpp` → `crates/np-app/src/app/app_popup_lifecycle.rs`（集合弹窗开/关/动画/双击与 Esc 完成；Dock 菜单指针激活、Dock 文件夹弹窗打开与合成动画待对应套件）
+- [~] `src/app/app_popup_lifecycle.cpp` → `crates/np-app/src/app/app_popup_lifecycle.rs`（集合弹窗开/关/动画/双击与 Esc 完成；浮动 Dock 重定位完成；Dock 文件夹弹窗打开与合成动画待对应套件）
 - [~] `src/app/app_popup_render.cpp` → `crates/np-app/src/app/app_popup_render.rs`（集合弹窗绘制/缩放动画/滚动条完成；Dock 文件夹弹窗条目与离屏缓存分支待对应套件）
 - [~] `src/app/app_popup_transition.cpp` → `crates/np-app/src/app/app_popup_transition.rs`（集合弹窗打开/几何刷新完成；Dock 文件夹弹窗排序菜单/刷新/提交/拖拽源快照待 Dock/拖拽套件）
 - [ ] `src/app/app_quick_navigation_interaction.cpp` → `crates/np-app/src/app/app_quick_navigation_interaction.rs`

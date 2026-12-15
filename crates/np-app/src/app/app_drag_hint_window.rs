@@ -42,7 +42,14 @@ impl DesktopApp {
             return true;
         }
         self.hint_hwnd = HWND::default();
-        // The floating dock owner window lands with the floating-dock suite.
+        let owner = if self.floating_dock_visible
+            && !self.floating_dock_hwnd.0.is_null()
+            && unsafe { IsWindow(Some(self.floating_dock_hwnd)) }.as_bool()
+        {
+            Some(self.floating_dock_hwnd)
+        } else {
+            None
+        };
         let class_name = wide_z(HINT_WINDOW_CLASS_NAME);
         let window_name = wide_z("");
         let created = unsafe {
@@ -59,7 +66,7 @@ impl DesktopApp {
                 0,
                 1,
                 1,
-                None,
+                owner,
                 None,
                 Some(self.instance),
                 None,
@@ -75,7 +82,14 @@ impl DesktopApp {
         if self.hint_hwnd.0.is_null() || !unsafe { IsWindow(Some(self.hint_hwnd)) }.as_bool() {
             return;
         }
-        let requested_owner = HWND::default();
+        let requested_owner = if self.floating_dock_visible
+            && !self.floating_dock_hwnd.0.is_null()
+            && unsafe { IsWindow(Some(self.floating_dock_hwnd)) }.as_bool()
+        {
+            self.floating_dock_hwnd
+        } else {
+            HWND::default()
+        };
         // SAFETY: reads the hint window's owner slot.
         let current_owner = HWND(
             unsafe { GetWindowLongPtrW(self.hint_hwnd, GWLP_HWNDPARENT) } as *mut c_void,

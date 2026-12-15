@@ -335,6 +335,7 @@ impl DesktopApp {
             // SAFETY: invalidation of the app-owned overlay window.
             let _ = unsafe { InvalidateRect(Some(self.hwnd), None, false) };
         }
+        self.invalidate_floating_dock_window(false);
         true
     }
 

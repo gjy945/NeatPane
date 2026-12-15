@@ -318,11 +318,20 @@ impl DesktopApp {
         // This device contains the desktop and floating-Dock trees. Recover
         // those surfaces without touching Quick Navigation's separate device.
         self.composition_commit_pending = false;
-        if let Err(error) = result {
+        if let Err(error) = &result {
             // SAFETY: resets the composition surface after a failed commit.
-            unsafe { self.recover_composition_render_failure("Batched DComp Commit", error) };
+            unsafe { self.recover_composition_render_failure("Batched DComp Commit", error.clone()) };
         }
-        // Floating Dock surface recovery lands with the floating dock suite.
+        if self.floating_dock_visible {
+            if let Err(error) = &result {
+                unsafe {
+                    self.recover_floating_dock_composition_failure(
+                        "Batched DComp Commit",
+                        error.code().0,
+                    )
+                };
+            }
+        }
         self.ensure_ui_animation_frame();
         false
     }

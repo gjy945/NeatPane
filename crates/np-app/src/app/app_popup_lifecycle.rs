@@ -76,7 +76,7 @@ impl DesktopApp {
                 let _ = unsafe { InvalidateRect(Some(self.hwnd), Some(&dirty), false) };
             }
         }
-        // Floating-dock invalidation lands with the floating-dock suite.
+        self.invalidate_floating_dock_window(invalidate_static_scene);
     }
 
     /// Legacy `FinalizeCloseCollectionPopup`.
@@ -95,6 +95,13 @@ impl DesktopApp {
         self.popup_page_id.clear();
         self.popup_category_id.clear();
         self.popup_rect = windows::Win32::Foundation::RECT::default();
+        if self.floating_dock_visible {
+            self.floating_dock_container = self
+                .select_floating_dock_container_for_monitor(self.floating_dock_monitor);
+            // SAFETY: the floating host is live.
+            unsafe { self.update_floating_dock_window_bounds(false) };
+            self.invalidate_floating_dock_window(true);
+        }
         self.invalidate_drag_static_scene();
         if !self.hwnd.0.is_null()
             && unsafe { IsWindow(Some(self.hwnd)) }.as_bool()

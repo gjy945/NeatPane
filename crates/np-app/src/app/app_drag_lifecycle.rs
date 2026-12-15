@@ -5,7 +5,9 @@ use windows::Win32::Graphics::Gdi::{InvalidateRect, UpdateWindow};
 use windows::Win32::UI::WindowsAndMessaging::{IsWindow, KillTimer};
 
 use crate::app::desktop_app::{DesktopApp, WidgetAction};
-use crate::floating_dock_rules::needs_immediate_pointer_present;
+use crate::floating_dock_rules::{
+    needs_immediate_pointer_present, remaining_pointer_frame_delay, should_present_pointer_frame,
+};
 
 impl DesktopApp {
     /// Legacy `PresentDesktopPointerUpdate`.
@@ -29,7 +31,7 @@ impl DesktopApp {
     pub(crate) unsafe fn present_ole_drag_interaction_frame(&mut self) {
         // SAFETY: paints the current desktop frame synchronously.
         unsafe { self.on_paint(None) };
-        // Floating-dock invalidation lands with the floating-dock suite.
+        self.invalidate_floating_dock_window(true);
         // Submit this frame here so leave/re-enter hit feedback never remains
         // frozen at the last committed frame inside the OLE nested loop.
         let _ = self.flush_pending_composition_commit();
@@ -54,8 +56,93 @@ impl DesktopApp {
             let _ = unsafe { InvalidateRect(Some(self.hwnd), None, false) };
             self.present_desktop_pointer_update();
         }
-        // The floating-dock hover-present tail lands with the floating-dock
-        // suite.
+        if !self.floating_dock_visible {
+            return;
+        }
+
+        let mut hover_owner: *mut core::ffi::c_void = std::ptr::null_mut();
+        let mut hover_index = 0usize;
+        let mut hover_kind = 0i32;
+        if let Some(dock) = self.get_dock_container_at_point(self.last_mouse_point) {
+            // SAFETY: the dock lives in the runtime tree.
+            let dock_ref = unsafe { &mut *dock };
+            if dock_ref.contains_interactive_point(self.last_mouse_point) {
+                hover_owner = dock as *mut core::ffi::c_void;
+                // SAFETY: the hit items live in the Dock container.
+                if let Some(entry) = dock_ref.entry_at_point(self.last_mouse_point) {
+                    hover_kind = 1;
+                    hover_index = unsafe { (*entry).entry_index() };
+                } else if let Some(running) = dock_ref.running_item_at_point(self.last_mouse_point) {
+                    hover_kind = 2;
+                    hover_index = unsafe { (*running).running_index() };
+                } else if let Some(frequent) =
+                    dock_ref.frequent_item_at_point(self.last_mouse_point)
+                {
+                    hover_kind = 3;
+                    hover_index = unsafe { (*frequent).item_index() };
+                } else if dock_ref.is_windows_button_point(self.last_mouse_point) {
+                    hover_kind = 4;
+                } else if dock_ref.is_search_point(self.last_mouse_point) {
+                    hover_kind = 5;
+                } else {
+                    hover_kind = 6;
+                }
+            }
+        }
+        let hover_target_changed = hover_owner != self.floating_dock_hover_target_owner
+            || hover_index != self.floating_dock_hover_target_index
+            || hover_kind != self.floating_dock_hover_target_kind;
+        self.floating_dock_hover_target_owner = hover_owner;
+        self.floating_dock_hover_target_index = hover_index;
+        self.floating_dock_hover_target_kind = hover_kind;
+
+        // SAFETY: reads the system tick counter.
+        let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+        let present_now = should_present_pointer_frame(
+            now,
+            self.floating_dock_last_pointer_present_tick,
+            immediate_desktop_present || hover_target_changed,
+        );
+        if present_now {
+            if self.floating_dock_hover_tail_token != 0 {
+                self.scheduler.cancel(self.floating_dock_hover_tail_token);
+                self.floating_dock_hover_tail_token = 0;
+            }
+            self.floating_dock_last_pointer_present_tick = now;
+            self.invalidate_floating_dock_window(true);
+        } else if self.floating_dock_hover_tail_token == 0 {
+            let delay = remaining_pointer_frame_delay(
+                now,
+                self.floating_dock_last_pointer_present_tick,
+            )
+            .max(1);
+            let app_ptr = self.self_ptr.get();
+            if app_ptr.is_null() {
+                return;
+            }
+            self.floating_dock_hover_tail_token = self.scheduler.schedule_once(
+                delay,
+                Some(Box::new(move |token| {
+                    // SAFETY: `self_ptr` is set once after boxing and never moves.
+                    let app = unsafe { &mut *app_ptr };
+                    if app.floating_dock_hover_tail_token != token {
+                        return;
+                    }
+                    app.floating_dock_hover_tail_token = 0;
+                    if !app.floating_dock_visible
+                        || app.floating_dock_close_pending
+                        || app.floating_dock_hwnd.0.is_null()
+                        || !unsafe { IsWindow(Some(app.floating_dock_hwnd)) }.as_bool()
+                    {
+                        return;
+                    }
+                    // SAFETY: reads the system tick counter.
+                    app.floating_dock_last_pointer_present_tick =
+                        unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+                    app.invalidate_floating_dock_window(true);
+                })),
+            );
+        }
     }
 
     /// Legacy `EndDragSession`.
@@ -110,7 +197,6 @@ impl DesktopApp {
                 let _ = unsafe { UpdateWindow(self.hwnd) };
             }
         }
-        // Backdrop full-collection invalidation and floating-dock repaint
-        // land with their suites.
+        self.invalidate_floating_dock_window(true);
     }
 }

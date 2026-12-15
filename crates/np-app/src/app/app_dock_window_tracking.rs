@@ -1313,7 +1313,7 @@ impl DesktopApp {
             return;
         }
         if requires_floating_dock_close || self.floating_dock_close_pending {
-            self.close_floating_dock_then(
+            unsafe { self.close_floating_dock_then(
                 Some(Box::new(move |app: &mut DesktopApp| {
                     execute_dock_preview_command(
                         app,
@@ -1325,7 +1325,7 @@ impl DesktopApp {
                 })),
                 true,
                 FloatingDockCloseFocusPolicy::PreserveCurrent,
-            );
+            ) };
             return;
         }
         execute_dock_preview_command(
@@ -1350,13 +1350,13 @@ impl DesktopApp {
         // SAFETY: the target was validated.
         let restoring = unsafe { IsIconic(target) }.as_bool();
         if self.floating_dock_close_pending {
-            self.close_floating_dock_then(
+            unsafe { self.close_floating_dock_then(
                 Some(Box::new(move |app: &mut DesktopApp| {
                     app.activate_dock_window_from_preview(window);
                 })),
                 true,
                 FloatingDockCloseFocusPolicy::PreserveCurrent,
-            );
+            ) };
             return;
         }
         self.dismiss_dock_window_preview_until_leave();

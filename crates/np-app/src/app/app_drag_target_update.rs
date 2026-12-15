@@ -116,7 +116,7 @@ impl DesktopApp {
             };
         }
         self.show_drag_hint_window(client_point, &hint);
-        // The floating-dock repaint lands with the floating-dock suite.
+        self.invalidate_floating_dock_window(true);
     }
 
     /// Resolves the topmost internal target honouring the hidden-desktop and

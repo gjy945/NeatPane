@@ -557,7 +557,7 @@ impl DesktopApp {
         register(
             FLOATING_DOCK_WINDOW_CLASS_NAME,
             CS_DBLCLKS,
-            Some(default_wnd_proc),
+            Some(Self::floating_dock_wnd_proc),
             self.instance,
         );
         register(

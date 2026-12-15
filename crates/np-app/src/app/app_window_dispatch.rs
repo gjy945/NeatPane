@@ -97,7 +97,7 @@ impl DesktopApp {
 
         match message {
             crate::constants::FLOATING_DOCK_BACKDROP_COMMIT_MESSAGE => {
-                // Floating-Dock backdrop cleanup lands with its suite.
+                unsafe { self.finalize_floating_dock_backdrop_cleanup(wparam.0) };
                 LRESULT(0)
             }
             crate::constants::FOREGROUND_INTERACTION_CHANGED_MESSAGE => {
@@ -140,7 +140,7 @@ impl DesktopApp {
                 if hotkey_id == QUICK_NAVIGATION_HOTKEY_ID {
                     // ToggleQuickNavigation is ported with its suite.
                 } else if hotkey_id == FLOATING_DOCK_HOTKEY_ID {
-                    // ToggleFloatingDock is ported with its suite.
+                    unsafe { self.toggle_floating_dock() };
                 } else if hotkey_id == DESKTOP_PASSTHROUGH_HOTKEY_ID {
                     unsafe { self.begin_desktop_passthrough_hold() };
                 }

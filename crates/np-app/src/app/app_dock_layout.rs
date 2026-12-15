@@ -270,8 +270,7 @@ impl DesktopApp {
     /// Legacy `InvalidateDockRects`.
     pub(crate) fn invalidate_dock_rects(&mut self, erase: bool) {
         if self.floating_dock_visible {
-            // `InvalidateFloatingDockWindow` lands with the floating dock
-            // suite; the desktop copy below is still invalidated.
+            self.invalidate_floating_dock_window(true);
         }
         if self.hwnd.0.is_null() {
             return;

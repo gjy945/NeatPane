@@ -8,19 +8,22 @@ use windows::Win32::Foundation::{HANDLE, HWND};
 use windows::Win32::Graphics::Gdi::{InvalidateRect, ScreenToClient};
 use windows::Win32::System::LibraryLoader::GetModuleFileNameW;
 use windows::Win32::System::Threading::{
-    CreateProcessW, GetCurrentProcessId, PROCESS_INFORMATION, STARTUPINFOW,
+    AttachThreadInput, CreateProcessW, GetCurrentProcessId, GetCurrentThreadId, PROCESS_INFORMATION,
+    STARTUPINFOW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, GetParent, GetPropW, GetWindowLongPtrW,
-    GetWindowThreadProcessId, IsWindow, IsWindowVisible, MessageBoxW, RemovePropW, SetParent,
-    SetPropW, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_STYLE, HWND_TOP, MB_ICONERROR,
-    MB_OK, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_SHOW,
-    SW_SHOWNOACTIVATE, WM_SETICON, WS_CHILD, WS_POPUP, WS_VISIBLE,
+    CreateWindowExW, DestroyWindow, GetAncestor, GetForegroundWindow, GetParent, GetPropW,
+    GetWindowLongPtrW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, MessageBoxW,
+    RemovePropW, SetForegroundWindow, SetParent, SetPropW, SetWindowLongPtrW, SetWindowPos,
+    ShowWindow, GA_ROOT, GWL_STYLE, HWND_TOP, MB_ICONERROR, MB_OK, SWP_FRAMECHANGED,
+    SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE,
+    WM_SETICON, WS_CHILD, WS_POPUP, WS_VISIBLE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, ICON_BIG, ICON_SMALL};
 use windows_numerics::Matrix3x2;
 
 use crate::app::desktop_app::DesktopApp;
+use crate::app::dock_platform_helpers::is_dock_task_window;
 use crate::constants::{
     COLLECTION_GROUP_TAB_DWELL_TIMER_ID, COLLECTION_POPUP_DWELL_TIMER_ID,
     DESKTOP_HOST_WATCH_TIMER_ID, DISPLAY_TOPOLOGY_REFRESH_TIMER_ID, HIDDEN_BY_NEATPANE_PROP,
@@ -57,6 +60,7 @@ impl DesktopApp {
                 KillTimer(Some(self.hwnd), TASKBAR_REVEAL_GUARD_TIMER_ID).ok();
             }
             self.revoke_ole_drop_target();
+            unsafe { self.unregister_floating_dock_hotkey() };
         }
         self.stop_dock_foreground_monitor();
         self.scheduler.cancel_all();
@@ -84,6 +88,7 @@ impl DesktopApp {
         }
         self.input_hwnd = HWND::default();
         self.destroy_drag_hint_window();
+        unsafe { self.destroy_floating_dock_window() };
 
         self.dcomp_surface = None;
         self.dcomp_visual = None;
@@ -299,9 +304,229 @@ impl DesktopApp {
         }
     }
 
+    /// Legacy `EnsureFloatingDockInputWindow`.
+    pub(crate) unsafe fn ensure_floating_dock_input_window(&mut self) -> bool {
+        if !self.floating_dock_input_hwnd.0.is_null()
+            && unsafe { IsWindow(Some(self.floating_dock_input_hwnd)) }.as_bool()
+        {
+            return true;
+        }
+        if self.instance.is_invalid() {
+            return false;
+        }
+        let class = wide_z(INPUT_WINDOW_CLASS_NAME);
+        let title = wide_z("NeatPaneFloatingDockInput");
+        let created = unsafe {
+            CreateWindowExW(
+                windows::Win32::UI::WindowsAndMessaging::WS_EX_TOOLWINDOW,
+                pcwstr(&class),
+                pcwstr(&title),
+                WS_POPUP,
+                -32000,
+                -32000,
+                1,
+                1,
+                None,
+                None,
+                Some(self.instance),
+                Some(self as *mut Self as *const std::ffi::c_void),
+            )
+        };
+        let Ok(input) = created else {
+            return false;
+        };
+        self.floating_dock_input_hwnd = input;
+        true
+    }
+
+    /// Legacy `BeginFloatingDockKeyboardSession`.
+    pub(crate) unsafe fn begin_floating_dock_keyboard_session(&mut self) {
+        if self.floating_dock_keyboard_session_active {
+            unsafe { self.refocus_floating_dock_keyboard_session() };
+            return;
+        }
+
+        // SAFETY: plain foreground queries.
+        let mut foreground = unsafe { GetForegroundWindow() };
+        if !foreground.0.is_null() {
+            let root = unsafe { GetAncestor(foreground, GA_ROOT) };
+            if !root.0.is_null() {
+                foreground = root;
+            }
+        }
+        let mut foreground_process = 0u32;
+        if !foreground.0.is_null() {
+            // SAFETY: thread/process id query.
+            unsafe { GetWindowThreadProcessId(foreground, Some(&mut foreground_process)) };
+        }
+        if !foreground.0.is_null()
+            && foreground_process != unsafe { GetCurrentProcessId() }
+            && is_dock_task_window(foreground)
+        {
+            self.floating_dock_logical_foreground_window = foreground;
+        } else {
+            let mut previous = HWND(
+                crate::app::app_taskbar_integration::DOCK_PREVIOUS_FOREGROUND_WINDOW
+                    .load(std::sync::atomic::Ordering::Relaxed) as *mut core::ffi::c_void,
+            );
+            if !previous.0.is_null() {
+                let root = unsafe { GetAncestor(previous, GA_ROOT) };
+                if !root.0.is_null() {
+                    previous = root;
+                }
+            }
+            let mut previous_process = 0u32;
+            if !previous.0.is_null() {
+                // SAFETY: thread/process id query.
+                unsafe { GetWindowThreadProcessId(previous, Some(&mut previous_process)) };
+            }
+            self.floating_dock_logical_foreground_window = if self.shell_file_operation_in_flight > 0
+                && !previous.0.is_null()
+                && previous_process != unsafe { GetCurrentProcessId() }
+                && is_dock_task_window(previous)
+            {
+                previous
+            } else {
+                HWND::default()
+            };
+        }
+
+        if !unsafe { self.ensure_floating_dock_input_window() } {
+            write_diagnostic_log_entry(
+                "Floating Dock input proxy creation FAILED",
+                DiagnosticLogLevel::Error,
+            );
+            return;
+        }
+        self.floating_dock_keyboard_session_active = true;
+        // SAFETY: shows the input proxy without activating it.
+        unsafe {
+            let _ = ShowWindow(self.floating_dock_input_hwnd, SW_SHOWNOACTIVATE);
+        }
+        unsafe { self.refocus_floating_dock_keyboard_session() };
+    }
+
+    /// Legacy `RefocusFloatingDockKeyboardSession`.
+    pub(crate) unsafe fn refocus_floating_dock_keyboard_session(&mut self) {
+        if !crate::floating_dock_rules::should_refocus_floating_dock_keyboard_session(
+            self.floating_dock_visible,
+            self.floating_dock_keyboard_session_active,
+            self.shell_file_operation_in_flight as i32,
+            self.shell_popup_menu_layer_depth,
+        ) || !unsafe { self.ensure_floating_dock_input_window() }
+        {
+            return;
+        }
+
+        // Capture a genuine external switch before the input proxy becomes the
+        // real foreground window again. Internal/menu foreground changes resolve
+        // back to the existing logical snapshot.
+        let _ = self.resolve_dock_semantic_foreground_window();
+
+        if !unsafe { IsWindowVisible(self.floating_dock_input_hwnd) }.as_bool() {
+            // SAFETY: shows the input proxy without activating it.
+            unsafe {
+                let _ = ShowWindow(self.floating_dock_input_hwnd, SW_SHOWNOACTIVATE);
+            }
+        }
+
+        // SAFETY: plain foreground activation with a thread-input fallback.
+        let mut activated = unsafe { SetForegroundWindow(self.floating_dock_input_hwnd) }.as_bool();
+        if !activated {
+            let foreground = unsafe { GetForegroundWindow() };
+            let foreground_thread = if !foreground.0.is_null() {
+                unsafe { GetWindowThreadProcessId(foreground, None) }
+            } else {
+                0
+            };
+            let current_thread = unsafe { GetCurrentThreadId() };
+            if foreground_thread != 0
+                && foreground_thread != current_thread
+                && unsafe { AttachThreadInput(foreground_thread, current_thread, true) }.as_bool()
+            {
+                activated =
+                    unsafe { SetForegroundWindow(self.floating_dock_input_hwnd) }.as_bool();
+                let _ = unsafe { AttachThreadInput(foreground_thread, current_thread, false) };
+            }
+        }
+        // SAFETY: moves keyboard focus to the input proxy.
+        let _ = unsafe {
+            windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(self.floating_dock_input_hwnd))
+        };
+        let focus = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetFocus() };
+        if !activated || focus != self.floating_dock_input_hwnd {
+            write_diagnostic_log_entry(
+                &format!(
+                    "Floating Dock input proxy focus FAILED hwnd={:?} activated={} focus={:?}",
+                    self.floating_dock_input_hwnd, activated, focus
+                ),
+                DiagnosticLogLevel::Error,
+            );
+        }
+    }
+
+    /// Legacy `EndFloatingDockKeyboardSession`.
+    pub(crate) unsafe fn end_floating_dock_keyboard_session(
+        &mut self,
+        focus_policy: crate::app::desktop_app::FloatingDockCloseFocusPolicy,
+    ) {
+        use crate::app::desktop_app::FloatingDockCloseFocusPolicy;
+        if !self.floating_dock_keyboard_session_active {
+            self.floating_dock_logical_foreground_window = HWND::default();
+            return;
+        }
+
+        let mut restore_window = if focus_policy == FloatingDockCloseFocusPolicy::RestorePrevious {
+            self.resolve_dock_semantic_foreground_window()
+        } else {
+            HWND::default()
+        };
+        let mut restore_process = 0u32;
+        if !restore_window.0.is_null() {
+            // SAFETY: thread/process id query.
+            unsafe { GetWindowThreadProcessId(restore_window, Some(&mut restore_process)) };
+        }
+        if restore_window.0.is_null()
+            || restore_process == unsafe { GetCurrentProcessId() }
+            || !is_dock_task_window(restore_window)
+        {
+            restore_window = HWND::default();
+        }
+        self.floating_dock_keyboard_session_active = false;
+        if !self.floating_dock_input_hwnd.0.is_null()
+            && unsafe { IsWindow(Some(self.floating_dock_input_hwnd)) }.as_bool()
+        {
+            // SAFETY: hides the input proxy.
+            unsafe {
+                let _ = ShowWindow(self.floating_dock_input_hwnd, SW_HIDE);
+            }
+        }
+        self.floating_dock_logical_foreground_window = HWND::default();
+
+        if focus_policy == FloatingDockCloseFocusPolicy::RestorePrevious
+            && !restore_window.0.is_null()
+            && unsafe { IsWindow(Some(restore_window)) }.as_bool()
+            && !unsafe { IsIconic(restore_window) }.as_bool()
+        {
+            // SAFETY: restores the previous task window.
+            unsafe {
+                let _ = SetForegroundWindow(restore_window);
+            }
+        }
+    }
+
+    /// Legacy `RestoreInteractionInputFocus`.
+    pub(crate) unsafe fn restore_interaction_input_focus(&mut self) {
+        if self.floating_dock_keyboard_session_active && self.floating_dock_visible {
+            unsafe { self.refocus_floating_dock_keyboard_session() };
+            return;
+        }
+        unsafe { self.focus_desktop_input_window() };
+    }
+
     /// Legacy `ResolveDockSemanticForegroundWindow`.
     #[must_use]
-    pub(crate) fn resolve_dock_semantic_foreground_window(&self) -> HWND {
+    pub(crate) fn resolve_dock_semantic_foreground_window(&mut self) -> HWND {
         // SAFETY: plain foreground query.
         let mut actual =
             unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
@@ -325,9 +550,37 @@ impl DesktopApp {
                 actual = root;
             }
         }
-        // The floating-dock keyboard-session branch needs the floating dock
-        // host state and lands with that suite; without it the semantic
-        // foreground is the actual foreground root.
+        if !self.floating_dock_keyboard_session_active {
+            return actual;
+        }
+
+        let mut process_id = 0u32;
+        if !actual.0.is_null() {
+            // SAFETY: thread/process id query.
+            unsafe { GetWindowThreadProcessId(actual, Some(&mut process_id)) };
+        }
+        // SAFETY: plain process id.
+        let owned_by_current_process =
+            process_id != 0 && process_id == unsafe { GetCurrentProcessId() };
+        let task_window = !actual.0.is_null() && is_dock_task_window(actual);
+        if crate::floating_dock_rules::should_use_floating_dock_logical_foreground(
+            true,
+            owned_by_current_process,
+            self.shell_file_operation_in_flight > 0,
+            task_window,
+        ) {
+            return if !self.floating_dock_logical_foreground_window.0.is_null()
+                && unsafe { IsWindow(Some(self.floating_dock_logical_foreground_window)) }.as_bool()
+            {
+                self.floating_dock_logical_foreground_window
+            } else {
+                HWND::default()
+            };
+        }
+
+        if !actual.0.is_null() && !owned_by_current_process && task_window {
+            self.floating_dock_logical_foreground_window = actual;
+        }
         actual
     }
 

@@ -79,6 +79,18 @@ impl DesktopApp {
         self.popup_rect = popup_rect;
 
         self.start_collection_popup_animation(false);
+        if self.floating_dock_visible {
+            let dock = self.get_dock_container_at_point(anchor_point);
+            if let Some(dock) = dock {
+                self.floating_dock_container = dock;
+            } else {
+                self.floating_dock_container =
+                    self.select_floating_dock_container_for_monitor(self.floating_dock_monitor);
+            }
+            // SAFETY: the floating host and container are live.
+            unsafe { self.update_floating_dock_window_bounds(false) };
+            self.invalidate_floating_dock_window(true);
+        }
         self.invalidate_drag_static_scene();
         if !self.hwnd.0.is_null() && unsafe { IsWindow(Some(self.hwnd)) }.as_bool() {
             let mut dirty = self.popup_rect;
@@ -90,7 +102,12 @@ impl DesktopApp {
 
     /// Legacy `RefreshOpenCollectionPopupGeometry`.
     pub(crate) fn refresh_open_collection_popup_geometry(&mut self) {
-        if !self.popup_anchored_to_dock || self.get_open_popup_widget().is_none() {
+        if !self.floating_dock_visible
+            || self.floating_dock_hwnd.0.is_null()
+            || !unsafe { IsWindow(Some(self.floating_dock_hwnd)) }.as_bool()
+            || !self.popup_anchored_to_dock
+            || self.get_open_popup_widget().is_none()
+        {
             return;
         }
         if self.popup_widget_index >= self.widgets.len() {
@@ -103,6 +120,9 @@ impl DesktopApp {
         self.popup_scroll_offset = self.popup_scroll_offset.clamp(0, max_scroll);
         self.popup_rect = popup_rect;
         self.invalidate_drag_static_scene();
+        // SAFETY: the floating host is live.
+        unsafe { self.update_floating_dock_window_bounds(false) };
+        self.invalidate_floating_dock_window(true);
         if !self.hwnd.0.is_null() && unsafe { IsWindow(Some(self.hwnd)) }.as_bool() {
             // SAFETY: plain invalidation of the overlay window.
             let _ = unsafe { InvalidateRect(Some(self.hwnd), None, true) };

@@ -106,6 +106,8 @@ impl DesktopApp {
             {
                 self.refresh_dock_running_windows(true, HWND::default());
             }
+        } else if timer_id == crate::constants::FLOATING_DOCK_EDGE_SWIPE_TIMER_ID {
+            unsafe { self.update_floating_dock_edge_swipe() };
         } else if timer_id == crate::constants::TASKBAR_REVEAL_GUARD_TIMER_ID {
             self.update_system_taskbar_reveal_guard();
             // SAFETY: reads the system tick counter.
@@ -209,6 +211,8 @@ impl DesktopApp {
                         windows::Win32::Foundation::LPARAM(packed as isize),
                     );
                 }
+                self.present_pointer_interaction_frame();
+                self.invalidate_floating_dock_window(true);
             }
         } else if timer_id == crate::constants::COLLECTION_GROUP_TAB_DWELL_TIMER_ID {
             if !self.drag_session.is_active()
@@ -246,6 +250,8 @@ impl DesktopApp {
                         windows::Win32::Foundation::LPARAM(packed as isize),
                     );
                 }
+                self.present_pointer_interaction_frame();
+                self.invalidate_floating_dock_window(true);
             }
         } else if timer_id == crate::constants::OLE_DRAG_UI_PUMP_TIMER_ID {
             if !self.drag_drop_controller.is_self_drag_active() {

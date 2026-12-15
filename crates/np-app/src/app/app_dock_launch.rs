@@ -379,7 +379,7 @@ impl DesktopApp {
             }
         }
         if invalidate_floating_dock {
-            // `InvalidateFloatingDockWindow` lands with the floating dock suite.
+            self.invalidate_floating_dock_window(false);
         }
     }
 
