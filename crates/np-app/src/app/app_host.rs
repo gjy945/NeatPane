@@ -255,7 +255,13 @@ impl WidgetApp for DesktopApp {
     }
 
     fn widget_engine(&self) -> Option<*mut dyn LuaWidgetEngine> {
-        None
+        let engine = self.widget_engine.as_ref()?;
+        // SAFETY: the engine lives in the app for the whole draw; the legacy
+        // raw-pointer architecture hands the renderer a mutable view and all
+        // calls happen on the UI thread.
+        Some(engine.as_ref() as *const crate::widget_engine::WidgetEngine
+            as *mut crate::widget_engine::WidgetEngine
+            as *mut dyn LuaWidgetEngine)
     }
 
     fn item_render_host_ptr(&self) -> *mut dyn ItemRenderHost {

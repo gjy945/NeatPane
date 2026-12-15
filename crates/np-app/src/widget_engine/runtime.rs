@@ -1,0 +1,2068 @@
+//! Port of the legacy `src/widget_engine.cpp` Lua runtime.
+//!
+//! This module owns the isolated Lua state of one widget instance, installs
+//! the legacy host API (`draw.*`, `layout.*`, `storage.*`, `widget.*`,
+//! `sys.*`, `l10n.tr`), records draw commands and replays them through
+//! Direct2D in [`render_commands`]. The remaining host services (`ui.*`,
+//! `desktop.*`, `media.*`, `http.*`, `calendar.*`, `everything.*`, timers,
+//! panels and inline editing) are ported in follow-up batches.
+
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::{Duration, Instant, SystemTime};
+
+use mlua::{HookTriggers, Lua, LuaOptions, MultiValue, RegistryKey, StdLib, Table, Value, VmState};
+use windows::core::PCWSTR;
+use windows::Win32::Foundation::RECT;
+use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
+use windows::Win32::Graphics::Direct2D::{
+    ID2D1DeviceContext, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE, D2D1_ROUNDED_RECT,
+};
+use windows::Win32::Graphics::DirectWrite::{
+    DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout,
+    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+    DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_BOLD, DWRITE_MEASURING_MODE_NATURAL,
+    DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TRIMMING,
+    DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING, DWRITE_WORD_WRAPPING_NO_WRAP,
+    DWRITE_WORD_WRAPPING_WRAP,
+};
+use windows::Win32::System::SystemInformation::GetLocalTime;
+use windows_numerics::Vector2;
+
+use crate::data_paths::get_data_file_path;
+use crate::utils::calculate_widget_cell_scale;
+use crate::widget_package::PackageManifest;
+use crate::widgets::lua_script::{LuaCustomColors, LuaWidgetTheme};
+
+use super::LuaWidgetTheme as EngineTheme;
+
+/// Legacy `kCellWidth`.
+const CELL_WIDTH: i32 = 92;
+/// Legacy `kMinCellHeight`.
+const MIN_CELL_HEIGHT: i32 = 116;
+/// Legacy storage quota: maximum keys per widget.
+const MAX_STORAGE_KEYS: usize = 256;
+/// Legacy storage quota: maximum key bytes.
+const MAX_STORAGE_KEY_BYTES: usize = 128;
+/// Legacy storage quota: maximum value bytes.
+const MAX_STORAGE_VALUE_BYTES: usize = 64 * 1024;
+/// Legacy storage quota: maximum total bytes per widget.
+const MAX_STORAGE_BYTES: usize = 1024 * 1024;
+/// Legacy Lua execution budget in VM instructions.
+const MAX_INSTRUCTIONS: u64 = 1_000_000;
+/// Legacy Lua execution budget in milliseconds.
+const MAX_EXECUTION_MILLIS: u64 = 100;
+/// Legacy widget VM memory limit.
+const MAX_MEMORY_BYTES: usize = 32 * 1024 * 1024;
+/// Number of consecutive errors before a widget is disabled.
+pub(crate) const MAX_CONSECUTIVE_ERRORS: u32 = 5;
+
+/// One recorded drawing primitive.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum DrawCommand {
+    /// Filled rectangle with optional corner radius.
+    Rect {
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+        color: u32,
+        radius: f32,
+        alpha: f32,
+    },
+    /// Rectangle outline.
+    StrokeRect {
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+        color: u32,
+        radius: f32,
+        thickness: f32,
+        alpha: f32,
+    },
+    /// Filled ellipse.
+    Circle {
+        x: f32,
+        y: f32,
+        radius: f32,
+        color: u32,
+        alpha: f32,
+    },
+    /// Straight line.
+    Line {
+        x1: f32,
+        y1: f32,
+        x2: f32,
+        y2: f32,
+        width: f32,
+        color: u32,
+        alpha: f32,
+    },
+    /// Text run.
+    Text {
+        x: f32,
+        y: f32,
+        text: String,
+        size: f32,
+        color: u32,
+        max_width: f32,
+        bold: bool,
+        single_line: bool,
+        requested_height: f32,
+        alpha: f32,
+    },
+    /// Clip push.
+    PushClip {
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+    },
+    /// Clip pop.
+    PopClip,
+}
+
+/// One widget log entry (legacy `WidgetLogEntry`).
+#[derive(Debug, Clone)]
+pub struct WidgetLogEntry {
+    pub widget_id: String,
+    pub level: String,
+    pub message: String,
+}
+
+/// Per-frame runtime context handed to the Lua host API.
+pub(crate) struct EngineShared {
+    pub storage: HashMap<String, String>,
+    /// Storage overlay used by preview instances and `migrateStorage`.
+    pub overlay: Option<HashMap<String, String>>,
+    pub preview_storage: HashMap<String, HashMap<String, String>>,
+    pub themes: HashMap<String, EngineTheme>,
+    pub logs: Vec<WidgetLogEntry>,
+    pub widget_rect: RECT,
+    pub columns: i32,
+    pub rows: i32,
+    pub cell_width: i32,
+    pub cell_height: i32,
+    pub cell_gap: i32,
+    pub bar_height: i32,
+    pub item_font_weight: i32,
+    pub item_font_size_scale: f32,
+    pub current_widget: String,
+    pub draw: Vec<DrawCommand>,
+    pub clip_depth: i32,
+}
+
+impl Default for EngineShared {
+    fn default() -> Self {
+        Self {
+            storage: HashMap::new(),
+            overlay: None,
+            preview_storage: HashMap::new(),
+            themes: HashMap::new(),
+            logs: Vec::new(),
+            widget_rect: RECT::default(),
+            columns: 1,
+            rows: 1,
+            cell_width: CELL_WIDTH,
+            cell_height: MIN_CELL_HEIGHT,
+            cell_gap: 8,
+            bar_height: 24,
+            item_font_weight: 600,
+            item_font_size_scale: 1.0,
+            current_widget: String::new(),
+            draw: Vec::new(),
+            clip_depth: 0,
+        }
+    }
+}
+
+impl EngineShared {
+    fn active(&self, widget_id: &str, preview: bool) -> Option<&HashMap<String, String>> {
+        if preview {
+            self.preview_storage.get(widget_id)
+        } else {
+            self.overlay.as_ref().or(Some(&self.storage))
+        }
+    }
+
+    fn active_mut(&mut self, widget_id: &str, preview: bool) -> &mut HashMap<String, String> {
+        if preview {
+            return self
+                .preview_storage
+                .entry(widget_id.to_owned())
+                .or_default();
+        }
+        match self.overlay.as_mut() {
+            Some(overlay) => overlay,
+            None => &mut self.storage,
+        }
+    }
+
+    pub(crate) fn write_storage(
+        &mut self,
+        widget_id: &str,
+        preview: bool,
+        key: &str,
+        value: &str,
+    ) -> bool {
+        let map = self.active_mut(widget_id, preview);
+        if !storage_write_within_quota(map, widget_id, key, value) {
+            return false;
+        }
+        map.insert(format!("{widget_id}.{key}"), value.to_owned());
+        true
+    }
+
+    pub(crate) fn remove_storage(&mut self, widget_id: &str, preview: bool, key: &str) {
+        self.active_mut(widget_id, preview)
+            .remove(&format!("{widget_id}.{key}"));
+    }
+
+    pub(crate) fn storage_keys(&self, widget_id: &str, preview: bool) -> Vec<String> {
+        let prefix = format!("{widget_id}.");
+        self.active(widget_id, preview)
+            .map(|map| {
+                map.keys()
+                    .filter_map(|key| key.strip_prefix(&prefix).map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn save(&self) {
+        let _ = save_storage(&self.storage);
+    }
+}
+
+/// DWrite objects shared between the script-side `measureText` and the
+/// Direct2D replay.
+pub(crate) struct TextShared {
+    pub factory: Option<IDWriteFactory>,
+    pub formats: HashMap<u64, IDWriteTextFormat>,
+}
+
+impl TextShared {
+    pub(crate) fn new() -> Self {
+        let factory =
+            unsafe { DWriteCreateFactory::<IDWriteFactory>(DWRITE_FACTORY_TYPE_SHARED) }.ok();
+        Self {
+            factory,
+            formats: HashMap::new(),
+        }
+    }
+}
+
+impl Default for TextShared {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Legacy Lua execution budget (instruction and wall-clock limit).
+struct ExecutionBudget {
+    instructions: Cell<u64>,
+    started: Instant,
+}
+
+fn with_budget<T>(lua: &Lua, callback: impl FnOnce() -> mlua::Result<T>) -> mlua::Result<T> {
+    let budget = Rc::new(ExecutionBudget {
+        instructions: Cell::new(0),
+        started: Instant::now(),
+    });
+    let hook_budget = budget.clone();
+    lua.set_hook(
+        HookTriggers::new().every_nth_instruction(1_000),
+        move |_, _| {
+            let executed = hook_budget.instructions.get() + 1_000;
+            hook_budget.instructions.set(executed);
+            if executed > MAX_INSTRUCTIONS
+                || hook_budget.started.elapsed() > Duration::from_millis(MAX_EXECUTION_MILLIS)
+            {
+                Err(mlua::Error::runtime("Lua execution budget exceeded"))
+            } else {
+                Ok(VmState::Continue)
+            }
+        },
+    )?;
+    let result = callback();
+    lua.remove_hook();
+    result
+}
+
+/// One loaded widget instance with its isolated Lua state.
+pub(crate) struct WidgetRuntime {
+    pub widget_id: String,
+    pub lua: Lua,
+    pub globals: RegistryKey,
+    pub package_id: String,
+    pub package_root: PathBuf,
+    pub script_path: PathBuf,
+    pub manifest: PackageManifest,
+    pub permissions: HashSet<String>,
+    pub preview: bool,
+    pub custom_style: bool,
+    pub follow_personalization_default: bool,
+    pub valid: bool,
+    pub host_visible: bool,
+    pub last_modified: Option<SystemTime>,
+    pub last_bounds: RECT,
+    pub last_columns: i32,
+    pub last_rows: i32,
+    pub last_error: String,
+    pub consecutive_errors: u32,
+}
+
+impl WidgetRuntime {
+    /// Loads one widget script (legacy `WidgetEngine::LoadWidget`).
+    pub(crate) fn load(
+        widget_id: &str,
+        package_id: &str,
+        preview: bool,
+        shared: Rc<RefCell<EngineShared>>,
+        text_shared: Rc<RefCell<TextShared>>,
+    ) -> Result<Self, String> {
+        let Some(package) = super::resolve_runtime_package(package_id) else {
+            return Err("Widget package is missing, disabled, or has not been migrated".to_owned());
+        };
+        let manifest = package.manifest;
+        if manifest.id.is_empty() {
+            return Err("Legacy loose Lua scripts cannot run directly".to_owned());
+        }
+        if !manifest.min_host_version.is_empty()
+            && compare_versions(
+                crate::deployment_context::VERSION,
+                &manifest.min_host_version,
+            ) < 0
+        {
+            return Err(format!(
+                "Widget requires NeatPane {} or newer",
+                manifest.min_host_version
+            ));
+        }
+        let granted: HashSet<String> = package.granted_permissions.into_iter().collect();
+        let permissions = manifest
+            .permissions
+            .iter()
+            .filter(|permission| granted.contains(*permission))
+            .cloned()
+            .collect::<HashSet<_>>();
+
+        let source = fs::read(&package.entry)
+            .map_err(|_| format!("Cannot read widget script: {}", package.entry.display()))?;
+        if source.is_empty() {
+            return Err("Widget script is empty".to_owned());
+        }
+
+        let lua = Lua::new_with(
+            StdLib::TABLE | StdLib::STRING | StdLib::MATH | StdLib::UTF8,
+            LuaOptions::default(),
+        )
+        .map_err(|error| format!("Cannot allocate isolated Lua state: {error}"))?;
+        lua.set_memory_limit(MAX_MEMORY_BYTES)
+            .map_err(|error| format!("Cannot configure Lua memory limit: {error}"))?;
+
+        let language = crate::l10n::effective_language();
+        let catalog = build_l10n_catalog(&manifest, &language);
+        if preview {
+            let mut preview_storage = HashMap::new();
+            let prefix = format!("{widget_id}.");
+            for (key, value) in &manifest.preview_storage {
+                preview_storage.insert(format!("{prefix}{key}"), value.clone());
+            }
+            shared
+                .borrow_mut()
+                .preview_storage
+                .insert(widget_id.to_owned(), preview_storage);
+        }
+        install_host_api(
+            &lua,
+            widget_id,
+            preview,
+            shared.clone(),
+            text_shared,
+            catalog,
+            language,
+        )
+        .map_err(|error| error.to_string())?;
+
+        // The chunk runs with the sandbox table as _ENV. Script top-level
+        // assignments land in the sandbox (legacy lua_setupvalue).
+        let sandbox = lua.create_table().map_err(|error| error.to_string())?;
+        let globals = lua.globals();
+        for name in [
+            "assert", "error", "ipairs", "next", "pairs", "pcall", "select", "tonumber",
+            "tostring", "type", "xpcall",
+        ] {
+            if let Ok(value) = globals.get::<Value>(name) {
+                sandbox
+                    .set(name, value)
+                    .map_err(|error| error.to_string())?;
+            }
+        }
+        for name in [
+            "string",
+            "table",
+            "math",
+            "utf8",
+            "draw",
+            "sys",
+            "layout",
+            "storage",
+            "widget",
+            "desktop",
+            "media",
+            "http",
+            "ui",
+            "everything",
+            "calendar",
+            "l10n",
+        ] {
+            let Ok(table) = globals.get::<Table>(name) else {
+                continue;
+            };
+            let proxy = read_only_proxy(&lua, &table).map_err(|error| error.to_string())?;
+            sandbox
+                .set(name, proxy)
+                .map_err(|error| error.to_string())?;
+        }
+        if permissions.contains("ui.input") {
+            if let Ok(table) = globals.get::<Table>("imgui") {
+                let proxy = read_only_proxy(&lua, &table).map_err(|error| error.to_string())?;
+                sandbox
+                    .set("imgui", proxy)
+                    .map_err(|error| error.to_string())?;
+            }
+        }
+        sandbox
+            .set("widgetId", widget_id)
+            .map_err(|error| error.to_string())?;
+
+        let chunk = lua
+            .load(&source)
+            .set_name(package.entry.to_string_lossy())
+            .set_environment(sandbox.clone());
+        with_budget(&lua, || chunk.exec()).map_err(|error| error.to_string())?;
+
+        let globals_key = lua
+            .create_registry_value(sandbox)
+            .map_err(|error| error.to_string())?;
+        let mut runtime = Self {
+            widget_id: widget_id.to_owned(),
+            lua,
+            globals: globals_key,
+            package_id: package_id.to_owned(),
+            package_root: package.root_directory.clone(),
+            script_path: package.entry.clone(),
+            manifest,
+            permissions,
+            preview,
+            custom_style: false,
+            follow_personalization_default: false,
+            valid: true,
+            host_visible: false,
+            last_modified: fs::metadata(&package.entry)
+                .and_then(|metadata| metadata.modified())
+                .ok(),
+            last_bounds: RECT::default(),
+            last_columns: 0,
+            last_rows: 0,
+            last_error: String::new(),
+            consecutive_errors: 0,
+        };
+
+        runtime.custom_style = runtime
+            .globals_table()
+            .ok()
+            .and_then(|table| table.get::<Value>("useCustomStyle").ok())
+            .and_then(|value| value.as_boolean())
+            .unwrap_or(false);
+        runtime.follow_personalization_default = runtime
+            .globals_table()
+            .ok()
+            .and_then(|table| table.get::<Value>("followPersonalizationDefault").ok())
+            .and_then(|value| value.as_boolean())
+            .unwrap_or(false);
+
+        if !preview && runtime.manifest.data_version > 0 {
+            let data_version_key = format!("{widget_id}.__host.dataVersion");
+            let stored_version = shared
+                .borrow()
+                .storage
+                .get(&data_version_key)
+                .and_then(|value| value.parse::<i32>().ok())
+                .unwrap_or(1)
+                .max(1);
+            if runtime.manifest.data_version < stored_version {
+                return Err(
+                    "Widget package dataVersion is older than the instance storage".to_owned(),
+                );
+            }
+            if runtime.manifest.data_version > stored_version {
+                runtime.migrate_storage(&shared, stored_version)?;
+                let _ = save_storage(&shared.borrow().storage);
+            } else if !shared.borrow().storage.contains_key(&data_version_key) {
+                shared
+                    .borrow_mut()
+                    .storage
+                    .insert(data_version_key, runtime.manifest.data_version.to_string());
+                let _ = save_storage(&shared.borrow().storage);
+            }
+        }
+
+        // A stale error from a previous session is cleared on a clean load.
+        let stale_error_key = format!("{widget_id}.lastError");
+        let removed = shared
+            .borrow_mut()
+            .storage
+            .remove(&stale_error_key)
+            .is_some();
+        if removed && !runtime.preview {
+            let _ = save_storage(&shared.borrow().storage);
+        }
+        Ok(runtime)
+    }
+
+    fn globals_table(&self) -> mlua::Result<Table> {
+        self.lua.registry_value(&self.globals)
+    }
+
+    fn migrate_storage(
+        &mut self,
+        shared: &Rc<RefCell<EngineShared>>,
+        from_version: i32,
+    ) -> Result<(), String> {
+        {
+            let mut state = shared.borrow_mut();
+            state.overlay = Some(state.storage.clone());
+        }
+        let result = (|| -> Result<(), String> {
+            let table = self.globals_table().map_err(|error| error.to_string())?;
+            let value = table
+                .get::<Value>("migrateStorage")
+                .map_err(|error| error.to_string())?;
+            if let Value::Function(function) = value {
+                with_budget(&self.lua, || {
+                    function.call::<()>((from_version, self.manifest.data_version))
+                })
+                .map_err(|error| format!("Widget storage migration failed: {error}"))?;
+            }
+            Ok(())
+        })();
+        let mut state = shared.borrow_mut();
+        let overlay = state.overlay.take();
+        match result {
+            Ok(()) => {
+                if let Some(mut overlay) = overlay {
+                    overlay.insert(
+                        format!("{}.__host.dataVersion", self.widget_id),
+                        self.manifest.data_version.to_string(),
+                    );
+                    state.storage = overlay;
+                }
+                Ok(())
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Invokes one optional lifecycle callback (`onVisible`, `onHidden`, ...).
+    pub(crate) fn invoke(&mut self, callback: &str) -> Result<(), String> {
+        let table = self.globals_table().map_err(|error| error.to_string())?;
+        let value = table
+            .get::<Value>(callback)
+            .map_err(|error| error.to_string())?;
+        if let Value::Function(function) = value {
+            with_budget(&self.lua, || function.call::<()>(()))
+                .map_err(|error| error.to_string())?;
+        }
+        Ok(())
+    }
+
+    /// Invokes `onSizeChanged(columns, rows)`.
+    pub(crate) fn invoke_size_changed(&mut self, columns: i32, rows: i32) -> Result<(), String> {
+        let table = self.globals_table().map_err(|error| error.to_string())?;
+        let value = table
+            .get::<Value>("onSizeChanged")
+            .map_err(|error| error.to_string())?;
+        if let Value::Function(function) = value {
+            with_budget(&self.lua, || function.call::<()>((columns, rows)))
+                .map_err(|error| error.to_string())?;
+        }
+        Ok(())
+    }
+
+    /// Invokes the per-frame `render()` callback.
+    pub(crate) fn invoke_render(&mut self) -> Result<(), String> {
+        let table = self.globals_table().map_err(|error| error.to_string())?;
+        table
+            .set("widgetId", self.widget_id.as_str())
+            .map_err(|error| error.to_string())?;
+        let value = table
+            .get::<Value>("render")
+            .map_err(|error| error.to_string())?;
+        if let Value::Function(function) = value {
+            with_budget(&self.lua, || function.call::<()>(()))
+                .map_err(|error| error.to_string())?;
+        }
+        Ok(())
+    }
+
+    /// Reads one boolean global flag (legacy `ReadBoolFlag`).
+    pub(crate) fn read_bool_flag(&self, name: &str, default: bool) -> bool {
+        let Ok(table) = self.globals_table() else {
+            return default;
+        };
+        match table.get::<Value>(name) {
+            Ok(Value::Nil) | Err(_) => default,
+            Ok(value) => value.as_boolean().unwrap_or(default),
+        }
+    }
+
+    fn read_integer(&self, name: &str) -> Option<i64> {
+        let table = self.globals_table().ok()?;
+        match table.get::<Value>(name).ok()? {
+            Value::Integer(value) => Some(value),
+            Value::Number(value) => Some(value as i64),
+            _ => None,
+        }
+    }
+
+    fn read_float(&self, name: &str) -> Option<f32> {
+        let table = self.globals_table().ok()?;
+        match table.get::<Value>(name).ok()? {
+            Value::Integer(value) => Some(value as f32),
+            Value::Number(value) => Some(value as f32),
+            _ => None,
+        }
+    }
+
+    fn read_bool(&self, name: &str) -> Option<bool> {
+        let table = self.globals_table().ok()?;
+        table.get::<Value>(name).ok()?.as_boolean()
+    }
+
+    /// Legacy `ReadCustomColors`.
+    pub(crate) fn read_custom_colors(
+        &self,
+        shared: &Rc<RefCell<EngineShared>>,
+    ) -> Option<LuaCustomColors> {
+        let read_hex = |name: &str, default: u32| {
+            let value = self.read_integer(name).unwrap_or(default as i64) as u32;
+            (
+                ((value >> 16) & 0xFF) as f32 / 255.0,
+                ((value >> 8) & 0xFF) as f32 / 255.0,
+                (value & 0xFF) as f32 / 255.0,
+            )
+        };
+        let (bg_r, bg_g, bg_b) = read_hex("bg", 0x151A21);
+        let (border_r, border_g, border_b) = read_hex("border", 0xFFFFFF);
+        let alpha = self.read_float("alpha").unwrap_or(0.36);
+        let border_alpha = self.read_float("borderAlpha").unwrap_or(alpha);
+        let gradient_end_a = self.read_float("gradientEndA").unwrap_or(0.0);
+        let glass_enabled = self.read_bool("glassEnabled").unwrap_or(false);
+        let acrylic_enabled = self.read_bool("acrylicEnabled").unwrap_or(false);
+        let mut colors = LuaCustomColors {
+            bg_r,
+            bg_g,
+            bg_b,
+            alpha,
+            border_r,
+            border_g,
+            border_b,
+            border_alpha,
+            gradient_end_a,
+            glass_enabled,
+            acrylic_enabled,
+        };
+        let state = shared.borrow();
+        let Some(storage) = state.active(&self.widget_id, self.preview) else {
+            return Some(colors);
+        };
+        let prefix = format!("{}.", self.widget_id);
+        let read_stored_color = |key: &str, rgb: &mut (f32, f32, f32)| {
+            if let Some(value) = storage.get(&format!("{prefix}{key}")) {
+                let value = value.parse::<i64>().unwrap_or(0) as u32;
+                *rgb = (
+                    ((value >> 16) & 0xFF) as f32 / 255.0,
+                    ((value >> 8) & 0xFF) as f32 / 255.0,
+                    (value & 0xFF) as f32 / 255.0,
+                );
+            }
+        };
+        let mut bg = (colors.bg_r, colors.bg_g, colors.bg_b);
+        let mut border = (colors.border_r, colors.border_g, colors.border_b);
+        read_stored_color("bg", &mut bg);
+        read_stored_color("border", &mut border);
+        colors.bg_r = bg.0;
+        colors.bg_g = bg.1;
+        colors.bg_b = bg.2;
+        colors.border_r = border.0;
+        colors.border_g = border.1;
+        colors.border_b = border.2;
+        if let Some(value) = storage.get(&format!("{prefix}alpha")) {
+            colors.alpha = value.parse().unwrap_or(colors.alpha);
+        }
+        if let Some(value) = storage.get(&format!("{prefix}borderAlpha")) {
+            colors.border_alpha = value.parse().unwrap_or(colors.border_alpha);
+        }
+        if let Some(value) = storage.get(&format!("{prefix}gradientEndA")) {
+            colors.gradient_end_a = value.parse().unwrap_or(colors.gradient_end_a);
+        }
+        if let Some(value) = storage.get(&format!("{prefix}glassEnabled")) {
+            colors.glass_enabled = value == "1" || value == "true";
+        }
+        if let Some(value) = storage.get(&format!("{prefix}acrylicEnabled")) {
+            colors.acrylic_enabled = value == "1" || value == "true";
+        }
+        Some(colors)
+    }
+
+    /// Reads the instance storage value with declared defaults and the
+    /// `followPersonalization` special case (legacy `RuntimeGetStorageValue`).
+    pub(crate) fn storage_value(&self, shared: &Rc<RefCell<EngineShared>>, key: &str) -> String {
+        let full_key = format!("{}.{key}", self.widget_id);
+        let state = shared.borrow();
+        if let Some(storage) = state.active(&self.widget_id, self.preview) {
+            if let Some(value) = storage.get(&full_key) {
+                return value.clone();
+            }
+        }
+        if key == "followPersonalization"
+            && self.custom_style
+            && self.follow_personalization_default
+        {
+            return "1".to_owned();
+        }
+        String::new()
+    }
+
+    /// Legacy `RuntimeHasPermission`.
+    fn has_permission(&self, permission: &str) -> bool {
+        permission.is_empty() || self.permissions.contains(permission)
+    }
+}
+
+/// Compares dotted numeric versions like legacy `CompareVersions`.
+fn compare_versions(left: &str, right: &str) -> i32 {
+    let left_parts: Vec<&str> = left.split('.').collect();
+    let right_parts: Vec<&str> = right.split('.').collect();
+    let count = left_parts.len().max(right_parts.len());
+    for index in 0..count {
+        let left_value = left_parts
+            .get(index)
+            .and_then(|part| part.parse::<i64>().ok())
+            .unwrap_or(0);
+        let right_value = right_parts
+            .get(index)
+            .and_then(|part| part.parse::<i64>().ok())
+            .unwrap_or(0);
+        if left_value != right_value {
+            return if left_value < right_value { -1 } else { 1 };
+        }
+    }
+    0
+}
+
+/// Builds the merged `l10n` catalog: en-US first, selected locale on top.
+fn build_l10n_catalog(manifest: &PackageManifest, language: &str) -> HashMap<String, String> {
+    let mut catalog = HashMap::new();
+    if let Some(english) = manifest.locales.get("en-US") {
+        for (key, value) in &english.strings {
+            catalog.insert(key.clone(), value.clone());
+        }
+    }
+    let mut available: Vec<String> = manifest.locales.keys().cloned().collect();
+    available.sort();
+    let selected = crate::language_fallback::resolve_best_language(&available, language);
+    if selected != "en-US" {
+        if let Some(localized) = manifest.locales.get(&selected) {
+            for (key, value) in &localized.strings {
+                catalog.insert(key.clone(), value.clone());
+            }
+        }
+    }
+    catalog
+}
+
+fn read_only_proxy(lua: &Lua, source: &Table) -> mlua::Result<Table> {
+    let proxy = lua.create_table()?;
+    let meta = lua.create_table()?;
+    meta.set("__index", source.clone())?;
+    meta.set(
+        "__newindex",
+        lua.create_function(|_, _: MultiValue| -> mlua::Result<()> {
+            Err(mlua::Error::runtime(
+                "NeatPane host API tables are read-only",
+            ))
+        })?,
+    )?;
+    meta.set("__metatable", false)?;
+    proxy.set_metatable(Some(meta))?;
+    Ok(proxy)
+}
+
+fn arg_number(args: &mut impl Iterator<Item = Value>, default: f64) -> f64 {
+    match args.next() {
+        Some(Value::Integer(value)) => value as f64,
+        Some(Value::Number(value)) => value,
+        _ => default,
+    }
+}
+
+fn arg_integer(args: &mut impl Iterator<Item = Value>, default: i64) -> i64 {
+    match args.next() {
+        Some(Value::Integer(value)) => value,
+        Some(Value::Number(value)) => value as i64,
+        _ => default,
+    }
+}
+
+fn arg_boolean(args: &mut impl Iterator<Item = Value>, default: bool) -> bool {
+    match args.next() {
+        Some(Value::Boolean(value)) => value,
+        Some(Value::Nil) | None => default,
+        _ => default,
+    }
+}
+
+fn arg_text(args: &mut impl Iterator<Item = Value>) -> String {
+    match args.next() {
+        Some(Value::String(text)) => text.to_string_lossy(),
+        Some(Value::Integer(value)) => value.to_string(),
+        Some(Value::Number(value)) => value.to_string(),
+        _ => String::new(),
+    }
+}
+
+fn value_text(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.to_string_lossy(),
+        Value::Integer(value) => value.to_string(),
+        Value::Number(value) => value.to_string(),
+        Value::Boolean(value) => value.to_string(),
+        Value::Nil => "nil".to_owned(),
+        _ => String::new(),
+    }
+}
+
+fn lua_tostring(lua: &Lua, value: &Value) -> String {
+    let Ok(function) = lua.globals().get::<mlua::Function>("tostring") else {
+        return value_text(value);
+    };
+    function
+        .call::<String>(value.clone())
+        .unwrap_or_else(|_| value_text(value))
+}
+
+/// Installs the raw host API tables as globals.
+fn install_host_api(
+    lua: &Lua,
+    widget_id: &str,
+    preview: bool,
+    shared: Rc<RefCell<EngineShared>>,
+    text_shared: Rc<RefCell<TextShared>>,
+    catalog: HashMap<String, String>,
+    language: String,
+) -> mlua::Result<()> {
+    let globals = lua.globals();
+
+    // draw.*
+    let draw = lua.create_table()?;
+    let sink = shared.clone();
+    draw.set(
+        "text",
+        lua.create_function(move |_, args: MultiValue| {
+            let mut values = args.into_iter();
+            let x = arg_number(&mut values, 0.0) as f32;
+            let y = arg_number(&mut values, 0.0) as f32;
+            let text = arg_text(&mut values);
+            let size = arg_number(&mut values, 14.0) as f32;
+            let color = arg_integer(&mut values, 0xFFFFFF) as u32;
+            let max_width = arg_number(&mut values, 0.0) as f32;
+            let bold = arg_boolean(&mut values, false);
+            let single_line = arg_boolean(&mut values, false);
+            let requested_height = arg_number(&mut values, 0.0) as f32;
+            let alpha = arg_number(&mut values, 1.0) as f32;
+            sink.borrow_mut().draw.push(DrawCommand::Text {
+                x,
+                y,
+                text,
+                size,
+                color,
+                max_width,
+                bold,
+                single_line,
+                requested_height,
+                alpha,
+            });
+            Ok(())
+        })?,
+    )?;
+    let measure_sink = shared.clone();
+    let measure_text_shared = text_shared.clone();
+    draw.set(
+        "measureText",
+        lua.create_function(move |lua, args: MultiValue| {
+            let mut values = args.into_iter();
+            let text = arg_text(&mut values);
+            let size = arg_number(&mut values, 14.0) as f32;
+            let max_width = arg_number(&mut values, 0.0) as f32;
+            let bold = arg_boolean(&mut values, false);
+            let weight = if bold {
+                DWRITE_FONT_WEIGHT_BOLD
+            } else {
+                DWRITE_FONT_WEIGHT(measure_sink.borrow().item_font_weight)
+            };
+            let (width, height) =
+                measure_text(&measure_text_shared, &text, size, weight, max_width);
+            let table = lua.create_table()?;
+            table.set("width", width)?;
+            table.set("height", height)?;
+            Ok(table)
+        })?,
+    )?;
+    let sink = shared.clone();
+    draw.set(
+        "rect",
+        lua.create_function(move |_, args: MultiValue| {
+            let mut values = args.into_iter();
+            let x = arg_number(&mut values, 0.0) as f32;
+            let y = arg_number(&mut values, 0.0) as f32;
+            let width = arg_number(&mut values, 0.0) as f32;
+            let height = arg_number(&mut values, 0.0) as f32;
+            let color = arg_integer(&mut values, 0xFFFFFF) as u32;
+            let radius = arg_number(&mut values, 0.0) as f32;
+            let alpha = arg_number(&mut values, 1.0) as f32;
+            sink.borrow_mut().draw.push(DrawCommand::Rect {
+                x,
+                y,
+                width,
+                height,
+                color,
+                radius,
+                alpha,
+            });
+            Ok(())
+        })?,
+    )?;
+    let sink = shared.clone();
+    draw.set(
+        "strokeRect",
+        lua.create_function(move |_, args: MultiValue| {
+            let mut values = args.into_iter();
+            let x = arg_number(&mut values, 0.0) as f32;
+            let y = arg_number(&mut values, 0.0) as f32;
+            let width = arg_number(&mut values, 0.0) as f32;
+            let height = arg_number(&mut values, 0.0) as f32;
+            let color = arg_integer(&mut values, 0xFFFFFF) as u32;
+            let radius = arg_number(&mut values, 0.0) as f32;
+            let thickness = arg_number(&mut values, 1.0) as f32;
+            let alpha = arg_number(&mut values, 1.0) as f32;
+            sink.borrow_mut().draw.push(DrawCommand::StrokeRect {
+                x,
+                y,
+                width,
+                height,
+                color,
+                radius,
+                thickness,
+                alpha,
+            });
+            Ok(())
+        })?,
+    )?;
+    let sink = shared.clone();
+    draw.set(
+        "line",
+        lua.create_function(move |_, args: MultiValue| {
+            let mut values = args.into_iter();
+            let x1 = arg_number(&mut values, 0.0) as f32;
+            let y1 = arg_number(&mut values, 0.0) as f32;
+            let x2 = arg_number(&mut values, 0.0) as f32;
+            let y2 = arg_number(&mut values, 0.0) as f32;
+            let width = arg_number(&mut values, 1.0) as f32;
+            let color = arg_integer(&mut values, 0xFFFFFF) as u32;
+            let alpha = arg_number(&mut values, 1.0) as f32;
+            sink.borrow_mut().draw.push(DrawCommand::Line {
+                x1,
+                y1,
+                x2,
+                y2,
+                width,
+                color,
+                alpha,
+            });
+            Ok(())
+        })?,
+    )?;
+    let sink = shared.clone();
+    draw.set(
+        "circle",
+        lua.create_function(move |_, args: MultiValue| {
+            let mut values = args.into_iter();
+            let x = arg_number(&mut values, 0.0) as f32;
+            let y = arg_number(&mut values, 0.0) as f32;
+            let radius = arg_number(&mut values, 0.0) as f32;
+            let color = arg_integer(&mut values, 0xFFFFFF) as u32;
+            let alpha = arg_number(&mut values, 1.0) as f32;
+            sink.borrow_mut().draw.push(DrawCommand::Circle {
+                x,
+                y,
+                radius,
+                color,
+                alpha,
+            });
+            Ok(())
+        })?,
+    )?;
+    let sink = shared.clone();
+    draw.set(
+        "pushClip",
+        lua.create_function(move |_, args: MultiValue| {
+            let mut values = args.into_iter();
+            let x = arg_number(&mut values, 0.0) as f32;
+            let y = arg_number(&mut values, 0.0) as f32;
+            let width = arg_number(&mut values, 0.0).max(0.0) as f32;
+            let height = arg_number(&mut values, 0.0).max(0.0) as f32;
+            let mut state = sink.borrow_mut();
+            state.draw.push(DrawCommand::PushClip {
+                x,
+                y,
+                width,
+                height,
+            });
+            state.clip_depth += 1;
+            Ok(())
+        })?,
+    )?;
+    let sink = shared.clone();
+    draw.set(
+        "popClip",
+        lua.create_function(move |_, ()| {
+            let mut state = sink.borrow_mut();
+            if state.clip_depth > 0 {
+                state.draw.push(DrawCommand::PopClip);
+                state.clip_depth -= 1;
+            }
+            Ok(())
+        })?,
+    )?;
+    // Glyph/image drawing is ported with the icon subsystem.
+    for name in ["fa", "fluent", "image", "icon"] {
+        draw.set(name, lua.create_function(|_, _args: MultiValue| Ok(()))?)?;
+    }
+    globals.set("draw", draw)?;
+
+    // layout.*
+    let layout = lua.create_table()?;
+    let state = shared.clone();
+    layout.set(
+        "width",
+        lua.create_function(move |_, ()| {
+            let state = state.borrow();
+            Ok(f64::from(state.widget_rect.right - state.widget_rect.left))
+        })?,
+    )?;
+    let state = shared.clone();
+    layout.set(
+        "height",
+        lua.create_function(move |_, ()| {
+            let state = state.borrow();
+            Ok(f64::from(state.widget_rect.bottom - state.widget_rect.top))
+        })?,
+    )?;
+    let state = shared.clone();
+    layout.set(
+        "columns",
+        lua.create_function(move |_, ()| Ok(state.borrow().columns))?,
+    )?;
+    let state = shared.clone();
+    layout.set(
+        "rows",
+        lua.create_function(move |_, ()| Ok(state.borrow().rows))?,
+    )?;
+    let state = shared.clone();
+    layout.set(
+        "sizeClass",
+        lua.create_function(move |_, ()| {
+            let state = state.borrow();
+            let area = state.columns.max(1) * state.rows.max(1);
+            Ok(if area <= 2 {
+                "small"
+            } else if area <= 6 {
+                "medium"
+            } else {
+                "large"
+            })
+        })?,
+    )?;
+    let state = shared.clone();
+    layout.set(
+        "cellWidth",
+        lua.create_function(move |_, ()| Ok(state.borrow().cell_width.max(4)))?,
+    )?;
+    let state = shared.clone();
+    layout.set(
+        "cellHeight",
+        lua.create_function(move |_, ()| Ok(state.borrow().cell_height.max(4)))?,
+    )?;
+    let state = shared.clone();
+    layout.set(
+        "cellScale",
+        lua.create_function(move |_, ()| {
+            let state = state.borrow();
+            Ok(calculate_widget_cell_scale(
+                state.cell_width.max(4),
+                state.cell_height.max(4),
+            ))
+        })?,
+    )?;
+    let state = shared.clone();
+    layout.set(
+        "cu",
+        lua.create_function(move |_, value: f64| {
+            let state = state.borrow();
+            let scale =
+                calculate_widget_cell_scale(state.cell_width.max(4), state.cell_height.max(4));
+            Ok((value as f32 * scale).round() as i64)
+        })?,
+    )?;
+    let state = shared.clone();
+    layout.set(
+        "fontCu",
+        lua.create_function(move |_, value: f64| {
+            let state = state.borrow();
+            let scale =
+                calculate_widget_cell_scale(state.cell_width.max(4), state.cell_height.max(4));
+            Ok(f64::from(
+                (value as f32 * scale * state.item_font_size_scale).max(9.0),
+            ))
+        })?,
+    )?;
+    let state = shared.clone();
+    layout.set(
+        "cellGap",
+        lua.create_function(move |_, ()| Ok(state.borrow().cell_gap.max(0)))?,
+    )?;
+    let state = shared.clone();
+    layout.set(
+        "barHeight",
+        lua.create_function(move |_, ()| Ok(state.borrow().bar_height.max(16)))?,
+    )?;
+    globals.set("layout", layout)?;
+
+    // storage.*
+    let storage = lua.create_table()?;
+    let store = shared.clone();
+    let id = widget_id.to_owned();
+    storage.set(
+        "get",
+        lua.create_function(move |lua, key: String| {
+            let full_key = format!("{id}.{key}");
+            let value = store
+                .borrow()
+                .active(&id, preview)
+                .and_then(|storage| storage.get(&full_key).cloned());
+            match value {
+                Some(value) => Ok(Value::String(lua.create_string(value)?)),
+                None => Ok(Value::Nil),
+            }
+        })?,
+    )?;
+    let store = shared.clone();
+    let id = widget_id.to_owned();
+    storage.set(
+        "set",
+        lua.create_function(move |_, (key, value): (String, String)| {
+            if key.is_empty() || is_removed_panel_effect_setting_key(&key) {
+                return Ok(());
+            }
+            let mut state = store.borrow_mut();
+            if !state.write_storage(&id, preview, &key, &value) {
+                return Err(mlua::Error::runtime("widget storage quota exceeded"));
+            }
+            if !preview {
+                state.save();
+            }
+            Ok(())
+        })?,
+    )?;
+    let store = shared.clone();
+    let id = widget_id.to_owned();
+    storage.set(
+        "remove",
+        lua.create_function(move |_, key: String| {
+            let mut state = store.borrow_mut();
+            state.remove_storage(&id, preview, &key);
+            if !preview {
+                state.save();
+            }
+            Ok(())
+        })?,
+    )?;
+    let store = shared.clone();
+    let id = widget_id.to_owned();
+    storage.set(
+        "keys",
+        lua.create_function(move |lua, ()| {
+            let state = store.borrow();
+            let prefix = format!("{id}.");
+            let table = lua.create_table()?;
+            let mut index = 1;
+            if let Some(map) = state.active(&id, preview) {
+                for key in map.keys() {
+                    if let Some(key) = key.strip_prefix(&prefix) {
+                        table.set(index, key.to_owned())?;
+                        index += 1;
+                    }
+                }
+            }
+            Ok(table)
+        })?,
+    )?;
+    globals.set("storage", storage)?;
+
+    // widget.*
+    let widget = lua.create_table()?;
+    let state = shared.clone();
+    let id = widget_id.to_owned();
+    widget.set(
+        "info",
+        lua.create_function(move |lua, ()| {
+            let state = state.borrow();
+            let table = lua.create_table()?;
+            table.set("id", id.clone())?;
+            table.set(
+                "width",
+                f64::from(state.widget_rect.right - state.widget_rect.left),
+            )?;
+            table.set(
+                "height",
+                f64::from(state.widget_rect.bottom - state.widget_rect.top),
+            )?;
+            table.set("selected", false)?;
+            table.set("selectedPackageId", "")?;
+            Ok(table)
+        })?,
+    )?;
+    widget.set("setTitle", lua.create_function(|_, _: MultiValue| Ok(()))?)?;
+    widget.set("openSettings", lua.create_function(|_, ()| Ok(()))?)?;
+    widget.set("openPanel", lua.create_function(|_, _: MultiValue| Ok(()))?)?;
+    widget.set("closePanel", lua.create_function(|_, ()| Ok(()))?)?;
+    widget.set("invalidate", lua.create_function(|_, ()| Ok(()))?)?;
+    let state = shared.clone();
+    let id = widget_id.to_owned();
+    widget.set(
+        "log",
+        lua.create_function(move |lua, args: MultiValue| {
+            let mut values = args.into_iter();
+            let level = match values.next() {
+                Some(Value::String(text)) => text.to_string_lossy(),
+                _ => "info".to_owned(),
+            };
+            let message = match values.next() {
+                Some(Value::String(text)) => text.to_string_lossy(),
+                Some(value) => lua_tostring(lua, &value),
+                None => String::new(),
+            };
+            let mut state = state.borrow_mut();
+            state.logs.push(WidgetLogEntry {
+                widget_id: id.clone(),
+                level,
+                message,
+            });
+            while state.logs.len() > 200 {
+                state.logs.remove(0);
+            }
+            Ok(())
+        })?,
+    )?;
+    let state = shared.clone();
+    let id = widget_id.to_owned();
+    widget.set(
+        "theme",
+        lua.create_function(move |lua, ()| {
+            let theme = state.borrow().themes.get(&id).cloned().unwrap_or_default();
+            let table = lua.create_table()?;
+            table.set("bg", theme.bg)?;
+            table.set("border", theme.border)?;
+            table.set("alpha", f64::from(theme.alpha))?;
+            table.set("borderAlpha", f64::from(theme.border_alpha))?;
+            table.set("gradientEndA", f64::from(theme.gradient_end_a))?;
+            table.set("cornerRadius", f64::from(theme.corner_radius))?;
+            table.set("contentTheme", theme.content_theme)?;
+            Ok(table)
+        })?,
+    )?;
+    widget.set("editText", lua.create_function(|_, _: MultiValue| Ok(()))?)?;
+    widget.set("setTimer", lua.create_function(|_, _: MultiValue| Ok(0))?)?;
+    widget.set(
+        "cancelTimer",
+        lua.create_function(|_, _: MultiValue| Ok(()))?,
+    )?;
+    globals.set("widget", widget)?;
+
+    // sys.*
+    let sys = lua.create_table()?;
+    sys.set(
+        "getTime",
+        lua.create_function(|lua, ()| {
+            // SAFETY: GetLocalTime returns a value struct.
+            let now = unsafe { GetLocalTime() };
+            let table = lua.create_table()?;
+            table.set("year", i64::from(now.wYear))?;
+            table.set("month", i64::from(now.wMonth))?;
+            table.set("day", i64::from(now.wDay))?;
+            table.set("wday", i64::from(now.wDayOfWeek) + 1)?;
+            table.set("hour", i64::from(now.wHour))?;
+            table.set("min", i64::from(now.wMinute))?;
+            table.set("sec", i64::from(now.wSecond))?;
+            Ok(table)
+        })?,
+    )?;
+    sys.set("notify", lua.create_function(|_, _: MultiValue| Ok(()))?)?;
+    for name in ["cpu", "memory", "battery", "network", "gpu"] {
+        sys.set(name, lua.create_function(|lua, ()| lua.create_table())?)?;
+    }
+    globals.set("sys", sys)?;
+
+    // media.*
+    let media = lua.create_table()?;
+    media.set("current", lua.create_function(|_, ()| Ok(Value::Nil))?)?;
+    for name in ["playPause", "next", "previous"] {
+        media.set(name, lua.create_function(|_, ()| Ok(false))?)?;
+    }
+    globals.set("media", media)?;
+
+    // http.*
+    let http = lua.create_table()?;
+    http.set("request", lua.create_function(|_, _: MultiValue| Ok(-1))?)?;
+    http.set("cancel", lua.create_function(|_, _: MultiValue| Ok(false))?)?;
+    globals.set("http", http)?;
+
+    // ui.*
+    let ui = lua.create_table()?;
+    for name in [
+        "textInput",
+        "textArea",
+        "focusInput",
+        "button",
+        "toggle",
+        "progress",
+        "scrollArea",
+        "virtualList",
+        "setScrollOffset",
+    ] {
+        ui.set(
+            name,
+            lua.create_function(|_, _: MultiValue| Ok(Value::Nil))?,
+        )?;
+    }
+    globals.set("ui", ui)?;
+
+    // desktop.*
+    let desktop = lua.create_table()?;
+    for name in ["items", "selection", "find", "findApplications"] {
+        desktop.set(
+            name,
+            lua.create_function(|lua, _: MultiValue| lua.create_table())?,
+        )?;
+    }
+    for name in ["open", "reveal"] {
+        desktop.set(name, lua.create_function(|_, _: MultiValue| Ok(false))?)?;
+    }
+    desktop.set("refresh", lua.create_function(|_, ()| Ok(()))?)?;
+    globals.set("desktop", desktop)?;
+
+    // everything.*
+    let everything = lua.create_table()?;
+    everything.set(
+        "search",
+        lua.create_function(|lua, _: MultiValue| lua.create_table())?,
+    )?;
+    globals.set("everything", everything)?;
+
+    // calendar.*
+    let calendar = lua.create_table()?;
+    calendar.set(
+        "selectedDate",
+        lua.create_function(|_, ()| Ok(String::new()))?,
+    )?;
+    calendar.set(
+        "setSelectedDate",
+        lua.create_function(|_, _: MultiValue| Ok(false))?,
+    )?;
+    calendar.set(
+        "dateInfo",
+        lua.create_function(|lua, _: MultiValue| lua.create_table())?,
+    )?;
+    calendar.set(
+        "addDays",
+        lua.create_function(|_, _: MultiValue| Ok(String::new()))?,
+    )?;
+    calendar.set(
+        "events",
+        lua.create_function(|lua, _: MultiValue| lua.create_table())?,
+    )?;
+    for name in ["create", "update", "remove"] {
+        calendar.set(
+            name,
+            lua.create_function(|_, _: MultiValue| Ok(Value::Nil))?,
+        )?;
+    }
+    globals.set("calendar", calendar)?;
+
+    // l10n.*
+    let l10n = lua.create_table()?;
+    let terms = catalog;
+    l10n.set(
+        "tr",
+        lua.create_function(move |lua, args: MultiValue| {
+            let mut values = args.into_iter();
+            let key = match values.next() {
+                Some(Value::String(text)) => text.to_string_lossy(),
+                Some(value) => lua_tostring(lua, &value),
+                None => String::new(),
+            };
+            let mut text = terms.get(&key).cloned().unwrap_or_else(|| key.clone());
+            for (index, value) in values.enumerate() {
+                text = text.replace(&format!("{{{index}}}"), &lua_tostring(lua, &value));
+            }
+            Ok(text)
+        })?,
+    )?;
+    let effective = language;
+    l10n.set(
+        "language",
+        lua.create_function(move |_, ()| Ok(effective.clone()))?,
+    )?;
+    globals.set("l10n", l10n)?;
+
+    // imgui.* is only exposed to widgets granted `ui.input`; the settings
+    // editor host is ported with the settings surface.
+    let imgui = lua.create_table()?;
+    globals.set("imgui", imgui)?;
+
+    Ok(())
+}
+
+pub(crate) fn is_removed_panel_effect_setting_key(key: &str) -> bool {
+    let setting = key.rsplit('.').next().unwrap_or(key);
+    matches!(
+        setting,
+        "shadowAlpha" | "shadowBlur" | "shadowOffsetY" | "highlightAlpha" | "noiseAlpha"
+    )
+}
+
+fn storage_write_within_quota(
+    storage: &HashMap<String, String>,
+    widget_id: &str,
+    key: &str,
+    value: &str,
+) -> bool {
+    if key.is_empty() || key.len() > MAX_STORAGE_KEY_BYTES || value.len() > MAX_STORAGE_VALUE_BYTES
+    {
+        return false;
+    }
+    let full_key = format!("{widget_id}.{key}");
+    let prefix = format!("{widget_id}.");
+    let mut count = 0;
+    let mut bytes = 0;
+    for (stored_key, stored_value) in storage {
+        if !stored_key.starts_with(&prefix) || stored_key == &full_key {
+            continue;
+        }
+        count += 1;
+        bytes += stored_key.len() + stored_value.len();
+    }
+    count < MAX_STORAGE_KEYS && bytes + full_key.len() + value.len() <= MAX_STORAGE_BYTES
+}
+
+/// Reads `data/NeatPane.storage.json` (legacy `LoadStorageFile`).
+pub(crate) fn load_storage() -> HashMap<String, String> {
+    let path = get_data_file_path("NeatPane.storage.json");
+    let mut storage = HashMap::new();
+    if path.is_file() && !read_storage_map(&path, &mut storage) {
+        // SAFETY: GetLocalTime returns a value struct.
+        let now = unsafe { GetLocalTime() };
+        let mut quarantine_name = path
+            .file_name()
+            .map(std::ffi::OsStr::to_os_string)
+            .unwrap_or_default();
+        quarantine_name.push(format!(
+            ".corrupt-{:04}{:02}{:02}-{:02}{:02}{:02}.json",
+            now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond
+        ));
+        let _ = fs::rename(&path, path.with_file_name(quarantine_name));
+    }
+    let pending = super::pending_legacy_storage_path();
+    if pending.is_file() {
+        let mut pending_storage = HashMap::new();
+        if read_storage_map(&pending, &mut pending_storage) {
+            for (key, value) in pending_storage {
+                storage.entry(key).or_insert(value);
+            }
+            if save_storage(&storage) {
+                let _ = fs::remove_file(&pending);
+            }
+        }
+    }
+    storage
+}
+
+fn read_storage_map(path: &Path, output: &mut HashMap<String, String>) -> bool {
+    let Ok(bytes) = fs::read(path) else {
+        return false;
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    parse_storage_text(&text, output)
+}
+
+fn parse_storage_text(text: &str, output: &mut HashMap<String, String>) -> bool {
+    if let Ok(serde_json::Value::Object(object)) = serde_json::from_str::<serde_json::Value>(text) {
+        for (key, value) in object {
+            if let serde_json::Value::String(value) = value {
+                if !is_removed_panel_effect_setting_key(&key) {
+                    output.insert(key, value);
+                }
+            }
+        }
+        return true;
+    }
+    parse_legacy_storage_text(text, output)
+}
+
+fn parse_legacy_storage_text(text: &str, output: &mut HashMap<String, String>) -> bool {
+    let bytes = text.as_bytes();
+    let mut position = 0;
+    while position < bytes.len() {
+        let Some(quote) = text[position..].find('"').map(|offset| position + offset) else {
+            break;
+        };
+        let Some(key_end) = text[quote + 1..].find('"').map(|offset| quote + 1 + offset) else {
+            break;
+        };
+        let key = &text[quote + 1..key_end];
+        let Some(colon) = text[key_end + 1..]
+            .find(':')
+            .map(|offset| key_end + 1 + offset)
+        else {
+            break;
+        };
+        let Some(value_quote) = text[colon + 1..].find('"').map(|offset| colon + 1 + offset) else {
+            break;
+        };
+        let Some(value_end) = text[value_quote + 1..]
+            .find('"')
+            .map(|offset| value_quote + 1 + offset)
+        else {
+            break;
+        };
+        if !key.is_empty() && !is_removed_panel_effect_setting_key(key) {
+            output.insert(key.to_owned(), text[value_quote + 1..value_end].to_owned());
+        }
+        position = value_end + 1;
+    }
+    !output.is_empty()
+}
+
+/// Writes `data/NeatPane.storage.json` (legacy `SaveStorageFile`).
+#[must_use]
+pub(crate) fn save_storage(storage: &HashMap<String, String>) -> bool {
+    let path = get_data_file_path("NeatPane.storage.json");
+    let sorted: BTreeMap<&String, &String> = storage.iter().collect();
+    let Ok(text) = serde_json::to_string_pretty(&sorted) else {
+        return false;
+    };
+    let temporary = path.with_extension("json.tmp");
+    if fs::write(&temporary, format!("{text}\n")).is_err() {
+        return false;
+    }
+    fs::rename(&temporary, &path).is_ok()
+}
+
+fn color_f(color: u32, alpha: f32) -> D2D1_COLOR_F {
+    D2D1_COLOR_F {
+        r: ((color >> 16) & 0xFF) as f32 / 255.0,
+        g: ((color >> 8) & 0xFF) as f32 / 255.0,
+        b: (color & 0xFF) as f32 / 255.0,
+        a: alpha.clamp(0.0, 1.0),
+    }
+}
+
+fn wide_z(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+fn pcwstr(text: &[u16]) -> PCWSTR {
+    PCWSTR(text.as_ptr())
+}
+
+fn text_format(
+    text_shared: &Rc<RefCell<TextShared>>,
+    size: f32,
+    weight: DWRITE_FONT_WEIGHT,
+    wrapping: DWRITE_WORD_WRAPPING,
+) -> Option<IDWriteTextFormat> {
+    let size_key = (size * 100.0).round().clamp(1.0, 0x00FF_FFFF as f32) as u64;
+    let key = size_key | ((weight.0 as u64) << 24) | ((wrapping.0 as u64) << 32);
+    let mut text = text_shared.borrow_mut();
+    if let Some(format) = text.formats.get(&key) {
+        return Some(format.clone());
+    }
+    let factory = text.factory.clone()?;
+    let family = wide_z("Segoe UI");
+    let locale = wide_z("");
+    let format = unsafe {
+        factory.CreateTextFormat(
+            pcwstr(&family),
+            None,
+            weight,
+            DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL,
+            size,
+            pcwstr(&locale),
+        )
+    }
+    .ok()?;
+    // SAFETY: `format` is a live COM interface.
+    unsafe {
+        let _ = format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+        let _ = format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+        let _ = format.SetWordWrapping(wrapping);
+    }
+    if text.formats.len() >= 128 {
+        text.formats.clear();
+    }
+    text.formats.insert(key, format.clone());
+    Some(format)
+}
+
+fn measure_text(
+    text_shared: &Rc<RefCell<TextShared>>,
+    text: &str,
+    size: f32,
+    weight: DWRITE_FONT_WEIGHT,
+    max_width: f32,
+) -> (f64, f64) {
+    let Some(format) = text_format(text_shared, size, weight, DWRITE_WORD_WRAPPING_WRAP) else {
+        return (0.0, 0.0);
+    };
+    let wide: Vec<u16> = text.encode_utf16().collect();
+    let layout_width = if max_width > 0.0 { max_width } else { 4096.0 };
+    let Some(layout) = create_layout(text_shared, &wide, &format, layout_width, 4096.0) else {
+        return (0.0, f64::from(size));
+    };
+    let mut metrics = windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_METRICS::default();
+    // SAFETY: live layout.
+    if unsafe { layout.GetMetrics(&mut metrics) }.is_err() {
+        return (0.0, f64::from(size));
+    }
+    (
+        f64::from(metrics.widthIncludingTrailingWhitespace),
+        f64::from(metrics.height),
+    )
+}
+
+fn create_layout(
+    text_shared: &Rc<RefCell<TextShared>>,
+    text: &[u16],
+    format: &IDWriteTextFormat,
+    max_width: f32,
+    max_height: f32,
+) -> Option<IDWriteTextLayout> {
+    let factory = text_shared.borrow().factory.clone()?;
+    // SAFETY: live factory and buffers.
+    unsafe { factory.CreateTextLayout(text, format, max_width, max_height) }.ok()
+}
+
+/// Replays recorded draw commands through Direct2D.
+pub(crate) fn render_commands(
+    context: &ID2D1DeviceContext,
+    rect: RECT,
+    commands: &[DrawCommand],
+    text_shared: &Rc<RefCell<TextShared>>,
+    item_weight: i32,
+) {
+    let origin_x = rect.left as f32;
+    let origin_y = rect.top as f32;
+    let mut clip_depth = 0usize;
+    for command in commands {
+        match command {
+            DrawCommand::Rect {
+                x,
+                y,
+                width,
+                height,
+                color,
+                radius,
+                alpha,
+            } => {
+                let brush = solid_brush(context, *color, *alpha);
+                let Some(brush) = brush else { continue };
+                let rect = D2D_RECT_F {
+                    left: origin_x + x,
+                    top: origin_y + y,
+                    right: origin_x + x + width,
+                    bottom: origin_y + y + height,
+                };
+                // SAFETY: drawing on the frame context with a live brush.
+                unsafe {
+                    if *radius > 0.0 {
+                        let rounded = D2D1_ROUNDED_RECT {
+                            rect,
+                            radiusX: *radius,
+                            radiusY: *radius,
+                        };
+                        context.FillRoundedRectangle(&rounded, &brush);
+                    } else {
+                        context.FillRectangle(&rect, &brush);
+                    }
+                }
+            }
+            DrawCommand::StrokeRect {
+                x,
+                y,
+                width,
+                height,
+                color,
+                radius,
+                thickness,
+                alpha,
+            } => {
+                let brush = solid_brush(context, *color, *alpha);
+                let Some(brush) = brush else { continue };
+                let rect = D2D_RECT_F {
+                    left: origin_x + x,
+                    top: origin_y + y,
+                    right: origin_x + x + width,
+                    bottom: origin_y + y + height,
+                };
+                // SAFETY: drawing on the frame context with a live brush.
+                unsafe {
+                    if *radius > 0.0 {
+                        let rounded = D2D1_ROUNDED_RECT {
+                            rect,
+                            radiusX: *radius,
+                            radiusY: *radius,
+                        };
+                        context.DrawRoundedRectangle(&rounded, &brush, *thickness, None);
+                    } else {
+                        context.DrawRectangle(&rect, &brush, *thickness, None);
+                    }
+                }
+            }
+            DrawCommand::Circle {
+                x,
+                y,
+                radius,
+                color,
+                alpha,
+            } => {
+                let brush = solid_brush(context, *color, *alpha);
+                let Some(brush) = brush else { continue };
+                let ellipse = D2D1_ELLIPSE {
+                    point: Vector2 {
+                        X: origin_x + x,
+                        Y: origin_y + y,
+                    },
+                    radiusX: *radius,
+                    radiusY: *radius,
+                };
+                // SAFETY: drawing on the frame context with a live brush.
+                unsafe { context.FillEllipse(&ellipse, &brush) };
+            }
+            DrawCommand::Line {
+                x1,
+                y1,
+                x2,
+                y2,
+                width,
+                color,
+                alpha,
+            } => {
+                let brush = solid_brush(context, *color, *alpha);
+                let Some(brush) = brush else { continue };
+                // SAFETY: drawing on the frame context with a live brush.
+                unsafe {
+                    context.DrawLine(
+                        Vector2 {
+                            X: origin_x + x1,
+                            Y: origin_y + y1,
+                        },
+                        Vector2 {
+                            X: origin_x + x2,
+                            Y: origin_y + y2,
+                        },
+                        &brush,
+                        *width,
+                        None,
+                    );
+                }
+            }
+            DrawCommand::Text {
+                x,
+                y,
+                text,
+                size,
+                color,
+                max_width,
+                bold,
+                single_line,
+                requested_height,
+                alpha,
+            } => {
+                let brush = solid_brush(context, *color, *alpha);
+                let Some(brush) = brush else { continue };
+                let weight = if *bold {
+                    DWRITE_FONT_WEIGHT_BOLD
+                } else {
+                    DWRITE_FONT_WEIGHT(item_weight)
+                };
+                let wrapping = if *max_width > 0.0 && *single_line {
+                    DWRITE_WORD_WRAPPING_NO_WRAP
+                } else {
+                    DWRITE_WORD_WRAPPING_WRAP
+                };
+                let Some(format) = text_format(text_shared, *size, weight, wrapping) else {
+                    continue;
+                };
+                let wide: Vec<u16> = text.encode_utf16().collect();
+                if wide.is_empty() {
+                    continue;
+                }
+                if *max_width > 0.0 {
+                    let max_height = if *requested_height > 0.0 {
+                        *requested_height
+                    } else if *single_line {
+                        (*size * 1.35).max(*size + 4.0)
+                    } else {
+                        5000.0
+                    };
+                    let Some(layout) =
+                        create_layout(text_shared, &wide, &format, *max_width, max_height)
+                    else {
+                        continue;
+                    };
+                    if *single_line || *requested_height > 0.0 {
+                        let factory = text_shared.borrow().factory.clone();
+                        if let Some(factory) = factory {
+                            // SAFETY: live factory and layout.
+                            let sign = unsafe { factory.CreateEllipsisTrimmingSign(&format) };
+                            if let Ok(sign) = sign {
+                                let trimming = DWRITE_TRIMMING {
+                                    granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                                    delimiter: 0,
+                                    delimiterCount: 0,
+                                };
+                                // SAFETY: live layout.
+                                let _ = unsafe { layout.SetTrimming(&trimming, &sign) };
+                            }
+                        }
+                    }
+                    // SAFETY: drawing on the frame context with a live layout.
+                    unsafe {
+                        context.DrawTextLayout(
+                            Vector2 {
+                                X: origin_x + x,
+                                Y: origin_y + y,
+                            },
+                            &layout,
+                            &brush,
+                            D2D1_DRAW_TEXT_OPTIONS_NONE,
+                        );
+                    }
+                } else {
+                    let rect = D2D_RECT_F {
+                        left: origin_x + x,
+                        top: origin_y + y,
+                        right: origin_x + x + 800.0,
+                        bottom: origin_y + y + 200.0,
+                    };
+                    // SAFETY: drawing on the frame context with a live format.
+                    unsafe {
+                        context.DrawText(
+                            &wide,
+                            &format,
+                            &rect,
+                            &brush,
+                            D2D1_DRAW_TEXT_OPTIONS_NONE,
+                            DWRITE_MEASURING_MODE_NATURAL,
+                        );
+                    }
+                }
+            }
+            DrawCommand::PushClip {
+                x,
+                y,
+                width,
+                height,
+            } => {
+                let clip = D2D_RECT_F {
+                    left: origin_x + x,
+                    top: origin_y + y,
+                    right: origin_x + x + width,
+                    bottom: origin_y + y + height,
+                };
+                // SAFETY: paired with PopAxisAlignedClip below.
+                unsafe {
+                    context.PushAxisAlignedClip(
+                        &clip,
+                        windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                    );
+                }
+                clip_depth += 1;
+            }
+            DrawCommand::PopClip => {
+                if clip_depth > 0 {
+                    // SAFETY: paired with PushAxisAlignedClip above.
+                    unsafe { context.PopAxisAlignedClip() };
+                    clip_depth -= 1;
+                }
+            }
+        }
+    }
+    for _ in 0..clip_depth {
+        // SAFETY: balances the pushes left open by a failing script.
+        unsafe { context.PopAxisAlignedClip() };
+    }
+}
+
+fn solid_brush(
+    context: &ID2D1DeviceContext,
+    color: u32,
+    alpha: f32,
+) -> Option<windows::Win32::Graphics::Direct2D::ID2D1SolidColorBrush> {
+    // SAFETY: creating a brush on the frame context.
+    unsafe { context.CreateSolidColorBrush(&color_f(color, alpha), None) }.ok()
+}
+
+/// Draws the legacy red "WIDGET ERROR" placeholder.
+pub(crate) fn draw_error_placeholder(
+    context: &ID2D1DeviceContext,
+    rect: RECT,
+    message: &str,
+    cell_width: i32,
+    cell_height: i32,
+    text_shared: &Rc<RefCell<TextShared>>,
+) {
+    let Some(brush) = solid_brush(context, 0xDB2626, 1.0) else {
+        return;
+    };
+    let bounds = D2D_RECT_F {
+        left: rect.left as f32,
+        top: rect.top as f32,
+        right: rect.right as f32,
+        bottom: rect.bottom as f32,
+    };
+    // SAFETY: drawing on the frame context with a live brush.
+    unsafe { context.FillRectangle(&bounds, &brush) };
+    let size = (15.0 * calculate_widget_cell_scale(cell_width.max(4), cell_height.max(4))).max(9.0);
+    let Some(format) = text_format(
+        text_shared,
+        size,
+        DWRITE_FONT_WEIGHT_BOLD,
+        DWRITE_WORD_WRAPPING_WRAP,
+    ) else {
+        return;
+    };
+    let mut text = String::from("WIDGET ERROR: ");
+    if message.len() > 128 {
+        text.push_str(&message[..128]);
+        text.push_str("...");
+    } else {
+        text.push_str(message);
+    }
+    let wide: Vec<u16> = text.encode_utf16().collect();
+    let Some(text_brush) = solid_brush(context, 0xFFFFFF, 1.0) else {
+        return;
+    };
+    let inner = D2D_RECT_F {
+        left: rect.left as f32 + 8.0,
+        top: rect.top as f32 + 8.0,
+        right: rect.right as f32 - 8.0,
+        bottom: rect.bottom as f32 - 8.0,
+    };
+    // SAFETY: drawing on the frame context with a live format.
+    unsafe {
+        context.DrawText(
+            &wide,
+            &format,
+            &inner,
+            &text_brush,
+            D2D1_DRAW_TEXT_OPTIONS_NONE,
+            DWRITE_MEASURING_MODE_NATURAL,
+        );
+    }
+}
+
+/// Conversion helper for the renderer-facing theme.
+pub(crate) fn engine_theme_from_renderer(theme: LuaWidgetTheme) -> EngineTheme {
+    EngineTheme {
+        bg: theme.bg as i32,
+        border: theme.border as i32,
+        alpha: theme.alpha,
+        border_alpha: theme.border_alpha,
+        gradient_end_a: theme.gradient_end_a,
+        corner_radius: theme.corner_radius,
+        content_theme: theme.content_theme,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compare_versions_orders_dotted_numbers() {
+        assert_eq!(compare_versions("1.3.12.0", "1.3.12"), 0);
+        assert_eq!(compare_versions("1.3.12.0", "1.4.0"), -1);
+        assert_eq!(compare_versions("2.0", "1.9.9"), 1);
+        assert_eq!(compare_versions("1.3.12.0", "1.3.10.5"), 1);
+    }
+
+    #[test]
+    fn storage_parser_accepts_json_and_legacy_text() {
+        let mut storage = HashMap::new();
+        assert!(parse_storage_text(
+            "{\"a\":\"1\",\"b\":\"x\"}",
+            &mut storage
+        ));
+        assert_eq!(storage.get("a").map(String::as_str), Some("1"));
+        assert_eq!(storage.get("b").map(String::as_str), Some("x"));
+
+        let mut legacy = HashMap::new();
+        assert!(parse_storage_text(
+            "{\"k\":\"v\",\"k2\":\"v2\"}garbage",
+            &mut legacy
+        ));
+        assert_eq!(legacy.get("k").map(String::as_str), Some("v"));
+        assert_eq!(legacy.get("k2").map(String::as_str), Some("v2"));
+    }
+
+    #[test]
+    fn storage_quota_enforces_limits() {
+        let mut storage = HashMap::new();
+        assert!(storage_write_within_quota(&storage, "w", "k", "v"));
+        storage.insert("w.k".to_owned(), "v".to_owned());
+        assert!(storage_write_within_quota(&storage, "w", "k2", "v2"));
+        assert!(!storage_write_within_quota(
+            &storage,
+            "w",
+            "k",
+            &"x".repeat(MAX_STORAGE_VALUE_BYTES + 1)
+        ));
+        assert!(!storage_write_within_quota(&storage, "w", "", "v"));
+    }
+
+    #[test]
+    fn removed_panel_effect_keys_are_rejected() {
+        assert!(is_removed_panel_effect_setting_key("widget.shadowAlpha"));
+        assert!(is_removed_panel_effect_setting_key("shadowBlur"));
+        assert!(!is_removed_panel_effect_setting_key("alpha"));
+    }
+}

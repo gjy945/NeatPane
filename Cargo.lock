@@ -2794,6 +2794,7 @@ dependencies = [
 name = "np-app"
 version = "0.1.0"
 dependencies = [
+ "mlua",
  "serde_json",
  "windows",
  "windows-core",

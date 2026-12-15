@@ -1286,12 +1286,11 @@ impl DesktopApp {
                 Some(widget) => widget as *mut DesktopWidget,
                 None => return PreviewBitmap::default(),
             };
-        // SAFETY: the scene owns the widget data for the duration of the call.
-        if unsafe { (*data_ptr).widget_type } == DesktopWidgetType::LuaScript {
-            // The preview Lua engine lands with the Lua runtime port.
-            return PreviewBitmap::default();
-        }
-
+        let lua_engine = self.widget_engine.as_ref().map(|engine| {
+            engine.as_ref() as *const crate::widget_engine::WidgetEngine
+                as *mut crate::widget_engine::WidgetEngine
+                as *mut dyn crate::widgets::lua_script::LuaWidgetEngine
+        });
         let mut result = PreviewBitmap {
             width,
             height,
@@ -1372,7 +1371,7 @@ impl DesktopApp {
         }
         let options = WidgetRenderOptions {
             preview_scene: Some(scene_ptr),
-            lua_engine: None,
+            lua_engine,
             pointer: if hovered {
                 POINT {
                     x: (desktop_frame.left + desktop_frame.right) / 2,
