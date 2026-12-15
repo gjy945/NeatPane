@@ -146,6 +146,7 @@ pub struct WidgetEngine {
     /// `EngineShared`; the atomics carry worker-thread change notifications.
     system_snapshot_changed: std::sync::Arc<std::sync::atomic::AtomicBool>,
     media_snapshot_changed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    http_service: Rc<crate::http_runtime::AsyncHttpService>,
 }
 
 impl Default for WidgetEngine {
@@ -173,12 +174,34 @@ impl WidgetEngine {
             media_changed.clone(),
         );
         shared.borrow_mut().system_host = Some(host);
+        let http_service = Rc::new(crate::http_runtime::AsyncHttpService::new());
+        let http_host = {
+            let submit_service = http_service.clone();
+            let cancel_service = http_service.clone();
+            runtime::HttpHost {
+                request: Some(Rc::new(move |widget_id, mut options| {
+                    options.widget_id = widget_id.to_owned();
+                    options.allow_any_http_or_https_url = true;
+                    options.timeout_ms = options.timeout_ms.clamp(1000, 30000);
+                    options.cache_seconds = options.cache_seconds.clamp(0, 86400);
+                    if options.body.len() > 64 * 1024 {
+                        return 0;
+                    }
+                    submit_service.submit(options)
+                })),
+                cancel: Some(Rc::new(move |widget_id, id| {
+                    cancel_service.cancel(widget_id, id)
+                })),
+            }
+        };
+        shared.borrow_mut().http_host = http_host;
         Self {
             widgets: Vec::new(),
             shared,
             text: Rc::new(RefCell::new(TextShared::new())),
             system_snapshot_changed: system_changed,
             media_snapshot_changed: media_changed,
+            http_service,
         }
     }
 
@@ -396,6 +419,7 @@ impl WidgetEngine {
                 let _ = runtime.invoke("onHidden");
             }
         }
+        self.http_service.cancel_widget(widget_id);
         {
             let mut shared = self.shared.borrow_mut();
             runtime::kill_widget_timers(&mut shared, widget_id);
@@ -433,6 +457,7 @@ impl WidgetEngine {
                 let _ = old.invoke("onHidden");
             }
         }
+        self.http_service.cancel_widget(widget_id);
         let refresh_interval_ms = loaded.manifest.refresh_interval_ms;
         {
             let mut shared = self.shared.borrow_mut();
@@ -578,6 +603,35 @@ impl WidgetEngine {
             };
             for widget_id in dirty {
                 self.invalidate_widget_host(&widget_id);
+            }
+        }
+        for response in self.http_service.drain() {
+            let Some(index) = self.find_widget_index(&response.widget_id) else {
+                continue;
+            };
+            let Some(bounds) = self.widgets[index]
+                .runtime
+                .as_ref()
+                .map(|runtime| runtime.last_bounds)
+            else {
+                continue;
+            };
+            {
+                let mut shared = self.shared.borrow_mut();
+                shared.current_widget = response.widget_id.clone();
+                shared.widget_rect = bounds;
+            }
+            let outcome = self.widgets[index]
+                .runtime
+                .as_mut()
+                .map(|runtime| runtime.invoke_http_response(&response));
+            match outcome {
+                Some(Ok(true)) => self.invalidate_widget_host(&response.widget_id),
+                Some(Ok(false)) | None => {}
+                Some(Err(error)) => {
+                    self.record_load_error(&response.widget_id, &error);
+                    self.invalidate_widget_host(&response.widget_id);
+                }
             }
         }
         let now = Instant::now();
@@ -1296,6 +1350,7 @@ impl Drop for WidgetEngine {
         for widget_id in widget_ids {
             runtime::kill_widget_timers(&mut self.shared.borrow_mut(), &widget_id);
         }
+        self.http_service.stop();
     }
 }
 

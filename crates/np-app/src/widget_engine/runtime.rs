@@ -256,6 +256,19 @@ pub(crate) type NotifyCallback = Rc<dyn Fn(&str, &str)>;
 /// Legacy `InlineTextEditCallback` (`widget.editText`).
 pub(crate) type InlineTextEditCallback = Rc<dyn Fn(&LuaInlineTextEditRequest)>;
 
+/// Legacy `RuntimeHttpRequest` bridge.
+pub(crate) type HttpRequestCallback =
+    Rc<dyn Fn(&str, crate::http_runtime::HttpRequestOptions) -> i32>;
+/// Legacy `RuntimeHttpCancel` bridge.
+pub(crate) type HttpCancelCallback = Rc<dyn Fn(&str, i32) -> bool>;
+
+/// Host bridge for the asynchronous HTTP service.
+#[derive(Default)]
+pub(crate) struct HttpHost {
+    pub request: Option<HttpRequestCallback>,
+    pub cancel: Option<HttpCancelCallback>,
+}
+
 /// Host bridges for the system/media snapshot Lua APIs. Installed by the
 /// engine itself so the lazily started service stays engine-owned.
 pub(crate) struct SystemSnapshotHost {
@@ -569,6 +582,7 @@ pub(crate) struct EngineShared {
     /// Widget ids whose runtime is a settings-preview instance.
     pub preview_widgets: HashSet<String>,
     pub system_host: Option<SystemSnapshotHost>,
+    pub http_host: HttpHost,
     /// Whether the background snapshot service has been started.
     pub snapshot_started: bool,
     /// Widgets that queried the system snapshot (legacy `usesSystemSnapshot`).
@@ -613,6 +627,7 @@ impl Default for EngineShared {
             desktop_host: DesktopHost::default(),
             preview_widgets: HashSet::new(),
             system_host: None,
+            http_host: HttpHost::default(),
             snapshot_started: false,
             uses_system_snapshot: HashSet::new(),
             uses_media_snapshot: HashSet::new(),
@@ -1122,6 +1137,47 @@ impl WidgetRuntime {
                 .map_err(|error| error.to_string())?;
         }
         Ok(())
+    }
+
+    /// Invokes `onHttpResponse(id, response)`; reports whether it exists.
+    pub(crate) fn invoke_http_response(
+        &mut self,
+        response: &crate::http_runtime::HttpResponse,
+    ) -> Result<bool, String> {
+        let table = self.globals_table().map_err(|error| error.to_string())?;
+        let value = table
+            .get::<Value>("onHttpResponse")
+            .map_err(|error| error.to_string())?;
+        let Value::Function(function) = value else {
+            return Ok(false);
+        };
+        let response_table = self
+            .lua
+            .create_table()
+            .map_err(|error| error.to_string())?;
+        response_table
+            .set("status", response.status)
+            .map_err(|error| error.to_string())?;
+        response_table
+            .set("body", response.body.as_str())
+            .map_err(|error| error.to_string())?;
+        response_table
+            .set("error", response.error.as_str())
+            .map_err(|error| error.to_string())?;
+        response_table
+            .set("fromCache", response.from_cache)
+            .map_err(|error| error.to_string())?;
+        response_table
+            .set(
+                "ok",
+                response.error.is_empty() && (200..300).contains(&response.status),
+            )
+            .map_err(|error| error.to_string())?;
+        with_budget(&self.lua, || {
+            function.call::<()>((response.id, response_table))
+        })
+        .map_err(|error| error.to_string())?;
+        Ok(true)
     }
 
     /// Invokes the `renderPanel()` callback; reports whether it exists.
@@ -3063,8 +3119,75 @@ fn install_host_api(
 
     // http.*
     let http = lua.create_table()?;
-    http.set("request", lua.create_function(|_, _: MultiValue| Ok(-1))?)?;
-    http.set("cancel", lua.create_function(|_, _: MultiValue| Ok(false))?)?;
+    let state = shared.clone();
+    let id = widget_id.to_owned();
+    let perms = permissions.clone();
+    http.set(
+        "request",
+        lua.create_function(move |lua, table: Table| {
+            if !has_permission_set(&perms, "network.http") {
+                return Ok(Value::Nil);
+            }
+            let mut options = crate::http_runtime::HttpRequestOptions {
+                widget_id: id.clone(),
+                ..Default::default()
+            };
+            options.url = match table.get::<Value>("url") {
+                Ok(Value::String(text)) => text.to_string_lossy(),
+                Ok(value) => lua_tostring(lua, &value),
+                Err(_) => String::new(),
+            };
+            if let Ok(Value::String(text)) = table.get::<Value>("method") {
+                options.method = text.to_string_lossy();
+            }
+            if let Ok(Value::String(text)) = table.get::<Value>("body") {
+                options.body = text.to_string_lossy();
+            }
+            if let Ok(Value::Integer(value)) = table.get::<Value>("timeoutMs") {
+                options.timeout_ms = value as i32;
+            }
+            if let Ok(Value::Integer(value)) = table.get::<Value>("cacheSeconds") {
+                options.cache_seconds = value as i32;
+            }
+            if let Ok(Value::Table(headers)) = table.get::<Value>("headers") {
+                for pair in headers.pairs::<Value, Value>() {
+                    let Ok((key, value)) = pair else {
+                        continue;
+                    };
+                    if let (Value::String(key), Value::String(value)) = (key, value) {
+                        options.headers.push_str(&key.to_string_lossy());
+                        options.headers.push_str(": ");
+                        options.headers.push_str(&value.to_string_lossy());
+                        options.headers.push_str("\r\n");
+                    }
+                }
+            }
+            let callback = state.borrow().http_host.request.clone();
+            let request_id = callback.map(|callback| callback(&id, options)).unwrap_or(0);
+            if request_id > 0 {
+                Ok(Value::Integer(i64::from(request_id)))
+            } else {
+                Ok(Value::Nil)
+            }
+        })?,
+    )?;
+    let state = shared.clone();
+    let id = widget_id.to_owned();
+    let perms = permissions.clone();
+    http.set(
+        "cancel",
+        lua.create_function(move |_, request_id: i64| {
+            if !has_permission_set(&perms, "network.http") {
+                return Ok(Value::Nil);
+            }
+            let callback = state.borrow().http_host.cancel.clone();
+            Ok(Value::Boolean(
+                callback
+                    .map(|callback| callback(&id, request_id as i32))
+                    .unwrap_or(false),
+            ))
+        })?,
+    )?;
     globals.set("http", http)?;
 
     // ui.*
