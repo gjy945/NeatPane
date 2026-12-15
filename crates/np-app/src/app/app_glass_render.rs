@@ -56,6 +56,26 @@ fn corner_brush(
 
 impl DesktopApp {
     /// Legacy `DrawGlassBorder`.
+    /// Legacy `GetGlassBackendStatusText`.
+    #[must_use]
+    pub(crate) fn get_glass_backend_status_text(&self) -> String {
+        let compositor = self.desktop_backdrop_compositor.borrow();
+        if compositor.is_available() {
+            let mut status = crate::l10n::tr("glass.dwm_enabled");
+            status.push_str(&crate::l10n::tr("glass.glass_panel"));
+            status.push_str(&compositor.panel_count().to_string());
+            status.push_str(&crate::l10n::tr("glass.syncing"));
+            return status;
+        }
+
+        let mut status = crate::l10n::tr("glass.dwm_unavailable");
+        if !compositor.last_error().is_empty() {
+            status.push('：');
+            status.push_str(compositor.last_error());
+        }
+        status
+    }
+
     pub(crate) fn draw_glass_border_impl(
         &self,
         context: &ID2D1DeviceContext,

@@ -43,6 +43,7 @@ fn pcwstr(text: &[u16]) -> PCWSTR {
 impl DesktopApp {
     /// Releases the resources owned by the desktop overlay window.
     pub(crate) unsafe fn reset_desktop_window_resources(&mut self) {
+        self.desktop_backdrop_compositor.borrow_mut().reset();
         self.desktop_passthrough_hold_active = false;
         if !self.hwnd.0.is_null() && unsafe { IsWindow(Some(self.hwnd)).as_bool() } {
             unsafe {
@@ -178,6 +179,7 @@ impl DesktopApp {
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
         }
+        self.desktop_backdrop_compositor.borrow_mut().reattach(self.hwnd);
         if !self.input_hwnd.0.is_null() && unsafe { IsWindow(Some(self.input_hwnd)).as_bool() } {
             unsafe { self.attach_input_window_to_desktop_host(host) };
         } else {
@@ -422,6 +424,24 @@ impl DesktopApp {
             }
             unsafe { self.reset_desktop_window_resources() };
             return false;
+        }
+
+        let initialized = self
+            .desktop_backdrop_compositor
+            .borrow_mut()
+            .initialize(self.hwnd);
+        if initialized {
+            self.native_glass_panel_ready_logged = false;
+            write_diagnostic_log_entry(
+                "Native desktop CompositionBackdropBrush initialized",
+                DiagnosticLogLevel::Info,
+            );
+        } else {
+            let message = format!(
+                "Native desktop CompositionBackdropBrush unavailable: {}",
+                self.desktop_backdrop_compositor.borrow().last_error()
+            );
+            write_diagnostic_log_entry(&message, DiagnosticLogLevel::Info);
         }
 
         if let Some(icon) = load_app_icon() {

@@ -344,6 +344,25 @@ impl DesktopApp {
             }
         }
         write_diagnostic_log_entry("Composition target ready", DiagnosticLogLevel::Info);
+        if self.custom_desktop_visible {
+            let initialized = self
+                .desktop_backdrop_compositor
+                .borrow_mut()
+                .initialize(self.hwnd);
+            if initialized {
+                self.native_glass_panel_ready_logged = false;
+                write_diagnostic_log_entry(
+                    "Native desktop CompositionBackdropBrush initialized",
+                    DiagnosticLogLevel::Info,
+                );
+            } else {
+                let message = format!(
+                    "Native desktop CompositionBackdropBrush unavailable: {}",
+                    self.desktop_backdrop_compositor.borrow().last_error()
+                );
+                write_diagnostic_log_entry(&message, DiagnosticLogLevel::Info);
+            }
+        }
 
         self.load_category_settings_and_apply();
         self.reload_items_with_layout(false);

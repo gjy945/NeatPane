@@ -608,6 +608,10 @@ pub struct DesktopApp {
     pub(crate) dock_window_preview_anchor_screen: RECT,
     pub(crate) dock_window_transition:
         Option<Box<crate::dock_window_transition::DockWindowTransition>>,
+    pub(crate) desktop_backdrop_compositor: RefCell<
+        crate::app::desktop_backdrop_compositor::DesktopBackdropCompositor,
+    >,
+    pub(crate) native_glass_panel_ready_logged: bool,
     pub(crate) dock_foreground_event_hook: HWINEVENTHOOK,
     pub(crate) system_taskbar_window_event_hooks: Vec<HWINEVENTHOOK>,
     pub(crate) system_taskbar_backdrop_refresh_tick: u32,
@@ -918,6 +922,10 @@ impl DesktopApp {
             dock_window_preview_key: String::new(),
             dock_window_preview_anchor_screen: RECT::default(),
             dock_window_transition: None,
+            desktop_backdrop_compositor: RefCell::new(
+                crate::app::desktop_backdrop_compositor::DesktopBackdropCompositor::new(),
+            ),
+            native_glass_panel_ready_logged: false,
             dock_foreground_event_hook: HWINEVENTHOOK::default(),
             system_taskbar_window_event_hooks: Vec::new(),
             system_taskbar_backdrop_refresh_tick: 0,

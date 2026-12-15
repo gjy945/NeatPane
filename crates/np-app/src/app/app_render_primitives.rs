@@ -178,7 +178,7 @@ impl DesktopApp {
         selected: bool,
         stroke_width: f32,
         appearance_override: Option<&PersonalizationSettings>,
-        _register_backdrop: bool,
+        register_backdrop: bool,
     ) {
         if is_rect_empty_rect(&frame) {
             return;
@@ -187,6 +187,13 @@ impl DesktopApp {
             .cloned()
             .unwrap_or_else(|| self.get_resolved_personalization());
         let radius = radius.max(0.0);
+
+        // 原生毛玻璃由下层 CompositionBackdropBrush 提供，本层只绘制色调和装饰。
+        if personalization.glass_enabled && register_backdrop {
+            self.desktop_backdrop_compositor
+                .borrow_mut()
+                .add_panel(frame, radius, personalization.glass_blur_radius);
+        }
         let rounded = Self::rounded_rect(frame, radius);
 
         if fill.a > 0.0 {

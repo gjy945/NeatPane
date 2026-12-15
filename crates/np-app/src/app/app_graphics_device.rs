@@ -453,7 +453,7 @@ impl DesktopApp {
                     && self.marquee_widget_index >= self.widgets.len();
                 let force_complete_glass_collection =
                     self.desktop_backdrop_full_collection_pending;
-                let _complete_glass_collection =
+                let complete_glass_collection =
                     crate::app::desktop_backdrop_update_rules::should_collect_all_panels(
                         force_complete_glass_collection,
                         self.drag_session.is_active(),
@@ -462,6 +462,16 @@ impl DesktopApp {
                         dcomp_update.map(|rect| &*rect),
                         &client,
                     );
+                if widget_preview_active && self.mouse_down_widget_index < self.widgets.len() {
+                    let frame = self
+                        .get_standalone_widget_frame_rect(&self.widgets[self.mouse_down_widget_index]);
+                    self.desktop_backdrop_compositor
+                        .borrow_mut()
+                        .remove_panel(frame);
+                }
+                self.desktop_backdrop_compositor
+                    .borrow_mut()
+                    .begin_frame(complete_glass_collection);
                 if !self.desktop_icons_hidden || self.has_retained_elements() {
                     let frame_update = if force_complete_glass_collection {
                         None
@@ -470,8 +480,25 @@ impl DesktopApp {
                     };
                     self.render_frame(&context, frame_update, self.desktop_icons_hidden);
                 }
+                self.desktop_backdrop_compositor
+                    .borrow_mut()
+                    .end_frame(true);
                 if force_complete_glass_collection {
                     self.desktop_backdrop_full_collection_pending = false;
+                }
+                if !self.native_glass_panel_ready_logged
+                    && self.desktop_backdrop_compositor.borrow().is_available()
+                    && self.desktop_backdrop_compositor.borrow().panel_count() > 0
+                {
+                    let message = format!(
+                        "Native desktop CompositionBackdropBrush active, panels={}",
+                        self.desktop_backdrop_compositor.borrow().panel_count()
+                    );
+                    crate::utils::write_diagnostic_log_entry(
+                        &message,
+                        crate::utils::DiagnosticLogLevel::Info,
+                    );
+                    self.native_glass_panel_ready_logged = true;
                 }
                 let identity = Matrix3x2::identity();
                 context.SetTransform(&identity);

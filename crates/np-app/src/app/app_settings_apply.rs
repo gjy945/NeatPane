@@ -119,6 +119,9 @@ impl DesktopApp {
 
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+        }
+        self.desktop_backdrop_compositor.borrow_mut().set_visible(true);
+        unsafe {
             let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);
             let _ = windows::Win32::Graphics::Gdi::UpdateWindow(self.hwnd);
         }
@@ -169,6 +172,7 @@ impl DesktopApp {
         {
             return;
         }
+        self.desktop_backdrop_compositor.borrow_mut().set_visible(false);
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_HIDE);
         }
@@ -383,6 +387,7 @@ impl DesktopApp {
                 self.save_layout_slots();
                 self.hide_drag_hint_window();
             }
+            self.desktop_backdrop_compositor.borrow_mut().set_visible(false);
             unsafe {
                 let _ = ShowWindow(self.hwnd, SW_HIDE);
             }
@@ -407,6 +412,29 @@ impl DesktopApp {
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_SHOW);
         }
+        if !self.desktop_backdrop_compositor.borrow().is_available() {
+            let initialized = self
+                .desktop_backdrop_compositor
+                .borrow_mut()
+                .initialize(self.hwnd);
+            if initialized {
+                self.native_glass_panel_ready_logged = false;
+                crate::utils::write_diagnostic_log_entry(
+                    "Native desktop CompositionBackdropBrush initialized",
+                    crate::utils::DiagnosticLogLevel::Info,
+                );
+            } else {
+                let message = format!(
+                    "Native desktop CompositionBackdropBrush unavailable: {}",
+                    self.desktop_backdrop_compositor.borrow().last_error()
+                );
+                crate::utils::write_diagnostic_log_entry(
+                    &message,
+                    crate::utils::DiagnosticLogLevel::Info,
+                );
+            }
+        }
+        self.desktop_backdrop_compositor.borrow_mut().set_visible(true);
         if !self.input_hwnd.0.is_null() && unsafe { IsWindow(Some(self.input_hwnd)).as_bool() } {
             unsafe {
                 let _ = ShowWindow(self.input_hwnd, SW_SHOWNA);

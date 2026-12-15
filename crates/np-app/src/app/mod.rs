@@ -26,6 +26,7 @@ pub mod app_dock_render;
 pub mod app_composition_animation_overlay;
 pub mod app_glass_render;
 pub mod app_taskbar_integration;
+pub mod desktop_backdrop_compositor;
 pub mod app_window_dispatch;
 pub mod app_dock_model;
 pub mod app_dock_window_control;
