@@ -656,6 +656,12 @@ pub fn has_language(language: &str) -> bool {
     LOCALE.with(|locale| locale.borrow().has_language(language))
 }
 
+/// Lists available catalogs (legacy `Locale::GetAvailableLanguages`).
+#[must_use]
+pub fn available_languages() -> Vec<LanguageInfo> {
+    LOCALE.with(|locale| locale.borrow().available_languages().to_vec())
+}
+
 /// Returns whether `value` is one of the catalogs' translations for `key`.
 #[must_use]
 pub fn is_translation_value(key: &str, value: &str) -> bool {

@@ -205,14 +205,18 @@ impl DesktopApp {
             ),
             "\u{f0a4}",
         ));
-        // 下一张壁纸: 轮换运行时可用(未开启置灰). Rotation lands with the
-        // settings-web wallpaper suite, so the command stays greyed for now.
+        // 下一张壁纸: 轮换运行时可用(未开启置灰).
+        let rotation_running = self
+            .settings_window
+            .as_ref()
+            .map(|window| window.is_rotation_running())
+            .unwrap_or(false);
         let mut next_item = menu_row(
             crate::constants::TRAY_WALLPAPER_NEXT_COMMAND,
             &crate::l10n::tr("app.interact.wallpaper_next"),
             "\u{f0a9}",
         );
-        next_item.enabled = false;
+        next_item.enabled = rotation_running;
         items.push(next_item);
         items.push(separator());
         items.push(menu_row(
@@ -289,7 +293,11 @@ impl DesktopApp {
                     );
                 }
             }
-            crate::constants::TRAY_WALLPAPER_NEXT_COMMAND => {}
+            crate::constants::TRAY_WALLPAPER_NEXT_COMMAND => {
+                if let Some(window) = self.settings_window.as_ref() {
+                    window.advance_rotation_now();
+                }
+            }
             crate::constants::TRAY_TOGGLE_DESKTOP_MODE_COMMAND => {
                 // SAFETY: toggles the software desktop with persistence.
                 unsafe { self.set_software_desktop_enabled(!self.custom_desktop_visible, true) };

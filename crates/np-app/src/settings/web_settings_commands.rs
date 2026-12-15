@@ -34,13 +34,13 @@ use crate::utils::{json_escape_utf8, write_diagnostic_log_entry, DiagnosticLogLe
 use crate::widget_engine::WidgetEngine;
 use crate::widget_spacing_rules;
 
-fn json_str(value: &str) -> String {
+pub(crate) fn json_str(value: &str) -> String {
     format!("\"{}\"", json_escape_utf8(value))
 }
 
 /// Formats a floating-point value like C++ `std::ostringstream` default
 /// precision (6 significant digits).
-fn format_g6(value: f64) -> String {
+pub(crate) fn format_g6(value: f64) -> String {
     if value == 0.0 {
         return "0".to_owned();
     }
@@ -81,7 +81,7 @@ fn json_num_i(value: i32) -> String {
     value.to_string()
 }
 
-fn local_read_version_text() -> String {
+pub(crate) fn local_read_version_text() -> String {
     let mut path = get_executable_directory_path().join("version.json");
     if !path.exists() {
         path = get_data_file_path("version.json");
@@ -163,7 +163,7 @@ fn truncate_bytes_utf8(value: &str, max_bytes: usize) -> String {
     value[..end].to_owned()
 }
 
-fn bool_str(value: bool) -> &'static str {
+pub(crate) fn bool_str(value: bool) -> &'static str {
     if value {
         "true"
     } else {
@@ -277,6 +277,9 @@ impl SettingsWindow {
         if self.web_ui_.is_none() {
             return;
         }
+        // Legacy `RegisterWebCommands` registers the wallpaper/store/rotation
+        // suite first, then delegates to the general settings commands.
+        self.register_wallpaper_web_commands();
         let this = self as *mut SettingsWindow;
         let Some(ui) = self.web_ui_.as_ref() else {
             return;

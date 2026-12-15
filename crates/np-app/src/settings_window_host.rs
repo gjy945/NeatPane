@@ -5,6 +5,7 @@
 //! the new Web UI from `assets/web-settings`.
 
 use std::ffi::c_void;
+use std::sync::atomic::Ordering;
 
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
@@ -39,6 +40,10 @@ use crate::l10n;
 use crate::navigation_settings::{get_navigation_settings_path, load_navigation_settings};
 use crate::personalization::{
     get_personalization_path, load_personalization, save_personalization,
+};
+use crate::settings::wallpaper_settings_commands::{
+    SettingsEventPacket, SETTINGS_EVENT_POST_MESSAGE, SETTINGS_FOLDER_PICKER_TIMER_ID,
+    SETTINGS_STEAM_PICKER_TIMER_ID,
 };
 use crate::settings::web_settings_bridge::WebSettingsBridge;
 use crate::settings_window::{HotkeySettingTarget, SettingsWindow};
@@ -210,6 +215,9 @@ impl SettingsWindow {
         if is_packaged() {
             self.packaged_auto_start_state_known_.set(false);
         }
+        // Closing hides the window without destroying it; reopening clears
+        // the closing flag so background scans may write again.
+        self.settings_closing_.store(false, Ordering::SeqCst);
         if self.hwnd_.0.is_null() {
             return;
         }
@@ -254,6 +262,10 @@ impl SettingsWindow {
 
     /// Legacy `SettingsWindow::RequestClose` plus the close-time persistence.
     pub(crate) fn request_close(&mut self) {
+        self.settings_closing_.store(true, Ordering::SeqCst);
+        if let Some(handle) = self.wallpaper_scan_thread_.take() {
+            let _ = handle.join();
+        }
         self.hotkey_capture_target_ = HotkeySettingTarget::None;
         if self.personalization_dirty_ {
             self.personalization_save_requested_ = true;
@@ -278,6 +290,13 @@ impl SettingsWindow {
 
     /// Legacy `SettingsWindow::Shutdown`.
     pub(crate) fn shutdown(&mut self) {
+        // Notify and wait for background scan threads before tearing down
+        // members they may still touch.
+        self.settings_closing_.store(true, Ordering::SeqCst);
+        if let Some(handle) = self.wallpaper_scan_thread_.take() {
+            let _ = handle.join();
+        }
+        self.wallpaper_rotator_.stop();
         self.hotkey_capture_target_ = HotkeySettingTarget::None;
         if self.personalization_dirty_ {
             crate::personalization::save_personalization(
@@ -510,12 +529,35 @@ unsafe extern "system" fn settings_window_proc(
 
     match message {
         WM_TIMER => {
-            if wparam.0 == SETTINGS_REFRESH_TIMER_ID && !app.is_null() {
+            if !app.is_null() {
                 // SAFETY: the pointer belongs to the live settings window.
                 let window = unsafe { &mut *app };
-                window.flush_dirty_settings();
-                window.push_web_status();
-                window.render_requested_ = true;
+                if wparam.0 == SETTINGS_REFRESH_TIMER_ID {
+                    window.flush_dirty_settings();
+                    window.push_web_status();
+                    window.render_requested_ = true;
+                    return LRESULT(0);
+                }
+                if wparam.0 == SETTINGS_FOLDER_PICKER_TIMER_ID {
+                    window.show_folder_picker_deferred();
+                    return LRESULT(0);
+                }
+                if wparam.0 == SETTINGS_STEAM_PICKER_TIMER_ID {
+                    window.show_steam_folder_picker_deferred();
+                    return LRESULT(0);
+                }
+            }
+        }
+        SETTINGS_EVENT_POST_MESSAGE => {
+            // SAFETY: the wparam owns the boxed packet posted by a
+            // background thread; it is freed exactly once here.
+            let packet = unsafe { Box::from_raw(wparam.0 as *mut SettingsEventPacket) };
+            if !app.is_null() {
+                // SAFETY: the pointer belongs to the live settings window.
+                let window = unsafe { &*app };
+                if let Some(web_ui) = window.web_ui_.as_ref() {
+                    web_ui.post_event(&packet.name, &packet.json);
+                }
             }
             return LRESULT(0);
         }

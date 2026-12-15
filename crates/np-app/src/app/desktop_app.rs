@@ -1767,6 +1767,15 @@ impl DesktopApp {
                 self.commit_rename(wparam.0 != 0);
                 LRESULT(0)
             }
+            crate::constants::ROTATION_APPLY_MESSAGE => {
+                // Wallpaper rotation thread posts a heap path; the main
+                // thread applies it and frees the box.
+                let path = unsafe { Box::from_raw(wparam.0 as *mut String) };
+                if let Some(window) = self.settings_window.as_mut() {
+                    window.apply_rotated_wallpaper(&path);
+                }
+                LRESULT(0)
+            }
             crate::constants::SHELL_CHANGE_MESSAGE => {
                 // SAFETY: debounce timer owned by the overlay window.
                 unsafe {

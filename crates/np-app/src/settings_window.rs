@@ -9,6 +9,9 @@ use std::ffi::{c_void, OsStr};
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{ERROR_CANCELLED, FILETIME, HWND, S_OK};
@@ -58,6 +61,11 @@ use crate::deployment_context::{
 use crate::dock_settings::DockSettings;
 use crate::full_data_backup::{BackupInfo, FullDataBackupManager};
 use crate::general_settings::GeneralSettings;
+use crate::wallpaper::sucrose_store_wallpaper_source::SucroseStoreWallpaperSource;
+use crate::wallpaper::thumbnail_cache_service::ThumbnailCacheService;
+use crate::wallpaper::wallpaper_folder_settings::WallpaperFolderSettings;
+use crate::wallpaper::wallpaper_rotator::WallpaperRotator;
+use crate::wallpaper::wallpaper_source::WallpaperItem;
 use crate::hotkey_utils::is_hotkey_available;
 use crate::l10n;
 use crate::navigation_settings::NavigationSettings;
@@ -577,6 +585,26 @@ pub struct SettingsWindow {
     pub(crate) component_spacing_maximum_provider_: Option<FloatProvider>,
     pub(crate) category_settings_changed_callback_: Option<VoidCallback>,
     pub(crate) glass_status_provider_: Option<StringProvider>,
+
+    // Wallpaper page state (legacy `settings_window.h` wallpaper members).
+    pub(crate) wallpaper_folders_: WallpaperFolderSettings,
+    pub(crate) wallpaper_folders_loaded_: bool,
+    pub(crate) wallpaper_items_: Arc<Mutex<Vec<WallpaperItem>>>,
+    pub(crate) wallpaper_items_we_: Arc<Mutex<Vec<WallpaperItem>>>,
+    pub(crate) wallpaper_thumb_cache_: Option<ThumbnailCacheService>,
+    pub(crate) web_scan_running_local_: Arc<AtomicBool>,
+    pub(crate) web_scan_triggered_local_: Arc<AtomicBool>,
+    pub(crate) web_scan_running_we_: Arc<AtomicBool>,
+    pub(crate) web_scan_triggered_we_: Arc<AtomicBool>,
+    pub(crate) wallpaper_scan_thread_: Option<JoinHandle<()>>,
+    pub(crate) store_source_: Option<Arc<SucroseStoreWallpaperSource>>,
+    pub(crate) settings_closing_: Arc<AtomicBool>,
+    pub(crate) wallpaper_volume_: f32,
+    pub(crate) wallpaper_muted_: bool,
+    pub(crate) folder_picker_requested_: bool,
+    pub(crate) steam_picker_requested_: bool,
+    pub(crate) rotation_dispatch_hwnd_: HWND,
+    pub(crate) wallpaper_rotator_: WallpaperRotator,
 }
 
 impl Default for SettingsWindow {
@@ -656,6 +684,24 @@ impl SettingsWindow {
             component_spacing_maximum_provider_: None,
             category_settings_changed_callback_: None,
             glass_status_provider_: None,
+            wallpaper_folders_: WallpaperFolderSettings::default(),
+            wallpaper_folders_loaded_: false,
+            wallpaper_items_: Arc::new(Mutex::new(Vec::new())),
+            wallpaper_items_we_: Arc::new(Mutex::new(Vec::new())),
+            wallpaper_thumb_cache_: None,
+            web_scan_running_local_: Arc::new(AtomicBool::new(false)),
+            web_scan_triggered_local_: Arc::new(AtomicBool::new(false)),
+            web_scan_running_we_: Arc::new(AtomicBool::new(false)),
+            web_scan_triggered_we_: Arc::new(AtomicBool::new(false)),
+            wallpaper_scan_thread_: None,
+            store_source_: None,
+            settings_closing_: Arc::new(AtomicBool::new(false)),
+            wallpaper_volume_: 0.5,
+            wallpaper_muted_: false,
+            folder_picker_requested_: false,
+            steam_picker_requested_: false,
+            rotation_dispatch_hwnd_: HWND::default(),
+            wallpaper_rotator_: WallpaperRotator::new(),
         }
     }
 

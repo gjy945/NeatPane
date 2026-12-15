@@ -247,6 +247,19 @@ impl DesktopApp {
             self.icon_beautify_gradient_direction,
         );
         window.sync_dock_enabled(self.general_settings.dock_enabled);
+        // Wallpaper rotation applies through the always-alive desktop
+        // window, so closing settings does not stop the carousel.
+        window.set_rotation_dispatch_window(self.hwnd);
+        {
+            let mut rotation =
+                crate::wallpaper::wallpaper_rotator::WallpaperRotationSettings::default();
+            if crate::wallpaper::wallpaper_rotator::WallpaperRotator::load_settings(
+                &mut rotation,
+            ) && rotation.enabled
+            {
+                window.resume_rotation_if_enabled();
+            }
+        }
 
         self.settings_window = Some(window);
         true
