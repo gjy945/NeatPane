@@ -23,6 +23,7 @@ pub mod app_data_object;
 pub mod app_dock_drop;
 pub mod app_dock_menu;
 pub mod app_dock_render;
+pub mod app_composition_animation_overlay;
 pub mod app_glass_render;
 pub mod app_dock_model;
 pub mod app_dock_window_control;

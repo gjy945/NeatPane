@@ -62,17 +62,22 @@ impl DesktopApp {
                 if !app.popup_animation.is_animating() && app.popup_animation.is_hidden() {
                     app.finalize_close_collection_popup();
                 } else if !app.popup_animation.is_animating() {
+                    let dirty = app.popup_animation_cache_rect;
+                    if DesktopApp::prepare_composition_animation_overlay_retirement(
+                        &mut app.popup_animation_overlay,
+                        dirty,
+                    ) {
+                        app.clear_desktop_behind_composition_animation(dirty);
+                    }
                     app.reset_collection_popup_animation_cache();
                     if !app.hwnd.0.is_null() {
-                        let mut dirty = app.popup_rect;
-                        if !crate::utils::is_rect_empty_rect(&dirty) {
-                            crate::app::app_rename_editor::inflate_rect(&mut dirty, 4, 4);
-                            // SAFETY: plain invalidation of the overlay window.
-                            let _ = unsafe {
-                                InvalidateRect(Some(app.hwnd), Some(&dirty), false)
-                            };
-                        }
+                        // SAFETY: plain invalidation of the overlay window.
+                        let _ = unsafe {
+                            InvalidateRect(Some(app.hwnd), Some(&dirty), false)
+                        };
                     }
+                } else if app.update_collection_popup_composition_animation(false) {
+                    let _ = app.commit_composition_animation_frame();
                 } else {
                     app.invalidate_collection_popup_animation(true);
                 }

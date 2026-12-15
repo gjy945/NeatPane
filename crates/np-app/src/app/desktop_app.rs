@@ -462,9 +462,12 @@ pub struct DesktopApp {
     pub(crate) dcomp_target: Option<IDCompositionTarget>,
     pub(crate) dcomp_visual: Option<IDCompositionVisual2>,
     pub(crate) dcomp_surface: Option<IDCompositionSurface>,
+    pub(crate) composition_commit_pending: bool,
     pub(crate) composition_width: u32,
     pub(crate) composition_height: u32,
     pub(crate) composition_render_recovery_pending: bool,
+    pub(crate) quick_nav_composition_paint_in_progress: bool,
+    pub(crate) floating_dock_composition_paint_in_progress: bool,
     pub(crate) composition_paint_in_progress: bool,
     pub(crate) dwrite_factory: Option<IDWriteFactory>,
     pub(crate) item_text_format: Option<IDWriteTextFormat>,
@@ -614,6 +617,11 @@ pub struct DesktopApp {
     pub(crate) popup_rect: RECT,
     pub(crate) popup_drag_target_slot: Option<Box<crate::core::slot::Slot>>,
     pub(crate) popup_animation: crate::popup_animation_rules::State,
+    pub(crate) popup_animation_overlay: UiCompositionAnimationOverlay,
+    pub(crate) popup_animation_compositor_driven: bool,
+    pub(crate) popup_animation_completion_token: u64,
+    pub(crate) popup_animation_render_cache: crate::app::drag_render_cache::DragRenderCache,
+    pub(crate) popup_animation_cache_rect: RECT,
     pub(crate) popup_animation_frame_token: crate::ui_animation_scheduler::UiScheduleToken,
     pub(crate) popup_dwell_controller: crate::app::popup_dwell_controller::PopupDwellController,
     pub(crate) collection_group_tab_dwell_widget_index: usize,
@@ -731,9 +739,12 @@ impl DesktopApp {
             dcomp_target: None,
             dcomp_visual: None,
             dcomp_surface: None,
+            composition_commit_pending: false,
             composition_width: 0,
             composition_height: 0,
             composition_render_recovery_pending: false,
+            quick_nav_composition_paint_in_progress: false,
+            floating_dock_composition_paint_in_progress: false,
             composition_paint_in_progress: false,
             dwrite_factory: None,
             item_text_format: None,
@@ -878,6 +889,11 @@ impl DesktopApp {
             popup_rect: RECT::default(),
             popup_drag_target_slot: None,
             popup_animation: crate::popup_animation_rules::State::default(),
+            popup_animation_overlay: UiCompositionAnimationOverlay::default(),
+            popup_animation_compositor_driven: false,
+            popup_animation_completion_token: 0,
+            popup_animation_render_cache: crate::app::drag_render_cache::DragRenderCache::default(),
+            popup_animation_cache_rect: RECT::default(),
             popup_animation_frame_token: 0,
             popup_dwell_controller: crate::app::popup_dwell_controller::PopupDwellController::new(),
             collection_group_tab_dwell_widget_index: usize::MAX,
@@ -990,7 +1006,9 @@ impl DesktopApp {
         }
 
         if let Some(app) = unsafe { app.as_mut() } {
-            return unsafe { app.handle_message(hwnd, message, wparam, lparam) };
+            let result = unsafe { app.handle_message(hwnd, message, wparam, lparam) };
+            app.flush_native_menu_presentation();
+            return result;
         }
         unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
     }

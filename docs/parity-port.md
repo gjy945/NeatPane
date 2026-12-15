@@ -26,7 +26,7 @@
 - [~] `src/app/app_background_menu.cpp` → `crates/np-app/src/app/app_background_menu.rs`（背景右键菜单/显示设置/字符与间距/添加组件子菜单/网格调整/分页已移；组件预览浮窗待 component_preview 窗口套件）
 - [~] `src/app/app_bitmap_cache.cpp` → `crates/np-app/src/app/app_bitmap_cache.rs`（HBITMAP→D2D 位图缓存与美化入口已移）
 - [~] `src/app/app_clipboard_interaction.cpp` → `crates/np-app/src/app/app_clipboard_interaction.rs`（剪贴板复制/剪切/粘贴/删除完成；dock 弹窗与浮动 dock 分支待对应套件）
-- [ ] `src/app/app_composition_animation_overlay.cpp` → `crates/np-app/src/app/app_composition_animation_overlay.rs`
+- [~] `src/app/app_composition_animation_overlay.cpp` → `crates/np-app/src/app/app_composition_animation_overlay.rs`（集合弹窗离屏缓存与 DComp 快照叠加、批提交/呈现等待、玻璃背景整帧清理、原生菜单刷新完成；Lua 面板快照与 Quick Navigation 独立设备待对应套件）
 - [~] `src/app/app_container_navigation.cpp` → `crates/np-app/src/app/app_container_navigation.rs`（进入/退出组件、打开成员与选中项、紧凑集合弹窗已移；Dock 弹窗分支待 Dock 套件）
 - [~] `src/app/app_data_object.cpp` → `crates/np-app/src/app/app_data_object.rs`（收集键缓存与拖拽目标点已移，IDataObject 构造待移）
 - [~] `src/app/app_desktop_enumeration.cpp` → `crates/np-app/src/app/app_desktop_enumeration.rs`（枚举与显示拓扑已移，背包扫描待移）
@@ -80,7 +80,7 @@
 - [~] `src/app/app_pointer_move.cpp` → `crates/np-app/src/app/app_pointer_move.rs`（拖拽/组件移动缩放/集合与文件组目标/Dock 投放目标/框选/翻页悬停/OLE 自拖外移已移；浮动 Dock 悬停尾段待对应套件）
 - [~] `src/app/app_pointer_release.cpp` → `crates/np-app/src/app/app_pointer_release.rs`（组件提交/拖拽结束/离开已移，drop 执行待移）
 - [~] `src/app/app_popup_dwell_interaction.cpp` → `crates/np-app/src/app/app_popup_dwell_interaction.rs`（集合弹窗悬停开启、集合/文件组标签停留切换完成；Dock 文件夹弹窗右键菜单待 Dock 套件）
-- [~] `src/app/app_popup_geometry.cpp` → `crates/np-app/src/app/app_popup_geometry.rs`（集合弹窗模型/几何/命中完成；Dock 文件夹弹窗模型与选中项、离屏动画缓存与合成叠加层待对应套件）
+- [~] `src/app/app_popup_geometry.cpp` → `crates/np-app/src/app/app_popup_geometry.rs`（集合弹窗模型/几何/命中、离屏动画缓存与合成叠加层完成；Dock 文件夹弹窗模型与选中项待对应套件）
 - [~] `src/app/app_popup_lifecycle.cpp` → `crates/np-app/src/app/app_popup_lifecycle.rs`（集合弹窗开/关/动画/双击与 Esc 完成；Dock 菜单指针激活、Dock 文件夹弹窗打开与合成动画待对应套件）
 - [~] `src/app/app_popup_render.cpp` → `crates/np-app/src/app/app_popup_render.rs`（集合弹窗绘制/缩放动画/滚动条完成；Dock 文件夹弹窗条目与离屏缓存分支待对应套件）
 - [~] `src/app/app_popup_transition.cpp` → `crates/np-app/src/app/app_popup_transition.rs`（集合弹窗打开/几何刷新完成；Dock 文件夹弹窗排序菜单/刷新/提交/拖拽源快照待 Dock/拖拽套件）

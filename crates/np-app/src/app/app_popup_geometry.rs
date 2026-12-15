@@ -276,20 +276,73 @@ impl DesktopApp {
         pt_in_rect(&popup, point)
     }
 
-    /// Legacy `ResetCollectionPopupAnimationCache`; the off-screen render
-    /// cache and the composition overlay are not part of the port yet, so
-    /// there is no cached state to release. `popup_rect` intentionally
-    /// survives, mirroring the legacy member.
+    /// Legacy `ResetCollectionPopupAnimationCache`.
     pub(crate) fn reset_collection_popup_animation_cache(&mut self) {
-        // The legacy completion token belongs to the composition overlay,
-        // which lands with `app_composition_animation_overlay.cpp`.
+        if self.popup_animation_completion_token != 0 {
+            self.scheduler.cancel(self.popup_animation_completion_token);
+        }
+        self.popup_animation_completion_token = 0;
+        self.popup_animation_compositor_driven = false;
+        DesktopApp::reset_composition_animation_overlay(&mut self.popup_animation_overlay);
+        self.popup_animation_render_cache.reset();
+        self.popup_animation_cache_rect = RECT::default();
     }
 
     /// Legacy `PrepareCollectionPopupAnimationCache`.
     pub(crate) fn prepare_collection_popup_animation_cache(&mut self) {
         self.reset_collection_popup_animation_cache();
-        if let Some(widget) = self.get_open_popup_widget() {
-            self.popup_rect = self.get_collection_popup_rect(widget);
+        let Some(open_widget) = self.get_open_popup_widget().cloned() else {
+            return;
+        };
+        let Some(device) = self.d2d_device.clone() else {
+            return;
+        };
+
+        self.popup_rect = self.get_collection_popup_rect(&open_widget);
+        let mut cache_rect = self.popup_rect;
+        crate::app::app_rename_editor::inflate_rect(&mut cache_rect, 4, 4);
+        let width = (cache_rect.right - cache_rect.left).max(1) as u32;
+        let height = (cache_rect.bottom - cache_rect.top).max(1) as u32;
+        let app_ptr = self.self_ptr.get();
+        let mut cache = std::mem::take(&mut self.popup_animation_render_cache);
+        let ready = cache.ensure(
+            Some(&device),
+            windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_U { width, height },
+            1,
+            Some(&|cache_context| {
+                // SAFETY: `self_ptr` is set once after boxing and never moves.
+                unsafe {
+                    cache_context.SetTransform(&windows_numerics::Matrix3x2::translation(
+                        -cache_rect.left as f32,
+                        -cache_rect.top as f32,
+                    ));
+                }
+                if !app_ptr.is_null() {
+                    // SAFETY: the app owns this frame; the closure runs
+                    // synchronously while the cache draw is active.
+                    unsafe { (*app_ptr).draw_collection_popup(cache_context, false) };
+                }
+            }),
+        );
+        self.popup_animation_render_cache = cache;
+        if !ready {
+            self.popup_animation_cache_rect = RECT::default();
+        } else if !self.floating_dock_visible {
+            let _ = DesktopApp::prepare_composition_animation_overlay(
+                &mut self.popup_animation_overlay,
+                self.dcomp_device.as_ref(),
+                self.dcomp_visual.as_ref(),
+                &self.popup_animation_render_cache,
+                cache_rect,
+            );
+        }
+
+        // The off-screen draw switches the shared brush cache to its context.
+        // Restore lazy creation for the next desktop/floating-Dock frame.
+        self.brush_cache.borrow_mut().clear();
+        self.brush_cache_context.set(0);
+        if ready {
+            self.popup_animation_cache_rect = cache_rect;
         }
     }
 }
