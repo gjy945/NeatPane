@@ -5,7 +5,7 @@
 
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HANDLE, HWND};
-use windows::Win32::Graphics::Gdi::{InvalidateRect, ScreenToClient};
+use windows::Win32::Graphics::Gdi::{ClientToScreen, InvalidateRect, ScreenToClient};
 use windows::Win32::System::LibraryLoader::GetModuleFileNameW;
 use windows::Win32::System::Threading::{
     AttachThreadInput, CreateProcessW, GetCurrentProcessId, GetCurrentThreadId, PROCESS_INFORMATION,
@@ -18,6 +18,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     ShowWindow, GA_ROOT, GWL_STYLE, HWND_TOP, MB_ICONERROR, MB_OK, SWP_FRAMECHANGED,
     SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE,
     WM_SETICON, WS_CHILD, WS_POPUP, WS_VISIBLE,
+};
+use windows::Win32::UI::Input::Ime::{
+    ImmGetContext, ImmReleaseContext, ImmSetCandidateWindow, ImmSetCompositionWindow,
+    CANDIDATEFORM, COMPOSITIONFORM, CFS_CANDIDATEPOS, CFS_POINT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, ICON_BIG, ICON_SMALL};
 use windows_numerics::Matrix3x2;
@@ -294,22 +298,83 @@ impl DesktopApp {
         }
     }
 
-    /// Legacy `UpdateHostInputImePosition` without a focused host input: parks
-    /// the proxy window off screen until `widget_engine` exposes a caret.
+    /// Legacy `UpdateHostInputImePosition`.
     pub(crate) unsafe fn update_host_input_ime_position(&mut self) {
-        if self.input_hwnd.0.is_null() || !unsafe { IsWindow(Some(self.input_hwnd)).as_bool() } {
+        if self.input_hwnd.0.is_null() || !unsafe { IsWindow(Some(self.input_hwnd)) }.as_bool() {
             return;
         }
+        let caret = self
+            .widget_engine
+            .as_mut()
+            .and_then(|engine| engine.get_focused_host_input_caret_rect());
+        let Some(caret) = caret else {
+            unsafe {
+                let _ = SetWindowPos(
+                    self.input_hwnd,
+                    None,
+                    -32000,
+                    -32000,
+                    1,
+                    1,
+                    SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW,
+                );
+            }
+            return;
+        };
+        let mut origin = windows::Win32::Foundation::POINT {
+            x: caret.left,
+            y: caret.top,
+        };
+        // SAFETY: the overlay window is owned by this thread.
+        unsafe {
+            let _ = ClientToScreen(self.hwnd, &mut origin);
+        }
+        let parent = unsafe { GetParent(self.input_hwnd) };
+        if let Ok(parent) = parent {
+            if !parent.0.is_null() && unsafe { IsWindow(Some(parent)) }.as_bool() {
+                // SAFETY: plain coordinate conversion against the input parent.
+                unsafe {
+                    let _ = ScreenToClient(parent, &mut origin);
+                }
+            }
+        }
+        // SAFETY: positions the proxy window at the caret.
         unsafe {
             let _ = SetWindowPos(
                 self.input_hwnd,
-                None,
-                -32000,
-                -32000,
+                Some(HWND_TOP),
+                origin.x,
+                origin.y,
                 1,
                 1,
-                SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW,
             );
+        }
+        let caret_height = (caret.bottom - caret.top).max(1);
+        // SAFETY: IME context of the proxy window.
+        let context = unsafe { ImmGetContext(self.input_hwnd) };
+        if context.is_invalid() {
+            return;
+        }
+        let composition = COMPOSITIONFORM {
+            dwStyle: CFS_POINT,
+            ptCurrentPos: windows::Win32::Foundation::POINT { x: 0, y: 0 },
+            rcArea: windows::Win32::Foundation::RECT::default(),
+        };
+        let candidate = CANDIDATEFORM {
+            dwIndex: 0,
+            dwStyle: CFS_CANDIDATEPOS,
+            ptCurrentPos: windows::Win32::Foundation::POINT {
+                x: 0,
+                y: caret_height,
+            },
+            rcArea: windows::Win32::Foundation::RECT::default(),
+        };
+        // SAFETY: applies the IME windows for the caret position.
+        unsafe {
+            let _ = ImmSetCompositionWindow(context, &composition);
+            let _ = ImmSetCandidateWindow(context, &candidate);
+            let _ = ImmReleaseContext(self.input_hwnd, context);
         }
     }
 

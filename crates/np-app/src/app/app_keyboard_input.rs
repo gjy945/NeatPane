@@ -103,6 +103,17 @@ impl DesktopApp {
 
     /// Legacy `WM_IME_STARTCOMPOSITION` for the widget search box.
     pub(crate) unsafe fn handle_ime_start_composition(&mut self, _hwnd: HWND) -> bool {
+        if self
+            .widget_engine
+            .as_mut()
+            .is_some_and(|engine| engine.has_focused_host_input())
+        {
+            if let Some(engine) = self.widget_engine.as_mut() {
+                engine.clear_host_input_composition();
+            }
+            unsafe { self.update_host_input_ime_position() };
+            return true;
+        }
         if self.focused_searchable_mut().is_none() {
             return false;
         }
@@ -115,6 +126,48 @@ impl DesktopApp {
 
     /// Legacy `WM_IME_COMPOSITION` for the widget search box.
     pub(crate) unsafe fn handle_ime_composition(&mut self, hwnd: HWND, lparam: LPARAM) -> bool {
+        if self
+            .widget_engine
+            .as_mut()
+            .is_some_and(|engine| engine.has_focused_host_input())
+        {
+            // SAFETY: the window was created on this thread.
+            let context = unsafe { ImmGetContext(hwnd) };
+            if context.is_invalid() {
+                return false;
+            }
+            let flags = lparam.0 as u32;
+            if (flags & GCS_RESULTSTR.0) != 0 {
+                let result = read_ime_composition_string(context, GCS_RESULTSTR);
+                let units: Vec<u16> = result.encode_utf16().collect();
+                if let Some(engine) = self.widget_engine.as_mut() {
+                    engine.commit_host_input_composition(&units);
+                }
+            }
+            if (flags & (GCS_COMPSTR.0 | GCS_CURSORPOS.0)) != 0 {
+                let composition = read_ime_composition_string(context, GCS_COMPSTR);
+                // SAFETY: queried through the same IME context.
+                let ime_cursor = unsafe { ImmGetCompositionStringW(context, GCS_CURSORPOS, None, 0) };
+                let cursor = if ime_cursor >= 0 {
+                    ime_cursor as usize
+                } else {
+                    composition.len()
+                };
+                let units: Vec<u16> = composition.encode_utf16().collect();
+                if let Some(engine) = self.widget_engine.as_mut() {
+                    engine.set_host_input_composition(&units, cursor);
+                }
+            } else if flags == 0 {
+                if let Some(engine) = self.widget_engine.as_mut() {
+                    engine.clear_host_input_composition();
+                }
+            }
+            // SAFETY: balances `ImmGetContext`.
+            let _ = unsafe { ImmReleaseContext(hwnd, context) };
+            unsafe { self.update_host_input_ime_position() };
+            self.invalidate_keyboard_window();
+            return true;
+        }
         if self.focused_searchable_mut().is_none() {
             return false;
         }
@@ -157,6 +210,18 @@ impl DesktopApp {
 
     /// Legacy `WM_IME_ENDCOMPOSITION` for the widget search box.
     pub(crate) unsafe fn handle_ime_end_composition(&mut self, _hwnd: HWND) -> bool {
+        if self
+            .widget_engine
+            .as_mut()
+            .is_some_and(|engine| engine.has_focused_host_input())
+        {
+            if let Some(engine) = self.widget_engine.as_mut() {
+                engine.clear_host_input_composition();
+            }
+            unsafe { self.update_host_input_ime_position() };
+            self.invalidate_keyboard_window();
+            return true;
+        }
         if self.focused_searchable_mut().is_none() {
             return false;
         }

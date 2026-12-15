@@ -1772,6 +1772,15 @@ impl DesktopApp {
             }
             0x0100 => {
                 // WM_KEYDOWN
+                if self
+                    .widget_engine
+                    .as_mut()
+                    .is_some_and(|engine| engine.handle_host_input_key(wparam.0 as u32))
+                {
+                    // SAFETY: parks the IME at the host input position.
+                    unsafe { self.update_host_input_ime_position() };
+                    return LRESULT(0);
+                }
                 self.on_key_down(wparam.0);
                 LRESULT(0)
             }
@@ -1782,6 +1791,17 @@ impl DesktopApp {
             }
             0x0102 => {
                 // WM_CHAR
+                if let Ok(unit) = u16::try_from(wparam.0) {
+                    if self
+                        .widget_engine
+                        .as_mut()
+                        .is_some_and(|engine| engine.handle_host_input_char(unit))
+                    {
+                        // SAFETY: parks the IME at the host input position.
+                        unsafe { self.update_host_input_ime_position() };
+                        return LRESULT(0);
+                    }
+                }
                 let character = u32::try_from(wparam.0)
                     .ok()
                     .and_then(|value| u16::try_from(value).ok())
@@ -1891,12 +1911,30 @@ impl DesktopApp {
             }
             0x0100 => {
                 // WM_KEYDOWN
+                if self
+                    .widget_engine
+                    .as_mut()
+                    .is_some_and(|engine| engine.handle_host_input_key(wparam.0 as u32))
+                {
+                    unsafe { self.update_host_input_ime_position() };
+                    return LRESULT(0);
+                }
                 self.on_key_down(wparam.0);
                 unsafe { self.update_host_input_ime_position() };
                 LRESULT(0)
             }
             0x0102 => {
                 // WM_CHAR
+                if let Ok(unit) = u16::try_from(wparam.0) {
+                    if self
+                        .widget_engine
+                        .as_mut()
+                        .is_some_and(|engine| engine.handle_host_input_char(unit))
+                    {
+                        unsafe { self.update_host_input_ime_position() };
+                        return LRESULT(0);
+                    }
+                }
                 let character = u32::try_from(wparam.0)
                     .ok()
                     .and_then(|value| u16::try_from(value).ok())

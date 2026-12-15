@@ -14,8 +14,21 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
-use windows::Win32::Foundation::RECT;
+use windows::core::BOOL;
+use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, RECT};
 use windows::Win32::Graphics::Direct2D::ID2D1DeviceContext;
+use windows::Win32::Graphics::DirectWrite::{
+    DWRITE_FONT_WEIGHT_NORMAL, DWRITE_HIT_TEST_METRICS, DWRITE_WORD_WRAPPING_NO_WRAP,
+};
+use windows::Win32::System::DataExchange::{
+    CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
+};
+use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+use windows::Win32::System::Ole::CF_UNICODETEXT;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT,
+    VK_RETURN, VK_RIGHT, VK_SHIFT, VK_UP,
+};
 
 use crate::widget_package::{
     InstalledPackage, LegacyMigrationResult, LegacyPackage, PackageManifest, PackagePaths,
@@ -377,17 +390,26 @@ impl WidgetEngine {
         }
         let preview = self.is_preview(widget_id);
         let mut shared = self.shared.borrow_mut();
-        let text = shared.storage_value(widget_id, preview, &control.storage_key);
+        let text: Vec<u16> = shared
+            .storage_value(widget_id, preview, &control.storage_key)
+            .encode_utf16()
+            .collect();
+        let cursor = text.len();
+        let selection_anchor = if control.select_all { 0 } else { cursor };
         shared.focused_input = Some(FocusedHostInput {
             widget_id: widget_id.to_owned(),
             id: control.id.clone(),
             storage_key: control.storage_key.clone(),
             text: text.clone(),
+            cursor,
+            selection_anchor,
             select_all: control.select_all,
             live_update: control.live_update,
             multiline: control.multiline,
             pointer_selecting: false,
             original_text: text,
+            composition_text: Vec::new(),
+            composition_cursor: 0,
         });
         true
     }
@@ -398,9 +420,11 @@ impl WidgetEngine {
             return;
         };
         let write = if cancel {
-            focused.live_update.then(|| focused.original_text.clone())
+            focused
+                .live_update
+                .then(|| String::from_utf16_lossy(&focused.original_text))
         } else {
-            Some(focused.text.clone())
+            Some(String::from_utf16_lossy(&focused.text))
         };
         if let Some(value) = write {
             let preview = self.is_preview(&focused.widget_id);
@@ -411,6 +435,437 @@ impl WidgetEngine {
                 state.save();
             }
         }
+    }
+
+    fn store_focused_text(&mut self, widget_id: &str, storage_key: &str, text: &[u16]) {
+        let preview = self.is_preview(widget_id);
+        let value = String::from_utf16_lossy(text);
+        let mut state = self.shared.borrow_mut();
+        if state.write_storage(widget_id, preview, storage_key, &value) && !preview {
+            state.save();
+        }
+    }
+
+    /// Legacy `HandleHostInputChar`.
+    pub fn handle_host_input_char(&mut self, ch: u16) -> bool {
+        let (live, widget_id, storage_key, text) = {
+            let mut shared = self.shared.borrow_mut();
+            let Some(focused) = shared.focused_input.as_mut() else {
+                return false;
+            };
+            if ch < 0x20 || ch == 0x7F {
+                return false;
+            }
+            focused.composition_text.clear();
+            focused.composition_cursor = 0;
+            focused.cursor = focused.cursor.min(focused.text.len());
+            focused.selection_anchor = focused.selection_anchor.min(focused.text.len());
+            erase_focused_selection(focused);
+            focused.text.insert(focused.cursor, ch);
+            focused.cursor += 1;
+            focused.selection_anchor = focused.cursor;
+            (
+                focused.live_update,
+                focused.widget_id.clone(),
+                focused.storage_key.clone(),
+                focused.text.clone(),
+            )
+        };
+        if live {
+            self.store_focused_text(&widget_id, &storage_key, &text);
+        }
+        true
+    }
+
+    /// Legacy `HandleHostInputKey`.
+    pub fn handle_host_input_key(&mut self, key: u32) -> bool {
+        if !self.has_focused_host_input() {
+            return false;
+        }
+        // SAFETY: plain key-state queries.
+        let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) } as u16 & 0x8000 != 0;
+        let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) } as u16 & 0x8000 != 0;
+        if key == VK_ESCAPE.0 as u32 {
+            self.blur_host_input(true);
+            return true;
+        }
+        let multiline = self
+            .shared
+            .borrow()
+            .focused_input
+            .as_ref()
+            .is_some_and(|focused| focused.multiline);
+        if key == VK_RETURN.0 as u32 && (!multiline || ctrl) {
+            self.blur_host_input(false);
+            return true;
+        }
+
+        let (changed, live, widget_id, storage_key, text) = {
+            let mut shared = self.shared.borrow_mut();
+            let Some(focused) = shared.focused_input.as_mut() else {
+                return false;
+            };
+            focused.cursor = focused.cursor.min(focused.text.len());
+            focused.selection_anchor = focused.selection_anchor.min(focused.text.len());
+            focused.pointer_selecting = false;
+            let mut changed = false;
+            if key == VK_RETURN.0 as u32 {
+                erase_focused_selection(focused);
+                focused.text.insert(focused.cursor, 0x0Au16);
+                focused.cursor += 1;
+                focused.selection_anchor = focused.cursor;
+                changed = true;
+            } else if ctrl && key == u32::from(b'A') {
+                focused.selection_anchor = 0;
+                focused.cursor = focused.text.len();
+            } else if ctrl && (key == u32::from(b'C') || key == u32::from(b'X')) {
+                let copied = if focused.selection_anchor != focused.cursor {
+                    let start = focused.selection_anchor.min(focused.cursor);
+                    let end = focused.selection_anchor.max(focused.cursor);
+                    clipboard_set_text(&focused.text[start..end]);
+                    true
+                } else {
+                    false
+                };
+                if key == u32::from(b'X') && copied {
+                    changed = erase_focused_selection(focused);
+                }
+            } else if ctrl && key == u32::from(b'V') {
+                let pasted = clipboard_text_filtered(multiline);
+                if !pasted.is_empty() {
+                    erase_focused_selection(focused);
+                    let count = pasted.len();
+                    focused.text.splice(focused.cursor..focused.cursor, pasted);
+                    focused.cursor += count;
+                    focused.selection_anchor = focused.cursor;
+                    changed = true;
+                }
+            } else if key == VK_BACK.0 as u32 {
+                changed = erase_focused_selection(focused);
+                if !changed && focused.cursor > 0 {
+                    focused.cursor -= 1;
+                    focused.text.remove(focused.cursor);
+                    focused.selection_anchor = focused.cursor;
+                    changed = true;
+                }
+            } else if key == VK_DELETE.0 as u32 {
+                changed = erase_focused_selection(focused);
+                if !changed && focused.cursor < focused.text.len() {
+                    focused.text.remove(focused.cursor);
+                    focused.selection_anchor = focused.cursor;
+                    changed = true;
+                }
+            } else if multiline && (key == VK_UP.0 as u32 || key == VK_DOWN.0 as u32) {
+                let cursor = focused.cursor;
+                let line_start = if cursor == 0 {
+                    0
+                } else {
+                    focused.text[..cursor]
+                        .iter()
+                        .rposition(|&unit| unit == 0x0Au16)
+                        .map_or(0, |position| position + 1)
+                };
+                let column = cursor - line_start;
+                if key == VK_UP.0 as u32 && line_start > 0 {
+                    let previous_end = line_start - 1;
+                    let previous_start = if previous_end == 0 {
+                        0
+                    } else {
+                        focused.text[..previous_end]
+                            .iter()
+                            .rposition(|&unit| unit == 0x0Au16)
+                            .map_or(0, |position| position + 1)
+                    };
+                    focused.cursor = (previous_start + column).min(previous_end);
+                } else if key == VK_DOWN.0 as u32 {
+                    if let Some(current_end) = focused.text[cursor..]
+                        .iter()
+                        .position(|&unit| unit == 0x0Au16)
+                        .map(|position| position + cursor)
+                    {
+                        let next_start = current_end + 1;
+                        let next_end = focused.text[next_start..]
+                            .iter()
+                            .position(|&unit| unit == 0x0Au16)
+                            .map_or(focused.text.len(), |position| position + next_start);
+                        focused.cursor = (next_start + column).min(next_end);
+                    }
+                }
+                if !shift {
+                    focused.selection_anchor = focused.cursor;
+                }
+            } else if key == VK_LEFT.0 as u32 || key == VK_HOME.0 as u32 {
+                if !shift && focused.selection_anchor != focused.cursor && key == VK_LEFT.0 as u32 {
+                    focused.cursor = focused.selection_anchor.min(focused.cursor);
+                } else if key == VK_HOME.0 as u32 && multiline && !ctrl {
+                    focused.cursor = if focused.cursor == 0 {
+                        0
+                    } else {
+                        focused.text[..focused.cursor]
+                            .iter()
+                            .rposition(|&unit| unit == 0x0Au16)
+                            .map_or(0, |position| position + 1)
+                    };
+                } else {
+                    focused.cursor = if key == VK_HOME.0 as u32 {
+                        0
+                    } else {
+                        focused.cursor.saturating_sub(1)
+                    };
+                }
+                if !shift {
+                    focused.selection_anchor = focused.cursor;
+                }
+            } else if key == VK_RIGHT.0 as u32 || key == VK_END.0 as u32 {
+                if !shift && focused.selection_anchor != focused.cursor && key == VK_RIGHT.0 as u32
+                {
+                    focused.cursor = focused.selection_anchor.max(focused.cursor);
+                } else if key == VK_END.0 as u32 && multiline && !ctrl {
+                    focused.cursor = focused.text[focused.cursor..]
+                        .iter()
+                        .position(|&unit| unit == 0x0Au16)
+                        .map_or(focused.text.len(), |position| position + focused.cursor);
+                } else {
+                    focused.cursor = if key == VK_END.0 as u32 {
+                        focused.text.len()
+                    } else {
+                        (focused.cursor + 1).min(focused.text.len())
+                    };
+                }
+                if !shift {
+                    focused.selection_anchor = focused.cursor;
+                }
+            } else {
+                // Modifier and printable keys are consumed so desktop
+                // shortcuts do not run while the host field owns focus.
+                return true;
+            }
+            (
+                changed,
+                focused.live_update,
+                focused.widget_id.clone(),
+                focused.storage_key.clone(),
+                focused.text.clone(),
+            )
+        };
+        if changed && live {
+            self.store_focused_text(&widget_id, &storage_key, &text);
+        }
+        true
+    }
+
+    /// Legacy `SetHostInputComposition`.
+    pub fn set_host_input_composition(&mut self, text: &[u16], cursor: usize) -> bool {
+        let mut shared = self.shared.borrow_mut();
+        let Some(focused) = shared.focused_input.as_mut() else {
+            return false;
+        };
+        focused.composition_text = text.to_vec();
+        focused.composition_cursor = cursor.min(text.len());
+        true
+    }
+
+    /// Legacy `CommitHostInputComposition`.
+    pub fn commit_host_input_composition(&mut self, text: &[u16]) -> bool {
+        let (live, widget_id, storage_key, text) = {
+            let mut shared = self.shared.borrow_mut();
+            let Some(focused) = shared.focused_input.as_mut() else {
+                return false;
+            };
+            focused.cursor = focused.cursor.min(focused.text.len());
+            focused.selection_anchor = focused.selection_anchor.min(focused.text.len());
+            let start = focused.selection_anchor.min(focused.cursor);
+            let end = focused.selection_anchor.max(focused.cursor);
+            focused.text.drain(start..end);
+            let count = text.len();
+            focused.text.splice(start..start, text.iter().copied());
+            focused.cursor = start + count;
+            focused.selection_anchor = focused.cursor;
+            focused.composition_text.clear();
+            focused.composition_cursor = 0;
+            (
+                focused.live_update,
+                focused.widget_id.clone(),
+                focused.storage_key.clone(),
+                focused.text.clone(),
+            )
+        };
+        if live {
+            self.store_focused_text(&widget_id, &storage_key, &text);
+        }
+        true
+    }
+
+    /// Legacy `ClearHostInputComposition`.
+    pub fn clear_host_input_composition(&mut self) -> bool {
+        let mut shared = self.shared.borrow_mut();
+        let Some(focused) = shared.focused_input.as_mut() else {
+            return false;
+        };
+        if focused.composition_text.is_empty() {
+            return false;
+        }
+        focused.composition_text.clear();
+        focused.composition_cursor = 0;
+        true
+    }
+
+    /// Legacy `GetFocusedHostInputCaretRect` in client coordinates.
+    #[must_use]
+    pub fn get_focused_host_input_caret_rect(&mut self) -> Option<RECT> {
+        let (widget_id, control, text, cursor, multiline) = {
+            let shared = self.shared.borrow();
+            let focused = shared.focused_input.as_ref()?;
+            let control = shared
+                .host_controls
+                .get(&focused.widget_id)?
+                .iter()
+                .rev()
+                .find(|control| control.kind == HostControlKind::Input && control.id == focused.id)?
+                .clone();
+            (
+                focused.widget_id.clone(),
+                control,
+                focused.text.clone(),
+                focused.cursor,
+                focused.multiline,
+            )
+        };
+        let bounds = self.runtime(&widget_id)?.last_bounds;
+        let width = (control.rect.right - control.rect.left) as f32;
+        let height = (control.rect.bottom - control.rect.top) as f32;
+        let size = control.font_size.max(9.0);
+        let format = runtime::text_format(
+            &self.text,
+            size,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_WORD_WRAPPING_NO_WRAP,
+            false,
+            true,
+        )?;
+        let inner_width = if multiline {
+            (width - control.padding * 2.0 - 8.0).max(1.0)
+        } else {
+            (width - control.padding * 2.0).max(1.0)
+        };
+        let layout_text: Vec<u16> = if text.is_empty() {
+            vec![b' ' as u16]
+        } else {
+            text.clone()
+        };
+        let layout = runtime::create_layout(
+            &self.text,
+            &layout_text,
+            &format,
+            inner_width,
+            if multiline { 100000.0 } else { height.max(1.0) },
+        )?;
+        let safe_cursor = cursor.min(text.len());
+        let mut hit_position = 0u32;
+        let mut trailing = false;
+        if !text.is_empty() {
+            if multiline
+                && safe_cursor >= text.len()
+                && matches!(text.last(), Some(unit) if *unit == 0x0Au16 || *unit == 0x0Du16)
+            {
+                hit_position = text.len() as u32;
+            } else if safe_cursor >= text.len() {
+                hit_position = (text.len() - 1) as u32;
+                trailing = true;
+            } else {
+                hit_position = safe_cursor as u32;
+            }
+        }
+        let mut caret_x = 0.0f32;
+        let mut caret_y = 0.0f32;
+        let mut metrics = DWRITE_HIT_TEST_METRICS::default();
+        // SAFETY: live layout.
+        unsafe {
+            layout.HitTestTextPosition(
+                hit_position,
+                trailing,
+                &mut caret_x,
+                &mut caret_y,
+                &mut metrics,
+            )
+        }
+        .ok()?;
+        let scroll = if multiline {
+            self.shared.borrow().scroll_offset(&widget_id, &control.id)
+        } else {
+            0
+        };
+        let local_x = control.rect.left as f32 + control.padding + caret_x;
+        let local_y =
+            control.rect.top as f32 + if multiline { control.padding } else { 0.0 } + caret_y
+                - scroll as f32;
+        let left = bounds.left + local_x.round() as i32;
+        let top = bounds.top + local_y.round() as i32;
+        Some(RECT {
+            left,
+            top,
+            right: left + 1,
+            bottom: top + (metrics.height.max(control.font_size)).round() as i32,
+        })
+    }
+
+    /// Legacy `HitTestHostInputPosition`.
+    fn hit_test_host_input_position(
+        &self,
+        control: &runtime::HostControl,
+        x: i32,
+        y: i32,
+    ) -> usize {
+        let text = self
+            .shared
+            .borrow()
+            .focused_input
+            .as_ref()
+            .filter(|focused| focused.id == control.id)
+            .map(|focused| focused.text.clone())
+            .unwrap_or_default();
+        let size = control.font_size.max(9.0);
+        let Some(format) = runtime::text_format(
+            &self.text,
+            size,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_WORD_WRAPPING_NO_WRAP,
+            false,
+            true,
+        ) else {
+            return text.len();
+        };
+        let inner_width =
+            ((control.rect.right - control.rect.left) as f32 - control.padding * 2.0).max(1.0);
+        let height = (control.rect.bottom - control.rect.top).max(1) as f32;
+        let layout_text: Vec<u16> = if text.is_empty() {
+            vec![b' ' as u16]
+        } else {
+            text.clone()
+        };
+        let Some(layout) =
+            runtime::create_layout(&self.text, &layout_text, &format, inner_width, height)
+        else {
+            return text.len();
+        };
+        let local_x = x as f32 - control.rect.left as f32 - control.padding;
+        let local_y = y as f32 - control.rect.top as f32;
+        let mut trailing = BOOL(0);
+        let mut inside = BOOL(0);
+        let mut metrics = DWRITE_HIT_TEST_METRICS::default();
+        // SAFETY: live layout.
+        if unsafe {
+            layout.HitTestPoint(local_x, local_y, &mut trailing, &mut inside, &mut metrics)
+        }
+        .is_err()
+        {
+            return text.len();
+        }
+        let mut position = metrics.textPosition as usize;
+        if trailing.as_bool() {
+            position += 1;
+        }
+        position.min(text.len())
     }
 
     /// Legacy `HasFocusedHostInput`.
@@ -486,10 +941,15 @@ impl WidgetEngine {
             match control.kind {
                 HostControlKind::Input => {
                     self.focus_host_input(widget_id, control);
-                    if let Some(focused) = self.shared.borrow_mut().focused_input.as_mut() {
-                        if focused.widget_id == widget_id && focused.id == control.id {
-                            focused.pointer_selecting = true;
-                        }
+                    let position = self.hit_test_host_input_position(control, x, y);
+                    let mut shared = self.shared.borrow_mut();
+                    let Some(focused) = shared.focused_input.as_mut() else {
+                        return true;
+                    };
+                    if focused.widget_id == widget_id && focused.id == control.id {
+                        focused.cursor = position;
+                        focused.selection_anchor = position;
+                        focused.pointer_selecting = true;
                     }
                     return true;
                 }
@@ -514,12 +974,35 @@ impl WidgetEngine {
     }
 
     /// Legacy `HandleHostInputPointerMove`.
-    pub fn handle_host_input_pointer_move(&mut self, widget_id: &str, _x: i32, _y: i32) -> bool {
-        let mut shared = self.shared.borrow_mut();
-        let Some(focused) = shared.focused_input.as_mut() else {
-            return false;
+    pub fn handle_host_input_pointer_move(&mut self, widget_id: &str, x: i32, y: i32) -> bool {
+        let (control, pointing) = {
+            let shared = self.shared.borrow();
+            let Some(focused) = shared.focused_input.as_ref() else {
+                return false;
+            };
+            if !focused.pointer_selecting || focused.widget_id != widget_id {
+                return false;
+            }
+            let Some(control) = shared.host_controls.get(widget_id).and_then(|controls| {
+                controls
+                    .iter()
+                    .rev()
+                    .find(|control| {
+                        control.kind == HostControlKind::Input && control.id == focused.id
+                    })
+                    .cloned()
+            }) else {
+                return false;
+            };
+            (control, true)
         };
-        focused.pointer_selecting && focused.widget_id == widget_id
+        let _ = pointing;
+        let position = self.hit_test_host_input_position(&control, x, y);
+        let mut shared = self.shared.borrow_mut();
+        if let Some(focused) = shared.focused_input.as_mut() {
+            focused.cursor = position;
+        }
+        true
     }
 
     /// Legacy `HandleHostInputPointerUp`.
@@ -772,6 +1255,99 @@ pub(crate) fn resolve_runtime_package(package_id: &str) -> Option<RuntimePackage
 /// Path to the pending legacy storage snapshot created by package migration.
 pub(crate) fn pending_legacy_storage_path() -> PathBuf {
     global_manager().pending_legacy_storage_path()
+}
+
+fn erase_focused_selection(focused: &mut FocusedHostInput) -> bool {
+    if focused.selection_anchor == focused.cursor {
+        return false;
+    }
+    let start = focused.selection_anchor.min(focused.cursor);
+    let end = focused.selection_anchor.max(focused.cursor);
+    focused.text.drain(start..end);
+    focused.cursor = start;
+    focused.selection_anchor = start;
+    true
+}
+
+fn clipboard_set_text(text: &[u16]) {
+    if text.is_empty() {
+        return;
+    }
+    // SAFETY: the clipboard is owned by this thread while open.
+    unsafe {
+        if OpenClipboard(None).is_err() {
+            return;
+        }
+        let _ = EmptyClipboard();
+        let units: Vec<u16> = text.iter().copied().chain(std::iter::once(0)).collect();
+        let byte_count = units.len() * std::mem::size_of::<u16>();
+        let Ok(memory) = GlobalAlloc(GMEM_MOVEABLE, byte_count) else {
+            let _ = CloseClipboard();
+            return;
+        };
+        if memory.is_invalid() {
+            let _ = CloseClipboard();
+            return;
+        }
+        let target = GlobalLock(memory);
+        if target.is_null() {
+            let _ = GlobalFree(Some(memory));
+            let _ = CloseClipboard();
+            return;
+        }
+        std::ptr::copy_nonoverlapping(units.as_ptr().cast::<u8>(), target.cast::<u8>(), byte_count);
+        let _ = GlobalUnlock(memory);
+        if SetClipboardData(u32::from(CF_UNICODETEXT.0), Some(HANDLE(memory.0))).is_err() {
+            let _ = GlobalFree(Some(memory));
+        }
+        let _ = CloseClipboard();
+    }
+}
+
+fn clipboard_text() -> Vec<u16> {
+    // SAFETY: the clipboard is owned by this thread while open.
+    unsafe {
+        if OpenClipboard(None).is_err() {
+            return Vec::new();
+        }
+        let mut text = Vec::new();
+        if let Ok(handle) = GetClipboardData(u32::from(CF_UNICODETEXT.0)) {
+            if !handle.0.is_null() {
+                let global = HGLOBAL(handle.0);
+                let pointer = GlobalLock(global);
+                if !pointer.is_null() {
+                    let units = pointer.cast::<u16>();
+                    let mut length = 0usize;
+                    while *units.add(length) != 0 {
+                        length += 1;
+                    }
+                    text.extend_from_slice(std::slice::from_raw_parts(units, length));
+                    let _ = GlobalUnlock(global);
+                }
+            }
+        }
+        let _ = CloseClipboard();
+        text
+    }
+}
+
+fn clipboard_text_filtered(multiline: bool) -> Vec<u16> {
+    let raw = clipboard_text();
+    let mut text = Vec::with_capacity(raw.len());
+    for unit in raw {
+        if unit == u16::from(b'\r') {
+            continue;
+        }
+        if unit == u16::from(b'\n') {
+            text.push(if multiline { u16::from(b'\n') } else { 0x20u16 });
+        } else if unit == u16::from(b'\t') {
+            let spaces = if multiline { 4 } else { 1 };
+            text.extend(std::iter::repeat_n(0x20u16, spaces));
+        } else {
+            text.push(unit);
+        }
+    }
+    text
 }
 
 fn global_manager() -> MutexGuard<'static, WidgetPackageManager> {

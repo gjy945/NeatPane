@@ -618,6 +618,8 @@ impl DesktopApp {
                     engine.handle_host_ui_pointer(&widget.id, local_x, local_y, 0, false)
                 });
                 if handled {
+                    // SAFETY: the host-rendered field owns the keyboard.
+                    unsafe { self.restore_interaction_input_focus() };
                     // SAFETY: parks the IME at the host input position.
                     unsafe { self.update_host_input_ime_position() };
                 } else if let Some(engine) = self.widget_engine.as_mut() {

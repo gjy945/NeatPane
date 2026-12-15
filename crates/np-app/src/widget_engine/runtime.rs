@@ -196,12 +196,16 @@ pub(crate) struct FocusedHostInput {
     pub widget_id: String,
     pub id: String,
     pub storage_key: String,
-    pub text: String,
+    pub text: Vec<u16>,
+    pub cursor: usize,
+    pub selection_anchor: usize,
     pub select_all: bool,
     pub live_update: bool,
     pub multiline: bool,
     pub pointer_selecting: bool,
-    pub original_text: String,
+    pub original_text: Vec<u16>,
+    pub composition_text: Vec<u16>,
+    pub composition_cursor: usize,
 }
 
 /// Per-frame runtime context handed to the Lua host API.
@@ -1193,7 +1197,7 @@ fn host_input_control(
             .focused_input
             .as_ref()
             .filter(|input| input.widget_id == widget_id && input.id == control_id)
-            .map(|input| input.text.clone())
+            .map(|input| String::from_utf16_lossy(&input.text))
     };
     let focused = focused_text.is_some();
     let value = focused_text.unwrap_or_else(|| {
@@ -1823,17 +1827,26 @@ fn install_host_api(
             if control.storage_key.is_empty() {
                 return Ok(false);
             }
-            let text = state.storage_value(&id, preview, &control.storage_key);
+            let text: Vec<u16> = state
+                .storage_value(&id, preview, &control.storage_key)
+                .encode_utf16()
+                .collect();
+            let cursor = text.len();
+            let selection_anchor = if control.select_all { 0 } else { cursor };
             state.focused_input = Some(FocusedHostInput {
                 widget_id: id.clone(),
                 id: control_id,
                 storage_key: control.storage_key,
                 text: text.clone(),
+                cursor,
+                selection_anchor,
                 select_all: control.select_all,
                 live_update: control.live_update,
                 multiline: control.multiline,
                 pointer_selecting: false,
                 original_text: text,
+                composition_text: Vec::new(),
+                composition_cursor: 0,
             });
             Ok(true)
         })?,
@@ -2282,18 +2295,20 @@ fn pcwstr(text: &[u16]) -> PCWSTR {
     PCWSTR(text.as_ptr())
 }
 
-fn text_format(
+pub(crate) fn text_format(
     text_shared: &Rc<RefCell<TextShared>>,
     size: f32,
     weight: DWRITE_FONT_WEIGHT,
     wrapping: DWRITE_WORD_WRAPPING,
     centered: bool,
+    vertical_centered: bool,
 ) -> Option<IDWriteTextFormat> {
     let size_key = (size * 100.0).round().clamp(1.0, 0x00FF_FFFF as f32) as u64;
     let key = size_key
         | ((weight.0 as u64) << 24)
         | ((wrapping.0 as u64) << 32)
-        | ((u64::from(centered)) << 40);
+        | ((u64::from(centered)) << 40)
+        | ((u64::from(vertical_centered)) << 41);
     let mut text = text_shared.borrow_mut();
     if let Some(format) = text.formats.get(&key) {
         return Some(format.clone());
@@ -2320,7 +2335,7 @@ fn text_format(
         } else {
             DWRITE_TEXT_ALIGNMENT_LEADING
         });
-        let _ = format.SetParagraphAlignment(if centered {
+        let _ = format.SetParagraphAlignment(if centered || vertical_centered {
             windows::Win32::Graphics::DirectWrite::DWRITE_PARAGRAPH_ALIGNMENT_CENTER
         } else {
             DWRITE_PARAGRAPH_ALIGNMENT_NEAR
@@ -2341,8 +2356,14 @@ fn measure_text(
     weight: DWRITE_FONT_WEIGHT,
     max_width: f32,
 ) -> (f64, f64) {
-    let Some(format) = text_format(text_shared, size, weight, DWRITE_WORD_WRAPPING_WRAP, false)
-    else {
+    let Some(format) = text_format(
+        text_shared,
+        size,
+        weight,
+        DWRITE_WORD_WRAPPING_WRAP,
+        false,
+        false,
+    ) else {
         return (0.0, 0.0);
     };
     let wide: Vec<u16> = text.encode_utf16().collect();
@@ -2361,7 +2382,7 @@ fn measure_text(
     )
 }
 
-fn create_layout(
+pub(crate) fn create_layout(
     text_shared: &Rc<RefCell<TextShared>>,
     text: &[u16],
     format: &IDWriteTextFormat,
@@ -2521,7 +2542,8 @@ pub(crate) fn render_commands(
                 } else {
                     DWRITE_WORD_WRAPPING_WRAP
                 };
-                let Some(format) = text_format(text_shared, *size, weight, wrapping, false) else {
+                let Some(format) = text_format(text_shared, *size, weight, wrapping, false, false)
+                else {
                     continue;
                 };
                 let wide: Vec<u16> = text.encode_utf16().collect();
@@ -2610,6 +2632,7 @@ pub(crate) fn render_commands(
                     DWRITE_FONT_WEIGHT_SEMI_BOLD,
                     DWRITE_WORD_WRAPPING_NO_WRAP,
                     *center,
+                    true,
                 ) else {
                     continue;
                 };
@@ -2703,6 +2726,7 @@ pub(crate) fn draw_error_placeholder(
         size,
         DWRITE_FONT_WEIGHT_BOLD,
         DWRITE_WORD_WRAPPING_WRAP,
+        false,
         false,
     ) else {
         return;

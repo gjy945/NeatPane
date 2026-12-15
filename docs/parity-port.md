@@ -323,7 +323,7 @@
 - [x] `src/ui_theme.h`（声明，并入对应 `.rs`）
 - [x] `src/utils.cpp` → `crates/np-app/src/utils.rs`
 - [x] `src/utils.h`（声明，并入对应 `.rs`）
-- [ ] `src/widget_engine.cpp` → `crates/np-app/src/widget_engine.rs`（核心 Lua 运行时已接入：沙箱/配额、draw/layout/storage/widget/sys 基础 API、D2D 回放、实例存储与热重载；`ui.button/toggle/progress/scrollArea/virtualList` 与指针/滚轮路由已接入，文本框绘制/聚焦已接入但键盘与 IME 编辑待移植；`desktop.*`/`media.*`/`http.*`/`calendar.*`/`everything.*`、计时器与面板待移植）
+- [ ] `src/widget_engine.cpp` → `crates/np-app/src/widget_engine.rs`（核心 Lua 运行时已接入：沙箱/配额、draw/layout/storage/widget/sys 基础 API、D2D 回放、实例存储与热重载；`ui.button/toggle/progress/scrollArea/virtualList` 与指针/滚轮路由已接入，文本框绘制/聚焦、键盘与 IME 编辑已接入（选区高亮与组合文本内联绘制待补）；`desktop.*`/`media.*`/`http.*`/`calendar.*`/`everything.*`、计时器与面板待移植）
 - [ ] `src/widget_engine.h`（声明，并入对应 `.rs`；`crates/np-app/src/widget_engine/runtime.rs`）
 - [x] `src/widget_package.cpp` → `crates/np-app/src/widget_package.rs`
 - [x] `src/widget_package.h`（声明，并入对应 `.rs`）
