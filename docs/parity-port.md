@@ -112,7 +112,7 @@
 - [~] `src/app/app_widget_grouping.cpp` → `crates/np-app/src/app/app_widget_grouping.rs`（组件创建/分组增删/释放/集合弹窗关闭完成；Lua 引擎加载待对应套件）
 - [~] `src/app/app_widget_placement.cpp` → `crates/np-app/src/app/app_widget_placement.rs`（占位与挤出已移）
 - [~] `src/app/app_widget_refresh.cpp` → `crates/np-app/src/app/app_widget_refresh.rs`（文件夹枚举已移，自动收集待移）
-- [ ] `src/app/app_window_dispatch.cpp` → `crates/np-app/src/app/app_window_dispatch.rs`
+- [~] `src/app/app_window_dispatch.cpp` → 并入 `crates/np-app/src/app/desktop_app.rs`（主窗口/输入窗口静态过程、输入窗口 IME/按键/字符/热键捕获与销毁清理完成；Lua 宿主输入、快捷导航/浮动 Dock 热键切换待对应套件）
 - [ ] `src/app/desktop_backdrop_compositor.cpp` → `crates/np-app/src/app/desktop_backdrop_compositor.rs`
 - [ ] `src/app/desktop_backdrop_compositor.h`（声明，并入对应 `.rs`）
 - [x] `src/app/desktop_backdrop_update_rules.h`（声明，并入对应 `.rs`）

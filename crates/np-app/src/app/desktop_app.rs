@@ -978,7 +978,11 @@ impl DesktopApp {
             unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut Self }
         };
 
-        if message == WM_NCCREATE || message == WM_CREATE || message == WM_SIZE {
+        if message == WM_NCCREATE
+            || message == WM_CREATE
+            || message == WM_SIZE
+            || message == windows::Win32::UI::WindowsAndMessaging::WM_SHOWWINDOW
+        {
             write_diagnostic_log_entry(
                 &format!("WndProc msg=0x{message:04X} app={app:p}"),
                 DiagnosticLogLevel::Info,
@@ -1348,6 +1352,15 @@ impl DesktopApp {
             }
             0x0312 => {
                 // WM_HOTKEY
+                if let Some(window) = self.settings_window.as_mut() {
+                    if window.is_hotkey_capture_active() {
+                        window.capture_registered_hotkey(
+                            (lparam.0 as u32) & 0xFFFF,
+                            ((lparam.0 as u32) >> 16) & 0xFFFF,
+                        );
+                        return LRESULT(0);
+                    }
+                }
                 let hotkey_id = wparam.0 as i32;
                 if hotkey_id == crate::constants::QUICK_NAVIGATION_HOTKEY_ID {
                     // ToggleQuickNavigation is ported with the quick navigation suite.
@@ -1363,6 +1376,21 @@ impl DesktopApp {
                 if self.navigation_hotkey_hwnd == hwnd {
                     self.navigation_hotkey_hwnd = HWND::default();
                     self.navigation_hotkey_registered = false;
+                }
+                if self.floating_dock_hotkey_hwnd == hwnd {
+                    self.floating_dock_hotkey_hwnd = HWND::default();
+                    self.floating_dock_hotkey_registered = false;
+                }
+                if self.desktop_passthrough_hotkey_hwnd == hwnd {
+                    unsafe {
+                        let _ = windows::Win32::UI::WindowsAndMessaging::KillTimer(
+                            Some(hwnd),
+                            crate::constants::DESKTOP_PASSTHROUGH_HOLD_TIMER_ID,
+                        );
+                    }
+                    self.desktop_passthrough_hotkey_hwnd = HWND::default();
+                    self.desktop_passthrough_hotkey_registered = false;
+                    self.desktop_passthrough_hold_active = false;
                 }
                 if self.input_hwnd == hwnd {
                     self.input_hwnd = HWND::default();
