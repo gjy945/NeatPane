@@ -73,6 +73,36 @@ impl Default for LuaWidgetMenuItem {
     }
 }
 
+pub use runtime::WidgetLogEntry;
+
+/// Legacy `WidgetErrorEntry`: one stored widget error.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WidgetErrorEntry {
+    pub key: String,
+    pub message: String,
+}
+
+/// Legacy `WidgetDiagnosticEntry`: full diagnostic snapshot of one widget.
+#[derive(Clone, Debug, Default)]
+pub struct WidgetDiagnosticEntry {
+    pub widget_id: String,
+    pub name: String,
+    pub script_path: String,
+    pub package_id: String,
+    pub package_version: String,
+    pub valid: bool,
+    pub has_manifest: bool,
+    pub permissions: Vec<String>,
+    pub last_error: String,
+    pub logs: Vec<WidgetLogEntry>,
+    pub memory_bytes: usize,
+    pub memory_limit: usize,
+    pub last_callback_ms: f64,
+    pub execution_quota_exceeded: bool,
+    pub memory_quota_exceeded: bool,
+    pub circuit_open: bool,
+}
+
 /// Legacy `LuaDesktopItemInfo`: one desktop entry handed to Lua scripts.
 #[derive(Clone, Debug, Default)]
 pub struct LuaDesktopItemInfo {
@@ -167,8 +197,8 @@ pub struct WidgetEngine {
     widgets: Vec<LuaWidget>,
     shared: Rc<RefCell<EngineShared>>,
     text: Rc<RefCell<TextShared>>,
-    /// The snapshot service lives behind the host closures installed in
-    /// `EngineShared`; the atomics carry worker-thread change notifications.
+    system_snapshot_service: Rc<RefCell<crate::system_snapshot::SystemSnapshotService>>,
+    /// Worker-thread change notifications for the snapshot service.
     system_snapshot_changed: std::sync::Arc<std::sync::atomic::AtomicBool>,
     media_snapshot_changed: std::sync::Arc<std::sync::atomic::AtomicBool>,
     http_service: Rc<crate::http_runtime::AsyncHttpService>,
@@ -281,6 +311,7 @@ impl WidgetEngine {
             widgets: Vec::new(),
             shared,
             text: Rc::new(RefCell::new(TextShared::new())),
+            system_snapshot_service: service,
             system_snapshot_changed: system_changed,
             media_snapshot_changed: media_changed,
             http_service,
@@ -587,9 +618,73 @@ impl WidgetEngine {
         true
     }
 
+    /// Legacy `GetSystemSnapshotError`.
     #[must_use]
     pub fn get_system_snapshot_error(&self) -> String {
-        String::new()
+        self.system_snapshot_service.borrow().get_last_error()
+    }
+
+    /// Legacy `GetWidgetErrors`: every stored `lastError` key, sorted.
+    #[must_use]
+    pub fn get_widget_errors(&self) -> Vec<WidgetErrorEntry> {
+        let state = self.shared.borrow();
+        let mut result: Vec<WidgetErrorEntry> = state
+            .storage
+            .iter()
+            .filter(|(key, _)| key.ends_with(".lastError"))
+            .map(|(key, message)| WidgetErrorEntry {
+                key: key.clone(),
+                message: message.clone(),
+            })
+            .collect();
+        result.sort_by(|left, right| left.key.cmp(&right.key));
+        result
+    }
+
+    /// Legacy `ClearWidgetErrors`.
+    pub fn clear_widget_errors(&mut self) {
+        let mut state = self.shared.borrow_mut();
+        state.storage.retain(|key, _| !key.ends_with(".lastError"));
+        state.save();
+    }
+
+    /// Legacy `GetWidgetDiagnostics`.
+    #[must_use]
+    pub fn get_widget_diagnostics(&self) -> Vec<WidgetDiagnosticEntry> {
+        let state = self.shared.borrow();
+        let mut result = Vec::with_capacity(self.widgets.len());
+        for widget in &self.widgets {
+            let Some(runtime) = widget.runtime.as_ref() else {
+                continue;
+            };
+            let mut entry = WidgetDiagnosticEntry {
+                widget_id: widget.widget_id.clone(),
+                name: runtime.name.clone(),
+                script_path: runtime.script_path.to_string_lossy().into_owned(),
+                package_id: runtime.package_id.clone(),
+                package_version: runtime.manifest.version.clone(),
+                valid: runtime.valid,
+                has_manifest: !runtime.manifest.id.is_empty(),
+                permissions: runtime.manifest.permissions.clone(),
+                memory_bytes: runtime.lua.used_memory(),
+                memory_limit: runtime::MAX_MEMORY_BYTES,
+                circuit_open: !runtime.valid,
+                ..WidgetDiagnosticEntry::default()
+            };
+            entry.last_error = state
+                .storage
+                .get(&format!("{}.lastError", widget.widget_id))
+                .cloned()
+                .unwrap_or_default();
+            entry.logs = state
+                .logs
+                .iter()
+                .filter(|log| log.widget_id == widget.widget_id)
+                .cloned()
+                .collect();
+            result.push(entry);
+        }
+        result
     }
 
     /// Legacy `RuntimeGetWidgetTheme`.
@@ -934,6 +1029,43 @@ impl WidgetEngine {
             .map(|runtime| runtime.invoke_menu(menu_id));
         if let Some(Err(error)) = result {
             self.record_load_error(widget_id, &error);
+        }
+    }
+
+    /// Legacy `NotifyDesktopChanged`: clears every cached shell icon and
+    /// relays the reason to widgets granted `desktop.read`.
+    pub fn notify_desktop_changed(&mut self, reason: &str) {
+        {
+            let mut text = self.text.borrow_mut();
+            text.shell_icons.clear();
+            text.shell_icon_failures.clear();
+        }
+        let widget_ids: Vec<String> = self
+            .widgets
+            .iter()
+            .filter_map(|widget| {
+                let runtime = widget.runtime.as_ref()?;
+                if !runtime.valid || !runtime.has_permission("desktop.read") {
+                    return None;
+                }
+                Some(widget.widget_id.clone())
+            })
+            .collect();
+        for widget_id in widget_ids {
+            let Some(bounds) = self.runtime(&widget_id).map(|runtime| runtime.last_bounds) else {
+                continue;
+            };
+            {
+                let mut shared = self.shared.borrow_mut();
+                shared.current_widget = widget_id.clone();
+                shared.widget_rect = bounds;
+            }
+            let result = self
+                .runtime_mut(&widget_id)
+                .map(|runtime| runtime.invoke_desktop_changed(reason));
+            if let Some(Err(error)) = result {
+                self.record_load_error(&widget_id, &error);
+            }
         }
     }
 

@@ -380,8 +380,9 @@ impl DesktopApp {
         }
         self.quick_navigation_apps_indexed = true;
         self.quick_navigation_apps_expanded = false;
-        // Legacy notifies the Lua widget engine (`NotifyDesktopChanged("applications")`);
-        // the Lua runtime port lands with the Lua suite.
+        if let Some(engine) = self.widget_engine.as_mut() {
+            engine.notify_desktop_changed("applications");
+        }
         if !self.get_quick_navigation_effective_search_text().is_empty() {
             self.refresh_quick_navigation_app_results();
             let max_scroll = self.get_quick_navigation_max_scroll_offset(self.quick_navigation_rect);

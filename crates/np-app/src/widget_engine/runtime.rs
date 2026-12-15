@@ -79,7 +79,7 @@ const MAX_INSTRUCTIONS: u64 = 1_000_000;
 /// Legacy Lua execution budget in milliseconds.
 const MAX_EXECUTION_MILLIS: u64 = 100;
 /// Legacy widget VM memory limit.
-const MAX_MEMORY_BYTES: usize = 32 * 1024 * 1024;
+pub(crate) const MAX_MEMORY_BYTES: usize = 32 * 1024 * 1024;
 /// Number of consecutive errors before a widget is disabled.
 pub(crate) const MAX_CONSECUTIVE_ERRORS: u32 = 5;
 
@@ -1442,6 +1442,19 @@ impl WidgetRuntime {
         })
         .map_err(|error| error.to_string())?;
         Ok(true)
+    }
+
+    /// Invokes `onDesktopChanged(reason)`.
+    pub(crate) fn invoke_desktop_changed(&mut self, reason: &str) -> Result<(), String> {
+        let table = self.globals_table().map_err(|error| error.to_string())?;
+        let value = table
+            .get::<Value>("onDesktopChanged")
+            .map_err(|error| error.to_string())?;
+        if let Value::Function(function) = value {
+            with_budget(&self.lua, || function.call::<()>((reason,)))
+                .map_err(|error| error.to_string())?;
+        }
+        Ok(())
     }
 
     /// Invokes `onCalendarChanged(reason)`; reports whether it exists.

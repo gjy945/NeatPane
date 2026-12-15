@@ -597,6 +597,9 @@ impl DesktopApp {
 
         self.save_layout_slots();
         self.reloading = false;
+        if let Some(engine) = self.widget_engine.as_mut() {
+            engine.notify_desktop_changed("reload");
+        }
         if !self.hwnd.0.is_null() {
             // SAFETY: invalidates the overlay for repaint.
             let _ = unsafe {
