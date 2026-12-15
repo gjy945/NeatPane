@@ -102,6 +102,7 @@ impl DesktopApp {
                         &source_items,
                         origin.unwrap_or(crate::app::app_host::null_container_ptr()),
                     );
+                    self.prepare_dock_backdrop_for_drag_transition();
                     self.drag_session.begin(
                         origin,
                         source_items.clone(),

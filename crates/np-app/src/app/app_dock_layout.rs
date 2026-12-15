@@ -25,6 +25,13 @@ impl DesktopApp {
         None
     }
 
+    /// Legacy `PrepareDockBackdropForDragTransition`.
+    pub(crate) fn prepare_dock_backdrop_for_drag_transition(&mut self) {
+        // Reconcile every glass panel in the next paint so the hover geometry
+        // and the drag geometry replace each other atomically.
+        self.desktop_backdrop_full_collection_pending = true;
+    }
+
     /// Legacy `GetGridPageItemIconSize`.
     #[must_use]
     pub(crate) fn get_grid_page_item_icon_size(&self, page: &GridPage) -> i32 {

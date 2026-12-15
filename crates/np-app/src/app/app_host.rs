@@ -1091,6 +1091,17 @@ impl DockHost for DesktopApp {
         );
     }
 
+    fn draw_glass_border(
+        &self,
+        context: &ID2D1DeviceContext,
+        frame: RECT,
+        radius: f32,
+        color: D2D1_COLOR_F,
+        width: f32,
+    ) -> bool {
+        DesktopApp::draw_glass_border_impl(self, context, frame, radius, color, width)
+    }
+
     fn draw_d2d_rounded_rectangle(
         &self,
         context: &ID2D1DeviceContext,

@@ -34,7 +34,7 @@ use windows::Win32::Graphics::Dxgi::{IDXGIAdapter, IDXGIDevice};
 use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
 use windows_numerics::Matrix3x2;
 
-use crate::app::desktop_app::DesktopApp;
+use crate::app::desktop_app::{DesktopApp, WidgetAction};
 use crate::utils::{
     create_fa_text_format, create_fluent_text_format, load_fluent_system_icons_regular,
     load_font_awesome, write_diagnostic_log_entry, DiagnosticLogLevel,
@@ -446,8 +446,32 @@ impl DesktopApp {
                     a: 0.0,
                 }));
 
-                if !self.desktop_icons_hidden {
-                    self.render_frame(&context, dcomp_update, self.desktop_icons_hidden);
+                let widget_preview_active = self.widget_action == WidgetAction::Move
+                    || self.widget_action == WidgetAction::Resize;
+                let desktop_marquee_active = self.marquee_active
+                    && !self.marquee_dock_folder_popup
+                    && self.marquee_widget_index >= self.widgets.len();
+                let force_complete_glass_collection =
+                    self.desktop_backdrop_full_collection_pending;
+                let _complete_glass_collection =
+                    crate::app::desktop_backdrop_update_rules::should_collect_all_panels(
+                        force_complete_glass_collection,
+                        self.drag_session.is_active(),
+                        widget_preview_active,
+                        desktop_marquee_active,
+                        dcomp_update.map(|rect| &*rect),
+                        &client,
+                    );
+                if !self.desktop_icons_hidden || self.has_retained_elements() {
+                    let frame_update = if force_complete_glass_collection {
+                        None
+                    } else {
+                        dcomp_update
+                    };
+                    self.render_frame(&context, frame_update, self.desktop_icons_hidden);
+                }
+                if force_complete_glass_collection {
+                    self.desktop_backdrop_full_collection_pending = false;
                 }
                 let identity = Matrix3x2::identity();
                 context.SetTransform(&identity);

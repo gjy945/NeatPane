@@ -34,7 +34,7 @@
 - [~] `src/app/app_desktop_reload.cpp` → `crates/np-app/src/app/app_desktop_reload.rs`（重载/Shell 通知/图标完成已移，控制窗口分发待移）
 - [x] `src/app/app_dock_drop.cpp` → `crates/np-app/src/app/app_dock_drop.rs`（Dock 排序提交、外部分组落地、外部映射执行、Dock 项目拖回桌面；文件夹弹窗交接待弹窗套件）
 - [x] `src/app/app_dock_launch.cpp` → `crates/np-app/src/app/app_dock_launch.rs`
-- [~] `src/app/app_dock_layout.cpp` → `crates/np-app/src/app/app_dock_layout.rs`（工作区预留、Dock 容器查找/失效已移；PrepareDockBackdropForDragTransition 随背景合成器待移）
+- [~] `src/app/app_dock_layout.cpp` → `crates/np-app/src/app/app_dock_layout.rs`（工作区预留、Dock 容器查找/失效、拖拽背景整帧收集标记已移；背景合成器 BeginFrame/EndFrame 待移）
 - [x] `src/app/app_dock_menu.cpp` → `crates/np-app/src/app/app_dock_menu.rs`
 - [x] `src/app/app_dock_model.cpp` → `crates/np-app/src/app/app_dock_model.rs`
 - [x] `src/app/app_dock_render.cpp` → `crates/np-app/src/app/app_dock_render.rs`（Dock 控件背景、选中指示、桌面项/文件夹映射/集合/运行应用绘制与运行指示点完成）
@@ -51,7 +51,7 @@
 - [~] `src/app/app_floating_dock_lifecycle.cpp` → `crates/np-app/src/app/app_floating_dock_lifecycle.rs`
 - [ ] `src/app/app_floating_dock_render.cpp` → `crates/np-app/src/app/app_floating_dock_render.rs`
 - [ ] `src/app/app_floating_dock_window.cpp` → `crates/np-app/src/app/app_floating_dock_window.rs`
-- [ ] `src/app/app_glass_render.cpp` → `crates/np-app/src/app/app_glass_render.rs`
+- [~] `src/app/app_glass_render.cpp` → `crates/np-app/src/app/app_glass_render.rs`（径向渐变玻璃描边完成；GetGlassBackendStatusText 待背景合成器与设置页联动）
 - [~] `src/app/app_graphics_device.cpp` → `crates/np-app/src/app/app_graphics_device.rs`
 - [~] `src/app/app_grid_drag.cpp` → `crates/np-app/src/app/app_grid_drag.rs`（工作区/图标间距/网格拖拽规划已移）
 - [~] `src/app/app_grid_placement.cpp` → `crates/np-app/src/app/app_grid_placement.rs`（占位重排已移，按名称排序待移）
@@ -74,7 +74,7 @@
 - [~] `src/app/app_ole_drop_session.cpp` → `crates/np-app/src/app/app_ole_drop_session.rs`（自拖与外拖的进入/悬停/离开/放置、回收站与文件夹落地、Shell 交接完成、Dock 文件夹交接、外部 Dock 映射、Dock 拖出移除；Dock 文件夹弹窗刷新待弹窗套件）
 - [~] `src/app/app_overlay_render.cpp` → 并入 `app_navigation_render.rs`（翻页提示、隐藏图标/新增组件提示已移，动画缓存待移）
 - [~] `src/app/app_page_grid.cpp` → `crates/np-app/src/app/app_page_grid.rs`（页面映射/翻页/网格尺寸/首末屏锁定/引导组件/图标间距与字号字重设置已移）
-- [ ] `src/app/app_paint.cpp` → `crates/np-app/src/app/app_paint.rs`
+- [~] `src/app/app_paint.cpp` → 并入 `crates/np-app/src/app/app_graphics_device.rs`（合成表面绘制事务、局部更新裁剪、强制整帧收集、保留元素渲染完成；背景合成器 BeginFrame/EndFrame 随 desktop_backdrop_compositor 待移）
 - [~] `src/app/app_pointer_context.cpp` → `crates/np-app/src/app/app_pointer_context.rs`（翻页点击、Dock 命中、组件右键与集合弹窗右键分发已移；Dock 菜单与文件组标签分支待移）
 - [~] `src/app/app_pointer_down.cpp` → `crates/np-app/src/app/app_pointer_down.rs`（桌面/组件/Dock/集合弹窗按下已移，Dock 文件夹弹窗与 Lua 分支待移）
 - [~] `src/app/app_pointer_move.cpp` → `crates/np-app/src/app/app_pointer_move.rs`（拖拽/组件移动缩放/集合与文件组目标/Dock 投放目标/框选/翻页悬停/OLE 自拖外移已移；浮动 Dock 悬停尾段待对应套件）

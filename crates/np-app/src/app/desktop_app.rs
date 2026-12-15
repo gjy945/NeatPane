@@ -670,6 +670,7 @@ pub struct DesktopApp {
 
     // ── Interaction / UI state used by the bootstrap ────────
     pub(crate) desktop_icons_hidden: bool,
+    pub(crate) desktop_backdrop_full_collection_pending: bool,
     pub(crate) show_hidden_hint: bool,
     pub(crate) hidden_hint_start_tick: u32,
     pub(crate) show_widget_added_hint: bool,
@@ -930,6 +931,7 @@ impl DesktopApp {
             dock_work_area_reservation_applied: false,
             dock_work_area_reservation_position: crate::dock_settings::DockPosition::default(),
             desktop_icons_hidden: false,
+            desktop_backdrop_full_collection_pending: false,
             show_hidden_hint: false,
             hidden_hint_start_tick: 0,
             show_widget_added_hint: false,

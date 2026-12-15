@@ -250,7 +250,7 @@ impl DesktopApp {
 
         let client = self.screen_point_to_client(point);
         if !self.drag_session.is_active() || !self.drag_session.items().is_empty() {
-            // `PrepareDockBackdropForDragTransition` lands with the Dock suite.
+            self.prepare_dock_backdrop_for_drag_transition();
             self.drag_session.begin(
                 None,
                 Vec::new(),
@@ -382,7 +382,7 @@ impl DesktopApp {
         self.drag_drop_controller.continue_external_drag();
         let client = self.screen_point_to_client(point);
         if !self.drag_session.is_active() || !self.drag_session.items().is_empty() {
-            // `PrepareDockBackdropForDragTransition` lands with the Dock suite.
+            self.prepare_dock_backdrop_for_drag_transition();
             self.drag_session.begin(
                 None,
                 Vec::new(),
