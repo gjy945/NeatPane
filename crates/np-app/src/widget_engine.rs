@@ -13,6 +13,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, Instant};
 
 use windows::core::BOOL;
 use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, RECT};
@@ -461,14 +462,87 @@ impl WidgetEngine {
         self.record_load_error(widget_id, message);
     }
 
+    /// Installs the `widget.openPanel` host callback.
+    pub fn set_open_widget_panel_callback(&mut self, callback: runtime::OpenPanelCallback) {
+        self.shared.borrow_mut().open_panel_callback = Some(callback);
+    }
+
+    /// Installs the `widget.closePanel` host callback.
+    pub fn set_close_widget_panel_callback(&mut self, callback: runtime::ClosePanelCallback) {
+        self.shared.borrow_mut().close_panel_callback = Some(callback);
+    }
+
     /// Legacy `RenderWidgetPanel`.
     pub fn render_widget_panel(
         &mut self,
-        _widget_id: &str,
-        _context: &windows::Win32::Graphics::Direct2D::ID2D1DeviceContext,
-        _content: RECT,
+        widget_id: &str,
+        context: &windows::Win32::Graphics::Direct2D::ID2D1DeviceContext,
+        content: RECT,
     ) -> bool {
-        false
+        let Some(index) = self.find_widget_index(widget_id) else {
+            return false;
+        };
+        let mut outcome: Option<String> = None;
+        let mut succeeded = false;
+        let commands;
+        let item_weight;
+        {
+            let Some(runtime) = self.widgets[index].runtime.as_mut() else {
+                return false;
+            };
+            if !runtime.valid {
+                return false;
+            }
+            runtime.last_bounds = content;
+            runtime.last_render_time = Some(Instant::now());
+            {
+                let mut shared = self.shared.borrow_mut();
+                shared.current_widget = widget_id.to_owned();
+                shared.widget_rect = content;
+                shared.draw.clear();
+                shared.clip_depth = 0;
+                shared.host_controls.remove(widget_id);
+            }
+            match runtime.invoke_panel() {
+                Ok(exists) => succeeded = exists,
+                Err(error) => outcome = Some(error),
+            }
+            let mut shared = self.shared.borrow_mut();
+            commands = std::mem::take(&mut shared.draw);
+            item_weight = shared.item_font_weight;
+            shared.clip_depth = 0;
+            drop(shared);
+        }
+        if outcome.is_none() {
+            runtime::render_commands(context, content, &commands, &self.text, item_weight);
+        }
+        if let Some(error) = outcome {
+            self.record_load_error(widget_id, &error);
+            return false;
+        }
+        succeeded
+    }
+
+    /// Legacy `TickRuntime` visibility half: a widget that has not rendered
+    /// for 2.5s is reported hidden to the script.
+    pub fn tick_runtime(&mut self) {
+        let now = Instant::now();
+        for widget in &mut self.widgets {
+            let Some(runtime) = widget.runtime.as_mut() else {
+                continue;
+            };
+            if !runtime.valid || runtime.preview {
+                continue;
+            }
+            if runtime.host_visible {
+                if let Some(last_render_time) = runtime.last_render_time {
+                    if now.duration_since(last_render_time) > Duration::from_millis(2500) {
+                        runtime.host_visible = false;
+                        let _ = runtime.invoke("onHidden");
+                    }
+                }
+            }
+        }
     }
 
     /// Legacy `InvokeMouseEvent`.
@@ -1241,6 +1315,7 @@ impl LuaWidgetEngine for WidgetEngine {
                 return;
             }
             runtime.last_bounds = frame;
+            runtime.last_render_time = Some(Instant::now());
             {
                 let mut shared = self.shared.borrow_mut();
                 shared.current_widget = id.to_owned();

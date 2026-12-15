@@ -323,7 +323,7 @@
 - [x] `src/ui_theme.h`（声明，并入对应 `.rs`）
 - [x] `src/utils.cpp` → `crates/np-app/src/utils.rs`
 - [x] `src/utils.h`（声明，并入对应 `.rs`）
-- [ ] `src/widget_engine.cpp` → `crates/np-app/src/widget_engine.rs`（核心 Lua 运行时已接入：沙箱/配额、draw/layout/storage/widget/sys 基础 API、D2D 回放、实例存储与热重载；`ui.button/toggle/progress/scrollArea/virtualList` 与指针/滚轮路由已接入，文本框绘制/聚焦、键盘与 IME 编辑、选区高亮/组合文本下划线/光标内联绘制与多行滚动跟随均已接入；`widget.setTimer/cancelTimer` 与宿主调度器、manifest 刷新定时器、`onTimer`/`onHidden` 失效重绘、`draw.fa`/`draw.fluent` 内嵌字体图标已接入；`desktop.*`/`media.*`/`http.*`/`calendar.*`/`everything.*`、面板、`draw.image/icon` 与系统快照待移植）
+- [ ] `src/widget_engine.cpp` → `crates/np-app/src/widget_engine.rs`（核心 Lua 运行时已接入：沙箱/配额、draw/layout/storage/widget/sys 基础 API、D2D 回放、实例存储与热重载；`ui.button/toggle/progress/scrollArea/virtualList` 与指针/滚轮路由已接入，文本框绘制/聚焦、键盘与 IME 编辑、选区高亮/组合文本下划线/光标内联绘制与多行滚动跟随均已接入；`widget.setTimer/cancelTimer` 与宿主调度器、manifest 刷新定时器、`onTimer`/`onHidden` 失效重绘、`draw.fa`/`draw.fluent` 内嵌字体图标已接入；`widget.openPanel/closePanel` 与 `renderPanel` 面板绘制、宿主回调已接入（面板指针/滚轮路由此前已就绪）；`TickRuntime` 的 2.5 秒可见性超时已接入；`desktop.*`/`media.*`/`http.*`/`calendar.*`/`everything.*`、`draw.image/icon` 与系统快照待移植）
 - [ ] `src/widget_engine.h`（声明，并入对应 `.rs`；`crates/np-app/src/widget_engine/runtime.rs`）
 - [x] `src/widget_package.cpp` → `crates/np-app/src/widget_package.rs`
 - [x] `src/widget_package.h`（声明，并入对应 `.rs`）

@@ -465,6 +465,23 @@ impl DesktopApp {
                     let app = unsafe { &mut *app_ptr };
                     app.invalidate_lua_widget_region(widget_id);
                 }));
+                engine.set_open_widget_panel_callback(std::rc::Rc::new(
+                    move |widget_id, title, width, height| {
+                        // SAFETY: same stable app pointer.
+                        let app = unsafe { &mut *app_ptr };
+                        app.open_lua_widget_panel(&crate::widget_engine::LuaWidgetPanelRequest {
+                            widget_id: widget_id.to_owned(),
+                            title: title.to_owned(),
+                            width,
+                            height,
+                        });
+                    },
+                ));
+                engine.set_close_widget_panel_callback(std::rc::Rc::new(move |widget_id| {
+                    // SAFETY: same stable app pointer.
+                    let app = unsafe { &mut *app_ptr };
+                    app.close_lua_widget_panel(widget_id, "widget");
+                }));
             }
         }
 

@@ -86,9 +86,9 @@ impl DesktopApp {
                 self.refresh_system_taskbar_appearance(true, false);
             }
         } else if timer_id == crate::constants::WIDGET_REFRESH_TIMER_ID {
-            // The desktop-hover reconciliation and widget-engine ticks land
-            // with their translation units; the display and Dock-window
-            // reconciliation below is independent of them.
+            if let Some(engine) = self.widget_engine.as_mut() {
+                engine.tick_runtime();
+            }
             self.poll_display_topology();
             // SAFETY: reads the system tick counter.
             let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount() };

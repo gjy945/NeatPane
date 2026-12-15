@@ -233,6 +233,11 @@ pub(crate) const MIN_TIMER_INTERVAL_MS: i64 = 100;
 /// Legacy maximum timer interval in milliseconds.
 pub(crate) const MAX_TIMER_INTERVAL_MS: i64 = 86_400_000;
 
+/// Legacy `OpenWidgetPanelCallback` (`widget.openPanel`).
+pub(crate) type OpenPanelCallback = Rc<dyn Fn(&str, &str, i32, i32)>;
+/// Legacy `CloseWidgetPanelCallback` (`widget.closePanel`).
+pub(crate) type ClosePanelCallback = Rc<dyn Fn(&str)>;
+
 /// Legacy `WidgetTimerRequestCallback`.
 pub(crate) type TimerRequestCallback = Box<dyn FnMut(&str, u32) -> u64>;
 /// Legacy `WidgetTimerKillCallback`.
@@ -299,6 +304,8 @@ pub(crate) struct EngineShared {
     /// Host scheduler token of the manifest refresh timer per widget.
     pub refresh_timer_ids: HashMap<String, u64>,
     pub timer_host: Rc<RefCell<TimerHost>>,
+    pub open_panel_callback: Option<OpenPanelCallback>,
+    pub close_panel_callback: Option<ClosePanelCallback>,
 }
 
 impl Default for EngineShared {
@@ -330,6 +337,8 @@ impl Default for EngineShared {
             named_timer_ids: HashMap::new(),
             refresh_timer_ids: HashMap::new(),
             timer_host: Rc::new(RefCell::new(TimerHost::default())),
+            open_panel_callback: None,
+            close_panel_callback: None,
         }
     }
 }
@@ -530,6 +539,8 @@ pub(crate) struct WidgetRuntime {
     pub follow_personalization_default: bool,
     pub valid: bool,
     pub host_visible: bool,
+    /// Last successful script render (legacy `lastRenderTime`).
+    pub last_render_time: Option<Instant>,
     pub last_modified: Option<SystemTime>,
     pub last_bounds: RECT,
     pub last_columns: i32,
@@ -686,6 +697,7 @@ impl WidgetRuntime {
             follow_personalization_default: false,
             valid: true,
             host_visible: false,
+            last_render_time: None,
             last_modified: fs::metadata(&package.entry)
                 .and_then(|metadata| metadata.modified())
                 .ok(),
@@ -831,6 +843,23 @@ impl WidgetRuntime {
                 .map_err(|error| error.to_string())?;
         }
         Ok(())
+    }
+
+    /// Invokes the `renderPanel()` callback; reports whether it exists.
+    pub(crate) fn invoke_panel(&mut self) -> Result<bool, String> {
+        let table = self.globals_table().map_err(|error| error.to_string())?;
+        table
+            .set("widgetId", self.widget_id.as_str())
+            .map_err(|error| error.to_string())?;
+        let value = table
+            .get::<Value>("renderPanel")
+            .map_err(|error| error.to_string())?;
+        if let Value::Function(function) = value {
+            with_budget(&self.lua, || function.call::<()>(()))
+                .map_err(|error| error.to_string())?;
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     /// Invokes `onTimer(name)`; reports whether the callback exists.
@@ -1716,6 +1745,51 @@ pub(crate) fn take_due_timer(state: &mut EngineShared, widget_id: &str, name: &s
     true
 }
 
+/// Legacy `LuaValueToStorageString` used by panel option fields.
+fn lua_storage_string(value: &Value) -> String {
+    match value {
+        Value::Boolean(flag) => {
+            if *flag {
+                "1".to_owned()
+            } else {
+                "0".to_owned()
+            }
+        }
+        Value::Integer(number) => number.to_string(),
+        Value::Number(number) => number.to_string(),
+        Value::String(text) => text.to_string_lossy(),
+        _ => String::new(),
+    }
+}
+
+/// Legacy `RuntimeOpenWidgetPanel`.
+pub(crate) fn runtime_open_widget_panel(
+    shared: &Rc<RefCell<EngineShared>>,
+    widget_id: &str,
+    title: &str,
+    width: i32,
+    height: i32,
+) {
+    let callback = shared.borrow().open_panel_callback.clone();
+    let Some(callback) = callback else {
+        return;
+    };
+    let width = width.clamp(320, 900);
+    let height = height.clamp(280, 900);
+    callback(widget_id, title, width, height);
+}
+
+/// Legacy `RuntimeCloseWidgetPanel`.
+pub(crate) fn runtime_close_widget_panel(
+    shared: &Rc<RefCell<EngineShared>>,
+    widget_id: &str,
+) {
+    let callback = shared.borrow().close_panel_callback.clone();
+    if let Some(callback) = callback {
+        callback(widget_id);
+    }
+}
+
 /// Retires every host token owned by one widget (legacy unload path).
 pub(crate) fn kill_widget_timers(state: &mut EngineShared, widget_id: &str) {
     let refresh = state.refresh_timer_ids.remove(widget_id).unwrap_or(0);
@@ -2176,8 +2250,50 @@ fn install_host_api(
     )?;
     widget.set("setTitle", lua.create_function(|_, _: MultiValue| Ok(()))?)?;
     widget.set("openSettings", lua.create_function(|_, ()| Ok(()))?)?;
-    widget.set("openPanel", lua.create_function(|_, _: MultiValue| Ok(()))?)?;
-    widget.set("closePanel", lua.create_function(|_, ()| Ok(()))?)?;
+    let state = shared.clone();
+    let id = widget_id.to_owned();
+    widget.set(
+        "openPanel",
+        lua.create_function(move |_, value: Value| {
+            let mut title = String::new();
+            let mut width = 520;
+            let mut height = 620;
+            if let Value::Table(table) = value {
+                if let Ok(value) = table.get::<Value>("title") {
+                    title = lua_storage_string(&value);
+                }
+                if let Ok(value) = table.get::<Value>("width") {
+                    if let Some(number) = match value {
+                        Value::Integer(number) => Some(number as f64),
+                        Value::Number(number) => Some(number),
+                        _ => None,
+                    } {
+                        width = number as i32;
+                    }
+                }
+                if let Ok(value) = table.get::<Value>("height") {
+                    if let Some(number) = match value {
+                        Value::Integer(number) => Some(number as f64),
+                        Value::Number(number) => Some(number),
+                        _ => None,
+                    } {
+                        height = number as i32;
+                    }
+                }
+            }
+            runtime_open_widget_panel(&state, &id, &title, width, height);
+            Ok(())
+        })?,
+    )?;
+    let state = shared.clone();
+    let id = widget_id.to_owned();
+    widget.set(
+        "closePanel",
+        lua.create_function(move |_, ()| {
+            runtime_close_widget_panel(&state, &id);
+            Ok(())
+        })?,
+    )?;
     widget.set("invalidate", lua.create_function(|_, ()| Ok(()))?)?;
     let state = shared.clone();
     let id = widget_id.to_owned();
