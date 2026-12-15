@@ -38,7 +38,7 @@ use crate::utils::calculate_widget_cell_scale;
 use crate::widget_package::PackageManifest;
 use crate::widgets::lua_script::{LuaCustomColors, LuaWidgetTheme};
 
-use super::LuaWidgetTheme as EngineTheme;
+use super::{LuaDesktopItemInfo, LuaInlineTextEditRequest, LuaWidgetTheme as EngineTheme};
 
 /// Legacy `kCellWidth`.
 const CELL_WIDTH: i32 = 92;
@@ -237,6 +237,265 @@ pub(crate) const MAX_TIMER_INTERVAL_MS: i64 = 86_400_000;
 pub(crate) type OpenPanelCallback = Rc<dyn Fn(&str, &str, i32, i32)>;
 /// Legacy `CloseWidgetPanelCallback` (`widget.closePanel`).
 pub(crate) type ClosePanelCallback = Rc<dyn Fn(&str)>;
+/// Legacy `DesktopSnapshotProvider`.
+pub(crate) type DesktopSnapshotProvider = Rc<dyn Fn() -> Vec<LuaDesktopItemInfo>>;
+/// Legacy `ApplicationSearchProvider` / `EverythingSearchProvider`.
+pub(crate) type DesktopSearchProvider = Rc<dyn Fn(&str, i32) -> Vec<LuaDesktopItemInfo>>;
+/// Legacy `DesktopOpenCallback` / `DesktopRevealCallback`.
+pub(crate) type PathActionCallback = Rc<dyn Fn(&str) -> bool>;
+/// Legacy `DesktopRefreshCallback`.
+pub(crate) type RefreshCallback = Rc<dyn Fn()>;
+/// Legacy repaint callback (`SetInvalidateCallback`).
+pub(crate) type InvalidateCallback = Rc<dyn Fn(&str)>;
+/// Legacy `SetWidgetTitleCallback`.
+pub(crate) type SetWidgetTitleCallback = Rc<dyn Fn(&str, &str)>;
+/// Legacy `OpenWidgetSettingsCallback`.
+pub(crate) type OpenWidgetSettingsCallback = Rc<dyn Fn(&str)>;
+/// Legacy `NotifyCallback` (`sys.notify`).
+pub(crate) type NotifyCallback = Rc<dyn Fn(&str, &str)>;
+/// Legacy `InlineTextEditCallback` (`widget.editText`).
+pub(crate) type InlineTextEditCallback = Rc<dyn Fn(&LuaInlineTextEditRequest)>;
+
+/// Host bridges for the system/media snapshot Lua APIs. Installed by the
+/// engine itself so the lazily started service stays engine-owned.
+pub(crate) struct SystemSnapshotHost {
+    pub cpu: Rc<dyn Fn(&str) -> crate::system_snapshot::CpuSnapshot>,
+    pub memory: Rc<dyn Fn(&str) -> crate::system_snapshot::MemorySnapshot>,
+    pub battery: Rc<dyn Fn(&str) -> crate::system_snapshot::BatterySnapshot>,
+    pub network: Rc<dyn Fn(&str) -> crate::system_snapshot::NetworkSnapshot>,
+    pub gpu: Rc<dyn Fn(&str) -> crate::system_snapshot::GpuSnapshot>,
+    pub media: Rc<dyn Fn(&str) -> crate::system_snapshot::MediaSnapshot>,
+    pub media_play_pause: Rc<dyn Fn() -> bool>,
+    pub media_next: Rc<dyn Fn() -> bool>,
+    pub media_previous: Rc<dyn Fn() -> bool>,
+}
+
+/// Builds the system/media snapshot bridges around the lazily started service.
+pub(crate) fn system_snapshot_host(
+    shared: Rc<RefCell<EngineShared>>,
+    service: Rc<RefCell<crate::system_snapshot::SystemSnapshotService>>,
+    system_changed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    media_changed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> SystemSnapshotHost {
+    use std::sync::atomic::Ordering;
+
+    let ensure: Rc<dyn Fn()> = {
+        let shared = shared.clone();
+        let service = service.clone();
+        let system_changed = system_changed.clone();
+        let media_changed = media_changed.clone();
+        Rc::new(move || {
+            if shared.borrow().snapshot_started {
+                return;
+            }
+            shared.borrow_mut().snapshot_started = true;
+            system_changed.store(false, Ordering::SeqCst);
+            media_changed.store(false, Ordering::SeqCst);
+            let system_flag = system_changed.clone();
+            let media_flag = media_changed.clone();
+            service
+                .borrow_mut()
+                .start(Some(std::sync::Arc::new(move |system: bool, media: bool| {
+                    if system {
+                        system_flag.store(true, Ordering::SeqCst);
+                    }
+                    if media {
+                        media_flag.store(true, Ordering::SeqCst);
+                    }
+                })));
+        })
+    };
+
+    let is_preview = {
+        let shared = shared.clone();
+        Rc::new(move |widget_id: &str| shared.borrow().preview_widgets.contains(widget_id))
+    };
+
+    let cpu = {
+        let shared = shared.clone();
+        let service = service.clone();
+        let ensure = ensure.clone();
+        let is_preview = is_preview.clone();
+        Rc::new(move |widget_id: &str| {
+            if is_preview(widget_id) {
+                return crate::system_snapshot::CpuSnapshot {
+                    available: true,
+                    usage_percent: 42.0,
+                    logical_processors: 12,
+                    name: crate::l10n::tr("app.widget_preview.api.cpu"),
+                };
+            }
+            ensure();
+            shared
+                .borrow_mut()
+                .uses_system_snapshot
+                .insert(widget_id.to_owned());
+            service.borrow().get_cpu()
+        })
+    };
+    let memory = {
+        let shared = shared.clone();
+        let service = service.clone();
+        let ensure = ensure.clone();
+        let is_preview = is_preview.clone();
+        Rc::new(move |widget_id: &str| {
+            if is_preview(widget_id) {
+                return crate::system_snapshot::MemorySnapshot {
+                    available: true,
+                    total_bytes: 16 * 1024 * 1024 * 1024,
+                    used_bytes: 9 * 1024 * 1024 * 1024,
+                    free_bytes: 7 * 1024 * 1024 * 1024,
+                    usage_percent: 56.25,
+                };
+            }
+            ensure();
+            shared
+                .borrow_mut()
+                .uses_system_snapshot
+                .insert(widget_id.to_owned());
+            service.borrow().get_memory()
+        })
+    };
+    let battery = {
+        let shared = shared.clone();
+        let service = service.clone();
+        let ensure = ensure.clone();
+        let is_preview = is_preview.clone();
+        Rc::new(move |widget_id: &str| {
+            if is_preview(widget_id) {
+                return crate::system_snapshot::BatterySnapshot {
+                    available: true,
+                    percent: 78.0,
+                    charging: true,
+                    plugged_in: true,
+                    saver: false,
+                };
+            }
+            ensure();
+            shared
+                .borrow_mut()
+                .uses_system_snapshot
+                .insert(widget_id.to_owned());
+            service.borrow().get_battery()
+        })
+    };
+    let network = {
+        let shared = shared.clone();
+        let service = service.clone();
+        let ensure = ensure.clone();
+        let is_preview = is_preview.clone();
+        Rc::new(move |widget_id: &str| {
+            if is_preview(widget_id) {
+                return crate::system_snapshot::NetworkSnapshot {
+                    available: true,
+                    connected: true,
+                    download_bytes_per_sec: 3 * 1024 * 1024,
+                    upload_bytes_per_sec: 640 * 1024,
+                    received_bytes: 8 * 1024 * 1024 * 1024,
+                    sent_bytes: 2 * 1024 * 1024 * 1024,
+                };
+            }
+            ensure();
+            shared
+                .borrow_mut()
+                .uses_system_snapshot
+                .insert(widget_id.to_owned());
+            service.borrow().get_network()
+        })
+    };
+    let gpu = {
+        let shared = shared.clone();
+        let service = service.clone();
+        let ensure = ensure.clone();
+        let is_preview = is_preview.clone();
+        Rc::new(move |widget_id: &str| {
+            if is_preview(widget_id) {
+                return crate::system_snapshot::GpuSnapshot {
+                    available: true,
+                    name: crate::l10n::tr("app.widget_preview.api.gpu"),
+                    usage_percent: 36.0,
+                    vram_total_bytes: 8 * 1024 * 1024 * 1024,
+                    vram_used_bytes: 3 * 1024 * 1024 * 1024,
+                };
+            }
+            ensure();
+            shared
+                .borrow_mut()
+                .uses_system_snapshot
+                .insert(widget_id.to_owned());
+            service.borrow().get_gpu()
+        })
+    };
+    let media = {
+        let shared = shared.clone();
+        let service = service.clone();
+        let ensure = ensure.clone();
+        let is_preview = is_preview.clone();
+        Rc::new(move |widget_id: &str| {
+            if is_preview(widget_id) {
+                return preview_media_snapshot();
+            }
+            ensure();
+            shared
+                .borrow_mut()
+                .uses_media_snapshot
+                .insert(widget_id.to_owned());
+            service.borrow().get_media()
+        })
+    };
+    let media_play_pause = {
+        let service = service.clone();
+        let ensure = ensure.clone();
+        Rc::new(move || {
+            ensure();
+            service.borrow().request_media_play_pause()
+        })
+    };
+    let media_next = {
+        let service = service.clone();
+        let ensure = ensure.clone();
+        Rc::new(move || {
+            ensure();
+            service.borrow().request_media_next()
+        })
+    };
+    let media_previous = {
+        let service = service.clone();
+        let ensure = ensure.clone();
+        Rc::new(move || {
+            ensure();
+            service.borrow().request_media_previous()
+        })
+    };
+    SystemSnapshotHost {
+        cpu,
+        memory,
+        battery,
+        network,
+        gpu,
+        media,
+        media_play_pause,
+        media_next,
+        media_previous,
+    }
+}
+
+/// Host bridges installed by the app for the desktop-facing Lua APIs.
+#[derive(Default)]
+pub(crate) struct DesktopHost {
+    pub items: Option<DesktopSnapshotProvider>,
+    pub selection: Option<DesktopSnapshotProvider>,
+    pub application_search: Option<DesktopSearchProvider>,
+    pub everything_search: Option<DesktopSearchProvider>,
+    pub open_path: Option<PathActionCallback>,
+    pub reveal_path: Option<PathActionCallback>,
+    pub refresh: Option<RefreshCallback>,
+    pub set_title: Option<SetWidgetTitleCallback>,
+    pub open_settings: Option<OpenWidgetSettingsCallback>,
+    pub notify: Option<NotifyCallback>,
+    pub invalidate: Option<InvalidateCallback>,
+    pub edit_text: Option<InlineTextEditCallback>,
+}
 
 /// Legacy `WidgetTimerRequestCallback`.
 pub(crate) type TimerRequestCallback = Box<dyn FnMut(&str, u32) -> u64>;
@@ -306,6 +565,18 @@ pub(crate) struct EngineShared {
     pub timer_host: Rc<RefCell<TimerHost>>,
     pub open_panel_callback: Option<OpenPanelCallback>,
     pub close_panel_callback: Option<ClosePanelCallback>,
+    pub desktop_host: DesktopHost,
+    /// Widget ids whose runtime is a settings-preview instance.
+    pub preview_widgets: HashSet<String>,
+    pub system_host: Option<SystemSnapshotHost>,
+    /// Whether the background snapshot service has been started.
+    pub snapshot_started: bool,
+    /// Widgets that queried the system snapshot (legacy `usesSystemSnapshot`).
+    pub uses_system_snapshot: HashSet<String>,
+    /// Widgets that queried the media snapshot (legacy `usesMediaSnapshot`).
+    pub uses_media_snapshot: HashSet<String>,
+    /// Notification rate windows (legacy `notificationWindow`).
+    pub notification_windows: HashMap<String, (Instant, u32)>,
 }
 
 impl Default for EngineShared {
@@ -339,6 +610,13 @@ impl Default for EngineShared {
             timer_host: Rc::new(RefCell::new(TimerHost::default())),
             open_panel_callback: None,
             close_panel_callback: None,
+            desktop_host: DesktopHost::default(),
+            preview_widgets: HashSet::new(),
+            system_host: None,
+            snapshot_started: false,
+            uses_system_snapshot: HashSet::new(),
+            uses_media_snapshot: HashSet::new(),
+            notification_windows: HashMap::new(),
         }
     }
 }
@@ -615,6 +893,7 @@ impl WidgetRuntime {
             &lua,
             widget_id,
             preview,
+            &permissions,
             shared.clone(),
             text_shared,
             catalog,
@@ -1830,11 +2109,152 @@ fn lua_tostring(lua: &Lua, value: &Value) -> String {
         .unwrap_or_else(|_| value_text(value))
 }
 
+/// Legacy preview snapshot returned when a widget runs in preview mode.
+fn preview_desktop_items(selected_only: bool) -> Vec<LuaDesktopItemInfo> {
+    let desktop = "C:\\Users\\Maya\\Desktop\\";
+    let document = crate::l10n::tr("app.widget_preview.api.desktop_document");
+    let folder = crate::l10n::tr("app.widget_preview.api.desktop_folder");
+    let shortcut = crate::l10n::tr("app.widget_preview.api.desktop_shortcut");
+    let document_item = LuaDesktopItemInfo {
+        id: "preview-document".to_owned(),
+        title: document.clone(),
+        path: format!("{desktop}{document}"),
+        source: "desktop".to_owned(),
+        r#type: "file".to_owned(),
+        selected: selected_only,
+    };
+    if selected_only {
+        return vec![document_item];
+    }
+    vec![
+        document_item,
+        LuaDesktopItemInfo {
+            id: "preview-folder".to_owned(),
+            title: folder.clone(),
+            path: format!("{desktop}{folder}"),
+            source: "desktop".to_owned(),
+            r#type: "folder".to_owned(),
+            selected: false,
+        },
+        LuaDesktopItemInfo {
+            id: "preview-shortcut".to_owned(),
+            title: shortcut.clone(),
+            path: format!("{desktop}{shortcut}.lnk"),
+            source: "desktop".to_owned(),
+            r#type: "shortcut".to_owned(),
+            selected: false,
+        },
+    ]
+}
+
+/// Legacy `RuntimeDesktopItems` / `RuntimeDesktopSelection`.
+fn desktop_snapshot(
+    shared: &Rc<RefCell<EngineShared>>,
+    preview: bool,
+    selected_only: bool,
+) -> Vec<LuaDesktopItemInfo> {
+    if preview {
+        return preview_desktop_items(selected_only);
+    }
+    let provider = {
+        let state = shared.borrow();
+        if selected_only {
+            state.desktop_host.selection.clone()
+        } else {
+            state.desktop_host.items.clone()
+        }
+    };
+    provider.map(|provider| provider()).unwrap_or_default()
+}
+
+fn push_desktop_items(lua: &Lua, items: &[LuaDesktopItemInfo]) -> mlua::Result<Table> {
+    let table = lua.create_table()?;
+    for (index, item) in items.iter().enumerate() {
+        let entry = lua.create_table()?;
+        entry.set("id", item.id.as_str())?;
+        entry.set("title", item.title.as_str())?;
+        entry.set("path", item.path.as_str())?;
+        entry.set("source", item.source.as_str())?;
+        entry.set("type", item.r#type.as_str())?;
+        entry.set("selected", item.selected)?;
+        table.set(index + 1, entry)?;
+    }
+    Ok(table)
+}
+
+/// Legacy `ReadLuaPathArg`: a string or a table with a `path` field.
+fn lua_path_arg(value: Option<Value>) -> String {
+    match value {
+        Some(Value::Table(table)) => match table.get::<Value>("path") {
+            Ok(Value::String(text)) => text.to_string_lossy(),
+            _ => String::new(),
+        },
+        Some(Value::String(text)) => text.to_string_lossy(),
+        _ => String::new(),
+    }
+}
+
+fn has_permission_set(permissions: &HashSet<String>, permission: &str) -> bool {
+    permission.is_empty() || permissions.contains(permission)
+}
+
+/// Legacy `RuntimeNotify` quota plus host callback.
+fn runtime_notify(shared: &Rc<RefCell<EngineShared>>, widget_id: &str, title: &str, message: &str) {
+    {
+        let mut state = shared.borrow_mut();
+        let now = Instant::now();
+        let window = state
+            .notification_windows
+            .entry(widget_id.to_owned())
+            .or_insert((now, 0));
+        if now.duration_since(window.0) >= Duration::from_secs(60) {
+            *window = (now, 0);
+        }
+        if window.1 >= 5 {
+            state.storage.insert(
+                format!("{widget_id}.lastError"),
+                "Widget notification quota exceeded".to_owned(),
+            );
+            state.logs.push(WidgetLogEntry {
+                widget_id: widget_id.to_owned(),
+                level: "error".to_owned(),
+                message: "Widget notification quota exceeded".to_owned(),
+            });
+            while state.logs.len() > 200 {
+                state.logs.remove(0);
+            }
+            return;
+        }
+        window.1 += 1;
+    }
+    let callback = shared.borrow().desktop_host.notify.clone();
+    if let Some(callback) = callback {
+        callback(title, message);
+    }
+}
+
+/// Legacy preview media snapshot.
+fn preview_media_snapshot() -> crate::system_snapshot::MediaSnapshot {
+    crate::system_snapshot::MediaSnapshot {
+        available: true,
+        title: crate::l10n::tr("app.widget_preview.api.media_title"),
+        artist: crate::l10n::tr("app.widget_preview.api.media_artist"),
+        album: crate::l10n::tr("app.widget_preview.api.media_album"),
+        source_app: crate::l10n::tr("app.widget_preview.api.media_genre"),
+        playback_status: "playing".to_owned(),
+        can_play_pause: true,
+        can_next: true,
+        can_previous: true,
+    }
+}
+
 /// Installs the raw host API tables as globals.
+#[allow(clippy::too_many_arguments)]
 fn install_host_api(
     lua: &Lua,
     widget_id: &str,
     preview: bool,
+    permissions: &HashSet<String>,
     shared: Rc<RefCell<EngineShared>>,
     text_shared: Rc<RefCell<TextShared>>,
     catalog: HashMap<String, String>,
@@ -2248,8 +2668,30 @@ fn install_host_api(
             Ok(table)
         })?,
     )?;
-    widget.set("setTitle", lua.create_function(|_, _: MultiValue| Ok(()))?)?;
-    widget.set("openSettings", lua.create_function(|_, ()| Ok(()))?)?;
+    let state = shared.clone();
+    let id = widget_id.to_owned();
+    widget.set(
+        "setTitle",
+        lua.create_function(move |_, title: String| {
+            let callback = state.borrow().desktop_host.set_title.clone();
+            if let Some(callback) = callback {
+                callback(&id, &title);
+            }
+            Ok(())
+        })?,
+    )?;
+    let state = shared.clone();
+    let id = widget_id.to_owned();
+    widget.set(
+        "openSettings",
+        lua.create_function(move |_, ()| {
+            let callback = state.borrow().desktop_host.open_settings.clone();
+            if let Some(callback) = callback {
+                callback(&id);
+            }
+            Ok(())
+        })?,
+    )?;
     let state = shared.clone();
     let id = widget_id.to_owned();
     widget.set(
@@ -2294,7 +2736,18 @@ fn install_host_api(
             Ok(())
         })?,
     )?;
-    widget.set("invalidate", lua.create_function(|_, ()| Ok(()))?)?;
+    let state = shared.clone();
+    let id = widget_id.to_owned();
+    widget.set(
+        "invalidate",
+        lua.create_function(move |_, ()| {
+            let callback = state.borrow().desktop_host.invalidate.clone();
+            if let Some(callback) = callback {
+                callback(&id);
+            }
+            Ok(())
+        })?,
+    )?;
     let state = shared.clone();
     let id = widget_id.to_owned();
     widget.set(
@@ -2339,7 +2792,57 @@ fn install_host_api(
             Ok(table)
         })?,
     )?;
-    widget.set("editText", lua.create_function(|_, _: MultiValue| Ok(()))?)?;
+    let state = shared.clone();
+    let id = widget_id.to_owned();
+    widget.set(
+        "editText",
+        lua.create_function(move |_, args: MultiValue| {
+            let mut values = args.into_iter();
+            let key = arg_text(&mut values);
+            let x = arg_number(&mut values, 0.0) as i32;
+            let y = arg_number(&mut values, 0.0) as i32;
+            let width = arg_number(&mut values, 0.0) as i32;
+            let height = arg_number(&mut values, 0.0) as i32;
+            let multiline = matches!(values.next(), Some(value) if value.as_boolean() == Some(true));
+            let initial = match values.next() {
+                Some(Value::String(text)) => text.to_string_lossy(),
+                _ => state
+                    .borrow()
+                    .storage_value(&id, preview, &key),
+            };
+            let select_all = match values.next() {
+                None | Some(Value::Nil) => true,
+                Some(value) => value.as_boolean().unwrap_or(false),
+            };
+            let text_color = arg_integer(&mut values, 0x000000) as i32;
+            let font_size = arg_number(&mut values, 15.0) as f32;
+            let background_color = arg_integer(&mut values, 0xFFFFFF) as i32;
+            if key.is_empty() {
+                return Ok(());
+            }
+            let callback = state.borrow().desktop_host.edit_text.clone();
+            if let Some(callback) = callback {
+                callback(&LuaInlineTextEditRequest {
+                    widget_id: id.clone(),
+                    storage_key: key.clone(),
+                    text: initial,
+                    local_rect: RECT {
+                        left: x,
+                        top: y,
+                        right: x + width.max(1),
+                        bottom: y + height.max(1),
+                    },
+                    multiline,
+                    select_all,
+                    live_update: false,
+                    text_color,
+                    background_color,
+                    font_size,
+                });
+            }
+            Ok(())
+        })?,
+    )?;
     let state = shared.clone();
     let id = widget_id.to_owned();
     widget.set(
@@ -2381,17 +2884,180 @@ fn install_host_api(
             Ok(table)
         })?,
     )?;
-    sys.set("notify", lua.create_function(|_, _: MultiValue| Ok(()))?)?;
-    for name in ["cpu", "memory", "battery", "network", "gpu"] {
-        sys.set(name, lua.create_function(|lua, ()| lua.create_table())?)?;
+    let state = shared.clone();
+    let id = widget_id.to_owned();
+    let perms = permissions.clone();
+    sys.set(
+        "notify",
+        lua.create_function(move |_, args: MultiValue| {
+            let mut values = args.into_iter();
+            let title = arg_text(&mut values);
+            let message = arg_text(&mut values);
+            if !has_permission_set(&perms, "ui.notify") {
+                return Err(mlua::Error::RuntimeError(
+                    "widget permission denied: ui.notify".to_owned(),
+                ));
+            }
+            runtime_notify(&state, &id, &title, &message);
+            Ok(())
+        })?,
+    )?;
+    for (name, permission) in [
+        ("cpu", "system.read"),
+        ("memory", "system.read"),
+        ("battery", "system.read"),
+        ("network", "system.read"),
+        ("gpu", "system.read"),
+    ] {
+        let state = shared.clone();
+        let id = widget_id.to_owned();
+        let perms = permissions.clone();
+        sys.set(
+            name,
+            lua.create_function(move |lua, ()| {
+                if !has_permission_set(&perms, permission) {
+                    return Ok(Value::Nil);
+                }
+                let table = lua.create_table()?;
+                match name {
+                    "cpu" => {
+                        let snapshot = state
+                            .borrow()
+                            .system_host
+                            .as_ref()
+                            .map(|host| (host.cpu)(&id))
+                            .unwrap_or_default();
+                        table.set("available", snapshot.available)?;
+                        table.set("usagePercent", snapshot.usage_percent)?;
+                        table.set("logicalProcessors", snapshot.logical_processors)?;
+                        table.set("name", snapshot.name)?;
+                    }
+                    "memory" => {
+                        let snapshot = state
+                            .borrow()
+                            .system_host
+                            .as_ref()
+                            .map(|host| (host.memory)(&id))
+                            .unwrap_or_default();
+                        table.set("available", snapshot.available)?;
+                        table.set("totalBytes", snapshot.total_bytes as f64)?;
+                        table.set("usedBytes", snapshot.used_bytes as f64)?;
+                        table.set("freeBytes", snapshot.free_bytes as f64)?;
+                        table.set("usagePercent", snapshot.usage_percent)?;
+                    }
+                    "battery" => {
+                        let snapshot = state
+                            .borrow()
+                            .system_host
+                            .as_ref()
+                            .map(|host| (host.battery)(&id))
+                            .unwrap_or_default();
+                        table.set("available", snapshot.available)?;
+                        table.set("percent", snapshot.percent)?;
+                        table.set("charging", snapshot.charging)?;
+                        table.set("pluggedIn", snapshot.plugged_in)?;
+                        table.set("saver", snapshot.saver)?;
+                    }
+                    "network" => {
+                        let snapshot = state
+                            .borrow()
+                            .system_host
+                            .as_ref()
+                            .map(|host| (host.network)(&id))
+                            .unwrap_or_default();
+                        table.set("available", snapshot.available)?;
+                        table.set("connected", snapshot.connected)?;
+                        table.set(
+                            "downloadBytesPerSec",
+                            snapshot.download_bytes_per_sec as f64,
+                        )?;
+                        table.set("uploadBytesPerSec", snapshot.upload_bytes_per_sec as f64)?;
+                        table.set("receivedBytes", snapshot.received_bytes as f64)?;
+                        table.set("sentBytes", snapshot.sent_bytes as f64)?;
+                    }
+                    _ => {
+                        let snapshot = state
+                            .borrow()
+                            .system_host
+                            .as_ref()
+                            .map(|host| (host.gpu)(&id))
+                            .unwrap_or_default();
+                        table.set("available", snapshot.available)?;
+                        table.set("name", snapshot.name)?;
+                        table.set("usagePercent", snapshot.usage_percent)?;
+                        table.set("vramTotalBytes", snapshot.vram_total_bytes as f64)?;
+                        table.set("vramUsedBytes", snapshot.vram_used_bytes as f64)?;
+                    }
+                }
+                Ok(Value::Table(table))
+            })?,
+        )?;
     }
     globals.set("sys", sys)?;
 
     // media.*
     let media = lua.create_table()?;
-    media.set("current", lua.create_function(|_, ()| Ok(Value::Nil))?)?;
-    for name in ["playPause", "next", "previous"] {
-        media.set(name, lua.create_function(|_, ()| Ok(false))?)?;
+    let state = shared.clone();
+    let id = widget_id.to_owned();
+    let perms = permissions.clone();
+    media.set(
+        "current",
+        lua.create_function(move |lua, ()| {
+            if !has_permission_set(&perms, "media.read") {
+                return Ok(Value::Nil);
+            }
+            let snapshot = state
+                .borrow()
+                .system_host
+                .as_ref()
+                .map(|host| (host.media)(&id))
+                .unwrap_or_default();
+            let table = lua.create_table()?;
+            table.set("available", snapshot.available)?;
+            table.set("title", snapshot.title)?;
+            table.set("artist", snapshot.artist)?;
+            table.set("album", snapshot.album)?;
+            table.set("sourceApp", snapshot.source_app)?;
+            table.set("playbackStatus", snapshot.playback_status)?;
+            table.set("canPlayPause", snapshot.can_play_pause)?;
+            table.set("canNext", snapshot.can_next)?;
+            table.set("canPrevious", snapshot.can_previous)?;
+            Ok(Value::Table(table))
+        })?,
+    )?;
+    for (name, action) in [
+        ("playPause", "media_play_pause"),
+        ("next", "media_next"),
+        ("previous", "media_previous"),
+    ] {
+        let state = shared.clone();
+        let perms = permissions.clone();
+        media.set(
+            name,
+            lua.create_function(move |_, ()| {
+                if !has_permission_set(&perms, "media.action") {
+                    return Ok(Value::Nil);
+                }
+                let result = match action {
+                    "media_play_pause" => state
+                        .borrow()
+                        .system_host
+                        .as_ref()
+                        .map(|host| (host.media_play_pause)()),
+                    "media_next" => state
+                        .borrow()
+                        .system_host
+                        .as_ref()
+                        .map(|host| (host.media_next)()),
+                    _ => state
+                        .borrow()
+                        .system_host
+                        .as_ref()
+                        .map(|host| (host.media_previous)()),
+                };
+                Ok(Value::Boolean(result.unwrap_or(false)))
+            })?,
+        )?;
     }
     globals.set("media", media)?;
 
@@ -2676,23 +3342,171 @@ fn install_host_api(
 
     // desktop.*
     let desktop = lua.create_table()?;
-    for name in ["items", "selection", "find", "findApplications"] {
+    for (name, selected_only) in [("items", false), ("selection", true)] {
+        let state = shared.clone();
+        let perms = permissions.clone();
         desktop.set(
             name,
-            lua.create_function(|lua, _: MultiValue| lua.create_table())?,
+            lua.create_function(move |lua, ()| {
+                if !has_permission_set(&perms, "desktop.read") {
+                    return Ok(Value::Nil);
+                }
+                let items = desktop_snapshot(&state, preview, selected_only);
+                Ok(Value::Table(push_desktop_items(lua, &items)?))
+            })?,
         )?;
     }
-    for name in ["open", "reveal"] {
-        desktop.set(name, lua.create_function(|_, _: MultiValue| Ok(false))?)?;
+    let state = shared.clone();
+    let perms = permissions.clone();
+    desktop.set(
+        "find",
+        lua.create_function(move |lua, args: MultiValue| {
+            if !has_permission_set(&perms, "desktop.read") {
+                return Ok(Value::Nil);
+            }
+            let mut values = args.into_iter();
+            let query = arg_text(&mut values);
+            let requested_limit = arg_integer(&mut values, 0);
+            let result_limit = if requested_limit <= 0 {
+                usize::MAX
+            } else {
+                requested_limit.clamp(1, 1000) as usize
+            };
+            let items = desktop_snapshot(&state, preview, false);
+            if query.is_empty() {
+                let count = items.len().min(result_limit);
+                return Ok(Value::Table(push_desktop_items(lua, &items[..count])?));
+            }
+            let mut buckets: Vec<Vec<LuaDesktopItemInfo>> =
+                (0..crate::search_match::K_NAME_SEARCH_NO_MATCH_RANK.max(0) as usize)
+                    .map(|_| Vec::new())
+                    .collect();
+            for item in items {
+                let rank = crate::search_match::name_search_match_rank(&item.title, &query);
+                if rank >= 0 && (rank as usize) < buckets.len() {
+                    buckets[rank as usize].push(item);
+                }
+            }
+            let mut result = Vec::new();
+            for bucket in buckets {
+                for item in bucket {
+                    if result.len() >= result_limit {
+                        return Ok(Value::Table(push_desktop_items(lua, &result)?));
+                    }
+                    result.push(item);
+                }
+            }
+            Ok(Value::Table(push_desktop_items(lua, &result)?))
+        })?,
+    )?;
+    let state = shared.clone();
+    let perms = permissions.clone();
+    desktop.set(
+        "findApplications",
+        lua.create_function(move |lua, args: MultiValue| {
+            if !has_permission_set(&perms, "desktop.read") {
+                return Ok(Value::Nil);
+            }
+            let mut values = args.into_iter();
+            let query = arg_text(&mut values);
+            let max_results = (arg_integer(&mut values, 40) as i32).clamp(1, 200);
+            if preview && !query.is_empty() {
+                let items = vec![LuaDesktopItemInfo {
+                    id: "preview-app".to_owned(),
+                    title: crate::l10n::tr("app.widget_preview.api.application"),
+                    path: "C:\\Program Files\\Travel Journal\\TravelJournal.exe".to_owned(),
+                    source: "startmenu".to_owned(),
+                    r#type: "application".to_owned(),
+                    selected: false,
+                }];
+                return Ok(Value::Table(push_desktop_items(lua, &items)?));
+            }
+            let provider = state
+                .borrow()
+                .desktop_host
+                .application_search
+                .clone();
+            let items = provider
+                .map(|provider| provider(&query, max_results))
+                .unwrap_or_default();
+            Ok(Value::Table(push_desktop_items(lua, &items)?))
+        })?,
+    )?;
+    for (name, reveal) in [("open", false), ("reveal", true)] {
+        let state = shared.clone();
+        let perms = permissions.clone();
+        desktop.set(
+            name,
+            lua.create_function(move |_, value: Value| {
+                if !has_permission_set(&perms, "desktop.action") {
+                    return Ok(Value::Nil);
+                }
+                let path = lua_path_arg(Some(value));
+                if path.is_empty() {
+                    return Ok(Value::Boolean(false));
+                }
+                let callback = {
+                    let state = state.borrow();
+                    if reveal {
+                        state.desktop_host.reveal_path.clone()
+                    } else {
+                        state.desktop_host.open_path.clone()
+                    }
+                };
+                Ok(Value::Boolean(
+                    callback.map(|callback| callback(&path)).unwrap_or(false),
+                ))
+            })?,
+        )?;
     }
-    desktop.set("refresh", lua.create_function(|_, ()| Ok(()))?)?;
+    let state = shared.clone();
+    let perms = permissions.clone();
+    desktop.set(
+        "refresh",
+        lua.create_function(move |_, ()| {
+            if !has_permission_set(&perms, "desktop.action") {
+                return Ok(Value::Nil);
+            }
+            let callback = state.borrow().desktop_host.refresh.clone();
+            if let Some(callback) = callback {
+                callback();
+            }
+            Ok(Value::Nil)
+        })?,
+    )?;
     globals.set("desktop", desktop)?;
 
     // everything.*
     let everything = lua.create_table()?;
+    let state = shared.clone();
+    let perms = permissions.clone();
     everything.set(
         "search",
-        lua.create_function(|lua, _: MultiValue| lua.create_table())?,
+        lua.create_function(move |lua, args: MultiValue| {
+            if !has_permission_set(&perms, "everything.search") {
+                return Ok(Value::Nil);
+            }
+            let mut values = args.into_iter();
+            let query = arg_text(&mut values);
+            let max_results = (arg_integer(&mut values, 40) as i32).clamp(1, 200);
+            if preview && !query.is_empty() {
+                let title = crate::l10n::tr("app.widget_preview.api.search_result");
+                let items = vec![LuaDesktopItemInfo {
+                    id: "preview-search".to_owned(),
+                    path: format!("C:\\Users\\Maya\\Documents\\{title}"),
+                    title,
+                    source: "everything".to_owned(),
+                    r#type: "file".to_owned(),
+                    selected: false,
+                }];
+                return Ok(Value::Table(push_desktop_items(lua, &items)?));
+            }
+            let provider = state.borrow().desktop_host.everything_search.clone();
+            let items = provider
+                .map(|provider| provider(&query, max_results))
+                .unwrap_or_default();
+            Ok(Value::Table(push_desktop_items(lua, &items)?))
+        })?,
     )?;
     globals.set("everything", everything)?;
 

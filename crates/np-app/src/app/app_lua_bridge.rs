@@ -282,6 +282,15 @@ impl DesktopApp {
         crate::item_location::reveal(self.hwnd, path)
     }
 
+    /// Legacy `ShowWidgetEditorHost` lookup used by `widget.openSettings`.
+    pub(crate) fn open_lua_widget_settings(&mut self, widget_id: &str) {
+        if let Some(index) = self.widgets.iter().position(|widget| {
+            widget.id == widget_id && widget.widget_type == DesktopWidgetType::LuaScript
+        }) {
+            self.show_widget_editor_host(index);
+        }
+    }
+
     /// Legacy `LuaSetWidgetTitle`.
     pub(crate) fn lua_set_widget_title(&mut self, widget_id: &str, title: &str) {
         if title.is_empty() {

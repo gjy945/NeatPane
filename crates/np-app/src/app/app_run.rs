@@ -460,11 +460,101 @@ impl DesktopApp {
                         app.scheduler.cancel(token);
                     }),
                 );
-                engine.set_invalidate_callback(Box::new(move |widget_id| {
-                    // SAFETY: same stable app pointer.
-                    let app = unsafe { &mut *app_ptr };
-                    app.invalidate_lua_widget_region(widget_id);
-                }));
+                engine.set_desktop_host(crate::widget_engine::DesktopHost {
+                    items: Some(std::rc::Rc::new(move || {
+                        // SAFETY: same stable app pointer.
+                        let app = unsafe { &*app_ptr };
+                        app.build_lua_desktop_snapshot(false)
+                    })),
+                    selection: {
+                        let app_ptr = self.self_ptr.get();
+                        Some(std::rc::Rc::new(move || {
+                            // SAFETY: same stable app pointer.
+                            let app = unsafe { &*app_ptr };
+                            app.build_lua_desktop_snapshot(true)
+                        }))
+                    },
+                    application_search: {
+                        let app_ptr = self.self_ptr.get();
+                        Some(std::rc::Rc::new(move |query, max_results| {
+                            // SAFETY: same stable app pointer.
+                            let app = unsafe { &mut *app_ptr };
+                            app.build_lua_application_search(query, max_results)
+                        }))
+                    },
+                    everything_search: {
+                        let app_ptr = self.self_ptr.get();
+                        Some(std::rc::Rc::new(move |query, max_results| {
+                            // SAFETY: same stable app pointer.
+                            let app = unsafe { &mut *app_ptr };
+                            app.build_lua_everything_search(query, max_results)
+                        }))
+                    },
+                    open_path: {
+                        let app_ptr = self.self_ptr.get();
+                        Some(std::rc::Rc::new(move |path| {
+                            // SAFETY: same stable app pointer.
+                            let app = unsafe { &*app_ptr };
+                            app.lua_open_path(path)
+                        }))
+                    },
+                    reveal_path: {
+                        let app_ptr = self.self_ptr.get();
+                        Some(std::rc::Rc::new(move |path| {
+                            // SAFETY: same stable app pointer.
+                            let app = unsafe { &*app_ptr };
+                            app.lua_reveal_path(path)
+                        }))
+                    },
+                    refresh: {
+                        let app_ptr = self.self_ptr.get();
+                        Some(std::rc::Rc::new(move || {
+                            // SAFETY: same stable app pointer.
+                            let app = unsafe { &mut *app_ptr };
+                            app.reload_items();
+                        }))
+                    },
+                    set_title: {
+                        let app_ptr = self.self_ptr.get();
+                        Some(std::rc::Rc::new(move |widget_id, title| {
+                            // SAFETY: same stable app pointer.
+                            let app = unsafe { &mut *app_ptr };
+                            app.lua_set_widget_title(widget_id, title);
+                        }))
+                    },
+                    open_settings: {
+                        let app_ptr = self.self_ptr.get();
+                        Some(std::rc::Rc::new(move |widget_id| {
+                            // SAFETY: same stable app pointer.
+                            let app = unsafe { &mut *app_ptr };
+                            app.open_lua_widget_settings(widget_id);
+                        }))
+                    },
+                    notify: {
+                        let app_ptr = self.self_ptr.get();
+                        Some(std::rc::Rc::new(move |title, message| {
+                            // SAFETY: same stable app pointer.
+                            let app = unsafe { &mut *app_ptr };
+                            app.show_balloon_notification(title, message);
+                        }))
+                    },
+                    invalidate: {
+                        let app_ptr = self.self_ptr.get();
+                        Some(std::rc::Rc::new(move |widget_id| {
+                            // SAFETY: same stable app pointer.
+                            let app = unsafe { &mut *app_ptr };
+                            app.invalidate_lua_widget_region(widget_id);
+                        }))
+                    },
+                    edit_text: {
+                        let app_ptr = self.self_ptr.get();
+                        Some(std::rc::Rc::new(move |request| {
+                            // SAFETY: same stable app pointer.
+                            let app = unsafe { &mut *app_ptr };
+                            app.begin_lua_inline_text_edit(request);
+                        }))
+                    },
+                });
                 engine.set_open_widget_panel_callback(std::rc::Rc::new(
                     move |widget_id, title, width, height| {
                         // SAFETY: same stable app pointer.

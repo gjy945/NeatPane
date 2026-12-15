@@ -39,6 +39,8 @@ use crate::widgets::lua_script::{LuaCustomColors, LuaScrollControl, LuaWidgetEng
 
 use runtime::{EngineShared, FocusedHostInput, HostControlKind, TextShared, WidgetRuntime};
 
+pub(crate) use runtime::DesktopHost;
+
 /// Runtime widget instance.
 pub struct LuaWidget {
     pub widget_id: String,
@@ -135,16 +137,15 @@ impl Default for LuaInlineTextEditRequest {
     }
 }
 
-/// Legacy `InvalidateCallback`.
-type InvalidateCallback = Box<dyn FnMut(&str)>;
-
 /// The widget engine.
 pub struct WidgetEngine {
     widgets: Vec<LuaWidget>,
     shared: Rc<RefCell<EngineShared>>,
     text: Rc<RefCell<TextShared>>,
-    /// Legacy `invalidateCallback_`: asks the host to repaint one widget.
-    invalidate_callback: Option<InvalidateCallback>,
+    /// The snapshot service lives behind the host closures installed in
+    /// `EngineShared`; the atomics carry worker-thread change notifications.
+    system_snapshot_changed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    media_snapshot_changed: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Default for WidgetEngine {
@@ -156,15 +157,28 @@ impl Default for WidgetEngine {
 impl WidgetEngine {
     #[must_use]
     pub fn new() -> Self {
-        let shared = EngineShared {
+        let shared = Rc::new(RefCell::new(EngineShared {
             storage: runtime::load_storage(),
             ..Default::default()
-        };
+        }));
+        let service = Rc::new(RefCell::new(
+            crate::system_snapshot::SystemSnapshotService::new(),
+        ));
+        let system_changed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let media_changed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let host = runtime::system_snapshot_host(
+            shared.clone(),
+            service.clone(),
+            system_changed.clone(),
+            media_changed.clone(),
+        );
+        shared.borrow_mut().system_host = Some(host);
         Self {
             widgets: Vec::new(),
-            shared: Rc::new(RefCell::new(shared)),
+            shared,
             text: Rc::new(RefCell::new(TextShared::new())),
-            invalidate_callback: None,
+            system_snapshot_changed: system_changed,
+            media_snapshot_changed: media_changed,
         }
     }
 
@@ -181,13 +195,15 @@ impl WidgetEngine {
         host.kill = Some(kill);
     }
 
-    /// Installs the host repaint callback (legacy `SetInvalidateCallback`).
-    pub fn set_invalidate_callback(&mut self, callback: Box<dyn FnMut(&str)>) {
-        self.invalidate_callback = Some(callback);
+    /// Installs the desktop-facing host bridges (legacy `SetInvalidateCallback`,
+    /// `SetDesktopSnapshotProvider`, `SetDesktopOpenCallback`, ...).
+    pub(crate) fn set_desktop_host(&mut self, host: runtime::DesktopHost) {
+        self.shared.borrow_mut().desktop_host = host;
     }
 
     fn invalidate_widget_host(&mut self, widget_id: &str) {
-        if let Some(callback) = self.invalidate_callback.as_mut() {
+        let callback = self.shared.borrow().desktop_host.invalidate.clone();
+        if let Some(callback) = callback {
             callback(widget_id);
         }
     }
@@ -321,6 +337,11 @@ impl WidgetEngine {
                 });
                 if !preview {
                     self.schedule_refresh_timer(widget_id, refresh_interval_ms);
+                } else {
+                    self.shared
+                        .borrow_mut()
+                        .preview_widgets
+                        .insert(widget_id.to_owned());
                 }
                 true
             }
@@ -375,7 +396,13 @@ impl WidgetEngine {
                 let _ = runtime.invoke("onHidden");
             }
         }
-        runtime::kill_widget_timers(&mut self.shared.borrow_mut(), widget_id);
+        {
+            let mut shared = self.shared.borrow_mut();
+            runtime::kill_widget_timers(&mut shared, widget_id);
+            shared.preview_widgets.remove(widget_id);
+            shared.uses_system_snapshot.remove(widget_id);
+            shared.uses_media_snapshot.remove(widget_id);
+        }
         self.widgets.remove(index);
     }
 
@@ -406,8 +433,16 @@ impl WidgetEngine {
                 let _ = old.invoke("onHidden");
             }
         }
-        runtime::kill_widget_timers(&mut self.shared.borrow_mut(), widget_id);
         let refresh_interval_ms = loaded.manifest.refresh_interval_ms;
+        {
+            let mut shared = self.shared.borrow_mut();
+            runtime::kill_widget_timers(&mut shared, widget_id);
+            if preview {
+                shared.preview_widgets.insert(widget_id.to_owned());
+            } else {
+                shared.preview_widgets.remove(widget_id);
+            }
+        }
         self.widgets[index].runtime = Some(Box::new(loaded));
         if !preview {
             self.schedule_refresh_timer(widget_id, refresh_interval_ms);
@@ -523,9 +558,28 @@ impl WidgetEngine {
         succeeded
     }
 
-    /// Legacy `TickRuntime` visibility half: a widget that has not rendered
-    /// for 2.5s is reported hidden to the script.
+    /// Legacy `TickRuntime`: snapshot-change invalidation and the 2.5s
+    /// visibility timeout.
     pub fn tick_runtime(&mut self) {
+        use std::sync::atomic::Ordering;
+        let system_changed = self.system_snapshot_changed.swap(false, Ordering::SeqCst);
+        let media_changed = self.media_snapshot_changed.swap(false, Ordering::SeqCst);
+        if system_changed || media_changed {
+            let dirty: Vec<String> = {
+                let state = self.shared.borrow();
+                let mut dirty = Vec::new();
+                if system_changed {
+                    dirty.extend(state.uses_system_snapshot.iter().cloned());
+                }
+                if media_changed {
+                    dirty.extend(state.uses_media_snapshot.iter().cloned());
+                }
+                dirty
+            };
+            for widget_id in dirty {
+                self.invalidate_widget_host(&widget_id);
+            }
+        }
         let now = Instant::now();
         for widget in &mut self.widgets {
             let Some(runtime) = widget.runtime.as_mut() else {
