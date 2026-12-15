@@ -1220,12 +1220,40 @@ impl LuaWidgetEngine for WidgetEngine {
         self.shared.borrow_mut().item_font_size_scale = scale;
     }
 
-    fn get_scroll_controls(&self, _id: &str) -> Vec<LuaScrollControl> {
-        Vec::new()
+    fn get_scroll_controls(&self, id: &str) -> Vec<LuaScrollControl> {
+        let shared = self.shared.borrow();
+        shared
+            .host_controls
+            .get(id)
+            .map(|controls| {
+                controls
+                    .iter()
+                    .filter(|control| {
+                        control.kind == HostControlKind::Scroll
+                            || (control.kind == HostControlKind::Input && control.multiline)
+                    })
+                    .map(|control| LuaScrollControl {
+                        id: control.id.clone(),
+                        rect: control.rect,
+                        content_height: control.content_height,
+                        viewport_height: control.viewport_height,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
-    fn runtime_get_scroll_offset(&self, _id: &str, _control_id: &str) -> i32 {
-        0
+    fn runtime_get_scroll_offset(&self, id: &str, control_id: &str) -> i32 {
+        self.shared.borrow().scroll_offset(id, control_id)
+    }
+
+    fn set_widget_selected(&mut self, id: &str, selected: bool) {
+        let mut shared = self.shared.borrow_mut();
+        if selected {
+            shared.selected_widgets.insert(id.to_owned());
+        } else {
+            shared.selected_widgets.remove(id);
+        }
     }
 }
 

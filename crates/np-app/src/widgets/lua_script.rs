@@ -135,6 +135,11 @@ pub trait LuaWidgetEngine {
     fn get_scroll_controls(&self, id: &str) -> Vec<LuaScrollControl>;
     /// Current scroll offset for one control.
     fn runtime_get_scroll_offset(&self, id: &str, control_id: &str) -> i32;
+    /// Publishes the desktop selection state of one widget (legacy
+    /// `SetWidgetSelectedProvider`).
+    fn set_widget_selected(&mut self, id: &str, selected: bool) {
+        let _ = (id, selected);
+    }
 }
 
 fn color(r: f32, g: f32, b: f32, a: f32) -> D2D1_COLOR_F {
@@ -529,6 +534,7 @@ impl LuaScript {
                         }
                     }
                 }
+                engine.set_widget_selected(&data.id, !preview && data.selected);
                 Self::safe_render_widget(
                     Some(&mut **engine),
                     &data.id,

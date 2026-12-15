@@ -19,13 +19,14 @@ use windows::core::PCWSTR;
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
 use windows::Win32::Graphics::Direct2D::{
-    ID2D1DeviceContext, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE, D2D1_ROUNDED_RECT,
+    ID2D1DeviceContext, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE,
+    D2D1_ROUNDED_RECT,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout,
     DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-    DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-    DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_LEADING,
+    DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL,
+    DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_HIT_TEST_METRICS, DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_LEADING,
     DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING,
     DWRITE_WORD_WRAPPING_NO_WRAP, DWRITE_WORD_WRAPPING_WRAP,
 };
@@ -125,6 +126,24 @@ pub(crate) enum DrawCommand {
         size: f32,
         color: u32,
         center: bool,
+    },
+    /// Inline text field content with selection, composition and caret.
+    InputText {
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+        text: Vec<u16>,
+        size: f32,
+        color: u32,
+        multiline: bool,
+        padding: f32,
+        scroll_offset: i32,
+        selection: Option<(usize, usize)>,
+        selection_color: u32,
+        composition: Option<(usize, usize)>,
+        caret: Option<usize>,
+        caret_color: u32,
     },
     /// Clip push.
     PushClip {
@@ -231,6 +250,8 @@ pub(crate) struct EngineShared {
     pub host_controls: HashMap<String, Vec<HostControl>>,
     pub scroll_offsets: HashMap<String, HashMap<String, i32>>,
     pub focused_input: Option<FocusedHostInput>,
+    /// Widget ids currently selected on the desktop (legacy `widgetSelectedProvider_`).
+    pub selected_widgets: HashSet<String>,
 }
 
 impl Default for EngineShared {
@@ -256,6 +277,7 @@ impl Default for EngineShared {
             host_controls: HashMap::new(),
             scroll_offsets: HashMap::new(),
             focused_input: None,
+            selected_widgets: HashSet::new(),
         }
     }
 }
@@ -1141,9 +1163,133 @@ fn push_host_text(
     });
 }
 
+/// Legacy `HostInputDisplayText`: committed text with the composition string
+/// inserted over the current selection.
+struct HostInputDisplay {
+    text: Vec<u16>,
+    cursor: usize,
+    composition_start: usize,
+    composition_length: usize,
+}
+
+/// Legacy `BuildHostInputDisplayText`.
+fn build_host_input_display(input: &FocusedHostInput) -> HostInputDisplay {
+    let mut result = HostInputDisplay {
+        text: input.text.clone(),
+        cursor: input.cursor.min(input.text.len()),
+        composition_start: 0,
+        composition_length: 0,
+    };
+    if input.composition_text.is_empty() {
+        return result;
+    }
+    let anchor = input.selection_anchor.min(result.text.len());
+    let selection_start = result.cursor.min(anchor);
+    let selection_end = result.cursor.max(anchor);
+    result.text.drain(selection_start..selection_end);
+    result
+        .text
+        .splice(selection_start..selection_start, input.composition_text.iter().copied());
+    result.composition_start = selection_start;
+    result.composition_length = input.composition_text.len();
+    result.cursor =
+        selection_start + input.composition_cursor.min(input.composition_text.len());
+    result
+}
+
+/// Legacy `HostTextIsWhitespaceOnly`.
+fn host_text_is_whitespace_only(text: &[u16]) -> bool {
+    text.iter()
+        .all(|ch| matches!(ch, 0x20 | 0x09 | 0x0D | 0x0A | 0x0B | 0x0C))
+}
+
+/// Legacy `CreateHostSingleLineTextLayout`.
+fn host_single_line_layout(
+    text_shared: &Rc<RefCell<TextShared>>,
+    text: &[u16],
+    size: f32,
+    width: f32,
+    height: f32,
+) -> Option<IDWriteTextLayout> {
+    let format = text_format(
+        text_shared,
+        size.max(9.0),
+        DWRITE_FONT_WEIGHT_NORMAL,
+        DWRITE_WORD_WRAPPING_NO_WRAP,
+        false,
+        true,
+    )?;
+    let layout_text: Vec<u16> = if text.is_empty() {
+        vec![b' ' as u16]
+    } else {
+        text.to_vec()
+    };
+    create_layout(text_shared, &layout_text, &format, width.max(1.0), height.max(1.0))
+}
+
+/// Legacy `CreateHostMultilineTextLayout`.
+fn host_multiline_layout(
+    text_shared: &Rc<RefCell<TextShared>>,
+    text: &[u16],
+    size: f32,
+    width: f32,
+) -> Option<IDWriteTextLayout> {
+    let format = text_format(
+        text_shared,
+        size.max(9.0),
+        DWRITE_FONT_WEIGHT_NORMAL,
+        DWRITE_WORD_WRAPPING_WRAP,
+        false,
+        false,
+    )?;
+    // DirectWrite does not expose an empty final line for a trailing newline.
+    // Keep a layout-only space there so the caret can occupy it.
+    let mut layout_text = text.to_vec();
+    if layout_text.is_empty() || matches!(layout_text.last(), Some(0x0A | 0x0D)) {
+        layout_text.push(b' ' as u16);
+    }
+    create_layout(text_shared, &layout_text, &format, width.max(1.0), 100000.0)
+}
+
+/// Resolves the caret origin and height for an input layout (legacy inline
+/// `HitTestTextPosition` calls in `lua_UiTextInput` / `lua_UiTextArea`).
+fn host_input_caret_metrics(
+    layout: &IDWriteTextLayout,
+    text: &[u16],
+    cursor: usize,
+    multiline: bool,
+    font_size: f32,
+) -> Option<(f32, f32, f32)> {
+    let safe_cursor = cursor.min(text.len());
+    let mut hit_position = 0u32;
+    let mut trailing = false;
+    if !text.is_empty() {
+        if multiline
+            && safe_cursor >= text.len()
+            && matches!(text.last(), Some(0x0A | 0x0D))
+        {
+            hit_position = u32::try_from(text.len()).ok()?;
+            trailing = false;
+        } else if safe_cursor >= text.len() {
+            hit_position = u32::try_from(text.len() - 1).ok()?;
+            trailing = true;
+        } else {
+            hit_position = u32::try_from(safe_cursor).ok()?;
+        }
+    }
+    let mut caret_x = 0.0f32;
+    let mut caret_y = 0.0f32;
+    let mut metrics = DWRITE_HIT_TEST_METRICS::default();
+    // SAFETY: live layout.
+    unsafe { layout.HitTestTextPosition(hit_position, trailing, &mut caret_x, &mut caret_y, &mut metrics) }
+        .ok()?;
+    Some((caret_x, caret_y, metrics.height.max(font_size)))
+}
+
 /// Draws and registers one `ui.textInput` / `ui.textArea` control.
 fn host_input_control(
     shared: &Rc<RefCell<EngineShared>>,
+    text_shared: &Rc<RefCell<TextShared>>,
     widget_id: &str,
     preview: bool,
     args: MultiValue,
@@ -1190,21 +1336,32 @@ fn host_input_control(
     let border_thickness = (option_number(options, "borderThickness", 1.0) as f32).max(0.5);
     let select_all = option_boolean(options, "selectAll", false);
     let live_update = option_boolean(options, "liveUpdate", true);
+    let placeholder_when_whitespace =
+        multiline && option_boolean(options, "placeholderWhenWhitespace", false);
 
-    let focused_text = {
+    let focused_input = {
         let state = shared.borrow();
-        state
-            .focused_input
-            .as_ref()
-            .filter(|input| input.widget_id == widget_id && input.id == control_id)
-            .map(|input| String::from_utf16_lossy(&input.text))
+        if control_id.is_empty() {
+            None
+        } else {
+            state
+                .focused_input
+                .as_ref()
+                .filter(|input| input.widget_id == widget_id && input.id == control_id)
+                .cloned()
+        }
     };
-    let focused = focused_text.is_some();
-    let value = focused_text.unwrap_or_else(|| {
-        shared
+    let focused = focused_input.is_some();
+    let value = match &focused_input {
+        Some(input) => String::from_utf16_lossy(&input.text),
+        None if storage_key.is_empty() => String::new(),
+        None => shared
             .borrow()
-            .storage_value(widget_id, preview, &storage_key)
-    });
+            .storage_value(widget_id, preview, &storage_key),
+    };
+    let widget_selected = shared.borrow().selected_widgets.contains(widget_id);
+    let draw_focused_border = focused && !widget_selected;
+    let display = focused_input.as_ref().map(build_host_input_display);
     push_host_rect(
         shared,
         x,
@@ -1225,58 +1382,147 @@ fn host_input_control(
         y,
         width,
         height,
-        if focused {
+        if draw_focused_border {
             focused_border_color
         } else {
             border_color
         },
         radius,
         border_thickness,
-        if focused {
+        if draw_focused_border {
             focused_border_alpha
         } else {
             border_alpha
         },
     );
-    let showing_placeholder = value.is_empty() && !focused;
-    let display = if showing_placeholder {
-        placeholder.as_str()
+
+    let scrollbar_reserve = if multiline { 8.0 } else { 0.0 };
+    let inner_width = (width - padding * 2.0 - scrollbar_reserve).max(1.0);
+    let focused_display_text = display
+        .as_ref()
+        .map(|display| display.text.clone())
+        .unwrap_or_default();
+    let value_text: Vec<u16> = if focused {
+        focused_display_text.clone()
     } else {
-        value.as_str()
+        value.encode_utf16().collect()
     };
-    push_host_text(
-        shared,
-        x + padding,
+    let semantically_empty = value_text.is_empty()
+        || (placeholder_when_whitespace && host_text_is_whitespace_only(&value_text));
+    let showing_placeholder = semantically_empty && !focused;
+    let display_text: Vec<u16> = if showing_placeholder {
+        placeholder.encode_utf16().collect()
+    } else {
+        value_text
+    };
+
+    let mut content_height = 0;
+    let mut viewport_height = 0;
+    let mut scroll_offset = 0;
+    if multiline {
+        let metrics_height = host_multiline_layout(text_shared, &display_text, font_size, inner_width)
+            .and_then(|layout| {
+                let mut metrics = windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_METRICS::default();
+                // SAFETY: live layout.
+                unsafe { layout.GetMetrics(&mut metrics) }
+                    .is_ok()
+                    .then_some(metrics.height)
+            })
+            .unwrap_or(0.0);
+        content_height = ((metrics_height + padding * 2.0).ceil() as i32).max(height.ceil() as i32);
+        viewport_height = (height.round() as i32).max(1);
+    }
+    if !control_id.is_empty() && !storage_key.is_empty() {
+        shared.borrow_mut().register_host_control(
+            widget_id,
+            HostControl {
+                kind: HostControlKind::Input,
+                id: control_id.clone(),
+                storage_key: storage_key.clone(),
+                rect: host_rect(x, y, width, height),
+                select_all,
+                live_update,
+                multiline,
+                font_size,
+                padding,
+                content_height,
+                viewport_height,
+                ..Default::default()
+            },
+        );
+    }
+    if multiline && focused {
+        scroll_offset = shared.borrow().scroll_offset(widget_id, &control_id);
+        let focused_display = display.as_ref().expect("focused display");
+        if let Some(layout) =
+            host_multiline_layout(text_shared, &focused_display.text, font_size, inner_width)
+        {
+            if let Some((_, caret_y, caret_height)) = host_input_caret_metrics(
+                &layout,
+                &focused_display.text,
+                focused_display.cursor,
+                true,
+                font_size,
+            ) {
+                let caret_top = padding + caret_y;
+                let caret_bottom = caret_top + caret_height;
+                let visible_height = (height - padding * 2.0).max(1.0);
+                let mut desired_offset = scroll_offset;
+                if caret_top < scroll_offset as f32 {
+                    desired_offset = caret_top.floor() as i32;
+                } else if caret_bottom > scroll_offset as f32 + visible_height {
+                    desired_offset = (caret_bottom - visible_height).ceil() as i32;
+                }
+                shared
+                    .borrow_mut()
+                    .set_scroll_offset(widget_id, &control_id, desired_offset);
+                scroll_offset = shared.borrow().scroll_offset(widget_id, &control_id);
+            }
+        }
+    }
+
+    let selection = if focused
+        && display
+            .as_ref()
+            .is_some_and(|display| display.composition_length == 0)
+    {
+        focused_input.as_ref().and_then(|input| {
+            (input.selection_anchor != input.cursor).then(|| {
+                (
+                    input.selection_anchor.min(input.cursor),
+                    input.selection_anchor.max(input.cursor),
+                )
+            })
+        })
+    } else {
+        None
+    };
+    let composition = display
+        .as_ref()
+        .filter(|display| display.composition_length > 0)
+        .map(|display| (display.composition_start, display.composition_length));
+    let caret = display.as_ref().map(|display| display.cursor);
+    shared.borrow_mut().draw.push(DrawCommand::InputText {
+        x,
         y,
-        (width - padding * 2.0).max(1.0),
+        width,
         height,
-        display,
-        font_size,
-        if showing_placeholder {
+        text: display_text,
+        size: font_size,
+        color: if showing_placeholder {
             placeholder_color
         } else {
             text_color
         },
-        false,
-        false,
-    );
-    shared.borrow_mut().register_host_control(
-        widget_id,
-        HostControl {
-            kind: HostControlKind::Input,
-            id: control_id,
-            storage_key,
-            rect: host_rect(x, y, width, height),
-            select_all,
-            live_update,
-            multiline,
-            font_size,
-            padding,
-            content_height: height as i32,
-            viewport_height: height as i32,
-            ..Default::default()
-        },
-    );
+        multiline,
+        padding,
+        scroll_offset,
+        selection,
+        selection_color: focused_border_color,
+        composition,
+        caret,
+        caret_color: text_color,
+    });
     value
 }
 
@@ -1789,19 +2035,21 @@ fn install_host_api(
     // ui.*
     let ui = lua.create_table()?;
     let store = shared.clone();
+    let text = text_shared.clone();
     let id = widget_id.to_owned();
     ui.set(
         "textInput",
         lua.create_function(move |_, args: MultiValue| {
-            Ok(host_input_control(&store, &id, preview, args, false))
+            Ok(host_input_control(&store, &text, &id, preview, args, false))
         })?,
     )?;
     let store = shared.clone();
+    let text = text_shared.clone();
     let id = widget_id.to_owned();
     ui.set(
         "textArea",
         lua.create_function(move |_, args: MultiValue| {
-            Ok(host_input_control(&store, &id, preview, args, true))
+            Ok(host_input_control(&store, &text, &id, preview, args, true))
         })?,
     )?;
     let store = shared.clone();
@@ -2394,6 +2642,148 @@ pub(crate) fn create_layout(
     unsafe { factory.CreateTextLayout(text, format, max_width, max_height) }.ok()
 }
 
+/// Legacy `DrawHostTextSelection`: merges contiguous hit-test pieces per line
+/// and draws one flat highlight per line.
+fn draw_host_text_selection(
+    context: &ID2D1DeviceContext,
+    layout: &IDWriteTextLayout,
+    selection_start: usize,
+    selection_end: usize,
+    origin_x: f32,
+    origin_y: f32,
+    color: u32,
+) {
+    if selection_start >= selection_end {
+        return;
+    }
+    let Ok(start) = u32::try_from(selection_start) else {
+        return;
+    };
+    let bounded_length = (selection_end - selection_start).min((u32::MAX - start) as usize);
+    if bounded_length == 0 {
+        return;
+    }
+    let mut count = 0u32;
+    // SAFETY: first pass only requests the metric count.
+    let _ = unsafe {
+        layout.HitTestTextRange(start, bounded_length as u32, 0.0, 0.0, None, &mut count)
+    };
+    if count == 0 {
+        return;
+    }
+    let mut metrics = vec![DWRITE_HIT_TEST_METRICS::default(); count as usize];
+    // SAFETY: the buffer has room for `count` metrics.
+    if unsafe {
+        layout.HitTestTextRange(
+            start,
+            bounded_length as u32,
+            0.0,
+            0.0,
+            Some(&mut metrics),
+            &mut count,
+        )
+    }
+    .is_err()
+    {
+        return;
+    }
+    let mut rects: Vec<D2D_RECT_F> = Vec::with_capacity(count as usize);
+    for hit in metrics.iter().take(count as usize) {
+        let rect = D2D_RECT_F {
+            left: hit.left,
+            top: hit.top,
+            right: hit.left + hit.width.max(1.5),
+            bottom: hit.top + hit.height.max(1.0),
+        };
+        if let Some(previous) = rects.last_mut() {
+            let same_line =
+                (previous.top - rect.top).abs() < 0.5 && (previous.bottom - rect.bottom).abs() < 0.5;
+            let contiguous = rect.left <= previous.right + 0.5;
+            if same_line && contiguous {
+                previous.left = previous.left.min(rect.left);
+                previous.right = previous.right.max(rect.right);
+                previous.top = previous.top.min(rect.top);
+                previous.bottom = previous.bottom.max(rect.bottom);
+                continue;
+            }
+        }
+        rects.push(rect);
+    }
+    let Some(brush) = solid_brush(context, color, 0.32) else {
+        return;
+    };
+    for rect in rects {
+        let draw = D2D_RECT_F {
+            left: origin_x + rect.left,
+            top: origin_y + rect.top,
+            right: origin_x + rect.right,
+            bottom: origin_y + rect.bottom,
+        };
+        // SAFETY: drawing on the frame context with a live brush.
+        unsafe { context.FillRectangle(&draw, &brush) };
+    }
+}
+
+/// Legacy `DrawHostCompositionUnderline`.
+fn draw_host_composition_underline(
+    context: &ID2D1DeviceContext,
+    layout: &IDWriteTextLayout,
+    composition_start: usize,
+    composition_length: usize,
+    origin_x: f32,
+    origin_y: f32,
+    color: u32,
+) {
+    if composition_length == 0 {
+        return;
+    }
+    let Ok(start) = u32::try_from(composition_start) else {
+        return;
+    };
+    let bounded_length = composition_length.min((u32::MAX - start) as usize);
+    if bounded_length == 0 {
+        return;
+    }
+    let mut count = 0u32;
+    // SAFETY: first pass only requests the metric count.
+    let _ = unsafe {
+        layout.HitTestTextRange(start, bounded_length as u32, 0.0, 0.0, None, &mut count)
+    };
+    if count == 0 {
+        return;
+    }
+    let mut metrics = vec![DWRITE_HIT_TEST_METRICS::default(); count as usize];
+    // SAFETY: the buffer has room for `count` metrics.
+    if unsafe {
+        layout.HitTestTextRange(
+            start,
+            bounded_length as u32,
+            0.0,
+            0.0,
+            Some(&mut metrics),
+            &mut count,
+        )
+    }
+    .is_err()
+    {
+        return;
+    }
+    let Some(brush) = solid_brush(context, color, 0.92) else {
+        return;
+    };
+    for hit in metrics.iter().take(count as usize) {
+        let top = origin_y + hit.top + (hit.height - 1.5).max(1.0);
+        let rect = D2D_RECT_F {
+            left: origin_x + hit.left,
+            top,
+            right: origin_x + hit.left + hit.width.max(1.5),
+            bottom: top + 1.5,
+        };
+        // SAFETY: drawing on the frame context with a live brush.
+        unsafe { context.FillRectangle(&rect, &brush) };
+    }
+}
+
 /// Replays recorded draw commands through Direct2D.
 pub(crate) fn render_commands(
     context: &ID2D1DeviceContext,
@@ -2654,6 +3044,114 @@ pub(crate) fn render_commands(
                         D2D1_DRAW_TEXT_OPTIONS_NONE,
                     );
                 }
+            }
+            DrawCommand::InputText {
+                x,
+                y,
+                width,
+                height,
+                text,
+                size,
+                color,
+                multiline,
+                padding,
+                scroll_offset,
+                selection,
+                selection_color,
+                composition,
+                caret,
+                caret_color,
+            } => {
+                let scrollbar_reserve = if *multiline { 8.0 } else { 0.0 };
+                let inner_width = (width - padding * 2.0 - scrollbar_reserve).max(1.0);
+                let layout = if *multiline {
+                    host_multiline_layout(text_shared, text, *size, inner_width)
+                } else {
+                    host_single_line_layout(text_shared, text, *size, inner_width, *height)
+                };
+                let Some(layout) = layout else { continue };
+                let text_x = origin_x + x + padding;
+                let text_y = if *multiline {
+                    origin_y + y + padding - *scroll_offset as f32
+                } else {
+                    origin_y + y
+                };
+                let clip = if *multiline {
+                    D2D_RECT_F {
+                        left: text_x,
+                        top: origin_y + y + padding,
+                        right: text_x + width - padding * 2.0 - scrollbar_reserve,
+                        bottom: origin_y + y + height - padding,
+                    }
+                } else {
+                    D2D_RECT_F {
+                        left: text_x,
+                        top: origin_y + y,
+                        right: text_x + width - padding * 2.0,
+                        bottom: origin_y + y + height,
+                    }
+                };
+                // SAFETY: paired with PopAxisAlignedClip below.
+                unsafe {
+                    context.PushAxisAlignedClip(
+                        &clip,
+                        windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                    );
+                }
+                if let Some((start, end)) = selection {
+                    draw_host_text_selection(
+                        context,
+                        &layout,
+                        *start,
+                        *end,
+                        text_x,
+                        text_y,
+                        *selection_color,
+                    );
+                }
+                if let Some(brush) = solid_brush(context, *color, 1.0) {
+                    // SAFETY: drawing on the frame context with a live layout.
+                    unsafe {
+                        context.DrawTextLayout(
+                            Vector2 {
+                                X: text_x,
+                                Y: text_y,
+                            },
+                            &layout,
+                            &brush,
+                            D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                        );
+                    }
+                }
+                if let Some((start, length)) = composition {
+                    draw_host_composition_underline(
+                        context,
+                        &layout,
+                        *start,
+                        *length,
+                        text_x,
+                        text_y,
+                        *caret_color,
+                    );
+                }
+                if let Some(cursor) = caret {
+                    if let Some((caret_x, caret_y, caret_height)) =
+                        host_input_caret_metrics(&layout, text, *cursor, *multiline, *size)
+                    {
+                        let caret_rect = D2D_RECT_F {
+                            left: text_x + caret_x,
+                            top: text_y + caret_y,
+                            right: text_x + caret_x + 1.5,
+                            bottom: text_y + caret_y + caret_height,
+                        };
+                        if let Some(brush) = solid_brush(context, *caret_color, 0.98) {
+                            // SAFETY: drawing on the frame context with a live brush.
+                            unsafe { context.FillRectangle(&caret_rect, &brush) };
+                        }
+                    }
+                }
+                // SAFETY: paired with PushAxisAlignedClip above.
+                unsafe { context.PopAxisAlignedClip() };
             }
             DrawCommand::PushClip {
                 x,
