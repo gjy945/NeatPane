@@ -107,7 +107,7 @@
 - [x] `src/app/app_taskbar_integration.cpp` → `crates/np-app/src/app/app_taskbar_integration.rs`
 - [~] `src/app/app_text_render.cpp` → `crates/np-app/src/app/app_text_render.rs`（文字布局缓存/双行截断已移，高斯阴影简化为偏移阴影）
 - [~] `src/app/app_timer_dispatch.cpp` → `crates/np-app/src/app/app_timer_dispatch.rs`（提示/Shell/拓扑/宿主监视与任务栏外观、组件刷新中的拓扑与 Dock 运行窗口、任务栏揭示守卫、OLE 拖拽泵与 Dock 预览悬停分支已移；弹窗与其余 Dock/浮动 Dock 计时器待对应套件）
-- [~] `src/app/app_tray.cpp` → `crates/np-app/src/app/app_tray.rs`
+- [x] `src/app/app_tray.cpp` → `crates/np-app/src/app/app_tray.rs`（图标/气泡/托盘右键菜单/桌面图标显隐/壁纸开关/桌面模式/设置/重启/退出完成；壁纸轮换下一张待轮换器套件）
 - [~] `src/app/app_widget_context_menu.cpp` → `crates/np-app/src/app/app_widget_context_menu.rs`（菜单构建/开关/排序/删除/集合弹窗打开完成；Lua 脚本菜单与设置页编辑器待对应套件，成员槽位右键待 right_click_contract）
 - [~] `src/app/app_widget_grouping.cpp` → `crates/np-app/src/app/app_widget_grouping.rs`（组件创建/分组增删/释放/集合弹窗关闭完成；Lua 引擎加载待对应套件）
 - [~] `src/app/app_widget_placement.cpp` → `crates/np-app/src/app/app_widget_placement.rs`（占位与挤出已移）
