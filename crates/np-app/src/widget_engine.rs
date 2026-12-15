@@ -134,11 +134,16 @@ impl Default for LuaInlineTextEditRequest {
     }
 }
 
+/// Legacy `InvalidateCallback`.
+type InvalidateCallback = Box<dyn FnMut(&str)>;
+
 /// The widget engine.
 pub struct WidgetEngine {
     widgets: Vec<LuaWidget>,
     shared: Rc<RefCell<EngineShared>>,
     text: Rc<RefCell<TextShared>>,
+    /// Legacy `invalidateCallback_`: asks the host to repaint one widget.
+    invalidate_callback: Option<InvalidateCallback>,
 }
 
 impl Default for WidgetEngine {
@@ -158,6 +163,108 @@ impl WidgetEngine {
             widgets: Vec::new(),
             shared: Rc::new(RefCell::new(shared)),
             text: Rc::new(RefCell::new(TextShared::new())),
+            invalidate_callback: None,
+        }
+    }
+
+    /// Installs the host scheduler bridge (legacy
+    /// `SetWidgetTimerRequestCallback` / `SetWidgetTimerKillCallback`).
+    pub fn set_timer_host_callbacks(
+        &mut self,
+        request: runtime::TimerRequestCallback,
+        kill: runtime::TimerKillCallback,
+    ) {
+        let host = self.shared.borrow().timer_host.clone();
+        let mut host = host.borrow_mut();
+        host.request = Some(request);
+        host.kill = Some(kill);
+    }
+
+    /// Installs the host repaint callback (legacy `SetInvalidateCallback`).
+    pub fn set_invalidate_callback(&mut self, callback: Box<dyn FnMut(&str)>) {
+        self.invalidate_callback = Some(callback);
+    }
+
+    fn invalidate_widget_host(&mut self, widget_id: &str) {
+        if let Some(callback) = self.invalidate_callback.as_mut() {
+            callback(widget_id);
+        }
+    }
+
+    /// Requests the manifest refresh timer for one freshly loaded widget.
+    fn schedule_refresh_timer(&mut self, widget_id: &str, refresh_interval_ms: i32) {
+        if refresh_interval_ms <= 0 {
+            return;
+        }
+        let host = self.shared.borrow().timer_host.clone();
+        let mut host = host.borrow_mut();
+        let Some(request) = host.request.as_mut() else {
+            return;
+        };
+        let token = request(widget_id, refresh_interval_ms as u32);
+        if token != 0 {
+            self.shared
+                .borrow_mut()
+                .refresh_timer_ids
+                .insert(widget_id.to_owned(), token);
+        }
+    }
+
+    /// Legacy `OnWidgetTimer`: refresh callbacks and named script timers.
+    pub fn on_widget_timer(&mut self, widget_id: &str, timer_id: u64) {
+        let Some(index) = self.find_widget_index(widget_id) else {
+            return;
+        };
+        let is_refresh =
+            self.shared.borrow().refresh_timer_ids.get(widget_id).copied() == Some(timer_id);
+        if is_refresh {
+            let outcome = self.widgets[index]
+                .runtime
+                .as_mut()
+                .map(|runtime| runtime.invoke_timer("refresh"));
+            match outcome {
+                Some(Ok(_)) | None => {}
+                Some(Err(error)) => self.record_widget_error(widget_id, &error),
+            }
+            self.invalidate_widget_host(widget_id);
+            return;
+        }
+        {
+            let mut state = self.shared.borrow_mut();
+            if state.named_timer_ids.get(widget_id).copied() != Some(timer_id) {
+                return;
+            }
+            state.named_timer_ids.remove(widget_id);
+        }
+        {
+            let host = self.shared.borrow().timer_host.clone();
+            let mut host = host.borrow_mut();
+            if let Some(kill) = host.kill.as_mut() {
+                kill(timer_id);
+            }
+        }
+        let due_names = runtime::due_timer_names(&self.shared.borrow(), widget_id);
+        let mut invoked = false;
+        for name in due_names {
+            if !runtime::take_due_timer(&mut self.shared.borrow_mut(), widget_id, &name) {
+                continue;
+            }
+            let outcome = self.widgets[index]
+                .runtime
+                .as_mut()
+                .map(|runtime| runtime.invoke_timer(&name));
+            match outcome {
+                Some(Ok(exists)) => invoked |= exists,
+                Some(Err(error)) => {
+                    invoked = true;
+                    self.record_widget_error(widget_id, &error);
+                }
+                None => {}
+            }
+        }
+        runtime::reschedule_named_timer(&mut self.shared.borrow_mut(), widget_id);
+        if invoked {
+            self.invalidate_widget_host(widget_id);
         }
     }
 
@@ -205,11 +312,15 @@ impl WidgetEngine {
         ) {
             Ok(loaded) => {
                 let package_id = loaded.package_id.clone();
+                let refresh_interval_ms = loaded.manifest.refresh_interval_ms;
                 self.widgets.push(LuaWidget {
                     widget_id: widget_id.to_owned(),
                     package_id,
                     runtime: Some(Box::new(loaded)),
                 });
+                if !preview {
+                    self.schedule_refresh_timer(widget_id, refresh_interval_ms);
+                }
                 true
             }
             Err(error) => {
@@ -263,6 +374,7 @@ impl WidgetEngine {
                 let _ = runtime.invoke("onHidden");
             }
         }
+        runtime::kill_widget_timers(&mut self.shared.borrow_mut(), widget_id);
         self.widgets.remove(index);
     }
 
@@ -293,7 +405,12 @@ impl WidgetEngine {
                 let _ = old.invoke("onHidden");
             }
         }
+        runtime::kill_widget_timers(&mut self.shared.borrow_mut(), widget_id);
+        let refresh_interval_ms = loaded.manifest.refresh_interval_ms;
         self.widgets[index].runtime = Some(Box::new(loaded));
+        if !preview {
+            self.schedule_refresh_timer(widget_id, refresh_interval_ms);
+        }
         true
     }
 
@@ -1043,6 +1160,14 @@ impl Drop for WidgetEngine {
                 }
             }
         }
+        let widget_ids: Vec<String> = self
+            .widgets
+            .iter()
+            .map(|widget| widget.widget_id.clone())
+            .collect();
+        for widget_id in widget_ids {
+            runtime::kill_widget_timers(&mut self.shared.borrow_mut(), &widget_id);
+        }
     }
 }
 
@@ -1254,6 +1379,10 @@ impl LuaWidgetEngine for WidgetEngine {
         } else {
             shared.selected_widgets.remove(id);
         }
+    }
+
+    fn set_selected_widget_package_id(&mut self, package_id: &str) {
+        self.shared.borrow_mut().selected_package_id = package_id.to_owned();
     }
 }
 

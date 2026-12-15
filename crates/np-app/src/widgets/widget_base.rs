@@ -116,6 +116,10 @@ pub trait WidgetApp: ItemRenderHost {
     fn is_grouped_widget(&self, widget: &DesktopWidget) -> bool;
     /// Grid gap for a page id, `(gap_x, gap_y)`.
     fn widget_page_gap(&self, page_id: &str) -> Option<(i32, i32)>;
+    /// Package id reported by the legacy selection provider.
+    fn selected_lua_widget_package_id(&self) -> String {
+        String::new()
+    }
     /// Current desktop page list, used only by frame geometry.
     fn desktop_grid_pages(&self) -> Vec<GridPage>;
     /// Item font weight used by the bottom-bar title.

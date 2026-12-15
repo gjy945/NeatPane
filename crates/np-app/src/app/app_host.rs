@@ -162,6 +162,10 @@ impl WidgetApp for DesktopApp {
             .map(|page| (page.gap_x, page.gap_y))
     }
 
+    fn selected_lua_widget_package_id(&self) -> String {
+        DesktopApp::selected_lua_widget_package_id(self)
+    }
+
     fn desktop_grid_pages(&self) -> Vec<GridPage> {
         self.grid_pages.clone()
     }

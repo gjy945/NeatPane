@@ -127,6 +127,15 @@ pub(crate) enum DrawCommand {
         color: u32,
         center: bool,
     },
+    /// One embedded-font glyph (Font Awesome or Fluent icon).
+    FontGlyph {
+        x: f32,
+        y: f32,
+        size: f32,
+        color: u32,
+        text: String,
+        fluent: bool,
+    },
     /// Inline text field content with selection, composition and caret.
     InputText {
         x: f32,
@@ -209,6 +218,34 @@ impl Default for HostControl {
     }
 }
 
+/// One script-requested timer (legacy `LuaWidget::Timer`).
+#[derive(Debug, Clone)]
+pub(crate) struct WidgetTimer {
+    pub interval_ms: u64,
+    pub repeat: bool,
+    pub due: Instant,
+}
+
+/// Legacy maximum number of named timers per widget.
+pub(crate) const MAX_WIDGET_TIMERS: usize = 32;
+/// Legacy minimum timer interval in milliseconds.
+pub(crate) const MIN_TIMER_INTERVAL_MS: i64 = 100;
+/// Legacy maximum timer interval in milliseconds.
+pub(crate) const MAX_TIMER_INTERVAL_MS: i64 = 86_400_000;
+
+/// Legacy `WidgetTimerRequestCallback`.
+pub(crate) type TimerRequestCallback = Box<dyn FnMut(&str, u32) -> u64>;
+/// Legacy `WidgetTimerKillCallback`.
+pub(crate) type TimerKillCallback = Box<dyn FnMut(u64)>;
+
+/// Host scheduler bridge installed by the app (`WidgetTimerRequestCallback` /
+/// `WidgetTimerKillCallback`).
+#[derive(Default)]
+pub(crate) struct TimerHost {
+    pub request: Option<TimerRequestCallback>,
+    pub kill: Option<TimerKillCallback>,
+}
+
 /// Focused inline text input (legacy `FocusedHostInput`).
 #[derive(Debug, Clone, Default)]
 pub(crate) struct FocusedHostInput {
@@ -252,6 +289,16 @@ pub(crate) struct EngineShared {
     pub focused_input: Option<FocusedHostInput>,
     /// Widget ids currently selected on the desktop (legacy `widgetSelectedProvider_`).
     pub selected_widgets: HashSet<String>,
+    /// Package id of the only selected Lua widget (legacy
+    /// `selectedWidgetPackageProvider_`).
+    pub selected_package_id: String,
+    /// Named script timers per widget (legacy `LuaWidget::timers`).
+    pub timers: HashMap<String, HashMap<String, WidgetTimer>>,
+    /// Host scheduler token of the earliest named timer per widget.
+    pub named_timer_ids: HashMap<String, u64>,
+    /// Host scheduler token of the manifest refresh timer per widget.
+    pub refresh_timer_ids: HashMap<String, u64>,
+    pub timer_host: Rc<RefCell<TimerHost>>,
 }
 
 impl Default for EngineShared {
@@ -278,6 +325,11 @@ impl Default for EngineShared {
             scroll_offsets: HashMap::new(),
             focused_input: None,
             selected_widgets: HashSet::new(),
+            selected_package_id: String::new(),
+            timers: HashMap::new(),
+            named_timer_ids: HashMap::new(),
+            refresh_timer_ids: HashMap::new(),
+            timer_host: Rc::new(RefCell::new(TimerHost::default())),
         }
     }
 }
@@ -779,6 +831,23 @@ impl WidgetRuntime {
                 .map_err(|error| error.to_string())?;
         }
         Ok(())
+    }
+
+    /// Invokes `onTimer(name)`; reports whether the callback exists.
+    pub(crate) fn invoke_timer(&mut self, name: &str) -> Result<bool, String> {
+        let table = self.globals_table().map_err(|error| error.to_string())?;
+        table
+            .set("widgetId", self.widget_id.as_str())
+            .map_err(|error| error.to_string())?;
+        let value = table
+            .get::<Value>("onTimer")
+            .map_err(|error| error.to_string())?;
+        if let Value::Function(function) = value {
+            with_budget(&self.lua, || function.call::<()>((name,)))
+                .map_err(|error| error.to_string())?;
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     /// Invokes one `onMouse*` / `onClick` / `onWheel` callback.
@@ -1526,6 +1595,147 @@ fn host_input_control(
     value
 }
 
+/// Legacy `RescheduleNamedTimer`: retires the previous host token and asks
+/// for one-shot-like interval token due at the earliest timer.
+pub(crate) fn reschedule_named_timer(state: &mut EngineShared, widget_id: &str) {
+    let previous = state.named_timer_ids.remove(widget_id).unwrap_or(0);
+    let host = state.timer_host.clone();
+    let mut host = host.borrow_mut();
+    if previous != 0 {
+        if let Some(kill) = host.kill.as_mut() {
+            kill(previous);
+        }
+    }
+    let Some(next_due) = state
+        .timers
+        .get(widget_id)
+        .and_then(|timers| timers.values().map(|timer| timer.due).min())
+    else {
+        return;
+    };
+    let Some(request) = host.request.as_mut() else {
+        return;
+    };
+    let remaining = next_due.saturating_duration_since(Instant::now());
+    let mut delay_ms = remaining.as_millis() as i64;
+    if remaining > Duration::from_millis(delay_ms.max(0) as u64) {
+        delay_ms += 1;
+    }
+    let delay_ms = delay_ms.clamp(MIN_TIMER_INTERVAL_MS, MAX_TIMER_INTERVAL_MS) as u32;
+    let token = request(widget_id, delay_ms);
+    if token != 0 {
+        state.named_timer_ids.insert(widget_id.to_owned(), token);
+    }
+}
+
+/// Legacy `RuntimeSetTimer` timer-table half.
+pub(crate) fn runtime_set_timer(
+    shared: &Rc<RefCell<EngineShared>>,
+    widget_id: &str,
+    name: &str,
+    interval_ms: i32,
+    repeat: bool,
+) -> bool {
+    if name.is_empty() {
+        return false;
+    }
+    let mut state = shared.borrow_mut();
+    let timers = state.timers.entry(widget_id.to_owned()).or_default();
+    if !timers.contains_key(name) && timers.len() >= MAX_WIDGET_TIMERS {
+        return false;
+    }
+    let interval = i64::from(interval_ms).clamp(MIN_TIMER_INTERVAL_MS, MAX_TIMER_INTERVAL_MS);
+    timers.insert(
+        name.to_owned(),
+        WidgetTimer {
+            interval_ms: interval as u64,
+            repeat,
+            due: Instant::now() + Duration::from_millis(interval as u64),
+        },
+    );
+    reschedule_named_timer(&mut state, widget_id);
+    true
+}
+
+/// Legacy `RuntimeCancelTimer`.
+pub(crate) fn runtime_cancel_timer(
+    shared: &Rc<RefCell<EngineShared>>,
+    widget_id: &str,
+    name: &str,
+) -> bool {
+    let mut state = shared.borrow_mut();
+    let removed = state
+        .timers
+        .get_mut(widget_id)
+        .is_some_and(|timers| timers.remove(name).is_some());
+    if removed {
+        reschedule_named_timer(&mut state, widget_id);
+    }
+    removed
+}
+
+/// Names of the timers due at `now` (legacy `OnWidgetTimer` collection pass).
+pub(crate) fn due_timer_names(state: &EngineShared, widget_id: &str) -> Vec<String> {
+    let now = Instant::now();
+    state
+        .timers
+        .get(widget_id)
+        .map(|timers| {
+            timers
+                .iter()
+                .filter(|(_, timer)| now >= timer.due)
+                .map(|(name, _)| name.clone())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Advances (repeat) or removes (one-shot) one due timer before dispatch.
+/// Returns false when the timer disappeared since collection (another
+/// `onTimer` cancelled it).
+pub(crate) fn take_due_timer(state: &mut EngineShared, widget_id: &str, name: &str) -> bool {
+    let now = Instant::now();
+    let Some(timers) = state.timers.get_mut(widget_id) else {
+        return false;
+    };
+    let Some(timer) = timers.get(name).cloned() else {
+        return false;
+    };
+    if timer.repeat {
+        let interval = Duration::from_millis(timer.interval_ms.max(1));
+        let mut next_due = timer.due + interval;
+        while next_due <= now {
+            next_due += interval;
+        }
+        if let Some(timer) = timers.get_mut(name) {
+            timer.due = next_due;
+        }
+    } else {
+        timers.remove(name);
+    }
+    true
+}
+
+/// Retires every host token owned by one widget (legacy unload path).
+pub(crate) fn kill_widget_timers(state: &mut EngineShared, widget_id: &str) {
+    let refresh = state.refresh_timer_ids.remove(widget_id).unwrap_or(0);
+    let named = state.named_timer_ids.remove(widget_id).unwrap_or(0);
+    state.timers.remove(widget_id);
+    if refresh == 0 && named == 0 {
+        return;
+    }
+    let host = state.timer_host.clone();
+    let mut host = host.borrow_mut();
+    if let Some(kill) = host.kill.as_mut() {
+        if refresh != 0 {
+            kill(refresh);
+        }
+        if named != 0 {
+            kill(named);
+        }
+    }
+}
+
 fn value_text(value: &Value) -> String {
     match value {
         Value::String(text) => text.to_string_lossy(),
@@ -1739,8 +1949,35 @@ fn install_host_api(
             Ok(())
         })?,
     )?;
-    // Glyph/image drawing is ported with the icon subsystem.
-    for name in ["fa", "fluent", "image", "icon"] {
+    // Embedded font glyphs (legacy `LuaDrawFontGlyph`).
+    for (name, fluent) in [("fa", false), ("fluent", true)] {
+        let sink = shared.clone();
+        draw.set(
+            name,
+            lua.create_function(move |_, args: MultiValue| {
+                let mut values = args.into_iter();
+                let glyph = arg_text(&mut values);
+                let x = arg_number(&mut values, 0.0) as f32;
+                let y = arg_number(&mut values, 0.0) as f32;
+                let size = arg_number(&mut values, 20.0) as f32;
+                let color = arg_integer(&mut values, 0xFFFFFF) as u32;
+                if glyph.is_empty() {
+                    return Ok(());
+                }
+                sink.borrow_mut().draw.push(DrawCommand::FontGlyph {
+                    x,
+                    y,
+                    size,
+                    color,
+                    text: glyph,
+                    fluent,
+                });
+                Ok(())
+            })?,
+        )?;
+    }
+    // Image/icon drawing is ported with the icon subsystem.
+    for name in ["image", "icon"] {
         draw.set(name, lua.create_function(|_, _args: MultiValue| Ok(()))?)?;
     }
     globals.set("draw", draw)?;
@@ -1932,8 +2169,8 @@ fn install_host_api(
                 "height",
                 f64::from(state.widget_rect.bottom - state.widget_rect.top),
             )?;
-            table.set("selected", false)?;
-            table.set("selectedPackageId", "")?;
+            table.set("selected", state.selected_widgets.contains(&id))?;
+            table.set("selectedPackageId", state.selected_package_id.clone())?;
             Ok(table)
         })?,
     )?;
@@ -1987,10 +2224,26 @@ fn install_host_api(
         })?,
     )?;
     widget.set("editText", lua.create_function(|_, _: MultiValue| Ok(()))?)?;
-    widget.set("setTimer", lua.create_function(|_, _: MultiValue| Ok(0))?)?;
+    let state = shared.clone();
+    let id = widget_id.to_owned();
+    widget.set(
+        "setTimer",
+        lua.create_function(move |_, args: MultiValue| {
+            let mut values = args.into_iter();
+            let name = arg_text(&mut values);
+            let interval_ms = arg_number(&mut values, 0.0) as i32;
+            let repeat = match values.next() {
+                Some(Value::Nil) | None => true,
+                Some(value) => value.as_boolean().unwrap_or(false),
+            };
+            Ok(runtime_set_timer(&state, &id, &name, interval_ms, repeat))
+        })?,
+    )?;
+    let state = shared.clone();
+    let id = widget_id.to_owned();
     widget.set(
         "cancelTimer",
-        lua.create_function(|_, _: MultiValue| Ok(()))?,
+        lua.create_function(move |_, name: String| Ok(runtime_cancel_timer(&state, &id, &name)))?,
     )?;
     globals.set("widget", widget)?;
 
@@ -3038,6 +3291,77 @@ pub(crate) fn render_commands(
                         Vector2 {
                             X: origin_x + x,
                             Y: origin_y + y,
+                        },
+                        &layout,
+                        &brush,
+                        D2D1_DRAW_TEXT_OPTIONS_NONE,
+                    );
+                }
+            }
+            DrawCommand::FontGlyph {
+                x,
+                y,
+                size,
+                color,
+                text,
+                fluent,
+            } => {
+                let factory = text_shared.borrow().factory.clone();
+                let format = if *fluent {
+                    crate::utils::create_fluent_text_format(factory.as_ref(), *size)
+                } else {
+                    crate::utils::create_fa_text_format(factory.as_ref(), *size)
+                };
+                let Some(format) = format else { continue };
+                let Some(brush) = solid_brush(context, *color, 1.0) else {
+                    continue;
+                };
+                let wide: Vec<u16> = text.encode_utf16().collect();
+                if wide.is_empty() {
+                    continue;
+                }
+                let bx = origin_x + x;
+                let by = origin_y + y;
+                // A layout box much larger than the font size gives
+                // DirectWrite's centering room to work for 1em glyphs.
+                let box_size = size * 4.0;
+                let box_x = bx + size * 0.5 - box_size * 0.5;
+                let box_y = by + size * 0.5 - box_size * 0.5;
+                let Some(layout) =
+                    create_layout(text_shared, &wide, &format, box_size, box_size)
+                else {
+                    let rect = D2D_RECT_F {
+                        left: bx,
+                        top: by,
+                        right: bx + size,
+                        bottom: by + size,
+                    };
+                    // SAFETY: drawing on the frame context with a live format.
+                    unsafe {
+                        context.DrawText(
+                            &wide,
+                            &format,
+                            &rect,
+                            &brush,
+                            D2D1_DRAW_TEXT_OPTIONS_NONE,
+                            DWRITE_MEASURING_MODE_NATURAL,
+                        );
+                    }
+                    continue;
+                };
+                let mut draw_x = box_x;
+                let mut draw_y = box_y;
+                // SAFETY: live layout.
+                if let Ok(overhang) = unsafe { layout.GetOverhangMetrics() } {
+                    draw_x -= (overhang.right - overhang.left) * 0.5;
+                    draw_y -= (overhang.bottom - overhang.top) * 0.5;
+                }
+                // SAFETY: drawing on the frame context with a live layout.
+                unsafe {
+                    context.DrawTextLayout(
+                        Vector2 {
+                            X: draw_x,
+                            Y: draw_y,
                         },
                         &layout,
                         &brush,

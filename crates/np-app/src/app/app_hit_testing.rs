@@ -45,6 +45,83 @@ impl DesktopApp {
         None
     }
 
+    /// Legacy `selectedWidgetPackageProvider_`: package id when exactly one
+    /// selected widget is a Lua script.
+    #[must_use]
+    pub(crate) fn selected_lua_widget_package_id(&self) -> String {
+        let mut selected_package_id = String::new();
+        let mut selected_count = 0;
+        for widget in &self.widgets {
+            if !widget.selected {
+                continue;
+            }
+            selected_count += 1;
+            if widget.widget_type == DesktopWidgetType::LuaScript {
+                selected_package_id = widget.package_id.clone();
+            }
+        }
+        if selected_count == 1 {
+            selected_package_id
+        } else {
+            String::new()
+        }
+    }
+
+    /// Legacy widget-engine invalidate callback: repaint the open Lua panel
+    /// and the widget frame the script belongs to.
+    pub(crate) fn invalidate_lua_widget_region(&mut self, widget_id: &str) {
+        if self.hwnd.0.is_null() {
+            return;
+        }
+        let mut invalidated = false;
+        if self.lua_widget_panel_request.widget_id == widget_id
+            && !self.lua_widget_panel_animation.is_hidden()
+        {
+            let mut dirty = self.get_lua_widget_panel_rect();
+            crate::app::app_rename_editor::inflate_rect(&mut dirty, 3, 3);
+            // SAFETY: plain invalidation inside the app-owned overlay.
+            unsafe {
+                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
+                    Some(self.hwnd),
+                    Some(&dirty),
+                    false,
+                );
+            }
+            invalidated = true;
+        }
+        if let Some(widget) = self
+            .widgets
+            .iter()
+            .find(|widget| {
+                widget.id == widget_id && widget.widget_type == DesktopWidgetType::LuaScript
+            })
+        {
+            if self.custom_desktop_visible
+                && (!self.desktop_icons_hidden || widget.keep_when_desktop_hidden)
+            {
+                let mut dirty = self.get_standalone_widget_frame_rect(widget);
+                if !crate::utils::is_rect_empty_rect(&dirty) {
+                    crate::app::app_rename_editor::inflate_rect(&mut dirty, 3, 3);
+                    // SAFETY: plain invalidation inside the app-owned overlay.
+                    unsafe {
+                        let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
+                            Some(self.hwnd),
+                            Some(&dirty),
+                            false,
+                        );
+                    }
+                }
+            }
+            return;
+        }
+        if !invalidated && self.custom_desktop_visible {
+            // SAFETY: plain invalidation of the app-owned overlay window.
+            unsafe {
+                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);
+            }
+        }
+    }
+
     /// Legacy `GetWidgetCellScale`.
     #[must_use]
     pub(crate) fn get_widget_cell_scale(widget: &DesktopWidget) -> f32 {

@@ -435,6 +435,37 @@ impl DesktopApp {
             if let Some(window) = self.settings_window.as_mut() {
                 window.set_widget_engine(engine_ptr);
             }
+            let app_ptr = self.self_ptr.get();
+            if !app_ptr.is_null() {
+                engine.set_timer_host_callbacks(
+                    Box::new(move |widget_id, interval_ms| {
+                        // SAFETY: `self_ptr` addresses the boxed app for the
+                        // whole message loop.
+                        let app = unsafe { &mut *app_ptr };
+                        let widget_id = widget_id.to_owned();
+                        app.scheduler.schedule_interval(
+                            interval_ms,
+                            Some(Box::new(move |token| {
+                                // SAFETY: same stable app pointer.
+                                let app = unsafe { &mut *app_ptr };
+                                if let Some(engine) = app.widget_engine.as_mut() {
+                                    engine.on_widget_timer(&widget_id, token);
+                                }
+                            })),
+                        )
+                    }),
+                    Box::new(move |token| {
+                        // SAFETY: same stable app pointer.
+                        let app = unsafe { &mut *app_ptr };
+                        app.scheduler.cancel(token);
+                    }),
+                );
+                engine.set_invalidate_callback(Box::new(move |widget_id| {
+                    // SAFETY: same stable app pointer.
+                    let app = unsafe { &mut *app_ptr };
+                    app.invalidate_lua_widget_region(widget_id);
+                }));
+            }
         }
 
         self.startup_initialization_complete = true;

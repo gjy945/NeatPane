@@ -140,6 +140,11 @@ pub trait LuaWidgetEngine {
     fn set_widget_selected(&mut self, id: &str, selected: bool) {
         let _ = (id, selected);
     }
+    /// Publishes the package id of the only selected Lua widget (legacy
+    /// `SetSelectedWidgetPackageProvider`).
+    fn set_selected_widget_package_id(&mut self, package_id: &str) {
+        let _ = package_id;
+    }
 }
 
 fn color(r: f32, g: f32, b: f32, a: f32) -> D2D1_COLOR_F {
@@ -534,7 +539,11 @@ impl LuaScript {
                         }
                     }
                 }
-                engine.set_widget_selected(&data.id, !preview && data.selected);
+                if !preview {
+                    engine.set_widget_selected(&data.id, data.selected);
+                    engine
+                        .set_selected_widget_package_id(&app.selected_lua_widget_package_id());
+                }
                 Self::safe_render_widget(
                     Some(&mut **engine),
                     &data.id,
