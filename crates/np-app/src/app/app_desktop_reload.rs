@@ -313,6 +313,9 @@ impl DesktopApp {
             // The file has just populated the saved page dimensions. Do not
             // overwrite those restored values with the pre-reload runtime grid.
             self.update_layout_work_area(false);
+            if let Some(engine) = self.widget_engine.as_mut() {
+                engine.reload_storage();
+            }
         }
 
         self.load_desktop_items();

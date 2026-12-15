@@ -496,6 +496,16 @@ impl WidgetEngine {
         self.load_widget(widget_id, package_id, false)
     }
 
+    /// Legacy `EnsureWidgetPreviewLoaded`: loads a settings-preview instance.
+    pub fn ensure_widget_preview_loaded(&mut self, widget_id: &str, package_id: &str) -> bool {
+        self.load_widget(widget_id, package_id, true)
+    }
+
+    /// Legacy `ReloadStorage`: re-reads the instance storage file.
+    pub fn reload_storage(&mut self) {
+        self.shared.borrow_mut().storage = runtime::load_storage();
+    }
+
     /// Legacy `RuntimeSetStorageValue` (host-side storage write-back).
     pub fn runtime_set_storage_value(&mut self, widget_id: &str, key: &str, value: &str) {
         if widget_id.is_empty() || key.is_empty() {
