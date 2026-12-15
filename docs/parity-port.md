@@ -64,7 +64,7 @@
 - [~] `src/app/app_keyboard_navigation.cpp` → `crates/np-app/src/app/app_keyboard_navigation.rs`（桌面 2D 导航、组件成员与滚动、集合弹窗自动开合/滚动跟随已移）
 - [~] `src/app/app_layout.cpp` → `crates/np-app/src/app/app_layout.rs`
 - [~] `src/app/app_lifecycle.cpp` → `crates/np-app/src/app/app_lifecycle.rs`
-- [ ] `src/app/app_lua_bridge.cpp` → `crates/np-app/src/app/app_lua_bridge.rs`
+- [x] `src/app/app_lua_bridge.cpp` → `crates/np-app/src/app/app_lua_bridge.rs`（宿主侧快照/搜索/打开/内联编辑已移植，脚本回调随引擎接入）
 - [ ] `src/app/app_lua_panel.cpp` → `crates/np-app/src/app/app_lua_panel.rs`
 - [ ] `src/app/app_lua_panel_render.cpp` → `crates/np-app/src/app/app_lua_panel_render.rs`
 - [~] `src/app/app_menu_icons.cpp` → `crates/np-app/src/app/app_menu_icons.rs`（改用 MenuItem 直建与现代菜单选项，HMENU 桥待移）

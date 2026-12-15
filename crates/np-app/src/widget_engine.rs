@@ -4,8 +4,11 @@
 //! currently hosts the package-management entry points used by settings and
 //! the app shell.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, OnceLock};
+
+use windows::Win32::Foundation::RECT;
 
 use crate::widget_package::{
     InstalledPackage, LegacyMigrationResult, LegacyPackage, PackageManifest, PackagePaths,
@@ -19,9 +22,53 @@ pub struct LuaWidget {
     pub package_id: String,
 }
 
+/// Legacy `LuaDesktopItemInfo`: one desktop entry handed to Lua scripts.
+#[derive(Clone, Debug, Default)]
+pub struct LuaDesktopItemInfo {
+    pub id: String,
+    pub title: String,
+    pub path: String,
+    pub source: String,
+    pub r#type: String,
+    pub selected: bool,
+}
+
+/// Legacy `LuaInlineTextEditRequest`: inline editor requested by a script.
+#[derive(Clone, Debug)]
+pub struct LuaInlineTextEditRequest {
+    pub widget_id: String,
+    pub storage_key: String,
+    pub text: String,
+    pub local_rect: RECT,
+    pub multiline: bool,
+    pub select_all: bool,
+    pub live_update: bool,
+    pub text_color: i32,
+    pub background_color: i32,
+    pub font_size: f32,
+}
+
+impl Default for LuaInlineTextEditRequest {
+    fn default() -> Self {
+        Self {
+            widget_id: String::new(),
+            storage_key: String::new(),
+            text: String::new(),
+            local_rect: RECT::default(),
+            multiline: false,
+            select_all: true,
+            live_update: false,
+            text_color: 0x000000,
+            background_color: 0xFFFFFF,
+            font_size: 15.0,
+        }
+    }
+}
+
 /// The widget engine.
 pub struct WidgetEngine {
     widgets: Vec<LuaWidget>,
+    storage: HashMap<String, String>,
 }
 
 impl Default for WidgetEngine {
@@ -35,12 +82,30 @@ impl WidgetEngine {
     pub fn new() -> Self {
         Self {
             widgets: Vec::new(),
+            storage: HashMap::new(),
         }
     }
 
     #[must_use]
     pub fn get_widgets(&self) -> &[LuaWidget] {
         &self.widgets
+    }
+
+    /// Legacy `RuntimeSetStorageValue` (host-side storage write-back).
+    pub fn runtime_set_storage_value(&mut self, widget_id: &str, key: &str, value: &str) {
+        if widget_id.is_empty() || key.is_empty() {
+            return;
+        }
+        self.storage
+            .insert(format!("{widget_id}\u{0}{key}"), value.to_owned());
+    }
+
+    /// Reads a value previously written by [`Self::runtime_set_storage_value`].
+    #[must_use]
+    pub fn runtime_storage_value(&self, widget_id: &str, key: &str) -> Option<&str> {
+        self.storage
+            .get(&format!("{widget_id}\u{0}{key}"))
+            .map(String::as_str)
     }
 
     pub fn unload_widget(&mut self, widget_id: &str) {
