@@ -43,6 +43,28 @@ impl DesktopApp {
         };
     }
 
+    /// Legacy `ConfigureModernMenuEventPump`.
+    pub(crate) fn configure_modern_menu_event_pump(&self, options: &mut MenuOptions) {
+        options.event_pump.scheduled_work_handle = self.scheduler.wait_handle();
+        let app_ptr = self.self_ptr.get();
+        if app_ptr.is_null() {
+            return;
+        }
+        options.event_pump.dispatch_scheduled_work = Some(Box::new(move || {
+            // SAFETY: the app outlives the modal menu loop and the pump runs
+            // on the same UI thread.
+            unsafe {
+                (*app_ptr).scheduler.dispatch_due();
+            }
+        }));
+        options.event_pump.flush_presentation = Some(Box::new(move || {
+            // SAFETY: same live-app invariant as above.
+            unsafe {
+                let _ = (*app_ptr).flush_pending_composition_commit();
+            }
+        }));
+    }
+
     /// Legacy `ShowModernMenu` for the Rust-owned menu item model.
     pub(crate) fn show_app_menu(&mut self, items: &[MenuItem], screen_point: POINT) -> MenuResult {
         let mut options = MenuOptions {
@@ -53,7 +75,7 @@ impl DesktopApp {
             appearance: Appearance::from_index(usize::try_from(self.menu_appearance_style).unwrap_or(0)),
             ..Default::default()
         };
-        options.event_pump.scheduled_work_handle = self.scheduler.wait_handle();
+        self.configure_modern_menu_event_pump(&mut options);
         modern_menu::show(items, options)
     }
 

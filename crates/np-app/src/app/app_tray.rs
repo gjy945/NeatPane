@@ -259,7 +259,7 @@ impl DesktopApp {
         if let Some(surface) = tray_surface {
             options.anchor_rect = surface;
         }
-        options.event_pump.scheduled_work_handle = self.scheduler.wait_handle();
+        self.configure_modern_menu_event_pump(&mut options);
         let result = modern_menu::show(&items, options);
         self.restore_desktop_window_layer();
 

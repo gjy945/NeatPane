@@ -719,7 +719,7 @@ impl DesktopApp {
             ),
             ..Default::default()
         };
-        options.event_pump.scheduled_work_handle = self.scheduler.wait_handle();
+        self.configure_modern_menu_event_pump(&mut options);
         let command = modern_menu::show(&items, options).command;
 
         self.apply_widget_menu_command(

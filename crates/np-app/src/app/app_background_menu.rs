@@ -434,7 +434,7 @@ fn build_menu_options(app: &DesktopApp, screen_point: POINT) -> MenuOptions {
         ),
         ..Default::default()
     };
-    options.event_pump.scheduled_work_handle = app.scheduler.wait_handle();
+    app.configure_modern_menu_event_pump(&mut options);
     options
 }
 
