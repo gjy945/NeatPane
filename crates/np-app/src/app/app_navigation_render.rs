@@ -66,12 +66,185 @@ impl DesktopApp {
     /// Whether the page-notify toast is currently visible.
     #[must_use]
     pub(crate) fn page_notify_active(&self) -> bool {
-        if self.page_notify_text.is_empty() {
+        self.page_notify_active && !self.page_notify_text.is_empty()
+    }
+
+    /// Legacy `GetPageNotifyBounds`.
+    #[must_use]
+    pub(crate) fn get_page_notify_bounds(&self) -> RECT {
+        let order = self.build_monitor_render_order();
+        let Some(&last_index) = order.last() else {
+            return RECT::default();
+        };
+        let Some(page) = self.grid_pages.get(last_index) else {
+            return RECT::default();
+        };
+        const PAD_X: f32 = 28.0;
+        const PAD_Y: f32 = 14.0;
+        let box_width = self.page_notify_text_metrics.width + PAD_X * 2.0;
+        let box_height = self.page_notify_text_metrics.height + PAD_Y * 2.0;
+        crate::utils::make_rect(
+            page.work_area.left + 20,
+            page.work_area.top + 20,
+            (page.work_area.left as f32 + 28.0 + box_width).ceil() as i32,
+            (page.work_area.top as f32 + 28.0 + box_height).ceil() as i32,
+        )
+    }
+
+    /// Legacy `ResetPageNotifyTextCache`.
+    pub(crate) fn reset_page_notify_text_cache(&mut self) {
+        self.reset_page_notify_animation_cache();
+        self.page_notify_text_layout = None;
+        self.page_notify_text_format = None;
+        self.page_notify_text_metrics = Default::default();
+    }
+
+    /// Legacy `ResetPageNotifyAnimationCache`.
+    pub(crate) fn reset_page_notify_animation_cache(&mut self) {
+        self.page_notify_compositor_driven = false;
+        DesktopApp::reset_composition_animation_overlay(&mut self.page_notify_animation_overlay);
+        self.page_notify_animation_render_cache.reset();
+        self.page_notify_animation_cache_rect = RECT::default();
+    }
+
+    /// Legacy `PreparePageNotifyAnimationCache`.
+    pub(crate) fn prepare_page_notify_animation_cache(&mut self) {
+        self.reset_page_notify_animation_cache();
+        let Some(device) = self.d2d_device.clone() else {
+            return;
+        };
+        if self.page_notify_text_layout.is_none() || !self.page_notify_active {
+            return;
+        }
+        let cache_rect = self.get_page_notify_bounds();
+        if crate::utils::is_rect_empty_rect(&cache_rect) {
+            return;
+        }
+        let width = (cache_rect.right - cache_rect.left).max(1) as u32;
+        let height = (cache_rect.bottom - cache_rect.top).max(1) as u32;
+        let app_ptr = self.self_ptr.get();
+        let mut cache = std::mem::take(&mut self.page_notify_animation_render_cache);
+        let ready = cache.ensure(
+            Some(&device),
+            windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_U { width, height },
+            1,
+            Some(&|cache_context| {
+                // SAFETY: drawing on the cache-owned context.
+                unsafe {
+                    cache_context.SetTransform(&windows_numerics::Matrix3x2::translation(
+                        -cache_rect.left as f32,
+                        -cache_rect.top as f32,
+                    ));
+                }
+                if !app_ptr.is_null() {
+                    // SAFETY: the app owns this frame; the closure runs
+                    // synchronously while the cache draw is active.
+                    unsafe { (*app_ptr).draw_page_notify(cache_context, false) };
+                }
+            }),
+        );
+        self.page_notify_animation_render_cache = cache;
+        if !ready {
+            self.page_notify_animation_cache_rect = RECT::default();
+            return;
+        }
+        let _ = DesktopApp::prepare_composition_animation_overlay(
+            &mut self.page_notify_animation_overlay,
+            self.dcomp_device.as_ref(),
+            self.dcomp_visual.as_ref(),
+            &self.page_notify_animation_render_cache,
+            cache_rect,
+        );
+        self.page_notify_animation_cache_rect = cache_rect;
+        self.brush_cache.borrow_mut().clear();
+        self.brush_cache_context.set(0);
+    }
+
+    /// Legacy `UpdatePageNotifyCompositionAnimation`.
+    pub(crate) fn update_page_notify_composition_animation(
+        &mut self,
+        opacity: f32,
+        commit: bool,
+    ) -> bool {
+        if !self.page_notify_animation_overlay.active {
             return false;
         }
-        // SAFETY: reads the system tick counter.
-        let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount() };
-        now.wrapping_sub(self.page_notify_start_tick) < PAGE_NOTIFY_VISIBLE_MS
+        let bounds = self.page_notify_animation_overlay.bounds;
+        let anchor = windows::Win32::Foundation::POINT {
+            x: (bounds.left + bounds.right) / 2,
+            y: (bounds.top + bounds.bottom) / 2,
+        };
+        if !DesktopApp::update_composition_animation_overlay(
+            &mut self.page_notify_animation_overlay,
+            1.0,
+            anchor,
+            opacity,
+            false,
+        ) {
+            return false;
+        }
+        !commit || self.commit_composition_animation_frame()
+    }
+
+    /// Legacy `PreparePageNotifyTextCache`.
+    pub(crate) fn prepare_page_notify_text_cache(&mut self) {
+        self.reset_page_notify_text_cache();
+        let Some(factory) = self.dwrite_factory.clone() else {
+            return;
+        };
+        if self.page_notify_text.is_empty() {
+            return;
+        }
+        let family = wide_z("Segoe UI");
+        let empty = wide_z("");
+        // SAFETY: plain DWrite text format creation.
+        let Ok(format) = (unsafe {
+            factory.CreateTextFormat(
+                PCWSTR(family.as_ptr()),
+                None,
+                DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                42.0,
+                PCWSTR(empty.as_ptr()),
+            )
+        }) else {
+            return;
+        };
+        // SAFETY: COM setters on a live text format.
+        unsafe {
+            let _ = format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+            let _ = format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            let _ = format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        }
+        let units: Vec<u16> = self.page_notify_text.encode_utf16().collect();
+        // SAFETY: plain DWrite layout creation.
+        let Ok(measured) = (unsafe { factory.CreateTextLayout(&units, &format, 2000.0, 200.0) })
+        else {
+            self.reset_page_notify_text_cache();
+            return;
+        };
+        let mut metrics = windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_METRICS::default();
+        // SAFETY: reads metrics from a live layout.
+        if unsafe { measured.GetMetrics(&mut metrics) }.is_err() {
+            self.reset_page_notify_text_cache();
+            return;
+        }
+        // SAFETY: plain DWrite layout creation.
+        let Ok(layout) = (unsafe {
+            factory.CreateTextLayout(
+                &units,
+                &format,
+                metrics.width.max(1.0),
+                metrics.height.max(1.0),
+            )
+        }) else {
+            self.reset_page_notify_text_cache();
+            return;
+        };
+        self.page_notify_text_format = Some(format);
+        self.page_notify_text_metrics = metrics;
+        self.page_notify_text_layout = Some(layout);
     }
 
     /// Legacy `DrawPageNavButtons`.
@@ -185,23 +358,35 @@ impl DesktopApp {
         }
     }
 
-    /// Legacy `DrawPageNotify` (static text; the composition animation overlay
-    /// lands with `app_composition_animation_overlay.rs`).
-    pub(crate) unsafe fn draw_page_notify(&mut self, context: &ID2D1DeviceContext) {
-        if !self.page_notify_active() || self.page_notify_text.is_empty() {
+    /// Legacy `DrawPageNotify`.
+    pub(crate) unsafe fn draw_page_notify(
+        &mut self,
+        context: &ID2D1DeviceContext,
+        apply_animation: bool,
+    ) {
+        if !self.page_notify_active() {
+            return;
+        }
+        if apply_animation && self.page_notify_animation_overlay.active {
             return;
         }
         // SAFETY: reads the system tick counter.
         let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount() };
         let elapsed = now.wrapping_sub(self.page_notify_start_tick);
-        let fade_ms = PAGE_NOTIFY_FADE_MS;
+        if apply_animation && elapsed >= PAGE_NOTIFY_VISIBLE_MS {
+            self.page_notify_active = false;
+            self.page_notify_text.clear();
+            self.reset_page_notify_text_cache();
+            return;
+        }
         let mut alpha = 1.0f32;
-        if self.page_notify_use_animation && elapsed < fade_ms {
-            alpha = elapsed as f32 / fade_ms as f32;
-        } else if self.page_notify_use_animation
-            && elapsed > PAGE_NOTIFY_VISIBLE_MS - fade_ms
+        if apply_animation && self.page_notify_use_animation && elapsed < PAGE_NOTIFY_FADE_MS {
+            alpha = elapsed as f32 / PAGE_NOTIFY_FADE_MS as f32;
+        } else if apply_animation
+            && self.page_notify_use_animation
+            && elapsed > PAGE_NOTIFY_VISIBLE_MS - PAGE_NOTIFY_FADE_MS
         {
-            alpha = (PAGE_NOTIFY_VISIBLE_MS - elapsed) as f32 / fade_ms as f32;
+            alpha = (PAGE_NOTIFY_VISIBLE_MS - elapsed) as f32 / PAGE_NOTIFY_FADE_MS as f32;
         }
         let alpha = alpha.clamp(0.0, 1.0);
 
@@ -209,42 +394,16 @@ impl DesktopApp {
         let Some(&last_index) = order.last() else {
             return;
         };
-        let page = self.grid_pages[last_index].clone();
-
-        let Some(factory) = self.dwrite_factory.as_ref() else {
+        let Some(page) = self.grid_pages.get(last_index).cloned() else {
             return;
         };
-        let family = wide_z("Segoe UI");
-        let empty = wide_z("");
-        let Ok(format) = (unsafe {
-            factory.CreateTextFormat(
-                PCWSTR(family.as_ptr()),
-                None,
-                DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                DWRITE_FONT_STYLE_NORMAL,
-                DWRITE_FONT_STRETCH_NORMAL,
-                42.0,
-                PCWSTR(empty.as_ptr()),
-            )
-        }) else {
-            return;
-        };
-        // SAFETY: COM setters on a live text format.
-        unsafe {
-            let _ = format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-            let _ = format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-            let _ = format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        if self.page_notify_text_layout.is_none() {
+            self.prepare_page_notify_text_cache();
         }
-        let units: Vec<u16> = self.page_notify_text.encode_utf16().collect();
-        let Ok(measured) = (unsafe { factory.CreateTextLayout(&units, &format, 2000.0, 200.0) })
-        else {
+        let Some(layout) = self.page_notify_text_layout.as_ref() else {
             return;
         };
-        let mut metrics = windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_METRICS::default();
-        // SAFETY: reads metrics from a live layout.
-        if unsafe { measured.GetMetrics(&mut metrics) }.is_err() {
-            return;
-        }
+        let metrics = self.page_notify_text_metrics;
 
         const PAD_X: f32 = 28.0;
         const PAD_Y: f32 = 14.0;
@@ -277,7 +436,7 @@ impl DesktopApp {
                         X: text_x + 2.0,
                         Y: text_y + 2.0,
                     },
-                    &measured,
+                    layout,
                     &shadow,
                     D2D1_DRAW_TEXT_OPTIONS_CLIP,
                 );
@@ -291,7 +450,7 @@ impl DesktopApp {
                         X: text_x,
                         Y: text_y,
                     },
-                    &measured,
+                    layout,
                     &text,
                     D2D1_DRAW_TEXT_OPTIONS_CLIP,
                 );

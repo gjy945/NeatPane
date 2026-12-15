@@ -634,7 +634,7 @@ impl DesktopApp {
 
         if !hidden_mode && !self.rendering_floating_dock {
             unsafe { self.draw_page_nav_buttons(context) };
-            unsafe { self.draw_page_notify(context) };
+            unsafe { self.draw_page_notify(context, true) };
         }
     }
 }

@@ -22,7 +22,7 @@
 ## app（111 个文件）
 
 - [~] `src/app/app.h`（声明，并入对应 `.rs`）
-- [~] `src/app/app_animation_scheduler.cpp` → `crates/np-app/src/app/app_animation_scheduler.rs`（弹窗/Dock 弹跳/指针恢复帧轨已移；Lua 面板/快速导航/翻页提示轨待对应套件）
+- [~] `src/app/app_animation_scheduler.cpp` → `crates/np-app/src/app/app_animation_scheduler.rs`（弹窗/Dock 弹跳/指针恢复/翻页提示帧轨已移；Lua 面板/快速导航轨待对应套件）
 - [~] `src/app/app_background_menu.cpp` → `crates/np-app/src/app/app_background_menu.rs`（背景右键菜单/显示设置/字符与间距/添加组件子菜单/网格调整/分页已移；组件预览浮窗待 component_preview 窗口套件）
 - [~] `src/app/app_bitmap_cache.cpp` → `crates/np-app/src/app/app_bitmap_cache.rs`（HBITMAP→D2D 位图缓存与美化入口已移）
 - [~] `src/app/app_clipboard_interaction.cpp` → `crates/np-app/src/app/app_clipboard_interaction.rs`（剪贴板复制/剪切/粘贴/删除完成；dock 弹窗与浮动 dock 分支待对应套件）
@@ -69,10 +69,10 @@
 - [ ] `src/app/app_lua_panel_render.cpp` → `crates/np-app/src/app/app_lua_panel_render.rs`
 - [~] `src/app/app_menu_icons.cpp` → `crates/np-app/src/app/app_menu_icons.rs`（改用 MenuItem 直建与现代菜单选项，HMENU 桥待移）
 - [~] `src/app/app_message_dispatch.cpp` → 并入 `desktop_app.rs` 的 `handle_message`（指针/键盘/滚轮/右键已移，Dock/Lua/快捷导航分支待移）
-- [~] `src/app/app_navigation_render.cpp` → `crates/np-app/src/app/app_navigation_render.rs`（翻页按钮与换页通知已移，动画叠加层待移）
+- [x] `src/app/app_navigation_render.cpp` → `crates/np-app/src/app/app_navigation_render.rs`（翻页按钮、换页通知、离屏快照与合成叠加动画完成）
 - [~] `src/app/app_ole_drop_routing.cpp` → `crates/np-app/src/app/app_ole_drop_routing.rs`（桌面表层/外部窗口判定、悬停点、效果选择与坐标转换完成；浮动 Dock/快捷导航/背景合成窗口归属待对应套件）
 - [~] `src/app/app_ole_drop_session.cpp` → `crates/np-app/src/app/app_ole_drop_session.rs`（自拖与外拖的进入/悬停/离开/放置、回收站与文件夹落地、Shell 交接完成、Dock 文件夹交接、外部 Dock 映射、Dock 拖出移除；Dock 文件夹弹窗刷新待弹窗套件）
-- [~] `src/app/app_overlay_render.cpp` → 并入 `app_navigation_render.rs`（翻页提示、隐藏图标/新增组件提示已移，动画缓存待移）
+- [x] `src/app/app_overlay_render.cpp` → 并入 `app_navigation_render.rs`（换页通知文本测量缓存、动画/淡出帧轨、隐藏图标与新增组件提示完成）
 - [~] `src/app/app_page_grid.cpp` → `crates/np-app/src/app/app_page_grid.rs`（页面映射/翻页/网格尺寸/首末屏锁定/引导组件/图标间距与字号字重设置已移）
 - [~] `src/app/app_paint.cpp` → 并入 `crates/np-app/src/app/app_graphics_device.rs`（合成表面绘制事务、局部更新裁剪、强制整帧收集、保留元素渲染完成；背景合成器 BeginFrame/EndFrame 随 desktop_backdrop_compositor 待移）
 - [~] `src/app/app_pointer_context.cpp` → `crates/np-app/src/app/app_pointer_context.rs`（翻页点击、Dock 命中、组件右键与集合弹窗右键分发已移；Dock 菜单与文件组标签分支待移）

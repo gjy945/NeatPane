@@ -745,10 +745,179 @@ impl DesktopApp {
 
     /// Legacy `ShowPageNotify`.
     pub(crate) fn show_page_notify(&mut self, text: String) {
+        if text.is_empty() {
+            return;
+        }
         self.page_notify_text = text;
+        self.prepare_page_notify_text_cache();
         // SAFETY: reads the system tick counter.
         self.page_notify_start_tick =
             unsafe { windows::Win32::System::SystemInformation::GetTickCount() };
+        self.page_notify_active = true;
+        self.page_notify_use_animation = crate::dock_launch_animation::system_animations_enabled();
+        if self.page_notify_use_animation {
+            self.prepare_page_notify_animation_cache();
+            let bounds = self.page_notify_animation_overlay.bounds;
+            let anchor = windows::Win32::Foundation::POINT {
+                x: (bounds.left + bounds.right) / 2,
+                y: (bounds.top + bounds.bottom) / 2,
+            };
+            let device = self.dcomp_device.clone();
+            self.page_notify_compositor_driven =
+                DesktopApp::animate_composition_animation_overlay(
+                    &mut self.page_notify_animation_overlay,
+                    device.as_ref(),
+                    1.0,
+                    1.0,
+                    anchor,
+                    0.0,
+                    1.0,
+                    crate::constants::PAGE_NOTIFY_FADE_MS,
+                );
+            if self.page_notify_compositor_driven {
+                let _ = self.commit_composition_animation_frame();
+            } else {
+                let _ = self.update_page_notify_composition_animation(0.0, false);
+            }
+        } else {
+            self.reset_page_notify_animation_cache();
+        }
+        if self.page_notify_fade_out_token != 0 {
+            self.scheduler.cancel(self.page_notify_fade_out_token);
+        }
+        let wake_delay = if self.page_notify_use_animation {
+            crate::constants::PAGE_NOTIFY_VISIBLE_MS - crate::constants::PAGE_NOTIFY_FADE_MS
+        } else {
+            crate::constants::PAGE_NOTIFY_VISIBLE_MS
+        };
+        let app_ptr = self.self_ptr.get();
+        if app_ptr.is_null() {
+            return;
+        }
+        let token = self.scheduler.schedule_once(
+            wake_delay,
+            Some(Box::new(move |token| {
+                // SAFETY: `self_ptr` is set once after boxing and never moves.
+                let app = unsafe { &mut *app_ptr };
+                if app.page_notify_fade_out_token == token {
+                    app.page_notify_fade_out_token = 0;
+                }
+                if !app.page_notify_active {
+                    return;
+                }
+                if app.page_notify_use_animation {
+                    if app.page_notify_compositor_driven {
+                        let bounds = app.page_notify_animation_overlay.bounds;
+                        let anchor = windows::Win32::Foundation::POINT {
+                            x: (bounds.left + bounds.right) / 2,
+                            y: (bounds.top + bounds.bottom) / 2,
+                        };
+                        let device = app.dcomp_device.clone();
+                        if DesktopApp::animate_composition_animation_overlay(
+                            &mut app.page_notify_animation_overlay,
+                            device.as_ref(),
+                            1.0,
+                            1.0,
+                            anchor,
+                            1.0,
+                            0.0,
+                            crate::constants::PAGE_NOTIFY_FADE_MS,
+                        ) && app.commit_composition_animation_frame()
+                        {
+                            app.page_notify_fade_out_token = app.scheduler.schedule_once(
+                                crate::constants::PAGE_NOTIFY_FADE_MS + 2,
+                                Some(Box::new(move |completion_token| {
+                                    // SAFETY: `self_ptr` is stable for the loop.
+                                    let app = unsafe { &mut *app_ptr };
+                                    if app.page_notify_fade_out_token != completion_token {
+                                        return;
+                                    }
+                                    app.page_notify_fade_out_token = 0;
+                                    if !app.page_notify_active {
+                                        return;
+                                    }
+                                    let dirty = app.get_page_notify_bounds();
+                                    app.page_notify_active = false;
+                                    app.page_notify_text.clear();
+                                    app.reset_page_notify_text_cache();
+                                    if !app.hwnd.0.is_null()
+                                        && unsafe {
+                                            windows::Win32::UI::WindowsAndMessaging::IsWindow(
+                                                Some(app.hwnd),
+                                            )
+                                            .as_bool()
+                                        }
+                                    {
+                                        let rect = if crate::utils::is_rect_empty_rect(&dirty) {
+                                            None
+                                        } else {
+                                            Some(&dirty as *const windows::Win32::Foundation::RECT)
+                                        };
+                                        // SAFETY: plain invalidation of the overlay window.
+                                        let _ = unsafe {
+                                            windows::Win32::Graphics::Gdi::InvalidateRect(
+                                                Some(app.hwnd),
+                                                rect,
+                                                false,
+                                            )
+                                        };
+                                    }
+                                })),
+                            );
+                            if app.page_notify_fade_out_token != 0 {
+                                return;
+                            }
+                            app.page_notify_compositor_driven = false;
+                        }
+                        app.page_notify_compositor_driven = false;
+                    }
+                    app.ensure_ui_animation_frame();
+                    return;
+                }
+                let dirty = app.get_page_notify_bounds();
+                app.page_notify_active = false;
+                app.page_notify_text.clear();
+                app.reset_page_notify_text_cache();
+                if !app.hwnd.0.is_null()
+                    && unsafe {
+                        windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(app.hwnd)).as_bool()
+                    }
+                {
+                    let rect = if crate::utils::is_rect_empty_rect(&dirty) {
+                        None
+                    } else {
+                        Some(&dirty as *const windows::Win32::Foundation::RECT)
+                    };
+                    // SAFETY: plain invalidation of the overlay window.
+                    let _ = unsafe {
+                        windows::Win32::Graphics::Gdi::InvalidateRect(
+                            Some(app.hwnd),
+                            rect,
+                            false,
+                        )
+                    };
+                }
+            })),
+        );
+        if token == 0 && self.page_notify_use_animation {
+            self.page_notify_compositor_driven = false;
+        }
+        self.page_notify_fade_out_token = token;
+        if self.page_notify_use_animation && !self.page_notify_compositor_driven {
+            self.ensure_ui_animation_frame();
+        }
+        if !self.hwnd.0.is_null() {
+            let dirty = self.get_page_notify_bounds();
+            let rect = if crate::utils::is_rect_empty_rect(&dirty) {
+                None
+            } else {
+                Some(&dirty as *const windows::Win32::Foundation::RECT)
+            };
+            // SAFETY: plain invalidation of the overlay window.
+            let _ = unsafe {
+                windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), rect, false)
+            };
+        }
     }
 
     /// Legacy `AddNewPage`.

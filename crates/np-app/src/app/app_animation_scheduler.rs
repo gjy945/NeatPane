@@ -13,6 +13,111 @@ impl DesktopApp {
         self.ensure_popup_animation_frame();
         self.ensure_pointer_recovery_frame();
         self.ensure_dock_bounce_animation_frame();
+        self.ensure_page_notify_animation_frame();
+    }
+
+    /// Page-notify fade track of legacy `EnsureUiAnimationFrame`.
+    fn ensure_page_notify_animation_frame(&mut self) {
+        if self.page_notify_animation_frame_token != 0 {
+            return;
+        }
+        // SAFETY: reads the system tick counter.
+        let elapsed = if self.page_notify_active {
+            unsafe { windows::Win32::System::SystemInformation::GetTickCount() }
+                .wrapping_sub(self.page_notify_start_tick)
+        } else {
+            0
+        };
+        let fade_window = crate::constants::PAGE_NOTIFY_FADE_MS
+            ..crate::constants::PAGE_NOTIFY_VISIBLE_MS - crate::constants::PAGE_NOTIFY_FADE_MS;
+        let fade_active = self.page_notify_active
+            && !self.page_notify_compositor_driven
+            && !fade_window.contains(&elapsed);
+        if !fade_active {
+            return;
+        }
+        let app_ptr = self.self_ptr.get();
+        if app_ptr.is_null() {
+            return;
+        }
+        let token = self.scheduler.start_animation(
+            UiAnimationSurface::Desktop,
+            Some(Box::new(move |_now_milliseconds| {
+                // SAFETY: `self_ptr` is set once after boxing and never moves.
+                let app = unsafe { &mut *app_ptr };
+                if !app.page_notify_active || app.page_notify_compositor_driven {
+                    app.page_notify_animation_frame_token = 0;
+                    return false;
+                }
+
+                // SAFETY: reads the system tick counter.
+                let elapsed = unsafe { windows::Win32::System::SystemInformation::GetTickCount() }
+                    .wrapping_sub(app.page_notify_start_tick);
+                let dirty = app.get_page_notify_bounds();
+                if elapsed >= crate::constants::PAGE_NOTIFY_VISIBLE_MS {
+                    app.page_notify_active = false;
+                    app.page_notify_text.clear();
+                    app.reset_page_notify_text_cache();
+                    if !app.hwnd.0.is_null()
+                        && unsafe {
+                            windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(app.hwnd))
+                                .as_bool()
+                        }
+                    {
+                        let rect = if crate::utils::is_rect_empty_rect(&dirty) {
+                            None
+                        } else {
+                            Some(&dirty as *const windows::Win32::Foundation::RECT)
+                        };
+                        // SAFETY: plain invalidation of the overlay window.
+                        let _ = unsafe {
+                            InvalidateRect(Some(app.hwnd), rect, false)
+                        };
+                    }
+                } else if !app.hwnd.0.is_null() {
+                    let fade_ms = crate::constants::PAGE_NOTIFY_FADE_MS;
+                    let opacity = if elapsed < fade_ms {
+                        elapsed as f32 / fade_ms as f32
+                    } else if elapsed >= crate::constants::PAGE_NOTIFY_VISIBLE_MS - fade_ms {
+                        (crate::constants::PAGE_NOTIFY_VISIBLE_MS - elapsed) as f32 / fade_ms as f32
+                    } else {
+                        1.0
+                    };
+                    if app.update_page_notify_composition_animation(opacity, false) {
+                        let _ = app.commit_composition_animation_frame();
+                    } else {
+                        let rect = if crate::utils::is_rect_empty_rect(&dirty) {
+                            None
+                        } else {
+                            Some(&dirty as *const windows::Win32::Foundation::RECT)
+                        };
+                        // SAFETY: plain invalidation of the overlay window.
+                        let _ = unsafe {
+                            InvalidateRect(Some(app.hwnd), rect, false)
+                        };
+                    }
+                }
+
+                // SAFETY: reads the system tick counter.
+                let current_elapsed = if app.page_notify_active {
+                    unsafe { windows::Win32::System::SystemInformation::GetTickCount() }
+                        .wrapping_sub(app.page_notify_start_tick)
+                } else {
+                    0
+                };
+                let fade_window = crate::constants::PAGE_NOTIFY_FADE_MS
+                    ..crate::constants::PAGE_NOTIFY_VISIBLE_MS
+                        - crate::constants::PAGE_NOTIFY_FADE_MS;
+                let keep = app.page_notify_active
+                    && !app.page_notify_compositor_driven
+                    && !fade_window.contains(&current_elapsed);
+                if !keep {
+                    app.page_notify_animation_frame_token = 0;
+                }
+                keep
+            })),
+        );
+        self.page_notify_animation_frame_token = token;
     }
 
     /// Dock launch-bounce track of legacy `EnsureUiAnimationFrame`.
@@ -152,6 +257,10 @@ impl DesktopApp {
         if self.dock_bounce_animation_frame_token != 0 {
             self.scheduler.cancel(self.dock_bounce_animation_frame_token);
             self.dock_bounce_animation_frame_token = 0;
+        }
+        if self.page_notify_animation_frame_token != 0 {
+            self.scheduler.cancel(self.page_notify_animation_frame_token);
+            self.page_notify_animation_frame_token = 0;
         }
     }
 }
