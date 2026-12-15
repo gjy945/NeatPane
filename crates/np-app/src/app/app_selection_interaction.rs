@@ -3,8 +3,10 @@
 use windows::Win32::Foundation::{POINT, RECT};
 
 use crate::app::desktop_app::DesktopApp;
+use crate::core::item::Item;
 use crate::types::{DesktopWidgetType, GridCell, GridSpan};
 use crate::utils::to_upper_invariant;
+use crate::widgets::widget_base::WidgetInstance;
 
 fn rects_intersect(a: &RECT, b: &RECT) -> bool {
     a.left.max(b.left) < a.right.min(b.right) && a.top.max(b.top) < a.bottom.min(b.bottom)
@@ -197,6 +199,42 @@ impl DesktopApp {
         }
     }
 
+    /// Legacy `GetMarqueeScrollOffset`.
+    #[must_use]
+    pub(crate) fn get_marquee_scroll_offset(&self) -> i32 {
+        if self.marquee_widget_index >= self.widgets.len() {
+            return 0;
+        }
+        if self.popup_widget_index == self.marquee_widget_index {
+            return self.popup_scroll_offset;
+        }
+        let data_ptr = &self.widgets[self.marquee_widget_index] as *const _ as *mut crate::types::DesktopWidget;
+        for instance in &self.widget_instances {
+            if instance.widget_data() != Some(data_ptr) {
+                continue;
+            }
+            return match &**instance {
+                WidgetInstance::Collection(widget) => {
+                    widget.scrolling.scroll_offset(widget.scroll_max_offset())
+                }
+                WidgetInstance::CollectionGroup(widget) => {
+                    widget.scrolling.scroll_offset(widget.max_scroll_offset())
+                }
+                WidgetInstance::FileGroup(widget) => {
+                    widget.scrolling.scroll_offset(widget.max_scroll_offset())
+                }
+                WidgetInstance::FileCategories(widget) => {
+                    widget.scrolling.scroll_offset(widget.max_scroll_offset())
+                }
+                WidgetInstance::FolderMapping(widget) => {
+                    widget.scrolling.scroll_offset(widget.max_scroll_offset())
+                }
+                WidgetInstance::LuaScript(_) | WidgetInstance::Guide(_) => 0,
+            };
+        }
+        0
+    }
+
     /// Legacy `GetMarqueeViewportRect`.
     #[must_use]
     pub(crate) fn get_marquee_viewport_rect(&self) -> RECT {
@@ -210,43 +248,91 @@ impl DesktopApp {
             }
             return client;
         }
-        self.widgets[self.marquee_widget_index].bounds
+        if self.popup_widget_index == self.marquee_widget_index {
+            let popup = self.get_collection_popup_rect(&self.widgets[self.popup_widget_index]);
+            return Self::get_collection_popup_content_rect(popup);
+        }
+        let data_ptr = &self.widgets[self.marquee_widget_index] as *const _ as *mut crate::types::DesktopWidget;
+        for instance in &self.widget_instances {
+            if instance.widget_data() != Some(data_ptr) {
+                continue;
+            }
+            return match &**instance {
+                WidgetInstance::Collection(widget) => widget.content_viewport_rect(),
+                WidgetInstance::CollectionGroup(widget) => widget.content_viewport_rect(),
+                WidgetInstance::FileGroup(widget) => widget.content_viewport_rect(),
+                WidgetInstance::FileCategories(widget) => widget.content_viewport_rect(),
+                WidgetInstance::FolderMapping(widget) => widget.content_viewport_rect(),
+                WidgetInstance::Guide(widget) => widget.container.body_rect(),
+                WidgetInstance::LuaScript(_) => RECT::default(),
+            };
+        }
+        RECT::default()
     }
 
     /// Legacy `UpdateMarqueeSelection` (desktop and widget body layers).
     pub(crate) fn update_marquee_selection(&mut self, current: POINT) {
         if self.marquee_widget_index < self.widgets.len() {
+            let current_scroll = self.get_marquee_scroll_offset();
             let viewport = self.get_marquee_viewport_rect();
-            let anchor = POINT {
+            let content_anchor = POINT {
                 x: self.marquee_anchor_point.x,
-                y: self.marquee_anchor_point.y,
+                y: self.marquee_anchor_point.y + self.marquee_initial_scroll_offset,
             };
-            let current = POINT {
+            let content_current = POINT {
                 x: current.x.clamp(viewport.left, viewport.right),
-                y: current.y.clamp(viewport.top, viewport.bottom),
+                y: current.y.clamp(viewport.top, viewport.bottom) + current_scroll,
             };
-            let content_selection = normalize_rect(anchor, current);
-            self.marquee_rect = content_selection;
-            let widget_index = self.marquee_widget_index;
-            let keys = self.widgets[widget_index].item_keys.clone();
-            let widget_bounds = self.widgets[widget_index].bounds;
-            for key in keys {
-                let Some(item_index) = self.find_item_index_by_key(&key) else {
-                    continue;
-                };
-                let item_bounds = self.items[item_index].bounds;
-                let icon_rect = self.get_item_icon_rect(item_bounds);
-                let selection = RECT {
-                    left: icon_rect.left,
-                    top: item_bounds.top,
-                    right: icon_rect.right,
-                    bottom: item_bounds.bottom,
-                };
-                if selection.left < widget_bounds.left {
-                    continue;
+            let content_selection = normalize_rect(content_anchor, content_current);
+            self.marquee_rect = RECT {
+                left: content_selection.left,
+                right: content_selection.right,
+                top: content_selection.top - current_scroll,
+                bottom: content_selection.bottom - current_scroll,
+            };
+            if self.popup_widget_index == self.marquee_widget_index {
+                let widget = &self.widgets[self.popup_widget_index];
+                let popup = self.get_collection_popup_rect(widget);
+                let popup_keys = Self::get_popup_item_keys(widget);
+                let mut selections = Vec::new();
+                for (index, key) in popup_keys.iter().enumerate() {
+                    let mut item_rect = self.get_collection_popup_item_rect(popup, index);
+                    item_rect.top += current_scroll;
+                    item_rect.bottom += current_scroll;
+                    let Some(item_index) = self.find_item_index_by_key(key) else {
+                        continue;
+                    };
+                    selections.push((item_index, rects_intersect(&item_rect, &content_selection)));
                 }
-                self.items[item_index].selected =
-                    rects_intersect(&selection, &content_selection);
+                for (item_index, selected) in selections {
+                    self.items[item_index].selected = selected;
+                }
+            } else {
+                let data_ptr = &self.widgets[self.marquee_widget_index] as *const _ as *mut crate::types::DesktopWidget;
+                for instance in &self.widget_instances {
+                    if instance.widget_data() != Some(data_ptr) {
+                        continue;
+                    }
+                    match &**instance {
+                        WidgetInstance::Collection(widget) => {
+                            widget.apply_marquee_selection(content_selection);
+                        }
+                        WidgetInstance::CollectionGroup(widget) => {
+                            widget.apply_marquee_selection(content_selection);
+                        }
+                        WidgetInstance::FileGroup(widget) => {
+                            widget.apply_marquee_selection(content_selection);
+                        }
+                        WidgetInstance::FileCategories(widget) => {
+                            widget.apply_marquee_selection(content_selection);
+                        }
+                        WidgetInstance::FolderMapping(widget) => {
+                            widget.apply_marquee_selection(content_selection);
+                        }
+                        WidgetInstance::LuaScript(_) | WidgetInstance::Guide(_) => {}
+                    }
+                    break;
+                }
             }
             return;
         }
