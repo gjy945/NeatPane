@@ -29,9 +29,6 @@ use windows::Win32::Storage::FileSystem::{
     FILE_END, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, MOVEFILE_REPLACE_EXISTING,
     MOVEFILE_WRITE_THROUGH, OPEN_ALWAYS,
 };
-use windows::Win32::System::LibraryLoader::{
-    FindResourceW, GetModuleHandleW, LoadResource, LockResource, SizeofResource,
-};
 use windows::Win32::System::Registry::{
     REG_OPTION_NON_VOLATILE, RegCloseKey, RegCreateKeyExW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY,
     HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_QUERY_VALUE, KEY_READ, KEY_WOW64_64KEY, KEY_WRITE,
@@ -47,9 +44,10 @@ use windows::Win32::UI::Shell::{
     SHIL_EXTRALARGE, SHIL_JUMBO, SHIL_LARGE, SIIGBF_ICONONLY, SIIGBF_RESIZETOFIT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CharUpperBuffW, DestroyIcon, DrawIconEx, EnumWindows, FindWindowExW, FindWindowW, GetShellWindow,
-    GetWindowThreadProcessId, LoadImageW, RemovePropW, SendMessageTimeoutW, ShowWindow, DI_NORMAL,
-    IMAGE_ICON, LR_DEFAULTSIZE, MONITORINFOF_PRIMARY, SMTO_NORMAL, SW_SHOW,
+    CharUpperBuffW, CreateIconFromResourceEx, DestroyIcon, DrawIconEx, EnumWindows, FindWindowExW,
+    FindWindowW, GetShellWindow, GetSystemMetrics, GetWindowThreadProcessId,
+    LookupIconIdFromDirectoryEx, RemovePropW, SendMessageTimeoutW, ShowWindow, DI_NORMAL, HICON,
+    LR_DEFAULTCOLOR, MONITORINFOF_PRIMARY, SM_CXSMICON, SM_CYSMICON, SMTO_NORMAL, SW_SHOW,
 };
 
 use crate::constants::{
@@ -59,7 +57,7 @@ use crate::constants::{
 };
 use crate::data_paths::get_data_file_path;
 use crate::desktop_window_discovery_rules::is_explorer_desktop_view_process;
-use crate::resource::{IDI_APPICON, IDR_FA_FONT, IDR_FLUENT_REGULAR_FONT};
+use crate::resource::{IDR_FA_FONT, IDR_FLUENT_REGULAR_FONT};
 use crate::types::{DefViewSearch, DesktopWindows, GridPage, MonitorEnumContext};
 
 // ============================================================================
@@ -189,44 +187,65 @@ pub unsafe extern "system" fn enum_grid_page_monitor_proc(
 // 资源加载函数
 // ============================================================================
 
-/// Loads the application icon (`IDI_APPICON`, 32x32) from the module resources.
-pub fn load_app_icon() -> Option<windows::Win32::UI::WindowsAndMessaging::HICON> {
-    // SAFETY: module handle and integer resource id follow the documented contract.
-    let instance = unsafe { GetModuleHandleW(PCWSTR::null()) }.ok().map(|module| windows::Win32::Foundation::HINSTANCE(module.0));
-    let handle = unsafe {
-        LoadImageW(
-            instance,
-            PCWSTR(IDI_APPICON as usize as *const u16),
-            IMAGE_ICON,
-            32,
-            32,
-            LR_DEFAULTSIZE,
+// 旧版通过 `resource.rc` 把字体与图标编译进 exe；Rust 侧没有资源脚本，
+// 直接 `include_bytes!` 内嵌同一批文件，效果一致。
+const FA_FONT_BYTES: &[u8] = include_bytes!("../assets/fonts/fa-solid-900.ttf");
+const FLUENT_FONT_BYTES: &[u8] = include_bytes!("../assets/fonts/FluentSystemIcons-Regular.ttf");
+const APP_ICON_BYTES: &[u8] = include_bytes!("../assets/icons/icon.ico");
+const APP_ICON_SMALL_BYTES: &[u8] = include_bytes!("../assets/icons/icon_small.ico");
+
+fn icon_from_ico_bytes(ico: &'static [u8], cx: i32, cy: i32) -> Option<HICON> {
+    // SAFETY: `ico` is the full ICO directory+image data; the offset returned by
+    // `LookupIconIdFromDirectoryEx` is a byte offset into it, so the remaining
+    // slice is a single icon image for `CreateIconFromResourceEx`.
+    unsafe {
+        let offset = LookupIconIdFromDirectoryEx(ico.as_ptr(), true, cx, cy, LR_DEFAULTCOLOR);
+        let offset = usize::try_from(offset).ok()?;
+        if offset >= ico.len() {
+            return None;
+        }
+        CreateIconFromResourceEx(
+            &ico[offset..],
+            true,
+            0x0003_0000,
+            cx,
+            cy,
+            LR_DEFAULTCOLOR,
         )
-    };
-    handle
         .ok()
-        .map(|handle| windows::Win32::UI::WindowsAndMessaging::HICON(handle.0))
+    }
+}
+
+/// Loads the application icon (32x32) from the embedded ICO data.
+pub fn load_app_icon() -> Option<HICON> {
+    icon_from_ico_bytes(APP_ICON_BYTES, 32, 32)
+}
+
+/// Loads the tray icon at the system small-icon size from embedded ICO data.
+pub fn load_app_icon_small() -> Option<HICON> {
+    // SAFETY: plain metric query.
+    let cx = unsafe { GetSystemMetrics(SM_CXSMICON) };
+    let cy = unsafe { GetSystemMetrics(SM_CYSMICON) };
+    icon_from_ico_bytes(APP_ICON_SMALL_BYTES, cx, cy)
+}
+
+fn embedded_font_bytes(resource_id: u32) -> Option<&'static [u8]> {
+    match resource_id {
+        IDR_FA_FONT => Some(FA_FONT_BYTES),
+        IDR_FLUENT_REGULAR_FONT => Some(FLUENT_FONT_BYTES),
+        _ => None,
+    }
 }
 
 unsafe fn load_embedded_font(resource_id: u32) -> Option<HANDLE> {
-    let module = GetModuleHandleW(PCWSTR::null()).ok();
-    let resource = FindResourceW(
-        module,
-        PCWSTR(resource_id as usize as *const u16),
-        PCWSTR(0x800A as *const u16), // RT_RCDATA
-    );
-    if resource.0.is_null() {
-        return None;
-    }
-    let loaded = LoadResource(module, resource).ok()?;
-    let data = LockResource(loaded);
-    let size = SizeofResource(module, resource);
-    if data.is_null() || size == 0 {
-        return None;
-    }
-
+    let bytes = embedded_font_bytes(resource_id)?;
     let count = 0u32;
-    let font_handle = AddFontMemResourceEx(data, size, None, &count);
+    let font_handle = AddFontMemResourceEx(
+        bytes.as_ptr().cast(),
+        bytes.len() as u32,
+        None,
+        &count,
+    );
     if font_handle.0.is_null() {
         None
     } else {
@@ -243,25 +262,8 @@ pub fn load_fluent_system_icons_regular() -> Option<HANDLE> {
 }
 
 fn embedded_font_data(resource_id: u32) -> Option<(*const c_void, u32)> {
-    // SAFETY: module handle and resource lookup follow the documented contract.
-    unsafe {
-        let module = GetModuleHandleW(PCWSTR::null()).ok();
-        let resource = FindResourceW(
-            module,
-            PCWSTR(resource_id as usize as *const u16),
-            PCWSTR(0x800A as *const u16),
-        );
-        if resource.0.is_null() {
-            return None;
-        }
-        let loaded = LoadResource(module, resource).ok()?;
-        let data = LockResource(loaded);
-        let size = SizeofResource(module, resource);
-        if data.is_null() || size == 0 {
-            return None;
-        }
-        Some((data.cast_const(), size))
-    }
+    let bytes = embedded_font_bytes(resource_id)?;
+    Some((bytes.as_ptr().cast(), bytes.len() as u32))
 }
 
 fn build_memory_font_collection(

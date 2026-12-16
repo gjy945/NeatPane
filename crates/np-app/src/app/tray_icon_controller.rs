@@ -1,19 +1,15 @@
 //! Port of the legacy `src/app/tray_icon_controller.h` / `src/app/tray_icon_controller.cpp`.
 
-use windows::core::PCWSTR;
-use windows::Win32::Foundation::{HANDLE, HINSTANCE, HWND, LPARAM};
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::Foundation::{HANDLE, HWND, LPARAM};
 use windows::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_INFO, NIM_ADD,
     NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NOTIFYICONDATAW, NOTIFYICON_VERSION_4,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    DestroyIcon, GetSystemMetrics, IsWindow, LoadImageW, HICON, IMAGE_FLAGS, IMAGE_ICON,
-    SM_CXSMICON, SM_CYSMICON, WM_CONTEXTMENU, WM_LBUTTONDBLCLK, WM_RBUTTONUP,
+    DestroyIcon, IsWindow, HICON, WM_CONTEXTMENU, WM_LBUTTONDBLCLK, WM_RBUTTONUP,
 };
 
 use crate::constants::{TRAY_CALLBACK_MESSAGE, TRAY_ICON_ID};
-use crate::resource::IDI_APPICON_SMALL;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayCallbackAction {
@@ -49,23 +45,7 @@ impl TrayIconController {
         }
 
         if self.icon.is_none() {
-            // SAFETY: `IDI_APPICON_SMALL` is an integer resource identifier in the module image.
-            let module = unsafe { GetModuleHandleW(PCWSTR::null()) }.ok();
-            let instance = module.map(|module| HINSTANCE(module.0));
-            // SAFETY: all arguments follow `LoadImageW`'s documented contract.
-            let loaded = unsafe {
-                LoadImageW(
-                    instance,
-                    PCWSTR(IDI_APPICON_SMALL as usize as *const u16),
-                    IMAGE_ICON,
-                    GetSystemMetrics(SM_CXSMICON),
-                    GetSystemMetrics(SM_CYSMICON),
-                    IMAGE_FLAGS(0),
-                )
-            };
-            if let Ok(handle) = loaded {
-                self.icon = Some(HICON(handle.0));
-            }
+            self.icon = crate::utils::load_app_icon_small();
         }
 
         let mut data = NOTIFYICONDATAW {
