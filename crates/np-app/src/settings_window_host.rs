@@ -16,20 +16,17 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
 use windows::Win32::System::Threading::GetCurrentProcess;
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
-use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::WindowsAndMessaging::{
-    BringWindowToTop, CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect,
-    GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, IsIconic, KillTimer, RegisterClassExW,
-    SendMessageW, SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW,
-    ShowWindow, CREATESTRUCTW, CW_USEDEFAULT, GWLP_USERDATA, ICON_BIG, ICON_SMALL, IDC_ARROW,
-    MINMAXINFO, SIZE_MINIMIZED, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_RESTORE, SW_SHOW,
-    SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, WM_CLOSE, WM_DESTROY, WM_DPICHANGED,
-    WM_GETMINMAXINFO, WM_NCCREATE, WM_SETICON, WM_SIZE, WM_TIMER, WNDCLASSEXW, WS_EX_APPWINDOW,
-    WS_OVERLAPPEDWINDOW,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetSystemMetrics,
+    GetWindowLongPtrW, GetWindowRect, KillTimer, RegisterClassExW, SendMessageW, SetTimer,
+    SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, CREATESTRUCTW, CW_USEDEFAULT,
+    GWLP_USERDATA, ICON_BIG, ICON_SMALL, IDC_ARROW, MINMAXINFO, SIZE_MINIMIZED, SM_CXSCREEN,
+    SM_CYSCREEN, SW_HIDE, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, WM_CLOSE, WM_DESTROY,
+    WM_DPICHANGED, WM_GETMINMAXINFO, WM_NCCREATE, WM_SETICON, WM_SIZE, WM_TIMER, WNDCLASSEXW,
+    WS_EX_APPWINDOW, WS_OVERLAPPEDWINDOW,
 };
 
 use crate::category_settings::{get_category_settings_path, load_category_settings};
-use crate::data_paths::get_data_directory_path;
 use crate::deployment_context::is_packaged;
 use crate::dock_settings::{
     get_dock_settings_path, is_system_taskbar_alignment_centered,
@@ -54,7 +51,7 @@ pub(crate) const SETTINGS_WINDOW_CLASS_NAME: &str = "NeatPaneSettingsWindow";
 /// Legacy `kSettingsRefreshTimerId`.
 pub(crate) const SETTINGS_REFRESH_TIMER_ID: usize = 1;
 /// Legacy `kSettingsRefreshIntervalMs`.
-const SETTINGS_REFRESH_INTERVAL_MS: u32 = 500;
+const SETTINGS_REFRESH_INTERVAL_MS: u32 = 1000;
 
 fn wide_z(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
@@ -223,26 +220,24 @@ impl SettingsWindow {
         }
 
         if self.web_ui_.is_none() {
-            let user_data_directory = get_data_directory_path().join("webview");
-            let user_data = user_data_directory.to_string_lossy().into_owned();
-            // 必须先放入结构体再 create：WebView2 回调保存的是
-            // WebSettingsBridge 的地址，若 create 的是随后被移走的栈上临时值，
-            // 回调就会通过悬垂指针访问已复用的内存（misaligned panic）。
+            // Headless 模式：命令注册表保留，界面由 Slint 设置窗口直接分发，
+            // 不再创建 WebView2 及其浏览器进程。
             self.web_ui_ = Some(WebSettingsBridge::new());
             let created = self
                 .web_ui_
                 .as_mut()
-                .is_some_and(|web_ui| web_ui.create(self.hwnd_, &user_data));
+                .is_some_and(WebSettingsBridge::create_headless);
             if created {
                 self.register_web_settings_commands();
+                self.register_slint_commands();
                 write_diagnostic_log_entry(
-                    "[settings] web UI ready (WebView2)",
+                    "[settings] Slint UI ready",
                     DiagnosticLogLevel::Info,
                 );
             } else {
                 self.web_ui_ = None;
                 write_diagnostic_log_entry(
-                    "[settings] web UI unavailable",
+                    "[settings] Slint UI unavailable",
                     DiagnosticLogLevel::Error,
                 );
             }
@@ -251,18 +246,20 @@ impl SettingsWindow {
         self.dock_settings_.system_taskbar_auto_hide = is_system_taskbar_auto_hide_enabled();
         self.dock_settings_.system_taskbar_alignment =
             i32::from(is_system_taskbar_alignment_centered());
-        let iconic = unsafe { IsIconic(self.hwnd_) }.as_bool();
+        // 宿主窗口始终隐藏；可见窗口由 Slint UI 线程按需创建。
         unsafe {
-            let _ = ShowWindow(self.hwnd_, if iconic { SW_RESTORE } else { SW_SHOW });
             SetTimer(
                 Some(self.hwnd_),
                 SETTINGS_REFRESH_TIMER_ID,
                 SETTINGS_REFRESH_INTERVAL_MS,
                 None,
             );
-            let _ = BringWindowToTop(self.hwnd_);
-            let _ = SetForegroundWindow(self.hwnd_);
-            let _ = SetFocus(Some(self.hwnd_));
+        }
+        if !crate::settings_slint::open(self.hwnd_) {
+            write_diagnostic_log_entry(
+                "[settings] failed to open Slint window",
+                DiagnosticLogLevel::Error,
+            );
         }
         self.render_requested_ = true;
     }
@@ -330,6 +327,7 @@ impl SettingsWindow {
             self.category_settings_dirty_ = false;
             self.category_settings_save_requested_ = false;
         }
+        crate::settings_slint::close();
         self.web_ui_ = None;
         if !self.hwnd_.0.is_null() {
             unsafe {
@@ -535,6 +533,25 @@ unsafe extern "system" fn settings_window_proc(
     };
 
     match message {
+        crate::settings_slint::SLINT_REQUEST_MESSAGE => {
+            // SAFETY: wparam owns the boxed request frame posted by the UI thread.
+            let frame = unsafe { Box::from_raw(wparam.0 as *mut String) };
+            if !app.is_null() {
+                // SAFETY: the pointer belongs to the live settings window.
+                let window = unsafe { &*app };
+                if let Some(web_ui) = window.web_ui_.as_ref() {
+                    crate::settings_slint::dispatch_request(web_ui, &frame);
+                }
+            }
+            return LRESULT(0);
+        }
+        crate::settings_slint::SLINT_CLOSED_MESSAGE => {
+            if !app.is_null() {
+                // SAFETY: the pointer belongs to the live settings window.
+                unsafe { (*app).request_close() };
+            }
+            return LRESULT(0);
+        }
         WM_TIMER => {
             if !app.is_null() {
                 // SAFETY: the pointer belongs to the live settings window.

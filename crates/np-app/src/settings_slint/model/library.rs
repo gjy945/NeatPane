@@ -1,0 +1,1236 @@
+//! 壁纸库页：本地 / Steam 工坊 / 在线商店 / 已下载 四个来源。
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::Duration;
+
+use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
+
+use super::super::ui::{MainWindow, UiContext};
+use super::super::{FolderEntry, WallpaperItem};
+use super::{jbool, jnum, jstr, request, CardCell, LibraryState, PAGE_SIZE};
+use crate::data_paths::get_data_directory_path;
+use crate::json_value::JsonValue;
+
+thread_local! {
+    static SEARCH_TIMER: RefCell<Option<Timer>> = const { RefCell::new(None) };
+}
+
+pub(crate) fn load_initial_library(ui: &MainWindow, ctx: &Rc<UiContext>) {
+    load_library(ui, ctx, true);
+}
+
+pub(crate) fn refresh_folders(ui: &MainWindow, ctx: &Rc<UiContext>) {
+    request(ui, ctx, "wallpaper.folders", "{}", |ui, ctx, result| {
+        if let Ok(data) = result {
+            let mut folders = Vec::new();
+            if let Some(list) = data.find("folders") {
+                for folder in &list.array {
+                    folders.push(jstr(folder, "path"));
+                }
+            }
+            ctx.state.borrow_mut().folders = folders.clone();
+            ui.set_folders(ModelRc::new(VecModel::from(
+                folders
+                    .iter()
+                    .map(|path| FolderEntry {
+                        path: SharedString::from(path.clone()),
+                    })
+                    .collect::<Vec<_>>(),
+            )));
+        }
+    });
+}
+
+pub(crate) fn handle_cols_changed(ui: &MainWindow, ctx: &Rc<UiContext>, cols: i32) {
+    let cols = cols.max(1);
+    {
+        let mut state = ctx.state.borrow_mut();
+        if state.library.cols == cols {
+            return;
+        }
+        state.library.cols = cols;
+    }
+    push_library_model(ui, ctx);
+}
+
+pub(crate) fn handle_wp_source(ui: &MainWindow, ctx: &Rc<UiContext>, source: i32) {
+    if !(0..=3).contains(&source) {
+        return;
+    }
+    {
+        let mut state = ctx.state.borrow_mut();
+        if state.library.source == source {
+            return;
+        }
+        state.library.source = source;
+        state.library.category.clear();
+        state.library.seq += 1;
+    }
+    ui.set_wp_source(source);
+    ui.set_wp_store_mode(source == 2);
+    ui.set_wp_we_mode(source == 1);
+    ui.set_wp_is_local(source == 0);
+    let search = ctx
+        .state
+        .borrow()
+        .library
+        .searches
+        .get(source as usize)
+        .cloned()
+        .unwrap_or_default();
+    ui.set_wp_search(SharedString::from(search));
+    ui.set_wp_category_index(0);
+    load_library(ui, ctx, true);
+}
+
+pub(crate) fn handle_wp_search(ui: &MainWindow, ctx: &Rc<UiContext>, text: SharedString) {
+    let text = text.to_string();
+    let source = ctx.state.borrow().library.source as usize;
+    {
+        let mut state = ctx.state.borrow_mut();
+        if state.library.searches[source] == text {
+            return;
+        }
+        state.library.searches[source] = text;
+        state.library.seq += 1;
+        state.library.search_edit_at = Some(std::time::Instant::now());
+    }
+    let generation = ctx.state.borrow().library.seq;
+    let weak = ui.as_weak();
+    let ctx = ctx.clone();
+    let timer = Timer::default();
+    timer.start(
+        TimerMode::SingleShot,
+        Duration::from_millis(300),
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let current = ctx.state.borrow().library.seq;
+            if current == generation {
+                load_library(&ui, &ctx, true);
+            }
+        },
+    );
+    SEARCH_TIMER.with(|slot| *slot.borrow_mut() = Some(timer));
+}
+
+pub(crate) fn handle_wp_category(ui: &MainWindow, ctx: &Rc<UiContext>, index: i32) {
+    {
+        let mut state = ctx.state.borrow_mut();
+        let category = if index <= 0 {
+            String::new()
+        } else {
+            state
+                .library
+                .categories
+                .get((index - 1) as usize)
+                .cloned()
+                .unwrap_or_default()
+        };
+        if state.library.category == category {
+            return;
+        }
+        state.library.category = category;
+        state.library.seq += 1;
+    }
+    ui.set_wp_category_index(index);
+    load_library(ui, ctx, true);
+}
+
+pub(crate) fn handle_wp_load_more(ui: &MainWindow, ctx: &Rc<UiContext>) {
+    let (loading, offset, count, scanning) = {
+        let state = ctx.state.borrow();
+        (
+            state.library.loading,
+            state.library.offset,
+            state.library.count,
+            state.library.scanning,
+        )
+    };
+    if loading || (!scanning && offset >= count) {
+        return;
+    }
+    load_library(ui, ctx, false);
+}
+
+pub(crate) fn handle_wp_add_folder(ui: &MainWindow, ctx: &Rc<UiContext>) {
+    request(ui, ctx, "wallpaper.folder", "{}", |_ui, _ctx, _| {});
+}
+
+pub(crate) fn handle_wp_remove_folder(ui: &MainWindow, ctx: &Rc<UiContext>, index: i32) {
+    let path = ctx
+        .state
+        .borrow()
+        .folders
+        .get(index.max(0) as usize)
+        .cloned()
+        .unwrap_or_default();
+    if path.is_empty() {
+        return;
+    }
+    let args = format!(
+        "{{\"path\":\"{}\"}}",
+        crate::utils::json_escape_utf8(&path)
+    );
+    request(ui, ctx, "wallpaper.removeFolder", &args, |ui, ctx, result| {
+        if result.is_ok() {
+            super::toast(ui, "已移除");
+            refresh_folders(ui, ctx);
+            load_library(ui, ctx, true);
+        } else if let Err(error) = result {
+            super::toast(ui, &format!("⚠ {error}"));
+        }
+    });
+}
+
+pub(crate) fn handle_wp_refresh_store(ui: &MainWindow, ctx: &Rc<UiContext>) {
+    super::toast(ui, "正在刷新在线壁纸…");
+    {
+        let mut state = ctx.state.borrow_mut();
+        state.library.downloaded_store_ids.clear();
+        state.library.downloads_loaded = false;
+        state.library.seq += 1;
+    }
+    request(ui, ctx, "store.load", "{\"force\":true}", |_ui, _ctx, _| {});
+    ui.set_grid_loading(true);
+    ui.set_grid_state(SharedString::from("正在刷新壁纸目录…"));
+}
+
+pub(crate) fn handle_wp_launch_we(ui: &MainWindow, ctx: &Rc<UiContext>) {
+    launch_we(ui, ctx, false);
+}
+
+fn launch_we(ui: &MainWindow, ctx: &Rc<UiContext>, after_steam_path: bool) {
+    request(ui, ctx, "wallpaper.launchWe", "{}", move |ui, ctx, result| {
+        let Ok(data) = result else {
+            super::toast(ui, "⚠ 启动失败");
+            return;
+        };
+        if jbool(&data, "ok") {
+            super::toast(ui, "正在启动 Wallpaper Engine…");
+            return;
+        }
+        let error = jstr(&data, "error");
+        match error.as_str() {
+            "not_installed" => {
+                if after_steam_path {
+                    super::toast(ui, "所选目录下仍未找到 wallpaper_engine，请确认 Steam 库中已安装 WE");
+                } else {
+                    super::toast(ui, "未自动找到 Wallpaper Engine，请选择 Steam 安装文件夹");
+                    request(ui, ctx, "wallpaper.setSteamPath", "{}", |_ui, _ctx, _| {});
+                }
+            }
+            "exe_missing" => {
+                super::toast(ui, "Wallpaper Engine 主程序缺失，请选择 Steam 安装文件夹");
+                request(ui, ctx, "wallpaper.setSteamPath", "{}", |_ui, _ctx, _| {});
+            }
+            other => super::toast(ui, &format!("⚠ 启动失败: {other}")),
+        }
+    });
+}
+
+pub(crate) fn handle_wp_open_location(ui: &MainWindow, ctx: &Rc<UiContext>, idx: i32) {
+    let (source, cell) = {
+        let state = ctx.state.borrow();
+        (state.library.source, find_cell(&state.library, idx))
+    };
+    let Some(cell) = cell else { return };
+    match source {
+        2 => {}
+        3 => {
+            if !cell.dir.is_empty() {
+                let args = format!(
+                    "{{\"dir\":\"{}\"}}",
+                    crate::utils::json_escape_utf8(&cell.dir)
+                );
+                request(ui, ctx, "store.openFolder", &args, |_ui, _ctx, _| {});
+            }
+        }
+        _ => {
+            if !cell.path.is_empty() {
+                let args = format!(
+                    "{{\"path\":\"{}\"}}",
+                    crate::utils::json_escape_utf8(&cell.path)
+                );
+                request(ui, ctx, "wallpaper.openLocation", &args, |_ui, _ctx, _| {});
+            }
+        }
+    }
+}
+
+pub(crate) fn handle_wp_card_action_clicked(_ui: &MainWindow, _ctx: &Rc<UiContext>, _idx: i32) {}
+
+pub(crate) fn handle_wp_card_action(
+    ui: &MainWindow,
+    ctx: &Rc<UiContext>,
+    idx: i32,
+    kind: i32,
+) {
+    let (source, cell) = {
+        let state = ctx.state.borrow();
+        (state.library.source, find_cell(&state.library, idx))
+    };
+    let Some(cell) = cell else { return };
+    match kind {
+        0 => {
+            if cell.path.is_empty() {
+                return;
+            }
+            let apply_source = match source {
+                1 => "wallpaper_engine",
+                2 | 3 => "sucrose_store",
+                _ => "local_folder",
+            };
+            let args = format!(
+                "{{\"path\":\"{}\",\"source\":\"{apply_source}\"}}",
+                crate::utils::json_escape_utf8(&cell.path)
+            );
+            request(ui, ctx, "wallpaper.apply", &args, move |ui, ctx, result| {
+                match result {
+                    Ok(_) => {
+                        if source == 3 {
+                            super::toast(ui, "✅ 已应用");
+                        }
+                        super::refresh_wallpaper_state(ui, ctx);
+                        load_library(ui, ctx, true);
+                    }
+                    Err(error) => super::toast(ui, &format!("⚠ {error}")),
+                }
+            });
+        }
+        1 => {
+            if cell.key.is_empty() {
+                return;
+            }
+            {
+                let mut state = ctx.state.borrow_mut();
+                if let Some(target) = state
+                    .library
+                    .cells
+                    .iter_mut()
+                    .find(|candidate| candidate.idx == idx)
+                {
+                    if target.downloading {
+                        return;
+                    }
+                    target.downloading = true;
+                    target.progress = -2;
+                }
+            }
+            push_library_model(ui, ctx);
+            let args = format!(
+                "{{\"dir\":\"{}\",\"media\":\"{}\"}}",
+                crate::utils::json_escape_utf8(&cell.dir),
+                crate::utils::json_escape_utf8(&cell.media)
+            );
+            request(ui, ctx, "store.apply", &args, |ui, _ctx, result| {
+                if let Err(error) = result {
+                    super::toast(ui, &format!("⚠ {error}"));
+                }
+            });
+        }
+        _ => {}
+    }
+}
+
+pub(crate) fn handle_wp_delete(ui: &MainWindow, ctx: &Rc<UiContext>, idx: i32) {
+    let (source, cell) = {
+        let state = ctx.state.borrow();
+        (state.library.source, find_cell(&state.library, idx))
+    };
+    let Some(cell) = cell else { return };
+    if source != 3 || cell.dir.is_empty() {
+        return;
+    }
+    let args = format!(
+        "{{\"dir\":\"{}\"}}",
+        crate::utils::json_escape_utf8(&cell.dir)
+    );
+    request(ui, ctx, "store.delete", &args, |ui, ctx, result| {
+        match result {
+            Ok(_) => {
+                super::toast(ui, "✅ 已删除");
+                {
+                    let mut state = ctx.state.borrow_mut();
+                    state.library.downloaded_store_ids.clear();
+                    state.library.downloads_loaded = false;
+                }
+                load_library(ui, ctx, true);
+            }
+            Err(error) => super::toast(ui, &format!("⚠ {error}")),
+        }
+    });
+}
+
+// ── 加载 ─────────────────────────────────────────────────────────────────
+
+pub(crate) fn load_library(ui: &MainWindow, ctx: &Rc<UiContext>, reset: bool) {
+    let (source, search, category, offset, seq) = {
+        let mut state = ctx.state.borrow_mut();
+        if reset {
+            state.library.cells.clear();
+            state.library.offset = 0;
+            state.library.count = 0;
+            state.library.thumb_queue.clear();
+        }
+        state.library.loading = true;
+        let lib = &state.library;
+        (
+            lib.source,
+            lib.searches[lib.source as usize].clone(),
+            lib.category.clone(),
+            lib.offset,
+            lib.seq,
+        )
+    };
+    ui.set_wp_source(source);
+    ui.set_wp_store_mode(source == 2);
+    ui.set_wp_we_mode(source == 1);
+    ui.set_wp_is_local(source == 0);
+    if reset {
+        let message = match source {
+            2 => "正在获取壁纸目录…",
+            3 => "正在读取已下载壁纸…",
+            1 => "正在扫描 Steam 工坊…",
+            _ => "正在扫描壁纸…",
+        };
+        ui.set_grid_loading(true);
+        ui.set_grid_state(SharedString::from(message));
+    }
+    push_library_model(ui, ctx);
+
+    if source == 3 {
+        load_downloads(ui, ctx, seq);
+        return;
+    }
+    if source == 2 {
+        ensure_store_preload(ui, ctx);
+    }
+    let source_name = match source {
+        1 => "we",
+        2 => "store",
+        _ => "local",
+    };
+    let args = format!(
+        "{{\"source\":\"{source_name}\",\"offset\":{offset},\"limit\":{PAGE_SIZE},\"search\":\"{}\",\"category\":\"{}\"}}",
+        crate::utils::json_escape_utf8(&search),
+        crate::utils::json_escape_utf8(&category)
+    );
+    request(ui, ctx, "wallpaper.list", &args, move |ui, ctx, result| {
+        if ctx.state.borrow().library.seq != seq {
+            return;
+        }
+        let Ok(data) = result else {
+            ctx.state.borrow_mut().library.loading = false;
+            ui.set_grid_loading(false);
+            ui.set_grid_state(SharedString::from("⚠ 加载壁纸失败"));
+            push_library_model(ui, ctx);
+            return;
+        };
+        let scanning = jbool(&data, "scanning");
+        let has_folders = data
+            .find("hasFolders")
+            .map(|v| v.boolean)
+            .unwrap_or(true);
+        let total = jnum(&data, "count") as i32;
+        let page_offset = jnum(&data, "offset") as i32;
+        let page_len = data
+            .find("items")
+            .map(|items| items.array.len() as i32)
+            .unwrap_or(0);
+        let next_offset = page_offset + page_len;
+        {
+            let mut state = ctx.state.borrow_mut();
+            state.library.loading = false;
+            state.library.scanning = scanning;
+            state.library.count = total;
+            state.library.offset = next_offset;
+            if let Some(categories) = data.find("categories") {
+                state.library.categories = categories
+                    .array
+                    .iter()
+                    .map(|value| value.string.clone())
+                    .filter(|value| !value.is_empty())
+                    .collect();
+            }
+            for item in data
+                .find("items")
+                .map(|items| items.array.clone())
+                .unwrap_or_default()
+            {
+                let cell = make_list_cell(&state, source, &item);
+                state.library.cells.push(cell);
+            }
+            if source == 2 {
+                let downloaded_ids = state.library.downloaded_store_ids.clone();
+                for cell in state.library.cells.iter_mut() {
+                    cell.downloaded = downloaded_ids.contains(&cell.store_id);
+                    if cell.downloaded {
+                        cell.badge = merge_badge(&cell.badge, "✓ 已下载");
+                        cell.action = "已下载, 见\"已下载\"列表".to_owned();
+                        cell.kind = 3;
+                    }
+                }
+            }
+        }
+
+        let categories = {
+            let state = ctx.state.borrow();
+            let mut list = vec![SharedString::from("全部分类")];
+            list.extend(
+                state
+                    .library
+                    .categories
+                    .iter()
+                    .map(|value| SharedString::from(cat_zh(value))),
+            );
+            list
+        };
+        let (category_index, cell_count, category) = {
+            let state = ctx.state.borrow();
+            (
+                if state.library.category.is_empty() {
+                    0
+                } else {
+                    state
+                        .library
+                        .categories
+                        .iter()
+                        .position(|value| value == &state.library.category)
+                        .map(|index| index as i32 + 1)
+                        .unwrap_or(0)
+                },
+                state.library.cells.len(),
+                state.library.category.clone(),
+            )
+        };
+        let _ = category;
+        ui.set_wp_categories(ModelRc::new(VecModel::from(categories)));
+        ui.set_wp_category_index(category_index);
+        ui.set_wp_count(total);
+        ui.set_wp_scanning(scanning);
+        ui.set_grid_loading(false);
+        let state = ctx.state.borrow();
+        let empty_message = match source {
+            2 => "暂无匹配的在线壁纸",
+            1 => "没有找到 Steam 工坊壁纸",
+            _ => {
+                if !has_folders {
+                    ""
+                } else if scanning {
+                    "正在扫描壁纸…"
+                } else {
+                    "没有找到壁纸"
+                }
+            }
+        };
+        drop(state);
+        let message = if cell_count == 0 { empty_message } else { "" };
+        ui.set_grid_state(SharedString::from(message));
+        refresh_library_thumbs(ui, ctx);
+        push_library_model(ui, ctx);
+    });
+}
+
+fn ensure_store_preload(ui: &MainWindow, ctx: &Rc<UiContext>) {
+    let (downloads_loaded, store_requested) = {
+        let state = ctx.state.borrow();
+        (
+            state.library.downloads_loaded,
+            state.library.store_requested,
+        )
+    };
+    if !downloads_loaded {
+        {
+            ctx.state.borrow_mut().library.downloads_loaded = true;
+        }
+        request(ui, ctx, "store.downloads", "{}", |ui, ctx, result| {
+            if let Ok(data) = result {
+                let ids = parse_downloaded_ids(&data);
+                ctx.state.borrow_mut().library.downloaded_store_ids = ids;
+                load_library(ui, ctx, true);
+            }
+        });
+    }
+    if !store_requested {
+        ctx.state.borrow_mut().library.store_requested = true;
+        request(ui, ctx, "store.load", "{}", |_ui, _ctx, _| {});
+    }
+}
+
+fn parse_downloaded_ids(data: &JsonValue) -> std::collections::HashSet<String> {
+    let mut ids = std::collections::HashSet::new();
+    if let Some(items) = data.find("items") {
+        for item in &items.array {
+            let id = jstr(item, "storeId");
+            if !id.is_empty() {
+                ids.insert(id);
+            }
+        }
+    }
+    ids
+}
+
+fn load_downloads(ui: &MainWindow, ctx: &Rc<UiContext>, seq: u64) {
+    request(ui, ctx, "store.downloads", "{}", move |ui, ctx, result| {
+        if ctx.state.borrow().library.seq != seq {
+            return;
+        }
+        let Ok(data) = result else {
+            ctx.state.borrow_mut().library.loading = false;
+            ui.set_grid_loading(false);
+            ui.set_grid_state(SharedString::from("⚠ 读取已下载壁纸失败"));
+            return;
+        };
+        let items = data
+            .find("items")
+            .map(|items| items.array.clone())
+            .unwrap_or_default();
+        let current_path = ctx
+            .state
+            .borrow()
+            .wall_state
+            .find("currentPath")
+            .map(|v| v.string.clone())
+            .unwrap_or_default();
+        let search = ctx
+            .state
+            .borrow()
+            .library
+            .searches
+            .get(3)
+            .cloned()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let mut cells = Vec::new();
+        for item in &items {
+            let title = jstr(item, "title");
+            if !search.is_empty() && !title.to_ascii_lowercase().contains(&search) {
+                continue;
+            }
+            let path = jstr(item, "path");
+            let dir = jstr(item, "dir");
+            let store_id = jstr(item, "storeId");
+            let is_video = jbool(item, "isVideo");
+            let size = jnum(item, "size") as i64;
+            let thumb_url = jstr(item, "thumb");
+            let in_use = !current_path.is_empty() && path == current_path;
+            cells.push(CardCell {
+                idx: cells.len() as i32,
+                title,
+                badge: if is_video { "视频".to_owned() } else { "图片".to_owned() },
+                sub: format!("{:.1} MB", size as f64 / 1_048_576.0),
+                action: if in_use { "✓ 使用中".to_owned() } else { "应用".to_owned() },
+                kind: if in_use { 3 } else { 0 },
+                in_use,
+                has_thumb: false,
+                thumb: slint::Image::default(),
+                progress: -1,
+                downloading: false,
+                downloaded: true,
+                deletable: true,
+                key: format!("{dir}|{path}"),
+                path,
+                media: String::new(),
+                thumb_url,
+                store_id: store_id.clone(),
+                dir,
+                is_video,
+                size,
+            });
+        }
+        {
+            let mut state = ctx.state.borrow_mut();
+            state.library.loading = false;
+            state.library.cells = cells;
+            state.library.count = state.library.cells.len() as i32;
+            state.library.offset = state.library.count;
+            if !state.library.downloaded_store_ids.is_empty() {
+                // keep
+            } else {
+                state.library.downloaded_store_ids = items
+                    .iter()
+                    .map(|item| jstr(item, "storeId"))
+                    .filter(|id| !id.is_empty())
+                    .collect();
+            }
+        }
+        let empty = ctx.state.borrow().library.cells.is_empty();
+        ui.set_grid_loading(false);
+        ui.set_grid_state(SharedString::from(if empty {
+            if search.is_empty() {
+                "还没有下载过在线壁纸"
+            } else {
+                "没有匹配的已下载壁纸"
+            }
+        } else {
+            ""
+        }));
+        refresh_library_thumbs(ui, ctx);
+        push_library_model(ui, ctx);
+    });
+}
+
+fn make_list_cell(state: &super::UiState, source: i32, item: &JsonValue) -> CardCell {
+    let title = jstr(item, "title");
+    let index = jnum(item, "index") as i32;
+    let is_video = jbool(item, "isVideo");
+    let needs_engine = jbool(item, "needsEngine");
+    if source == 2 {
+        let dir = jstr(item, "dir");
+        let media = jstr(item, "media");
+        let store_id = jstr(item, "storeId");
+        let category = jstr(item, "category");
+        let kind_name = jstr(item, "type");
+        let needs_browser = jbool(item, "needsBrowser");
+        let downloaded = state
+            .library
+            .downloaded_store_ids
+            .contains(&store_id);
+        let mut badge = if needs_browser {
+            "需浏览器引擎".to_owned()
+        } else {
+            match kind_name.as_str() {
+                "web" => "HTML 场景".to_owned(),
+                "video" => "视频".to_owned(),
+                "image" => "图片".to_owned(),
+                _ => String::new(),
+            }
+        };
+        let (action, kind) = if needs_browser {
+            (String::new(), 2)
+        } else if downloaded {
+            badge = merge_badge(&badge, "✓ 已下载");
+            ("已下载, 见\"已下载\"列表".to_owned(), 3)
+        } else {
+            ("下载并应用".to_owned(), 1)
+        };
+        CardCell {
+            idx: index,
+            title,
+            badge,
+            sub: cat_zh(&category),
+            action,
+            kind,
+            in_use: false,
+            has_thumb: false,
+            thumb: slint::Image::default(),
+            progress: -1,
+            downloading: false,
+            downloaded,
+            deletable: false,
+            key: format!("{dir}|{media}"),
+            path: String::new(),
+            media,
+            thumb_url: jstr(item, "thumb"),
+            store_id,
+            dir,
+            is_video,
+            size: 0,
+        }
+    } else {
+        let path = jstr(item, "path");
+        let in_use = {
+            let current = state
+                .wall_state
+                .find("currentPath")
+                .map(|v| v.string.clone())
+                .unwrap_or_default();
+            !current.is_empty() && current == path
+        };
+        let badge = if needs_engine {
+            "需 WE 引擎".to_owned()
+        } else if is_video {
+            "视频".to_owned()
+        } else {
+            "图片".to_owned()
+        };
+        let (action, kind) = if needs_engine {
+            (String::new(), 2)
+        } else if in_use {
+            ("✓ 使用中".to_owned(), 3)
+        } else if is_video {
+            ("应用动态壁纸".to_owned(), 0)
+        } else {
+            ("设为桌面壁纸".to_owned(), 0)
+        };
+        CardCell {
+            idx: index,
+            title,
+            badge,
+            sub: String::new(),
+            action,
+            kind,
+            in_use,
+            has_thumb: false,
+            thumb: slint::Image::default(),
+            progress: -1,
+            downloading: false,
+            downloaded: false,
+            deletable: false,
+            key: String::new(),
+            path,
+            media: String::new(),
+            thumb_url: String::new(),
+            store_id: String::new(),
+            dir: String::new(),
+            is_video,
+            size: 0,
+        }
+    }
+}
+
+fn merge_badge(badge: &str, extra: &str) -> String {
+    if badge.is_empty() {
+        extra.to_owned()
+    } else {
+        format!("{badge} · {extra}")
+    }
+}
+
+fn find_cell(library: &LibraryState, idx: i32) -> Option<CardCell> {
+    library
+        .cells
+        .iter()
+        .find(|cell| cell.idx == idx)
+        .cloned()
+}
+
+// ── 缩略图 ───────────────────────────────────────────────────────────────
+
+fn refresh_library_thumbs(ui: &MainWindow, ctx: &Rc<UiContext>) {
+    let source = ctx.state.borrow().library.source;
+    match source {
+        2 => {
+            let urls: Vec<(usize, String)> = {
+                let state = ctx.state.borrow();
+                state
+                    .library
+                    .cells
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, cell)| !cell.thumb_url.is_empty() && !cell.has_thumb)
+                    .map(|(position, cell)| (position, cell.thumb_url.clone()))
+                    .collect()
+            };
+            for (position, url) in urls {
+                if let Some(path) = super::super::images::cached_remote_thumb(&url) {
+                    if let Some(image) = super::load_image(&path) {
+                        let mut state = ctx.state.borrow_mut();
+                        if let Some(cell) = state.library.cells.get_mut(position) {
+                            cell.thumb = image;
+                            cell.has_thumb = true;
+                        }
+                        continue;
+                    }
+                }
+                super::super::images::fetch_remote_thumb(url);
+            }
+            refresh_cards_model(ctx);
+        }
+        3 => {
+            let urls: Vec<(usize, String)> = {
+                let state = ctx.state.borrow();
+                state
+                    .library
+                    .cells
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, cell)| !cell.thumb_url.is_empty() && !cell.has_thumb)
+                    .map(|(position, cell)| (position, cell.thumb_url.clone()))
+                    .collect()
+            };
+            for (position, url) in urls {
+                let path = thumb_url_path(&url);
+                if !path.is_empty() {
+                    if let Some(image) = super::load_image(&path) {
+                        let mut state = ctx.state.borrow_mut();
+                        if let Some(cell) = state.library.cells.get_mut(position) {
+                            cell.thumb = image;
+                            cell.has_thumb = true;
+                        }
+                    }
+                }
+            }
+            refresh_cards_model(ctx);
+        }
+        _ => {
+            let queue: Vec<usize> = {
+                let state = ctx.state.borrow();
+                state
+                    .library
+                    .cells
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, cell)| cell.idx >= 0 && !cell.has_thumb)
+                    .map(|(position, _)| position)
+                    .collect()
+            };
+            ctx.state.borrow_mut().library.thumb_queue = queue;
+            pump_thumb_queue(ui, ctx);
+        }
+    }
+}
+
+fn thumb_url_path(url: &str) -> String {
+    if let Some(rest) = url.strip_prefix("https://tidy.thumbs/") {
+        std::path::Path::new(
+            &crate::wallpaper::thumbnail_cache_service::get_default_thumbnail_cache_directory(),
+        )
+        .join(rest)
+        .to_string_lossy()
+        .into_owned()
+    } else if let Some(rest) = url.strip_prefix("https://tidy.local/") {
+        let data = get_data_directory_path();
+        data.join(rest).to_string_lossy().into_owned()
+    } else if url.starts_with("http://") || url.starts_with("https://") {
+        String::new()
+    } else {
+        url.to_owned()
+    }
+}
+
+fn pump_thumb_queue(ui: &MainWindow, ctx: &Rc<UiContext>) {
+    let position = {
+        let mut state = ctx.state.borrow_mut();
+        if state.library.thumb_queue.is_empty() {
+            return;
+        }
+        state.library.thumb_queue.remove(0)
+    };
+    let (idx, source) = {
+        let state = ctx.state.borrow();
+        let cell = state
+            .library
+            .cells
+            .get(position)
+            .cloned()
+            .unwrap_or_default();
+        (cell.idx, state.library.source)
+    };
+    let source_name = if source == 1 { "we" } else { "local" };
+    let args = format!("{{\"index\":{idx},\"source\":\"{source_name}\"}}");
+    request(ui, ctx, "wallpaper.thumb", &args, move |ui, ctx, result| {
+        if let Ok(data) = result {
+            let url = jstr(&data, "thumb");
+            let file = jstr(&data, "file");
+            let path = if !file.is_empty() {
+                file
+            } else {
+                thumb_url_path(&url)
+            };
+            if !path.is_empty() {
+                if let Some(image) = super::load_image(&path) {
+                    let mut state = ctx.state.borrow_mut();
+                    if let Some(cell) = state.library.cells.get_mut(position) {
+                        cell.thumb = image;
+                        cell.has_thumb = true;
+                    }
+                }
+            }
+        }
+        refresh_cards_model(ctx);
+        pump_thumb_queue(ui, ctx);
+    });
+}
+
+// ── Slint 模型 ───────────────────────────────────────────────────────────
+
+pub(crate) fn refresh_cards_model(ctx: &Rc<UiContext>) {
+    let items = {
+        let state = ctx.state.borrow();
+        build_items(&state.library).0
+    };
+    let model = ctx.state.borrow().library.cards_model.clone();
+    if let Some(model) = model {
+        if model.row_count() == items.len() {
+            for (index, item) in items.into_iter().enumerate() {
+                model.set_row_data(index, item);
+            }
+        }
+    }
+}
+
+pub(crate) fn push_library_model(ui: &MainWindow, ctx: &Rc<UiContext>) {
+    let (items, rows, loaded, loading) = {
+        let state = ctx.state.borrow();
+        let (items, rows) = build_items(&state.library);
+        (
+            items,
+            rows,
+            state.library.cells.len() as i32,
+            state.library.loading,
+        )
+    };
+    let model = Rc::new(VecModel::from(items));
+    ui.set_wallpaper_cards(ModelRc::from(model.clone()));
+    ui.set_wp_row_index(ModelRc::new(VecModel::from(rows)));
+    ui.set_wp_loaded(loaded);
+    ui.set_wp_loading(loading);
+    ctx.state.borrow_mut().library.cards_model = Some(model);
+}
+
+fn build_items(library: &LibraryState) -> (Vec<WallpaperItem>, Vec<i32>) {
+    let cols = library.cols.max(1) as usize;
+    let cells = &library.cells;
+    let rows = cells.len().div_ceil(cols).max(1);
+    let mut items = Vec::with_capacity(rows * cols);
+    for row in 0..rows {
+        for col in 0..cols {
+            let position = row * cols + col;
+            items.push(match cells.get(position) {
+                Some(cell) => to_item(cell),
+                None => empty_item(),
+            });
+        }
+    }
+    let row_index = (0..rows as i32).collect();
+    (items, row_index)
+}
+
+fn to_item(cell: &CardCell) -> WallpaperItem {
+    WallpaperItem {
+        idx: cell.idx,
+        title: SharedString::from(cell.title.clone()),
+        badge: SharedString::from(cell.badge.clone()),
+        sub: SharedString::from(cell.sub.clone()),
+        action: SharedString::from(cell.action.clone()),
+        kind: cell.kind,
+        in_use: cell.in_use,
+        thumb: cell.thumb.clone(),
+        has_thumb: cell.has_thumb,
+        progress: cell.progress,
+        downloading: cell.downloading,
+        downloaded: cell.downloaded,
+        deletable: cell.deletable,
+        key: SharedString::from(cell.key.clone()),
+    }
+}
+
+fn empty_item() -> WallpaperItem {
+    WallpaperItem {
+        idx: -1,
+        title: SharedString::default(),
+        badge: SharedString::default(),
+        sub: SharedString::default(),
+        action: SharedString::default(),
+        kind: 2,
+        in_use: false,
+        thumb: slint::Image::default(),
+        has_thumb: false,
+        progress: 0,
+        downloading: false,
+        downloaded: false,
+        deletable: false,
+        key: SharedString::default(),
+    }
+}
+
+// ── 事件 ─────────────────────────────────────────────────────────────────
+
+pub(crate) fn on_library_event(ui: &MainWindow, ctx: &Rc<UiContext>, name: &str, data: &JsonValue) {
+    match name {
+        "scan.done" => {
+            let source = jstr(data, "source");
+            let current = ctx.state.borrow().library.source;
+            if (source == "we" && current == 1) || (source == "local" && current == 0) {
+                ctx.state.borrow_mut().library.scanning = false;
+                load_library(ui, ctx, true);
+            }
+        }
+        "steamPath.saved" => {
+            super::toast(ui, "Steam 目录已保存，正在启动 Wallpaper Engine…");
+            refresh_folders(ui, ctx);
+            if ctx.state.borrow().library.source == 1 {
+                launch_we(ui, ctx, true);
+            }
+        }
+        "store.ready" => {
+            if ctx.state.borrow().library.source == 2 {
+                load_library(ui, ctx, true);
+            }
+        }
+        "store.error" => {
+            if ctx.state.borrow().library.source == 2 {
+                let message = {
+                    let text = jstr(data, "msg");
+                    if text.is_empty() {
+                        "在线壁纸加载失败".to_owned()
+                    } else {
+                        text
+                    }
+                };
+                ctx.state.borrow_mut().library.loading = false;
+                ui.set_grid_loading(false);
+                if ctx.state.borrow().library.cells.is_empty() {
+                    ui.set_grid_state(SharedString::from(format!("⚠ {message}")));
+                } else {
+                    super::toast(ui, &format!("⚠ {message}"));
+                }
+            }
+        }
+        "store.progress" => {
+            let key = jstr(data, "key");
+            let received = jnum(data, "received");
+            let total = jnum(data, "total");
+            let mut state = ctx.state.borrow_mut();
+            for cell in state.library.cells.iter_mut() {
+                if cell.key == key {
+                    cell.downloading = true;
+                    cell.progress = if total > 0.0 {
+                        ((received / total) * 100.0).clamp(0.0, 100.0) as i32
+                    } else {
+                        -2
+                    };
+                    break;
+                }
+            }
+            drop(state);
+            refresh_cards_model(ctx);
+        }
+        "store.downloaded" => {
+            let key = jstr(data, "key");
+            let path = jstr(data, "path");
+            let store_id = key
+                .split('|')
+                .next()
+                .map(|dir| {
+                    ctx.state
+                        .borrow()
+                        .library
+                        .cells
+                        .iter()
+                        .find(|cell| cell.dir == dir)
+                        .map(|cell| cell.store_id.clone())
+                        .unwrap_or_default()
+                })
+                .unwrap_or_default();
+            {
+                let mut state = ctx.state.borrow_mut();
+                if !store_id.is_empty() {
+                    state.library.downloaded_store_ids.insert(store_id.clone());
+                }
+                for cell in state.library.cells.iter_mut() {
+                    if cell.key == key {
+                        cell.downloading = false;
+                        cell.progress = -1;
+                        cell.downloaded = true;
+                        cell.badge = merge_badge(&cell.badge, "✓ 已下载");
+                        cell.action = "已下载, 见\"已下载\"列表".to_owned();
+                        cell.kind = 3;
+                    }
+                }
+            }
+            refresh_cards_model(ctx);
+            if !path.is_empty() {
+                let args = format!(
+                    "{{\"path\":\"{}\",\"source\":\"sucrose_store\"}}",
+                    crate::utils::json_escape_utf8(&path)
+                );
+                request(ui, ctx, "wallpaper.apply", &args, |ui, ctx, result| {
+                    match result {
+                        Ok(_) => super::toast(ui, "✅ 已应用商店壁纸"),
+                        Err(error) => super::toast(ui, &format!("⚠ 应用失败: {error}")),
+                    }
+                    super::refresh_wallpaper_state(ui, ctx);
+                });
+            }
+            {
+                let mut state = ctx.state.borrow_mut();
+                state.library.downloads_loaded = false;
+            }
+        }
+        "store.applyFailed" => {
+            let key = jstr(data, "key");
+            {
+                let mut state = ctx.state.borrow_mut();
+                for cell in state.library.cells.iter_mut() {
+                    if cell.key == key {
+                        cell.downloading = false;
+                        cell.progress = -1;
+                    }
+                }
+            }
+            refresh_cards_model(ctx);
+            super::toast(ui, "⚠ 下载失败，请检查网络");
+        }
+        "store.applied" => {
+            super::toast(ui, "✅ 已应用商店壁纸");
+        }
+        _ => {}
+    }
+}
+
+// ── 分类中文名 ───────────────────────────────────────────────────────────
+
+fn cat_zh(category: &str) -> String {
+    let value = match category {
+        "Abstract" => "抽象",
+        "Ambience" => "氛围",
+        "Animals" => "动物",
+        "Animation" => "动画",
+        "Anime" => "动漫",
+        "Architecture and Buildings" => "建筑与建筑物",
+        "Artificial Intelligence" => "人工智能",
+        "Artworks" => "艺术作品",
+        "Bard" => "诗人",
+        "Black and White" => "黑白",
+        "Brands" => "品牌",
+        "Cartoon and Comics" => "卡通与漫画",
+        "Cities and Places" => "城市与地点",
+        "Clouds and Skies" => "云和天空",
+        "Colorful" => "多彩的",
+        "Colorful Gradients" => "多彩渐变",
+        "Comic Books" => "漫画书",
+        "Cute" => "可爱",
+        "Digital Art" => "数字艺术",
+        "Dynamic" => "动态",
+        "Education" => "教育",
+        "Enchanted Forests" => "仙境森林",
+        "Fantasy" => "幻想",
+        "Fashion" => "时尚",
+        "Film and TV" => "电影和电视",
+        "Food and Drinks" => "食品与饮料",
+        "Galaxy" => "星系",
+        "Game" => "游戏",
+        "Geometric Patterns" => "几何图案",
+        "Halloween" => "万圣节",
+        "Holidays" => "假期",
+        "Horror" => "恐怖",
+        "Inspirational Quotes" => "启发引用",
+        "Kids and Cartoon" => "儿童和卡通",
+        "Landscape" => "风景",
+        "Lifestyle" => "生活方式",
+        "Line Art" => "线条艺术",
+        "Love" => "爱",
+        "Medieval" => "中世纪",
+        "Minimalist" => "极简",
+        "Music" => "音乐",
+        "Nature" => "自然",
+        "Nightscapes" => "夜景",
+        "Patterns and Textures" => "图案和纹理",
+        "Persons" => "人物",
+        "Pixel Art" => "像素艺术",
+        "Retro" => "复古",
+        "Science" => "科学",
+        "Science Fiction" => "科幻小说",
+        "Seasons" => "季节",
+        "Sky" => "天空",
+        "Software" => "软件",
+        "Space" => "太空",
+        "Sports" => "体育",
+        "Superheroes" => "超级英雄",
+        "System" => "系统",
+        "Tavern" => "酒馆",
+        "Technology" => "技术",
+        "Temple" => "寺庙",
+        "Time" => "时间",
+        "Underwater and Marine" => "水下和海洋",
+        "Vehicles" => "车辆",
+        "Vintage" => "复古",
+        "War" => "战争",
+        "Workshop" => "工作坊",
+        _ => return category.to_owned(),
+    };
+    value.to_owned()
+}

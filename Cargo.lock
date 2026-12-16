@@ -2795,7 +2795,10 @@ name = "np-app"
 version = "0.1.0"
 dependencies = [
  "mlua",
+ "raw-window-handle",
  "serde_json",
+ "slint",
+ "slint-build",
  "windows",
  "windows-core",
  "windows-future",
@@ -4020,6 +4023,7 @@ dependencies = [
  "i-slint-renderer-software",
  "once_cell",
  "pin-weak",
+ "raw-window-handle",
  "slint-macros",
  "vtable",
 ]

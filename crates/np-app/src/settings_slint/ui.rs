@@ -1,0 +1,246 @@
+//! Slint 设置界面线程实现。
+//!
+//! `run_ui` 在独立线程创建 Slint 窗口并运行事件循环；窗口关闭后线程退出。
+//! 所有业务数据都在 `model` 模块中组装，交互回调统一转发到 `model::handle_*`。
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::mpsc::{Receiver, Sender};
+use std::time::Duration;
+
+use slint::{ComponentHandle, Timer, TimerMode};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
+
+use super::{model, UiEvent};
+use crate::utils::{write_diagnostic_log_entry, DiagnosticLogLevel};
+
+slint::include_modules!();
+
+/// UI 线程共享上下文（不含 MainWindow 本体，避免回调形成引用环）。
+pub(super) struct UiContext {
+    pub host: HWND,
+    #[allow(dead_code)]
+    pub tx: Sender<UiEvent>,
+    pub state: RefCell<model::UiState>,
+}
+
+pub(super) fn run_ui(host: HWND, rx: Receiver<UiEvent>, tx: Sender<UiEvent>) {
+    // 软件渲染：设置窗口不占用 GPU / 显存，空闲时不重绘。
+    static BACKEND_INIT: std::sync::Once = std::sync::Once::new();
+    BACKEND_INIT.call_once(|| {
+        std::env::set_var("SLINT_BACKEND", "winit-software");
+    });
+    let ui = match MainWindow::new() {
+        Ok(ui) => ui,
+        Err(error) => {
+            write_diagnostic_log_entry(
+                &format!("[settings] slint window create failed: {error}"),
+                DiagnosticLogLevel::Error,
+            );
+            super::ui_finished(host);
+            return;
+        }
+    };
+
+    let ctx = Rc::new(UiContext {
+        host,
+        tx,
+        state: RefCell::new(model::UiState::default()),
+    });
+
+    wire_callbacks(&ui, &ctx);
+    model::boot(&ui, &ctx);
+
+    let timer = Timer::default();
+    let weak_timer = ui.as_weak();
+    let ctx_timer = ctx.clone();
+    timer.start(TimerMode::Repeated, Duration::from_millis(16), move || {
+        loop {
+            match rx.try_recv() {
+                Ok(UiEvent::Response { id, frame }) => {
+                    model::resolve_response(id, &frame);
+                }
+                Ok(UiEvent::Event { name, data }) => {
+                    if let Some(ui) = weak_timer.upgrade() {
+                        model::on_event(&ui, &ctx_timer, &name, &data);
+                    }
+                }
+                Ok(UiEvent::ImageReady { key, path }) => {
+                    if let Some(ui) = weak_timer.upgrade() {
+                        model::on_image_ready(&ui, &ctx_timer, &key, &path);
+                    }
+                }
+                Ok(UiEvent::Show) => {
+                    if let Some(ui) = weak_timer.upgrade() {
+                        let _ = ui.show();
+                        activate(&ui);
+                    }
+                }
+                Ok(UiEvent::Quit) => {
+                    if let Some(ui) = weak_timer.upgrade() {
+                        let _ = ui.hide();
+                    }
+                    let _ = slint::quit_event_loop();
+                    return;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    let _ = slint::quit_event_loop();
+                    return;
+                }
+            }
+        }
+        // 合并同一帧内的滑块输入，减少命令往返。
+        if let Some(ui) = weak_timer.upgrade() {
+            model::flush_pending_slider(&ui, &ctx_timer);
+        }
+    });
+
+    let _ = ui.show();
+    center_window(&ui);
+    activate(&ui);
+    let _ = slint::run_event_loop();
+    drop(timer);
+    // 窗口关闭时确保键盘钩子已卸载，避免泄漏。
+    super::hotkey::uninstall();
+    super::ui_finished(host);
+}
+
+fn center_window(ui: &MainWindow) {
+    let size = ui.window().size();
+    let screen_width = unsafe { GetSystemMetrics(SM_CXSCREEN) };
+    let screen_height = unsafe { GetSystemMetrics(SM_CYSCREEN) };
+    let x = ((screen_width - size.width as i32) / 2).max(0);
+    let y = ((screen_height - size.height as i32) / 2).max(0);
+    ui.window()
+        .set_position(slint::PhysicalPosition::new(x, y));
+}
+
+fn activate(ui: &MainWindow) {
+    use raw_window_handle::HasWindowHandle;
+    let handle = ui.window().window_handle();
+    if let Ok(handle) = handle.window_handle() {
+        if let raw_window_handle::RawWindowHandle::Win32(win32) = handle.as_raw() {
+            let hwnd = HWND(win32.hwnd.get() as *mut std::ffi::c_void);
+            unsafe {
+                let _ = windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(hwnd);
+            }
+        }
+    }
+}
+
+fn wire_callbacks(ui: &MainWindow, ctx: &Rc<UiContext>) {
+    macro_rules! wire0 {
+        ($setter:ident, $handler:path) => {{
+            let weak = ui.as_weak();
+            let ctx = ctx.clone();
+            ui.$setter(move || {
+                if let Some(ui) = weak.upgrade() {
+                    $handler(&ui, &ctx);
+                }
+            });
+        }};
+    }
+    macro_rules! wire1 {
+        ($setter:ident, $ty:ty, $handler:path) => {{
+            let weak = ui.as_weak();
+            let ctx = ctx.clone();
+            ui.$setter(move |a: $ty| {
+                if let Some(ui) = weak.upgrade() {
+                    $handler(&ui, &ctx, a);
+                }
+            });
+        }};
+    }
+
+    wire0!(on_theme_toggled, model::handle_theme_toggled);
+    wire1!(on_wp_source_changed, i32, model::handle_wp_source);
+    wire1!(on_wp_search_changed, slint::SharedString, model::handle_wp_search);
+    wire1!(on_wp_category_changed, i32, model::handle_wp_category);
+    wire0!(on_wp_load_more, model::handle_wp_load_more);
+    wire0!(on_wp_add_folder, model::handle_wp_add_folder);
+    wire0!(on_wp_refresh_store, model::handle_wp_refresh_store);
+    wire0!(on_wp_launch_we, model::handle_wp_launch_we);
+    wire1!(on_wp_open_location, i32, model::handle_wp_open_location);
+    wire1!(on_wp_delete, i32, model::handle_wp_delete);
+    wire1!(on_wp_remove_folder, i32, model::handle_wp_remove_folder);
+    wire0!(on_category_apply, model::handle_category_apply);
+    wire0!(on_category_reset, model::handle_category_reset);
+    wire1!(on_category_delete, i32, model::handle_category_delete);
+    wire1!(on_widget_filter_changed, i32, model::handle_widget_filter);
+    wire0!(on_widget_migrate_all, model::handle_widget_migrate_all);
+    wire1!(on_backup_create, slint::SharedString, model::handle_backup_create);
+    wire0!(on_open_data_folder, model::handle_open_data_folder);
+    wire0!(on_restart_explorer, model::handle_restart_explorer);
+    wire0!(on_check_update, model::handle_check_update);
+    wire0!(on_unlock_debug, model::handle_unlock_debug);
+    wire1!(on_exit_confirmed, bool, model::handle_exit_confirmed);
+    wire1!(on_install_confirmed, bool, model::handle_install_confirmed);
+    wire1!(on_wp_cols_changed, i32, model::handle_cols_changed);
+
+    // 双参数 / 三参数回调
+    {
+        let weak = ui.as_weak();
+        let ctx = ctx.clone();
+        ui.on_wp_card_action(move |idx, kind| {
+            if let Some(ui) = weak.upgrade() {
+                model::handle_wp_card_action(&ui, &ctx, idx, kind);
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let ctx = ctx.clone();
+        ui.on_item_action(move |id, value, text| {
+            if let Some(ui) = weak.upgrade() {
+                model::handle_item_action(&ui, &ctx, &id, value, &text);
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let ctx = ctx.clone();
+        ui.on_item_click(move |id| {
+            if let Some(ui) = weak.upgrade() {
+                model::handle_item_click(&ui, &ctx, &id);
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let ctx = ctx.clone();
+        ui.on_category_edit(move |index, label, extensions| {
+            if let Some(ui) = weak.upgrade() {
+                model::handle_category_edit(&ui, &ctx, index, &label, &extensions);
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let ctx = ctx.clone();
+        ui.on_widget_action(move |action, id, version| {
+            if let Some(ui) = weak.upgrade() {
+                model::handle_widget_action(&ui, &ctx, action, id, version);
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let ctx = ctx.clone();
+        ui.on_category_add(move |label, extensions| {
+            if let Some(ui) = weak.upgrade() {
+                model::handle_category_add(&ui, &ctx, &label, &extensions);
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let ctx = ctx.clone();
+        ui.on_backup_action(move |kind, id, action| {
+            if let Some(ui) = weak.upgrade() {
+                model::handle_backup_action(&ui, &ctx, kind, &id, &action);
+            }
+        });
+    }
+}

@@ -415,6 +415,40 @@ struct Impl {
     ui_thread_id: u32,
     handlers: Mutex<HashMap<String, CommandHandler>>,
     shutting_down: AtomicBool,
+    /// Headless 模式：不创建 WebView2，命令由 Slint 设置界面直接分发。
+    headless: bool,
+}
+
+/// Runs one registered command and returns its response frame.
+fn execute_command(impl_ref: &Impl, id: i32, cmd: &str, args: &JsonValue) -> String {
+    let handlers = impl_ref.handlers.lock().unwrap();
+    if let Some(handler_fn) = handlers.get(cmd) {
+        write_diagnostic_log_entry(&format!("[webui] cmd: {cmd}"), DiagnosticLogLevel::Info);
+        let data_json =
+            match std::panic::catch_unwind(AssertUnwindSafe(|| handler_fn(args))) {
+                Ok(data) => data,
+                Err(_) => {
+                    write_diagnostic_log_entry(
+                        &format!("[webui] cmd threw: {cmd}"),
+                        DiagnosticLogLevel::Error,
+                    );
+                    "{}".to_owned()
+                }
+            };
+        let reply = make_response_frame(id, true, &data_json);
+        write_diagnostic_log_entry(
+            &format!("[webui] reply len={}", reply.len()),
+            DiagnosticLogLevel::Info,
+        );
+        reply
+    } else {
+        write_diagnostic_log_entry(
+            &format!("[webui] unknown cmd: {cmd}"),
+            DiagnosticLogLevel::Info,
+        );
+        let error = format!("\"{}\"", json_escape(&format!("unknown command: {cmd}")));
+        make_response_frame(id, false, &error)
+    }
 }
 
 struct WebEventPacket {
@@ -966,42 +1000,7 @@ unsafe extern "system" fn message_invoke(
         return S_OK;
     }
 
-    let reply = {
-        let handlers = impl_.handlers.lock().unwrap();
-        if let Some(handler_fn) = handlers.get(&cmd) {
-            write_diagnostic_log_entry(
-                &format!("[webui] cmd: {cmd}"),
-                DiagnosticLogLevel::Info,
-            );
-            let data_json = match std::panic::catch_unwind(AssertUnwindSafe(|| handler_fn(&args)))
-            {
-                Ok(data) => data,
-                Err(_) => {
-                    write_diagnostic_log_entry(
-                        &format!("[webui] cmd threw: {cmd}"),
-                        DiagnosticLogLevel::Error,
-                    );
-                    "{}".to_owned()
-                }
-            };
-            let reply = make_response_frame(id, true, &data_json);
-            write_diagnostic_log_entry(
-                &format!("[webui] reply len={}", reply.len()),
-                DiagnosticLogLevel::Info,
-            );
-            reply
-        } else {
-            write_diagnostic_log_entry(
-                &format!("[webui] unknown cmd: {cmd}"),
-                DiagnosticLogLevel::Info,
-            );
-            let error = format!(
-                "\"{}\"",
-                json_escape(&format!("unknown command: {cmd}"))
-            );
-            make_response_frame(id, false, &error)
-        }
-    };
+    let reply = execute_command(impl_, id, &cmd, &args);
     let core = impl_.core_atomic.load(Ordering::SeqCst);
     if !core.is_null() {
         unsafe {
@@ -1086,6 +1085,7 @@ impl WebSettingsBridge {
             ui_thread_id: 0,
             handlers: Mutex::new(HashMap::new()),
             shutting_down: AtomicBool::new(false),
+            headless: false,
         });
         self.impl_ = Box::into_raw(impl_box);
 
@@ -1141,6 +1141,56 @@ impl WebSettingsBridge {
         hr.0 >= 0
     }
 
+    /// Creates a headless bridge: the full command registry stays available,
+    /// but no WebView2 objects are created. Commands are dispatched directly
+    /// from the Slint settings UI, and events are forwarded to that UI.
+    pub fn create_headless(&mut self) -> bool {
+        self.destroy();
+        let impl_box = Box::new(Impl {
+            parent: HWND::default(),
+            web_message_token: EventRegistrationToken { value: 0 },
+            source_changed_token: EventRegistrationToken { value: 0 },
+            nav_completed_token: EventRegistrationToken { value: 0 },
+            environment: None,
+            controller: None,
+            core: None,
+            core_atomic: AtomicPtr::new(std::ptr::null_mut()),
+            event_hwnd: HWND::default(),
+            ui_thread_id: unsafe { GetCurrentThreadId() },
+            handlers: Mutex::new(HashMap::new()),
+            shutting_down: AtomicBool::new(false),
+            headless: true,
+        });
+        self.impl_ = Box::into_raw(impl_box);
+        true
+    }
+
+    /// Executes one request frame synchronously and returns the response
+    /// frame (used by the Slint settings UI).
+    pub fn dispatch_request(&self, json: &str) -> Option<String> {
+        if self.impl_.is_null() {
+            return None;
+        }
+        let impl_ref = unsafe { &*self.impl_ };
+        if impl_ref.shutting_down.load(Ordering::SeqCst) {
+            return None;
+        }
+        let mut id = 0i32;
+        let mut cmd = String::new();
+        let mut args = JsonValue::default();
+        if !parse_request_frame(json, &mut id, &mut cmd, &mut args) {
+            return None;
+        }
+        Some(execute_command(impl_ref, id, &cmd, &args))
+    }
+
+    pub fn is_headless(&self) -> bool {
+        if self.impl_.is_null() {
+            return false;
+        }
+        unsafe { (*self.impl_).headless }
+    }
+
     pub fn destroy(&mut self) {
         if self.impl_.is_null() {
             return;
@@ -1189,11 +1239,18 @@ impl WebSettingsBridge {
     }
 
     pub fn post_event(&self, event_name: &str, data_json: &str) {
+        if self.impl_.is_null() {
+            return;
+        }
+        let impl_ref = unsafe { &*self.impl_ };
+        if impl_ref.headless {
+            crate::settings_slint::post_event_to_ui(event_name, data_json);
+            return;
+        }
         if !self.is_ready() {
             return;
         }
         let frame = make_event_frame(event_name, data_json);
-        let impl_ref = unsafe { &*self.impl_ };
         let current_thread = unsafe { GetCurrentThreadId() };
         if current_thread == impl_ref.ui_thread_id {
             if let Some(core) = impl_ref.core.as_ref() {
@@ -1228,6 +1285,9 @@ impl WebSettingsBridge {
             return false;
         }
         let impl_ref = unsafe { &*self.impl_ };
+        if impl_ref.headless {
+            return !impl_ref.shutting_down.load(Ordering::SeqCst);
+        }
         !impl_ref.core_atomic.load(Ordering::SeqCst).is_null()
             && !impl_ref.shutting_down.load(Ordering::SeqCst)
     }

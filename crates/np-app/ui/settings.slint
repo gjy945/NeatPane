@@ -1,0 +1,1595 @@
+// NeatPane 设置窗口 — Slint 原生界面
+//
+// 布局与视觉对齐旧 Web 设置页：顶部导航（壁纸库/设置 + 主题开关）、
+// 设置页左侧分组导航 + 右侧圆角卡片、底部状态栏。
+// 所有数据由 Rust 侧通过模型推送，交互通过回调上报。
+
+import { Slider, ComboBox, ScrollView, ListView, LineEdit, Palette } from "std-widgets.slint";
+
+// ── 主题 ────────────────────────────────────────────────────────────────
+
+export global Theme {
+    in-out property <bool> dark: true;
+
+    out property <color> bg: dark ? #202020 : #f3f3f3;
+    out property <color> layer: dark ? #262626 : #fbfbfb;
+    out property <color> card: dark ? #2b2b2b : #ffffff;
+    out property <color> border: dark ? #ffffff14 : #00000012;
+    out property <color> text: dark ? #ffffff : #1a1a1a;
+    out property <color> text-sec: dark ? #ffffff8f : #0000008a;
+    out property <color> control: dark ? #ffffff0d : #00000008;
+    out property <color> control-hover: dark ? #ffffff17 : #00000012;
+    out property <color> accent: #00a1d6;
+    out property <color> accent-weak: #00a1d622;
+    out property <color> danger: #c42b1c;
+    out property <color> shadow: dark ? #00000060 : #00000018;
+
+    out property <length> radius: 8px;
+}
+
+// ── 数据模型 ─────────────────────────────────────────────────────────────
+
+// kind: 0 开关 / 1 滑块 / 2 下拉 / 3 按钮行 / 4 热键 / 5 文本 / 6 颜色 / 7 文本输入
+export struct SettingItem {
+    id: string,
+    kind: int,
+    label: string,
+    hint: string,
+    num: float,
+    min: float,
+    max: float,
+    step: float,
+    text: string,
+    options: [string],
+    values: [string],
+    suffix: string,
+    enabled: bool,
+    danger: bool,
+    secondary: bool,
+}
+
+export struct SettingCard {
+    title: string,
+    hint: string,
+    items: [SettingItem],
+}
+
+export struct CategoryRule {
+    id: string,
+    label: string,
+    extensions: string,
+}
+
+export struct WidgetEntry {
+    id: string,
+    name: string,
+    version: string,
+    state: string,
+    desc: string,
+    perms: string,
+    manage: bool,
+    enabled: bool,
+    outdated: bool,
+}
+
+export struct WidgetTab {
+    name: string,
+    count: int,
+    filter: int,
+}
+
+export struct BackupEntry {
+    id: string,
+    primary: string,
+    secondary: string,
+    kind: int, // 0 布局备份 / 1 完整备份
+}
+
+export struct FolderEntry {
+    path: string,
+}
+
+export struct WallpaperItem {
+    idx: int,
+    title: string,
+    badge: string,
+    sub: string,
+    action: string,
+    kind: int, // 0 应用 / 1 下载并应用 / 2 无按钮 / 3 禁用按钮
+    in-use: bool,
+    thumb: image,
+    has-thumb: bool,
+    progress: int, // -1 无进度 / 0-100 / -2 未知进度下载中
+    downloading: bool,
+    downloaded: bool,
+    deletable: bool,
+    key: string,
+}
+
+export struct NamedOption {
+    label: string,
+    value: int,
+}
+
+// ── 基础组件 ─────────────────────────────────────────────────────────────
+
+component AppButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> primary: true;
+    in property <bool> secondary: false;
+    in property <bool> danger: false;
+    in property <bool> enabled: true;
+    in property <length> min-w: 64px;
+    callback clicked();
+
+    height: 32px;
+    min-width: max(min-w, 64px);
+    border-radius: Theme.radius;
+    background: danger ? Theme.danger : (primary ? Theme.accent : (ta.has-hover ? Theme.control-hover : Theme.control));
+    border-width: primary || danger ? 0px : 1px;
+    border-color: Theme.border;
+    opacity: enabled ? 1.0 : 0.45;
+
+    Text {
+        text: root.text;
+        color: primary || danger ? #ffffff : Theme.text;
+        font-size: 13px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component Toggle inherits Rectangle {
+    in property <bool> checked;
+    callback toggled(bool);
+
+    width: 36px;
+    height: 18px;
+    border-radius: 9px;
+    background: checked ? Theme.accent : Theme.control-hover;
+
+    Rectangle {
+        width: 12px;
+        height: 12px;
+        border-radius: 6px;
+        y: 3px;
+        x: checked ? 21px : 3px;
+        background: checked ? #ffffff : Theme.text;
+        animate x { duration: 140ms; easing: ease-out; }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { toggled(!checked); }
+    }
+}
+
+component RowLabel inherits Text {
+    width: 118px;
+    color: Theme.text-sec;
+    font-size: 13px;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+// 单条设置项：按 kind 渲染不同控件
+component SettingItemView inherits Rectangle {
+    in property <SettingItem> item;
+    in property <string> recording-id;
+    in property <bool> window-dark;
+    callback changed(string, float, string);
+    callback clicked(string);
+
+    height: 40px;
+    background: transparent;
+
+    HorizontalLayout {
+        spacing: 12px;
+        padding-left: 0px;
+        padding-right: 0px;
+
+        if item.kind == 5 : Text {
+            text: item.text;
+            color: Theme.text-sec;
+            font-size: 12px;
+            wrap: word-wrap;
+            vertical-alignment: center;
+        }
+
+        if item.kind == 0 : RowLabel {
+            text: item.label;
+        }
+        if item.kind == 0 : Text {
+            text: item.hint;
+            color: Theme.text-sec;
+            font-size: 12px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if item.kind == 0 : Rectangle {
+            horizontal-stretch: 1;
+        }
+        if item.kind == 0 : Toggle {
+            checked: item.num > 0.5;
+            toggled(v) => { root.changed(root.item.id, v ? 1.0 : 0.0, ""); }
+        }
+
+        if item.kind == 1 : RowLabel {
+            text: item.label;
+        }
+        if item.kind == 1 : Slider {
+            horizontal-stretch: 1;
+            minimum: item.min;
+            maximum: item.max;
+            step: item.step;
+            value: item.num;
+            enabled: item.enabled;
+            changed(v) => { root.changed(root.item.id, v, ""); }
+        }
+        if item.kind == 1 : Text {
+            width: 64px;
+            text: item.text;
+            color: Theme.text;
+            font-size: 13px;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+
+        if item.kind == 2 : RowLabel {
+            text: item.label;
+        }
+        if item.kind == 2 : ComboBox {
+            horizontal-stretch: 1;
+            model: item.options;
+            current-index: Math.round(item.num);
+            enabled: item.enabled;
+            selected(v) => { root.changed(root.item.id, self.current-index, v); }
+        }
+
+        if item.kind == 3 : RowLabel {
+            text: item.label;
+        }
+        if item.kind == 3 : Rectangle {
+            horizontal-stretch: 1;
+        }
+        if item.kind == 3 : AppButton {
+            text: item.text;
+            primary: !item.secondary;
+            danger: item.danger;
+            enabled: item.enabled;
+            clicked => { root.clicked(root.item.id); }
+        }
+
+        if item.kind == 4 : RowLabel {
+            text: item.label;
+        }
+        if item.kind == 4 : AppButton {
+            min-w: 150px;
+            text: recording-id == item.id ? "按下按键组合…" : item.text;
+            primary: recording-id == item.id;
+            secondary: recording-id != item.id;
+            clicked => { root.clicked(root.item.id); }
+        }
+        if item.kind == 4 : Rectangle {
+            horizontal-stretch: 1;
+        }
+
+        if item.kind == 6 : RowLabel {
+            text: item.label;
+        }
+        if item.kind == 6 : Rectangle {
+            width: 44px;
+            height: 28px;
+            border-radius: 6px;
+            border-width: 1px;
+            border-color: Theme.border;
+            background: rgb(item.min, item.max, item.num);
+        }
+        if item.kind == 6 : AppButton {
+            text: "选择…";
+            primary: false;
+            secondary: true;
+            clicked => { root.clicked(root.item.id); }
+        }
+        if item.kind == 6 : Rectangle {
+            horizontal-stretch: 1;
+        }
+
+        if item.kind == 7 : RowLabel {
+            text: item.label;
+        }
+        if item.kind == 7 : LineEdit {
+            horizontal-stretch: 1;
+            text: item.text;
+            placeholder-text: item.hint;
+            font-size: 13px;
+            edited(v) => { root.changed(root.item.id, 0.0, v); }
+        }
+    }
+}
+
+component SettingCardView inherits Rectangle {
+    in property <SettingCard> card;
+    in property <string> recording-id;
+    in property <bool> window-dark;
+    callback changed(string, float, string);
+    callback clicked(string);
+
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: Theme.card;
+    drop-shadow-color: Theme.shadow;
+    drop-shadow-blur: 8px;
+    drop-shadow-offset-y: 2px;
+
+    VerticalLayout {
+        padding-top: 14px; padding-right: 16px; padding-bottom: 8px; padding-left: 16px;
+        spacing: 2px;
+
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: card.title;
+                color: Theme.text;
+                font-size: 14px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+            Text {
+                text: card.hint;
+                color: Theme.text-sec;
+                font-size: 12px;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Rectangle { }
+        }
+        Rectangle {
+            height: 1px;
+            background: Theme.border;
+        }
+        for item in card.items : SettingItemView {
+            item: item;
+            recording-id: root.recording-id;
+            window-dark: root.window-dark;
+            changed(id, value, text) => { root.changed(id, value, text); }
+            clicked(id) => { root.clicked(id); }
+        }
+        Rectangle { height: 6px; }
+    }
+}
+
+component ToastView inherits Rectangle {
+    in property <string> text;
+
+    width: max(120px, t.preferred-width + 36px);
+    height: 38px;
+    border-radius: Theme.radius;
+    background: Theme.card;
+    border-width: 1px;
+    border-color: Theme.border;
+    drop-shadow-color: Theme.shadow;
+    drop-shadow-blur: 10px;
+    drop-shadow-offset-y: 4px;
+
+    t := Text {
+        text: root.text;
+        color: Theme.text;
+        font-size: 13px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+component WallpaperCardView inherits Rectangle {
+    in property <WallpaperItem> item;
+    callback action(int);
+    callback remove(int);
+    callback open-location(int);
+
+    width: 200px;
+    height: 173px;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: card-ta.has-hover ? Theme.accent : Theme.border;
+    background: Theme.card;
+    drop-shadow-color: Theme.shadow;
+    drop-shadow-blur: 6px;
+    drop-shadow-offset-y: 2px;
+
+    card-ta := TouchArea {
+        mouse-cursor: pointer;
+    }
+
+    VerticalLayout {
+        padding: 0px;
+        spacing: 0px;
+
+        Rectangle {
+            width: 100%;
+            height: 112px;
+            border-top-left-radius: Theme.radius;
+            border-top-right-radius: Theme.radius;
+            background: Theme.control;
+            clip: true;
+
+            if item.has-thumb : Image {
+                source: item.thumb;
+                width: 100%;
+                height: 100%;
+                image-fit: cover;
+            }
+            if !item.has-thumb && !item.downloading : Text {
+                text: "▣";
+                color: Theme.text-sec;
+                font-size: 34px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+
+            if item.downloading : Rectangle {
+                background: #0000008c;
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 6px;
+                    Text {
+                        text: item.progress >= 0 ? item.progress + "%" : "下载中…";
+                        color: #ffffffdd;
+                        font-size: 13px;
+                        horizontal-alignment: center;
+                    }
+                    if item.progress >= 0 : Rectangle {
+                        width: 120px;
+                        height: 4px;
+                        border-radius: 2px;
+                        background: #ffffff30;
+                        Rectangle {
+                            width: parent.width * item.progress / 100;
+                            height: 4px;
+                            border-radius: 2px;
+                            background: Theme.accent;
+                        }
+                    }
+                }
+            }
+
+            if item.downloaded : Rectangle {
+                x: parent.width - self.width - 8px;
+                y: 8px;
+                width: dl-label.preferred-width + 16px;
+                height: 20px;
+                border-radius: 10px;
+                background: #00a1d6e6;
+                dl-label := Text {
+                    text: "✓ 已下载";
+                    color: #ffffff;
+                    font-size: 11px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        VerticalLayout {
+            padding-top: 8px; padding-right: 10px; padding-bottom: 10px; padding-left: 10px;
+            spacing: 6px;
+            HorizontalLayout {
+                spacing: 6px;
+                Text {
+                    text: item.title;
+                    color: Theme.text;
+                    font-size: 13px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                if item.badge != "" : Rectangle {
+                    height: 18px;
+                    width: badge-text.preferred-width + 14px;
+                    border-radius: 9px;
+                    background: Theme.accent-weak;
+                    badge-text := Text {
+                        text: item.badge;
+                        color: Theme.accent;
+                        font-size: 11px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            Text {
+                text: item.sub;
+                color: Theme.text-sec;
+                font-size: 11px;
+                overflow: elide;
+                visible: item.sub != "";
+                height: item.sub != "" ? 14px : 0px;
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                if item.kind != 2 && item.action != "" : AppButton {
+                    horizontal-stretch: 1;
+                    text: item.action;
+                    primary: !item.in-use;
+                    secondary: item.in-use || item.kind == 3;
+                    enabled: item.kind != 3 && !item.downloading;
+                    height: 26px;
+                    clicked => { root.action(root.item.idx); }
+                }
+                if item.deletable : AppButton {
+                    text: "删除";
+                    danger: true;
+                    height: 26px;
+                    clicked => { root.remove(root.item.idx); }
+                }
+            }
+        }
+    }
+
+    // 右键：打开所在文件夹（与旧 Web 页一致）
+    TouchArea {
+        mouse-cursor: pointer;
+        pointer-event(event) => {
+            if (event.button == PointerEventButton.right && event.kind == PointerEventKind.up) {
+                root.open-location(root.item.idx);
+            }
+        }
+    }
+}
+
+component NavTab inherits Rectangle {
+    in property <string> text;
+    in property <bool> active;
+    callback clicked();
+
+    width: nav-label.preferred-width + 32px;
+    height: 32px;
+    border-radius: Theme.radius;
+    background: active ? Theme.accent : (ta.has-hover ? Theme.control-hover : transparent);
+
+    nav-label := Text {
+        text: root.text;
+        color: active ? #ffffff : Theme.text-sec;
+        font-size: 13px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component SideNavButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> active;
+    callback clicked();
+
+    height: 34px;
+    border-radius: Theme.radius;
+    background: active ? Theme.accent : (ta.has-hover ? Theme.control-hover : transparent);
+
+    Text {
+        text: root.text;
+        color: active ? #ffffff : Theme.text-sec;
+        font-size: 13px;
+        vertical-alignment: center;
+        x: 14px;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// 主题开关：太阳/月亮双态胶囊
+component ThemeToggle inherits Rectangle {
+    in property <bool> dark;
+    callback toggled();
+
+    width: 56px;
+    height: 28px;
+
+    Rectangle {
+        width: 56px;
+        height: 28px;
+        border-radius: 14px;
+        background: dark ? #101a33 : #ffd022;
+        // 简单渐变模拟：亮色用暖黄，暗色用深蓝
+        Rectangle {
+            width: 22px;
+            height: 22px;
+            border-radius: 11px;
+            y: 3px;
+            x: dark ? 31px : 3px;
+            background: dark ? #dee6ff : #ffffff;
+            animate x { duration: 220ms; easing: ease-out; }
+            drop-shadow-color: #00000055;
+            drop-shadow-blur: 3px;
+        }
+        Text {
+            x: 8px;
+            width: 18px;
+            text: "☀";
+            color: #ffffff;
+            font-size: 13px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            opacity: dark ? 0.35 : 1.0;
+        }
+        Text {
+            x: 32px;
+            width: 18px;
+            text: "☾";
+            color: #b9c4f2;
+            font-size: 14px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            opacity: dark ? 1.0 : 0.35;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.toggled(); }
+    }
+}
+
+// ── 主窗口 ───────────────────────────────────────────────────────────────
+
+export component MainWindow inherits Window {
+    title: "NeatPane";
+    background: Theme.bg;
+    preferred-width: 900px;
+    preferred-height: 640px;
+    min-width: 720px;
+    min-height: 480px;
+
+    in-out property <bool> dark;
+    dark <=> Theme.dark;
+    init => { Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light; }
+    changed dark => { Palette.color-scheme = root.dark ? ColorScheme.dark : ColorScheme.light; }
+
+    in-out property <int> page: 1; // 0 壁纸库 / 1 设置
+    in-out property <int> settings-group: 1;
+
+    in property <[SettingCard]> wallpaper-setting-cards;
+    in property <[SettingCard]> general-cards;
+    in property <[SettingCard]> personalization-cards;
+    in property <[SettingCard]> category-cards;
+    in property <[SettingCard]> about-cards;
+
+    in-out property <[CategoryRule]> category-rules;
+    in property <[WidgetEntry]> widget-entries;
+    in property <[WidgetEntry]> widget-old-entries;
+    in property <[string]> legacy-widgets;
+    in property <[WidgetTab]> widget-tabs;
+    in-out property <int> widget-filter: 0;
+    in property <[BackupEntry]> backup-entries;
+    in property <[FolderEntry]> folders;
+    in property <string> folders-empty-text;
+
+    in property <[WallpaperItem]> wallpaper-cards;
+    in property <[int]> wp-row-index;
+    in property <[int]> wp-slot-index: [0, 1, 2, 3, 4];
+    // 自适应列数（与 Rust 侧分组保持同一规则）
+    property <int> cols: self.width >= 1000px ? 5 : (self.width >= 820px ? 4 : (self.width >= 640px ? 3 : 2));
+    callback wp-cols-changed(int);
+    changed cols => { root.wp-cols-changed(root.cols); }
+    in-out property <int> wp-source: 0;
+    in-out property <string> wp-search: "";
+    in-out property <[string]> wp-categories;
+    in-out property <int> wp-category-index: 0;
+    in property <bool> wp-store-mode: false;
+    in property <bool> wp-we-mode: false;
+    in property <bool> wp-is-local: true;
+    in property <int> wp-count: 0;
+    in property <int> wp-loaded: 0;
+    in property <bool> wp-loading: false;
+    in property <bool> wp-scanning: false;
+    in property <string> grid-state: "";
+    in property <bool> grid-loading: false;
+
+    in property <string> version-text: "NeatPane";
+    in property <string> status-memory: "— MB";
+    in property <string> status-play: "未播放";
+    in property <bool> status-playing: false;
+    in property <bool> debug-unlocked: false;
+
+    in property <string> toast-text: "";
+    in property <bool> toast-visible: false;
+    in property <bool> exit-confirm-visible: false;
+    in property <string> install-confirm-text: "";
+    in property <bool> install-confirm-visible: false;
+
+    in-out property <string> recording-id: "";
+
+    in-out property <string> backup-name: "";
+
+    // 通用设置项事件：id, 数值, 文本
+    callback item-action(string, float, string);
+    callback item-click(string);
+
+    callback theme-toggled();
+    callback wp-source-changed(int);
+    callback wp-search-changed(string);
+    callback wp-category-changed(int);
+    callback wp-load-more();
+    callback wp-card-action(int, int);
+    callback wp-delete(int);
+    callback wp-open-location(int);
+    callback wp-remove-folder(int);
+    callback wp-add-folder();
+    callback wp-refresh-store();
+    callback wp-launch-we();
+
+    callback category-edit(int, string, string);
+    callback category-add(string, string);
+    callback category-delete(int);
+    callback category-apply();
+    callback category-reset();
+
+    callback widget-filter-changed(int);
+    callback widget-action(string, string, string); // action, id, version
+    callback widget-migrate-all();
+
+    callback backup-create(string);
+    callback backup-action(int, string, string);
+    callback open-data-folder();
+    callback restart-explorer();
+    callback check-update();
+    callback unlock-debug();
+
+    callback exit-confirmed(bool);
+    callback install-confirmed(bool);
+
+    VerticalLayout {
+        spacing: 0px;
+
+        // ── 顶导航 ────────────────────────────────────────────────
+        Rectangle {
+            height: 48px;
+            background: Theme.layer;
+
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 8px;
+                alignment: start;
+
+                NavTab {
+                    text: "壁纸库";
+                    active: root.page == 0;
+                    clicked => { root.page = 0; }
+                }
+                NavTab {
+                    text: "设置";
+                    active: root.page == 1;
+                    clicked => { root.page = 1; }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                ThemeToggle {
+                    dark: root.dark;
+                    toggled => { root.theme-toggled(); }
+                }
+            }
+        }
+
+        // ── 内容 ──────────────────────────────────────────────────
+        if root.page == 0 : Rectangle {
+            background: Theme.bg;
+
+            VerticalLayout {
+                padding-top: 12px; padding-right: 16px; padding-bottom: 0px; padding-left: 16px;
+                spacing: 10px;
+
+                // 工具栏
+                HorizontalLayout {
+                    spacing: 10px;
+
+                    // 来源 tabs
+                    Rectangle {
+                        height: 34px;
+                        width: 274px;
+                        border-radius: Theme.radius;
+                        background: Theme.control;
+
+                        HorizontalLayout {
+                            padding: 3px;
+                            spacing: 2px;
+                            NavTab {
+                                text: "本地";
+                                active: root.wp-source == 0;
+                                width: (parent.width - 6px) / 4;
+                                clicked => { root.wp-source-changed(0); }
+                            }
+                            NavTab {
+                                text: "Steam 工坊";
+                                active: root.wp-source == 1;
+                                width: (parent.width - 6px) / 4;
+                                clicked => { root.wp-source-changed(1); }
+                            }
+                            NavTab {
+                                text: "在线商店";
+                                active: root.wp-source == 2;
+                                width: (parent.width - 6px) / 4;
+                                clicked => { root.wp-source-changed(2); }
+                            }
+                            NavTab {
+                                text: "已下载";
+                                active: root.wp-source == 3;
+                                width: (parent.width - 6px) / 4;
+                                clicked => { root.wp-source-changed(3); }
+                            }
+                        }
+                    }
+
+                    if wp-store-mode : ComboBox {
+                        width: 140px;
+                        model: wp-categories;
+                        current-index: wp-category-index;
+                        selected(v) => { root.wp-category-changed(self.current-index); }
+                    }
+
+                    LineEdit {
+                        width: wp-store-mode ? 130px : 200px;
+                        height: 34px;
+                        text <=> root.wp-search;
+                        placeholder-text: "搜索壁纸…";
+                        font-size: 13px;
+                        edited(v) => { root.wp-search-changed(v); }
+                    }
+
+                    if wp-store-mode : AppButton {
+                        text: "↻";
+                        primary: false;
+                        secondary: true;
+                        min-w: 34px;
+                        clicked => { root.wp-refresh-store(); }
+                    }
+                    if wp-we-mode : AppButton {
+                        text: "▶ 启动 WE";
+                        primary: false;
+                        secondary: true;
+                        clicked => { root.wp-launch-we(); }
+                    }
+
+                    Text {
+                        text: wp-scanning ? "扫描中…" : (wp-count > 0 ? wp-count + " 项" : "");
+                        color: Theme.text-sec;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+
+                // 壁纸文件夹管理
+                if wp-is-local && folders.length > 0 : Rectangle {
+                    background: Theme.card;
+                    border-radius: Theme.radius;
+                    border-width: 1px;
+                    border-color: Theme.border;
+
+                    VerticalLayout {
+                        padding-top: 12px; padding-right: 14px; padding-bottom: 12px; padding-left: 14px;
+                        spacing: 6px;
+                        Text {
+                            text: "壁纸文件夹";
+                            color: Theme.text-sec;
+                            font-size: 12px;
+                        }
+                        for folder[index] in folders : HorizontalLayout {
+                            spacing: 8px;
+                            height: 30px;
+                            Text {
+                                horizontal-stretch: 1;
+                                text: folder.path;
+                                color: Theme.text;
+                                font-size: 13px;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            AppButton {
+                                text: "移除";
+                                primary: false;
+                                secondary: true;
+                                height: 26px;
+                                clicked => { root.wp-remove-folder(index); }
+                            }
+                        }
+                        HorizontalLayout {
+                            alignment: start;
+                            AppButton {
+                                text: "添加 / 重新选择文件夹";
+                                primary: false;
+                                secondary: true;
+                                clicked => { root.wp-add-folder(); }
+                            }
+                        }
+                    }
+                }
+
+                // 空状态 / 加载提示
+                if grid-state != "" : Rectangle {
+                    width: 100%;
+                    height: 64px;
+                    Text {
+                        text: grid-state;
+                        color: Theme.text-sec;
+                        font-size: 13px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+
+                // 卡片网格（ListView 行式布局，滚动时按需取缩略图）
+                ListView {
+                    vertical-stretch: 1;
+                    for row-idx in wp-row-index : HorizontalLayout {
+                        spacing: 10px;
+                        for slot in wp-slot-index : card := WallpaperCardView {
+                            visible: slot < root.cols;
+                            width: (root.width - 32px - 10px * (root.cols - 1)) / root.cols;
+                            item: root.wallpaper-cards[row-idx * root.cols + Math.min(slot, root.cols - 1)];
+                            action(idx) => { root.wp-card-action(idx, card.item.kind); }
+                            remove(idx) => { root.wp-delete(idx); }
+                            open-location(idx) => { root.wp-open-location(idx); }
+                        }
+                    }
+                }
+
+                // 分页加载（原 Web 版为滚动触底；ListView 无法观测滚动位置，改为显式按钮）
+                if wp-loaded < wp-count && !wp-scanning : HorizontalLayout {
+                    height: 40px;
+                    alignment: center;
+                    AppButton {
+                        text: wp-loading ? "加载中…" : "加载更多（" + wp-loaded + " / " + wp-count + "）";
+                        primary: false;
+                        secondary: true;
+                        enabled: !wp-loading;
+                        clicked => { root.wp-load-more(); }
+                    }
+                }
+            }
+        }
+
+        if root.page == 1 : Rectangle {
+            background: Theme.bg;
+
+            HorizontalLayout {
+                padding-top: 12px; padding-right: 16px; padding-bottom: 12px; padding-left: 16px;
+                spacing: 16px;
+
+                // 侧边导航
+                Rectangle {
+                    width: 140px;
+                    background: transparent;
+                    VerticalLayout {
+                        spacing: 2px;
+                        SideNavButton { text: "壁纸"; active: root.settings-group == 0; clicked => { root.settings-group = 0; } }
+                        SideNavButton { text: "通用"; active: root.settings-group == 1; clicked => { root.settings-group = 1; } }
+                        SideNavButton { text: "个性化"; active: root.settings-group == 2; clicked => { root.settings-group = 2; } }
+                        SideNavButton { text: "分类设置"; active: root.settings-group == 3; clicked => { root.settings-group = 3; } }
+                        SideNavButton { text: "组件"; active: root.settings-group == 4; clicked => { root.settings-group = 4; } }
+                        SideNavButton { text: "备份与迁移"; active: root.settings-group == 5; clicked => { root.settings-group = 5; } }
+                        SideNavButton { text: "关于"; active: root.settings-group == 6; clicked => { root.settings-group = 6; } }
+                        Rectangle { vertical-stretch: 1; }
+                    }
+                }
+
+                // 分组内容
+                ScrollView {
+                    vertical-stretch: 1;
+
+                    VerticalLayout {
+                        spacing: 12px;
+
+                        if root.settings-group == 0 : VerticalLayout {
+                            spacing: 12px;
+                            for card in wallpaper-setting-cards : SettingCardView {
+                                card: card;
+                                recording-id: root.recording-id;
+                                window-dark: root.dark;
+                                changed(id, value, text) => { root.item-action(id, value, text); }
+                                clicked(id) => { root.item-click(id); }
+                            }
+                        }
+
+                        if root.settings-group == 1 : VerticalLayout {
+                            spacing: 12px;
+                            for card in general-cards : SettingCardView {
+                                card: card;
+                                recording-id: root.recording-id;
+                                window-dark: root.dark;
+                                changed(id, value, text) => { root.item-action(id, value, text); }
+                                clicked(id) => { root.item-click(id); }
+                            }
+                        }
+
+                        if root.settings-group == 2 : VerticalLayout {
+                            spacing: 12px;
+                            for card in personalization-cards : SettingCardView {
+                                card: card;
+                                recording-id: root.recording-id;
+                                window-dark: root.dark;
+                                changed(id, value, text) => { root.item-action(id, value, text); }
+                                clicked(id) => { root.item-click(id); }
+                            }
+                        }
+
+                        if root.settings-group == 3 : VerticalLayout {
+                            spacing: 12px;
+                            for card in category-cards : SettingCardView {
+                                card: card;
+                                recording-id: root.recording-id;
+                                window-dark: root.dark;
+                                changed(id, value, text) => { root.item-action(id, value, text); }
+                                clicked(id) => { root.item-click(id); }
+                            }
+                            // 分类规则编辑
+                            Rectangle {
+                                border-radius: Theme.radius;
+                                border-width: 1px;
+                                border-color: Theme.border;
+                                background: Theme.card;
+                                VerticalLayout {
+                                    padding-top: 14px; padding-right: 16px; padding-bottom: 14px; padding-left: 16px;
+                                    spacing: 6px;
+                                    Text {
+                                        text: "文件分类规则";
+                                        color: Theme.text;
+                                        font-size: 14px;
+                                        font-weight: 600;
+                                    }
+                                    for rule[index] in category-rules : HorizontalLayout {
+                                        spacing: 8px;
+                                        height: 36px;
+                                        LineEdit {
+                                            horizontal-stretch: 1;
+                                            text: rule.label;
+                                            placeholder-text: "分类名";
+                                            font-size: 13px;
+                                            edited(v) => { root.category-edit(index, v, rule.extensions); }
+                                        }
+                                        LineEdit {
+                                            horizontal-stretch: 1.4;
+                                            text: rule.extensions;
+                                            placeholder-text: "扩展名, 如 .txt .md";
+                                            font-size: 13px;
+                                            edited(v) => { root.category-edit(index, rule.label, v); }
+                                        }
+                                        AppButton {
+                                            text: "删除";
+                                            primary: false;
+                                            secondary: true;
+                                            clicked => { root.category-delete(index); }
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        height: 36px;
+                                        new-label := LineEdit {
+                                            horizontal-stretch: 1;
+                                            placeholder-text: "新分类名";
+                                            font-size: 13px;
+                                        }
+                                        new-ext := LineEdit {
+                                            horizontal-stretch: 1.4;
+                                            placeholder-text: "扩展名, 如 .pdf .doc";
+                                            font-size: 13px;
+                                        }
+                                        AppButton {
+                                            text: "添加";
+                                            clicked => { root.category-add(new-label.text, new-ext.text); }
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        height: 36px;
+                                        AppButton {
+                                            text: "应用";
+                                            clicked => { root.category-apply(); }
+                                        }
+                                        AppButton {
+                                            text: "恢复默认";
+                                            primary: false;
+                                            secondary: true;
+                                            clicked => { root.category-reset(); }
+                                        }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                }
+                            }
+                        }
+
+                        if root.settings-group == 4 : VerticalLayout {
+                            spacing: 12px;
+                            Rectangle {
+                                border-radius: Theme.radius;
+                                border-width: 1px;
+                                border-color: Theme.border;
+                                background: Theme.card;
+                                VerticalLayout {
+                                    padding-top: 14px; padding-right: 16px; padding-bottom: 14px; padding-left: 16px;
+                                    spacing: 8px;
+                                    Text { text: "组件管理"; color: Theme.text; font-size: 14px; font-weight: 600; }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        AppButton {
+                                            text: "安装组件包…";
+                                            clicked => { root.widget-action("installLocal", "", ""); }
+                                        }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                border-radius: Theme.radius;
+                                border-width: 1px;
+                                border-color: Theme.border;
+                                background: Theme.card;
+                                VerticalLayout {
+                                    padding-top: 14px; padding-right: 16px; padding-bottom: 14px; padding-left: 16px;
+                                    spacing: 8px;
+                                    Text { text: "我的组件"; color: Theme.text; font-size: 14px; font-weight: 600; }
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        for tab in widget-tabs : AppButton {
+                                            text: tab.name + " " + tab.count;
+                                            primary: widget-filter == tab.filter;
+                                            secondary: widget-filter != tab.filter;
+                                            height: 28px;
+                                            clicked => { root.widget-filter-changed(tab.filter); }
+                                        }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                    if widget-entries.length == 0 : Text {
+                                        text: "没有组件";
+                                        color: Theme.text-sec;
+                                        font-size: 12px;
+                                    }
+                                    for entry in widget-entries : Rectangle {
+                                        border-width: 1px;
+                                        border-color: Theme.border;
+                                        border-radius: 6px;
+                                        entry-hl := HorizontalLayout {
+                                            padding-top: 8px; padding-right: 10px; padding-bottom: 8px; padding-left: 10px;
+                                            spacing: 10px;
+                                            VerticalLayout {
+                                                horizontal-stretch: 1;
+                                                spacing: 2px;
+                                                HorizontalLayout {
+                                                    spacing: 8px;
+                                                    Text { text: entry.name; color: Theme.text; font-size: 13px; font-weight: 600; vertical-alignment: center; }
+                                                    Text { text: "v" + entry.version; color: Theme.text-sec; font-size: 11px; vertical-alignment: center; }
+                                                    Text { text: entry.state; color: Theme.text-sec; font-size: 11px; vertical-alignment: center; }
+                                                }
+                                                Text { text: entry.desc; color: Theme.text-sec; font-size: 11px; visible: entry.desc != ""; overflow: elide; }
+                                                Text { text: entry.perms; color: Theme.text-sec; font-size: 10px; visible: entry.perms != ""; overflow: elide; }
+                                            }
+                                            if entry.manage : AppButton {
+                                                text: entry.enabled ? "禁用" : "启用";
+                                                primary: false;
+                                                secondary: true;
+                                                height: 28px;
+                                                clicked => { root.widget-action("toggle", entry.id, entry.version); }
+                                            }
+                                            if entry.manage : AppButton {
+                                                text: "卸载";
+                                                danger: true;
+                                                height: 28px;
+                                                clicked => { root.widget-action("uninstall", entry.id, entry.version); }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if widget-old-entries.length > 0 : Rectangle {
+                                border-radius: Theme.radius;
+                                border-width: 1px;
+                                border-color: Theme.border;
+                                background: Theme.card;
+                                VerticalLayout {
+                                    padding-top: 14px; padding-right: 16px; padding-bottom: 14px; padding-left: 16px;
+                                    spacing: 8px;
+                                    Text { text: "旧版本"; color: Theme.text; font-size: 14px; font-weight: 600; }
+                                    for entry in widget-old-entries : HorizontalLayout {
+                                        spacing: 8px;
+                                        height: 30px;
+                                        Text { horizontal-stretch: 1; text: entry.name + "  v" + entry.version; color: Theme.text-sec; font-size: 12px; vertical-alignment: center; overflow: elide; }
+                                        AppButton {
+                                            text: "回滚到此版本";
+                                            primary: false;
+                                            secondary: true;
+                                            height: 26px;
+                                            clicked => { root.widget-action("rollback", entry.id, entry.version); }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if legacy-widgets.length > 0 : Rectangle {
+                                border-radius: Theme.radius;
+                                border-width: 1px;
+                                border-color: Theme.border;
+                                background: Theme.card;
+                                VerticalLayout {
+                                    padding-top: 14px; padding-right: 16px; padding-bottom: 14px; padding-left: 16px;
+                                    spacing: 8px;
+                                    Text { text: "旧版组件 (" + legacy-widgets.length + " 个待迁移)"; color: Theme.text; font-size: 14px; font-weight: 600; }
+                                    Text { text: "检测到旧版桌面组件, 迁移后才能在组件系统中使用。"; color: Theme.text-sec; font-size: 12px; }
+                                    for legacy in legacy-widgets : Text { text: legacy; color: Theme.text-sec; font-size: 12px; }
+                                    HorizontalLayout {
+                                        alignment: start;
+                                        AppButton {
+                                            text: "全部迁移";
+                                            clicked => { root.widget-migrate-all(); }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                border-radius: Theme.radius;
+                                border-width: 1px;
+                                border-color: Theme.border;
+                                background: Theme.card;
+                                VerticalLayout {
+                                    padding-top: 14px; padding-right: 16px; padding-bottom: 14px; padding-left: 16px;
+                                    spacing: 8px;
+                                    Text { text: "开发者工具"; color: Theme.text; font-size: 14px; font-weight: 600; }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        AppButton {
+                                            text: "打开组件开发文件夹";
+                                            primary: false;
+                                            secondary: true;
+                                            clicked => { root.widget-action("openDevFolder", "", ""); }
+                                        }
+                                        AppButton {
+                                            text: "打开组件制作 Skill";
+                                            primary: false;
+                                            secondary: true;
+                                            clicked => { root.widget-action("openBuildSkill", "", ""); }
+                                        }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                }
+                            }
+                        }
+
+                        if root.settings-group == 5 : VerticalLayout {
+                            spacing: 12px;
+                            Rectangle {
+                                border-radius: Theme.radius;
+                                border-width: 1px;
+                                border-color: Theme.border;
+                                background: Theme.card;
+                                VerticalLayout {
+                                    padding-top: 14px; padding-right: 16px; padding-bottom: 14px; padding-left: 16px;
+                                    spacing: 8px;
+                                    Text { text: "布局备份"; color: Theme.text; font-size: 14px; font-weight: 600; }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        LineEdit {
+                                            horizontal-stretch: 1;
+                                            text <=> root.backup-name;
+                                            placeholder-text: "备份名称(可选)";
+                                            font-size: 13px;
+                                        }
+                                        AppButton {
+                                            text: "保存当前布局";
+                                            clicked => { root.backup-create(root.backup-name); }
+                                        }
+                                        AppButton {
+                                            text: "打开数据文件夹";
+                                            primary: false;
+                                            secondary: true;
+                                            clicked => { root.open-data-folder(); }
+                                        }
+                                    }
+                                    if backup-entries.length == 0 : Text {
+                                        text: "尚无备份";
+                                        color: Theme.text-sec;
+                                        font-size: 12px;
+                                    }
+                                    for entry in backup-entries : HorizontalLayout {
+                                        height: 30px;
+                                        spacing: 8px;
+                                        Text {
+                                            horizontal-stretch: 1;
+                                            text: entry.primary;
+                                            color: Theme.text;
+                                            font-size: 13px;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                        }
+                                        Text {
+                                            text: entry.secondary;
+                                            color: Theme.text-sec;
+                                            font-size: 11px;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                            width: entry.kind == 1 ? 150px : 0px;
+                                        }
+                                        if entry.kind == 0 : AppButton {
+                                            text: "恢复";
+                                            primary: false;
+                                            secondary: true;
+                                            height: 26px;
+                                            clicked => { root.backup-action(0, entry.id, "restore"); }
+                                        }
+                                        if entry.kind == 0 : AppButton {
+                                            text: "删除";
+                                            primary: false;
+                                            secondary: true;
+                                            height: 26px;
+                                            clicked => { root.backup-action(0, entry.id, "delete"); }
+                                        }
+                                        if entry.kind == 1 : AppButton {
+                                            text: "恢复";
+                                            primary: false;
+                                            secondary: true;
+                                            height: 26px;
+                                            clicked => { root.backup-action(1, entry.id, "full.restore"); }
+                                        }
+                                        if entry.kind == 1 : AppButton {
+                                            text: "导出";
+                                            primary: false;
+                                            secondary: true;
+                                            height: 26px;
+                                            clicked => { root.backup-action(1, entry.id, "full.export"); }
+                                        }
+                                        if entry.kind == 1 : AppButton {
+                                            text: "打开";
+                                            primary: false;
+                                            secondary: true;
+                                            height: 26px;
+                                            clicked => { root.backup-action(1, entry.id, "full.open"); }
+                                        }
+                                        if entry.kind == 1 : AppButton {
+                                            text: "删除";
+                                            danger: true;
+                                            height: 26px;
+                                            clicked => { root.backup-action(1, entry.id, "full.delete"); }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                border-radius: Theme.radius;
+                                border-width: 1px;
+                                border-color: Theme.border;
+                                background: Theme.card;
+                                VerticalLayout {
+                                    padding-top: 14px; padding-right: 16px; padding-bottom: 14px; padding-left: 16px;
+                                    spacing: 8px;
+                                    Text { text: "完整数据备份"; color: Theme.text; font-size: 14px; font-weight: 600; }
+                                    Text { text: "备份布局 / 设置 / 组件 / 壁纸配置"; color: Theme.text-sec; font-size: 12px; }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        AppButton {
+                                            text: "创建完整备份";
+                                            clicked => { root.backup-action(1, "", "full.create"); }
+                                        }
+                                        AppButton {
+                                            text: "从备份文件导入";
+                                            primary: false;
+                                            secondary: true;
+                                            clicked => { root.backup-action(1, "", "full.import"); }
+                                        }
+                                        AppButton {
+                                            text: "打开备份文件夹";
+                                            primary: false;
+                                            secondary: true;
+                                            clicked => { root.backup-action(1, "", "full.openFolder"); }
+                                        }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                border-radius: Theme.radius;
+                                border-width: 1px;
+                                border-color: Theme.border;
+                                background: Theme.card;
+                                VerticalLayout {
+                                    padding-top: 14px; padding-right: 16px; padding-bottom: 14px; padding-left: 16px;
+                                    spacing: 8px;
+                                    Text { text: "数据迁移"; color: Theme.text; font-size: 14px; font-weight: 600; }
+                                    Text { text: "把其他 NeatPane / 桌面整理工具的数据迁移到当前目录。"; color: Theme.text-sec; font-size: 12px; }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        AppButton {
+                                            text: "迁移所有数据";
+                                            clicked => { root.backup-action(2, "", "full.create"); }
+                                        }
+                                        AppButton {
+                                            text: "打开数据文件夹";
+                                            primary: false;
+                                            secondary: true;
+                                            clicked => { root.open-data-folder(); }
+                                        }
+                                        AppButton {
+                                            text: "重启资源管理器";
+                                            primary: false;
+                                            secondary: true;
+                                            clicked => { root.restart-explorer(); }
+                                        }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                }
+                            }
+                        }
+
+                        if root.settings-group == 6 : VerticalLayout {
+                            spacing: 12px;
+                            for card in about-cards : SettingCardView {
+                                card: card;
+                                recording-id: root.recording-id;
+                                window-dark: root.dark;
+                                changed(id, value, text) => { root.item-action(id, value, text); }
+                                clicked(id) => { root.item-click(id); }
+                            }
+                            Rectangle {
+                                border-radius: Theme.radius;
+                                border-width: 1px;
+                                border-color: Theme.border;
+                                background: Theme.card;
+                                VerticalLayout {
+                                    padding-top: 14px; padding-right: 16px; padding-bottom: 14px; padding-left: 16px;
+                                    spacing: 6px;
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Text { text: version-text; color: Theme.text; font-size: 13px; vertical-alignment: center; }
+                                        Rectangle { horizontal-stretch: 1; }
+                                        AppButton {
+                                            text: debug-unlocked ? "调试已解锁" : "版本";
+                                            primary: false;
+                                            secondary: true;
+                                            height: 28px;
+                                            clicked => { root.unlock-debug(); }
+                                        }
+                                        AppButton {
+                                            text: "检查更新";
+                                            height: 28px;
+                                            clicked => { root.check-update(); }
+                                        }
+                                    }
+                                    Text {
+                                        text: "Everything SDK (MIT) · Lua (MIT) · Slint (GPL-3.0-only 双许可) · TranslucentTB (GPL-3.0-only, 修改部分)";
+                                        color: Theme.text-sec;
+                                        font-size: 11px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ── 状态栏 ────────────────────────────────────────────────
+        Rectangle {
+            height: 30px;
+            background: Theme.layer;
+
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                spacing: 10px;
+                Text { text: version-text; color: Theme.text-sec; font-size: 12px; vertical-alignment: center; }
+                Text { text: "·"; color: Theme.text-sec; font-size: 12px; vertical-alignment: center; }
+                Text { text: status-memory; color: Theme.text-sec; font-size: 12px; vertical-alignment: center; }
+                Text { text: "·"; color: Theme.text-sec; font-size: 12px; vertical-alignment: center; }
+                Text { text: status-play; color: status-playing ? Theme.accent : Theme.text-sec; font-size: 12px; vertical-alignment: center; }
+                Rectangle { horizontal-stretch: 1; }
+            }
+        }
+    }
+
+    // Toast 提示
+    ToastView {
+        x: (root.width - self.width) / 2;
+        y: root.height - self.height - 56px;
+        text: toast-text;
+        visible: toast-visible;
+        opacity: toast-visible ? 1.0 : 0.0;
+        animate opacity { duration: 200ms; }
+    }
+
+    // 退出确认
+    if exit-confirm-visible : Rectangle {
+        background: #00000059;
+        VerticalLayout {
+            alignment: center;
+            HorizontalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 360px;
+                    border-radius: 10px;
+                    background: Theme.card;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    drop-shadow-color: Theme.shadow;
+                    drop-shadow-blur: 16px;
+                    VerticalLayout {
+                        padding-top: 20px; padding-right: 24px; padding-bottom: 18px; padding-left: 24px;
+                        spacing: 8px;
+                        Text { text: "退出确认"; color: Theme.text; font-size: 16px; font-weight: 600; }
+                        Text { text: "确定要退出 NeatPane 吗？"; color: Theme.text; font-size: 13px; }
+                        Text { text: "退出后将恢复 Windows 原生桌面。"; color: Theme.text-sec; font-size: 12px; }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            alignment: end;
+                            AppButton {
+                                text: "确定退出";
+                                danger: true;
+                                clicked => { root.exit-confirmed(true); }
+                            }
+                            AppButton {
+                                text: "取消";
+                                primary: false;
+                                secondary: true;
+                                clicked => { root.exit-confirmed(false); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 组件安装确认
+    if install-confirm-visible : Rectangle {
+        background: #00000059;
+        VerticalLayout {
+            alignment: center;
+            HorizontalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 420px;
+                    border-radius: 10px;
+                    background: Theme.card;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    drop-shadow-color: Theme.shadow;
+                    drop-shadow-blur: 16px;
+                    VerticalLayout {
+                        padding-top: 20px; padding-right: 24px; padding-bottom: 18px; padding-left: 24px;
+                        spacing: 8px;
+                        Text { text: "安装确认"; color: Theme.text; font-size: 16px; font-weight: 600; }
+                        Text { text: install-confirm-text; color: Theme.text-sec; font-size: 12px; wrap: word-wrap; }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            alignment: end;
+                            AppButton {
+                                text: "确认安装";
+                                clicked => { root.install-confirmed(true); }
+                            }
+                            AppButton {
+                                text: "取消";
+                                primary: false;
+                                secondary: true;
+                                clicked => { root.install-confirmed(false); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

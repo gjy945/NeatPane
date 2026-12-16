@@ -66,6 +66,7 @@ pub mod resource;
 pub mod right_click_contract;
 pub mod search_match;
 pub mod settings;
+pub mod settings_slint;
 pub mod settings_window;
 pub mod settings_window_host;
 pub mod shell_context_menu_invoke;

@@ -42,6 +42,8 @@ fn stage_runtime_assets(manifest_dir: &Path) {
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    // 设置窗口的 Slint 界面：编译期生成 Rust 代码，运行时零解析开销。
+    slint_build::compile("ui/settings.slint").expect("slint build failed");
     let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default();
     let vendor_dir = std::path::Path::new(&manifest_dir)
         .join("vendor")
