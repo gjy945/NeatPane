@@ -35,8 +35,12 @@ impl DesktopApp {
                 if instance.widget_data() != Some(data_ptr) {
                     continue;
                 }
-                if let Some(container) = instance.widget_container_ref() {
-                    let hit = container.hit_test_widget(pt);
+                if instance.widget_container_ref().is_some() {
+                    // 与旧版一致走虚函数分发（Collection/Guide 等组件会细化
+                    // 命中区域，例如集合右下角的“展开”按钮）。直接用基础
+                    // WidgetContainer::HitTestWidget 只会得到 Content，
+                    // 展开按钮的分支永远不会触发。
+                    let hit = crate::app::app_pointer_context::widget_instance_hit_test(instance, pt);
                     if hit != WidgetHit::None {
                         return Some((index, hit));
                     }

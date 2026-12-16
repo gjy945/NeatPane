@@ -19,7 +19,7 @@ fn pt_in_rect(rect: &RECT, pt: POINT) -> bool {
 }
 
 /// Legacy virtual `WidgetContainer::HitTestWidget` dispatch.
-fn widget_instance_hit_test(instance: &WidgetInstance, pt: POINT) -> WidgetHit {
+pub(crate) fn widget_instance_hit_test(instance: &WidgetInstance, pt: POINT) -> WidgetHit {
     match instance {
         WidgetInstance::Collection(widget) => widget.collection_hit_test_widget(pt),
         WidgetInstance::CollectionGroup(widget) => widget.group_hit_test_widget(pt),
