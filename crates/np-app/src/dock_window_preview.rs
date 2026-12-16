@@ -649,7 +649,10 @@ struct DwmFns {
 }
 
 fn load_function<T: Copy>(module: windows::Win32::Foundation::HMODULE, name: &str) -> Option<T> {
-    let name_bytes = name.as_bytes();
+    // `GetProcAddress` requires a NUL-terminated export name; `&str` bytes are
+    // not terminated, so appending one is mandatory.
+    let mut name_bytes = name.as_bytes().to_vec();
+    name_bytes.push(0);
     // SAFETY: the module stays loaded for the process lifetime and each name
     // carries a verified signature.
     unsafe {
