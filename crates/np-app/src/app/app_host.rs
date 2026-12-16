@@ -293,7 +293,12 @@ impl WidgetApp for DesktopApp {
     }
 
     fn visible_collection_item_bounds(&self, index: usize) -> RECT {
-        self.items.get(index).map_or(RECT::default(), |item| item.bounds)
+        // 旧版 `Collection::GetSelectedItems` 走
+        // `app_->GetVisibleCollectionItemBounds(idx)`：返回该项在组件槽位
+        // （或集合弹窗）里的可见矩形。此前这里退回 DesktopItem::bounds，
+        // 而组件内成员的 bounds 是桌面网格上的旧格子，导致拖拽影子锚定
+        // 到组件左上角（看起来像“影子跑到第一个”）。
+        self.get_visible_collection_item_bounds(index).0
     }
 
     fn drag_session_active(&self) -> bool {
