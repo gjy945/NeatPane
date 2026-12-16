@@ -31,8 +31,8 @@ use windows::Win32::UI::Accessibility::HWINEVENTHOOK;
 use windows::Win32::UI::Shell::IAppVisibility;
 use windows::Win32::UI::WindowsAndMessaging::{
     DefWindowProcW, GetCursorPos, GetWindowLongPtrW, PostQuitMessage,
-    SetWindowLongPtrW, GWLP_USERDATA, WM_CREATE, WM_DESTROY, WM_NCCREATE, WM_PAINT, WM_SIZE,
-    WM_TIMER,
+    SetWindowLongPtrW, GWLP_USERDATA, HTCLIENT, WM_CREATE, WM_DESTROY, WM_NCCREATE, WM_PAINT,
+    WM_SIZE, WM_TIMER,
 };
 
 use crate::app::desktop_backdrop_compositor::DesktopBackdropCompositor;
@@ -1616,8 +1616,10 @@ impl DesktopApp {
                 LRESULT(1)
             }
             0x0084 => {
-                // WM_NCHITTEST
-                LRESULT(0) // HTCLIENT
+                // WM_NCHITTEST: 覆盖层整块客户区都接收鼠标输入。
+                // 必须返回 HTCLIENT(1)；返回 0 是 HTNOWHERE，系统会认为
+                // 该窗口不参与命中测试，点击/移动消息都不会投递。
+                LRESULT(HTCLIENT as isize)
             }
             0x0021 => {
                 // WM_MOUSEACTIVATE
