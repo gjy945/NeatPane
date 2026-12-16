@@ -1887,6 +1887,7 @@ impl DesktopApp {
 
     /// Legacy `ShowAddWidgetMenu`.
     pub(crate) fn show_add_widget_menu(&mut self, screen_point: POINT) {
+        self.prepare_menu_appearance(screen_point);
         self.last_context_menu_screen_point = screen_point;
         let all = Rc::new(build_lua_widget_menu_entries());
         let state = Rc::new(RefCell::new(LuaMenuState::default()));
@@ -2149,6 +2150,8 @@ impl DesktopApp {
 
     /// Legacy `ShowGridAdjustmentMenu`.
     pub(crate) fn show_grid_adjustment_menu(&mut self, screen_point: POINT, initial_command: u32) {
+        // 旧版 ShowGridAdjustmentMenu 同样先 PrepareMenuIconsForPoint。
+        self.prepare_menu_appearance(screen_point);
         if initial_command != 0 {
             self.apply_grid_adjustment_command(initial_command);
         }
@@ -2175,6 +2178,8 @@ impl DesktopApp {
     /// Legacy `ShowBackgroundContextMenu`.
     pub(crate) fn show_background_context_menu(&mut self, screen_point: POINT) {
         self.last_context_menu_screen_point = screen_point;
+        // 旧版 ShowBackgroundContextMenu 先按落点显示器 DPI 准备菜单字号。
+        self.prepare_menu_appearance(screen_point);
         let all = Rc::new(build_lua_widget_menu_entries());
         let state = Rc::new(RefCell::new(LuaMenuState::default()));
         let snapshot = self.capture_background_menu_snapshot(screen_point);

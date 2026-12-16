@@ -1644,6 +1644,11 @@ impl DesktopApp {
                 self.on_icon_loaded(lparam);
                 LRESULT(0)
             }
+            crate::constants::TRAY_CALLBACK_MESSAGE => {
+                // SAFETY: tray payload follows NOTIFYICON_VERSION_4.
+                unsafe { self.on_tray_callback(lparam) };
+                LRESULT(0)
+            }
             0x0200 => {
                 // WM_MOUSEMOVE
                 let point = client_point_from_lparam(lparam.0);

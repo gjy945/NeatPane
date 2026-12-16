@@ -151,6 +151,11 @@ impl DesktopApp {
                 LRESULT(0)
             }
             WM_COMMAND => LRESULT(0),
+            crate::constants::TRAY_CALLBACK_MESSAGE => {
+                // SAFETY: tray payload follows NOTIFYICON_VERSION_4.
+                unsafe { self.on_tray_callback(lparam) };
+                LRESULT(0)
+            }
             WM_CLOSE => {
                 self.request_exit();
                 LRESULT(0)
