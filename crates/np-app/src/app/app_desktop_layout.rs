@@ -16,16 +16,15 @@ impl DesktopApp {
     /// Legacy `IsItemInAnyWidget`.
     #[must_use]
     pub(crate) fn is_item_in_any_widget(&self, item: &DesktopItem) -> bool {
+        // 旧版 `IsItemInAnyWidget` 走已收纳键缓存（collectedKeysCache_），
+        // 每次查询 O(1)。此前这里逐个组件、逐个成员键做大写比较：拖拽桌面
+        // 图标时热路径（命中占用检查/落点预览每帧多次）会放大成
+        // O(项 × 组件 × 成员) 的分配风暴，表现为拖动非常卡顿甚至卡死。
         let key = to_upper_invariant(&item.layout_key);
         if key.is_empty() {
             return false;
         }
-        self.widgets.iter().any(|widget| {
-            widget
-                .item_keys
-                .iter()
-                .any(|candidate| to_upper_invariant(candidate) == key)
-        })
+        self.collected_keys_cache.contains(&key)
     }
 
     /// Legacy `RemoveRedundantGuideWidgets`.
