@@ -302,14 +302,37 @@ impl WidgetApp for DesktopApp {
 
     fn execute_widget_drop(
         &self,
-        _source_items: &[*mut dyn Item],
-        _origin: ContainerPtr,
-        _target: ContainerPtr,
-        _target_slot: *mut Slot,
-        _region: HitRegion,
-        _mods: i32,
+        source_items: &[*mut dyn Item],
+        origin: ContainerPtr,
+        target: ContainerPtr,
+        target_slot: *mut Slot,
+        region: HitRegion,
+        mods: i32,
     ) {
-        // The widget drop pipelines land with `app_drop_execution.rs`.
+        let Some(app) = self.host_mut() else {
+            return;
+        };
+        // 旧版 Collection::OnItemsDropped：先构建拖拽源列表与落点预览，再走
+        // 同一条放置管线。此前这里是空实现，把图标拖进集合组件松手后
+        // 既不会写入集合内容，也不会从桌面移除，表现为“拖进集合没反应”。
+        // SAFETY: identical slice layout; only the trait-object lifetime is
+        // extended, matching the other drag-path call sites.
+        let source_items: &[*mut dyn Item] = unsafe { std::mem::transmute(source_items) };
+        let source_list = app.build_drag_source_list_full(source_items, origin);
+        let point = app.drag_session.current_point();
+        let preview = app.build_drop_preview_list_full(
+            &source_list,
+            target,
+            if target_slot.is_null() {
+                None
+            } else {
+                Some(target_slot)
+            },
+            region,
+            mods,
+            point,
+        );
+        app.execute_drop_pipeline_full(&source_list, &preview, None);
     }
 
     fn fluent_icon_text_format(&self) -> Option<IDWriteTextFormat> {

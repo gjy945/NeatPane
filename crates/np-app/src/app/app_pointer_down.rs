@@ -663,12 +663,19 @@ impl DesktopApp {
                 self.clear_selection();
             }
         }
+        // 与旧版 OnLeftButtonDown 末尾一致：图标/空白处按下后同样要捕获鼠标。
+        // 缺少捕获时，拖拽途中指针一旦经过本进程之外的窗口（任务栏、悬浮窗、
+        // 第三方浮层等），WM_MOUSEMOVE / WM_LBUTTONUP 会投递给那些窗口，
+        // 拖动到集合组件上松手时应用收不到抬起消息，图标无法被放入集合。
         if !self.hwnd.0.is_null() {
-            // SAFETY: plain invalidation of the overlay window.
+            // SAFETY: captures the pointer stream for the press and invalidates
+            // the overlay window.
             unsafe {
+                let _ = SetCapture(self.hwnd);
                 let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);
             }
         }
+        self.sync_keyboard_nav_from_selection();
     }
 
     /// Legacy `PrimeDockMinimizeSnapshot` press-time helper.

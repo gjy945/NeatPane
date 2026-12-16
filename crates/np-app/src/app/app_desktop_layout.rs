@@ -192,6 +192,34 @@ impl DesktopApp {
 }
 
 impl DesktopApp {
+    /// 与旧版 `containers_` 相同的命中测试容器顺序：桌面网格、独立组件容器、
+    /// Dock 容器。组件容器由组件实例持有（在 `widget_container_ptrs` 中），
+    /// 与 `self.containers` 里的拥有型容器一起按旧版顺序暴露给拖放命中测试。
+    pub(crate) fn container_hit_test_ptrs(
+        &self,
+    ) -> Vec<crate::core::container::ContainerPtr> {
+        let mut ptrs =
+            Vec::with_capacity(self.containers.len() + self.widget_container_ptrs.len());
+        if let Some(grid) = self.containers.first() {
+            ptrs.push(
+                &**grid as *const dyn crate::core::container::Container
+                    as *mut dyn crate::core::container::Container,
+            );
+        }
+        for &container in &self.widget_container_ptrs {
+            if !container.is_null() {
+                ptrs.push(container);
+            }
+        }
+        for container in self.containers.iter().skip(1) {
+            ptrs.push(
+                &**container as *const dyn crate::core::container::Container
+                    as *mut dyn crate::core::container::Container,
+            );
+        }
+        ptrs
+    }
+
     /// Legacy `RebuildContainersAndItems`.
     pub(crate) fn rebuild_containers_and_items(&mut self) {
         let was_dragging = self.drag_session.is_active();

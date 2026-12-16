@@ -134,11 +134,9 @@ impl DesktopApp {
             .copied()
             .collect();
 
-        let mut ptrs: Vec<ContainerPtr> = Vec::with_capacity(self.containers.len());
+        let ptrs: Vec<ContainerPtr> = self.container_hit_test_ptrs();
         let mut allowed: HashSet<usize> = HashSet::new();
-        for container in &self.containers {
-            let ptr: ContainerPtr = &**container as *const dyn Container as *mut dyn Container;
-            ptrs.push(ptr);
+        for &ptr in &ptrs {
             let addr = (ptr as *mut ()) as usize;
             if desktop_icons_hidden && !self.is_retained_container(ptr) {
                 continue;
