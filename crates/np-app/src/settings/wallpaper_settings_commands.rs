@@ -2071,7 +2071,8 @@ impl SettingsWindow {
             }
             emitted += 1;
             items.push_str(&format!(
-                "{{\"title\":{},\"storeId\":{},\"category\":{},\"author\":{},\"dir\":{},\"media\":{},\"thumb\":{},\"type\":\"{}\",\"isVideo\":{},\"needsBrowser\":{}}}",
+                "{{\"index\":{},\"title\":{},\"storeId\":{},\"category\":{},\"author\":{},\"dir\":{},\"media\":{},\"thumb\":{},\"type\":\"{}\",\"isVideo\":{},\"needsBrowser\":{}}}",
+                matched - 1,
                 json_str(&entry.title),
                 json_str(&entry.store_dir),
                 json_str(&entry.category),

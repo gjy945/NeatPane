@@ -184,6 +184,10 @@ fn wire_callbacks(ui: &MainWindow, ctx: &Rc<UiContext>) {
         let weak = ui.as_weak();
         let ctx = ctx.clone();
         ui.on_wp_card_action(move |idx, kind| {
+            crate::utils::write_diagnostic_log_entry(
+                &format!("[settings] wp-card-action callback idx={idx} kind={kind}"),
+                crate::utils::DiagnosticLogLevel::Info,
+            );
             if let Some(ui) = weak.upgrade() {
                 model::handle_wp_card_action(&ui, &ctx, idx, kind);
             }

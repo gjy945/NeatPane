@@ -172,7 +172,7 @@ component Toggle inherits Rectangle {
 }
 
 component RowLabel inherits Text {
-    width: 118px;
+    width: 176px;
     color: Theme.text-sec;
     font-size: 13px;
     vertical-alignment: center;
@@ -195,7 +195,7 @@ component SettingItemView inherits Rectangle {
         padding-left: 0px;
         padding-right: 0px;
 
-        if item.kind == 5 : Text {
+        if item.kind == 5 : note := Text {
             text: item.text;
             color: Theme.text-sec;
             font-size: 12px;
@@ -205,6 +205,10 @@ component SettingItemView inherits Rectangle {
 
         if item.kind == 0 : RowLabel {
             text: item.label;
+        }
+        if item.kind == 0 : Toggle {
+            checked: item.num > 0.5;
+            toggled(v) => { root.changed(root.item.id, v ? 1.0 : 0.0, ""); }
         }
         if item.kind == 0 : Text {
             text: item.hint;
@@ -216,16 +220,12 @@ component SettingItemView inherits Rectangle {
         if item.kind == 0 : Rectangle {
             horizontal-stretch: 1;
         }
-        if item.kind == 0 : Toggle {
-            checked: item.num > 0.5;
-            toggled(v) => { root.changed(root.item.id, v ? 1.0 : 0.0, ""); }
-        }
 
         if item.kind == 1 : RowLabel {
             text: item.label;
         }
         if item.kind == 1 : Slider {
-            horizontal-stretch: 1;
+            width: 180px;
             minimum: item.min;
             maximum: item.max;
             step: item.step;
@@ -238,26 +238,41 @@ component SettingItemView inherits Rectangle {
             text: item.text;
             color: Theme.text;
             font-size: 13px;
-            horizontal-alignment: right;
+            horizontal-alignment: left;
             vertical-alignment: center;
+        }
+        if item.kind == 1 : Rectangle {
+            horizontal-stretch: 1;
         }
 
         if item.kind == 2 : RowLabel {
             text: item.label;
         }
         if item.kind == 2 : ComboBox {
-            horizontal-stretch: 1;
+            width: 220px;
             model: item.options;
             current-index: Math.round(item.num);
             enabled: item.enabled;
             selected(v) => { root.changed(root.item.id, self.current-index, v); }
         }
-
-        if item.kind == 3 : RowLabel {
-            text: item.label;
+        if item.kind == 2 : Text {
+            text: item.hint;
+            color: Theme.text-sec;
+            font-size: 12px;
+            vertical-alignment: center;
+            overflow: elide;
         }
-        if item.kind == 3 : Rectangle {
+        if item.kind == 2 : Rectangle {
             horizontal-stretch: 1;
+        }
+
+        if item.kind == 3 : Text {
+            text: item.label;
+            color: Theme.text-sec;
+            font-size: 13px;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
         }
         if item.kind == 3 : AppButton {
             text: item.text;
@@ -306,11 +321,14 @@ component SettingItemView inherits Rectangle {
             text: item.label;
         }
         if item.kind == 7 : LineEdit {
-            horizontal-stretch: 1;
+            width: 260px;
             text: item.text;
             placeholder-text: item.hint;
             font-size: 13px;
             edited(v) => { root.changed(root.item.id, 0.0, v); }
+        }
+        if item.kind == 7 : Rectangle {
+            horizontal-stretch: 1;
         }
     }
 }
@@ -397,18 +415,14 @@ component WallpaperCardView inherits Rectangle {
     callback open-location(int);
 
     width: 200px;
-    height: 173px;
+    height: 204px;
     border-radius: Theme.radius;
     border-width: 1px;
-    border-color: card-ta.has-hover ? Theme.accent : Theme.border;
+    border-color: thumb-hit.has-hover || action-hit.has-hover ? Theme.accent : Theme.border;
     background: Theme.card;
     drop-shadow-color: Theme.shadow;
     drop-shadow-blur: 6px;
     drop-shadow-offset-y: 2px;
-
-    card-ta := TouchArea {
-        mouse-cursor: pointer;
-    }
 
     VerticalLayout {
         padding: 0px;
@@ -516,33 +530,71 @@ component WallpaperCardView inherits Rectangle {
             }
             HorizontalLayout {
                 spacing: 6px;
-                if item.kind != 2 && item.action != "" : AppButton {
+                if item.kind != 2 && item.action != "" : Rectangle {
                     horizontal-stretch: 1;
-                    text: item.action;
-                    primary: !item.in-use;
-                    secondary: item.in-use || item.kind == 3;
-                    enabled: item.kind != 3 && !item.downloading;
                     height: 26px;
-                    clicked => { root.action(root.item.idx); }
+                    border-radius: 6px;
+                    background: item.in-use || item.kind == 3 ? Theme.control : (action-hit.pressed ? #0090c4 : Theme.accent);
+                    border-width: item.in-use || item.kind == 3 ? 1px : 0px;
+                    border-color: Theme.border;
+                    opacity: item.kind == 3 || item.downloading ? 0.45 : 1.0;
+
+                    Text {
+                        text: item.action;
+                        color: item.in-use || item.kind == 3 ? Theme.text : #ffffff;
+                        font-size: 12px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
                 }
-                if item.deletable : AppButton {
-                    text: "删除";
-                    danger: true;
+                if item.deletable : Rectangle {
                     height: 26px;
-                    clicked => { root.remove(root.item.idx); }
+                    min-width: 54px;
+                    border-radius: 6px;
+                    background: Theme.danger;
+                    Text {
+                        text: "删除";
+                        color: #ffffff;
+                        font-size: 12px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
                 }
             }
         }
     }
 
-    // 右键：打开所在文件夹（与旧 Web 页一致）
-    TouchArea {
+    // 交互热区：声明在内容之后，保证优先命中（内容控件不参与命中）
+    thumb-hit := TouchArea {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: 112px;
         mouse-cursor: pointer;
         pointer-event(event) => {
             if (event.button == PointerEventButton.right && event.kind == PointerEventKind.up) {
                 root.open-location(root.item.idx);
             }
         }
+    }
+    action-hit := TouchArea {
+        x: 0;
+        y: 145px;
+        width: item.deletable ? root.width - 70px : root.width;
+        height: 55px;
+        enabled: item.kind != 2 && item.kind != 3 && !item.downloading && item.action != "";
+        mouse-cursor: pointer;
+        clicked => { root.action(root.item.idx); }
+    }
+    delete-hit := TouchArea {
+        x: root.width - 70px;
+        y: 145px;
+        width: 70px;
+        height: 55px;
+        enabled: item.deletable;
+        mouse-cursor: pointer;
+        clicked => { root.remove(root.item.idx); }
     }
 }
 
@@ -603,8 +655,9 @@ component ThemeToggle inherits Rectangle {
         width: 56px;
         height: 28px;
         border-radius: 14px;
-        background: dark ? #101a33 : #ffd022;
-        // 简单渐变模拟：亮色用暖黄，暗色用深蓝
+        background: dark
+            ? @linear-gradient(135deg, #101a33 0%, #1e2a52 55%, #33418c 100%)
+            : @linear-gradient(135deg, #ffd022 0%, #ff8a3d 38%, #7a5cff 100%);
         Rectangle {
             width: 22px;
             height: 22px;
@@ -621,6 +674,7 @@ component ThemeToggle inherits Rectangle {
             width: 18px;
             text: "☀";
             color: #ffffff;
+            font-family: "Segoe UI Symbol";
             font-size: 13px;
             horizontal-alignment: center;
             vertical-alignment: center;
@@ -631,6 +685,7 @@ component ThemeToggle inherits Rectangle {
             width: 18px;
             text: "☾";
             color: #b9c4f2;
+            font-family: "Segoe UI Symbol";
             font-size: 14px;
             horizontal-alignment: center;
             vertical-alignment: center;
@@ -849,7 +904,7 @@ export component MainWindow inherits Window {
                     }
 
                     if wp-store-mode : AppButton {
-                        text: "↻";
+                        text: "刷新";
                         primary: false;
                         secondary: true;
                         min-w: 34px;
@@ -872,7 +927,7 @@ export component MainWindow inherits Window {
                 }
 
                 // 壁纸文件夹管理
-                if wp-is-local && folders.length > 0 : Rectangle {
+                if wp-is-local : Rectangle {
                     background: Theme.card;
                     border-radius: Theme.radius;
                     border-width: 1px;
@@ -885,6 +940,11 @@ export component MainWindow inherits Window {
                             text: "壁纸文件夹";
                             color: Theme.text-sec;
                             font-size: 12px;
+                        }
+                        if folders.length == 0 : Text {
+                            text: "尚未添加壁纸文件夹";
+                            color: Theme.text-sec;
+                            font-size: 13px;
                         }
                         for folder[index] in folders : HorizontalLayout {
                             spacing: 8px;
@@ -920,28 +980,35 @@ export component MainWindow inherits Window {
                 // 空状态 / 加载提示
                 if grid-state != "" : Rectangle {
                     width: 100%;
-                    height: 64px;
+                    height: 120px;
                     Text {
                         text: grid-state;
                         color: Theme.text-sec;
                         font-size: 13px;
                         horizontal-alignment: center;
                         vertical-alignment: center;
+                        wrap: word-wrap;
                     }
                 }
 
-                // 卡片网格（ListView 行式布局，滚动时按需取缩略图）
-                ListView {
+                // 卡片网格（ScrollView + 行布局：清单滚动、点击可靠）
+                ScrollView {
                     vertical-stretch: 1;
-                    for row-idx in wp-row-index : HorizontalLayout {
-                        spacing: 10px;
-                        for slot in wp-slot-index : card := WallpaperCardView {
-                            visible: slot < root.cols;
-                            width: (root.width - 32px - 10px * (root.cols - 1)) / root.cols;
-                            item: root.wallpaper-cards[row-idx * root.cols + Math.min(slot, root.cols - 1)];
-                            action(idx) => { root.wp-card-action(idx, card.item.kind); }
-                            remove(idx) => { root.wp-delete(idx); }
-                            open-location(idx) => { root.wp-open-location(idx); }
+                    horizontal-scrollbar-policy: always-off;
+                    VerticalLayout {
+                        alignment: start;
+                        for row-idx in wp-row-index : HorizontalLayout {
+                            height: 214px;
+                            alignment: start;
+                            spacing: 10px;
+                            for slot in wp-slot-index : card := WallpaperCardView {
+                                visible: slot < root.cols && card.item.idx >= 0;
+                                width: (root.width - 32px - 16px - 10px * (root.cols - 1)) / root.cols;
+                                item: root.wallpaper-cards[row-idx * root.cols + Math.min(slot, root.cols - 1)];
+                                action(idx) => { root.wp-card-action(idx, card.item.kind); }
+                                remove(idx) => { root.wp-delete(idx); }
+                                open-location(idx) => { root.wp-open-location(idx); }
+                            }
                         }
                     }
                 }
@@ -990,6 +1057,7 @@ export component MainWindow inherits Window {
                     vertical-stretch: 1;
 
                     VerticalLayout {
+                        alignment: start;
                         spacing: 12px;
 
                         if root.settings-group == 0 : VerticalLayout {
@@ -1450,10 +1518,11 @@ export component MainWindow inherits Window {
                                 background: Theme.card;
                                 VerticalLayout {
                                     padding-top: 14px; padding-right: 16px; padding-bottom: 14px; padding-left: 16px;
-                                    spacing: 6px;
+                                    spacing: 8px;
+                                    Text { text: "版本"; color: Theme.text; font-size: 14px; font-weight: 600; }
                                     HorizontalLayout {
                                         spacing: 8px;
-                                        Text { text: version-text; color: Theme.text; font-size: 13px; vertical-alignment: center; }
+                                        Text { text: version-text; color: Theme.text-sec; font-size: 13px; vertical-alignment: center; }
                                         Rectangle { horizontal-stretch: 1; }
                                         AppButton {
                                             text: debug-unlocked ? "调试已解锁" : "版本";
@@ -1468,10 +1537,33 @@ export component MainWindow inherits Window {
                                             clicked => { root.check-update(); }
                                         }
                                     }
+                                }
+                            }
+                            Rectangle {
+                                border-radius: Theme.radius;
+                                border-width: 1px;
+                                border-color: Theme.border;
+                                background: Theme.card;
+                                VerticalLayout {
+                                    padding-top: 14px; padding-right: 16px; padding-bottom: 14px; padding-left: 16px;
+                                    spacing: 8px;
+                                    Text { text: "第三方库"; color: Theme.text; font-size: 14px; font-weight: 600; }
                                     Text {
-                                        text: "Everything SDK (MIT) · Lua (MIT) · Slint (GPL-3.0-only 双许可) · TranslucentTB (GPL-3.0-only, 修改部分)";
+                                        text: "Everything SDK (MIT) · Dear ImGui (MIT) · Lua (MIT) · spdlog (MIT) · pinyin-data (MIT)";
                                         color: Theme.text-sec;
-                                        font-size: 11px;
+                                        font-size: 12px;
+                                        wrap: word-wrap;
+                                    }
+                                    Text {
+                                        text: "Slint (GPL-3.0-only / 商业双许可)";
+                                        color: Theme.text-sec;
+                                        font-size: 12px;
+                                        wrap: word-wrap;
+                                    }
+                                    Text {
+                                        text: "TranslucentTB (GPL-3.0-only, 修改部分)";
+                                        color: Theme.text-sec;
+                                        font-size: 12px;
                                         wrap: word-wrap;
                                     }
                                 }

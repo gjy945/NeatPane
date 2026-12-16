@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use windows::core::PCWSTR;
+use windows::Win32::Foundation::GetLastError;
 use windows::Win32::Networking::WinHttp::{
     WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryDataAvailable,
     WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
@@ -78,10 +79,12 @@ fn close_handle(handle: *mut core::ffi::c_void) {
 }
 
 fn wide_cstr_body(value: &str) -> Vec<u16> {
-    value
+    let mut buffer: Vec<u16> = value
         .encode_utf16()
         .take_while(|&unit| unit != 0)
-        .collect()
+        .collect();
+    buffer.push(0);
+    buffer
 }
 
 /// Lightweight WinHTTP GET into memory. Returns false with `error` set on
@@ -172,7 +175,9 @@ fn http_download(
         headers.push_str(accept);
         headers.push_str("\r\n");
     }
-    let headers_wide = wide_cstr_body(&headers);
+    // 注意：WinHttpSendRequest 的 headers 是「带显式长度」的切片，
+    // 不能在末尾附加 NUL（否则服务器会收到非法请求头）。
+    let headers_wide: Vec<u16> = headers.encode_utf16().collect();
     let _ = unsafe {
         WinHttpSendRequest(
             request,
@@ -183,7 +188,18 @@ fn http_download(
             0,
         )
     };
-    let _ = unsafe { WinHttpReceiveResponse(request, std::ptr::null_mut()) };
+    if let Err(error_code) = unsafe { WinHttpReceiveResponse(request, std::ptr::null_mut()) } {
+        close_handle(request);
+        close_handle(connection);
+        close_handle(session);
+        if let Some(error) = error {
+            *error = format!(
+                "WinHttpReceiveResponse failed: {error_code} (last error {})",
+                unsafe { GetLastError() }.0
+            );
+        }
+        return false;
+    }
 
     let mut status: u32 = 0;
     let mut status_size = std::mem::size_of::<u32>() as u32;
@@ -1689,3 +1705,4 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+

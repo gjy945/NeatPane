@@ -1208,6 +1208,16 @@ fn report_apply_result(ok: bool, error: String) {
         },
         DiagnosticLogLevel::Info,
     );
+    drop(result);
+    // 让设置页立即反馈应用结果：动态壁纸在后台线程异步完成，
+    // 失败时若没有任何提示，用户会以为“应用壁纸没有反应”。
+    if !ok {
+        let payload = format!(
+            "{{\"msg\":\"{}\"}}",
+            crate::utils::json_escape_utf8(&error)
+        );
+        crate::settings_slint::post_event_to_ui("wallpaper.applyFailed", &payload);
+    }
 }
 
 fn stop_current_player() {

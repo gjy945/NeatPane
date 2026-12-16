@@ -988,16 +988,6 @@ fn build_about(settings: &JsonValue, registry: &mut Registry) -> Vec<SettingCard
                 button("about.open.source", "项目源码", "打开", false),
             ],
         ),
-        push_setting_card(
-            registry,
-            "第三方库",
-            "",
-            vec![
-                note("Everything SDK (MIT) · Dear ImGui (MIT) · Lua (MIT) · spdlog (MIT) · pinyin-data (MIT)"),
-                note("Slint (GPL-3.0-only / 商业双许可)"),
-                note("TranslucentTB (GPL-3.0-only, 修改部分)"),
-            ],
-        ),
     ];
     let unlocked = settings
         .find("debug")

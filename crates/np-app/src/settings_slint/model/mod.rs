@@ -349,6 +349,15 @@ pub(super) fn on_event(ui: &MainWindow, ctx: &Rc<UiContext>, name: &str, data: &
         "exit.confirm" => {
             ui.set_exit_confirm_visible(true);
         }
+        "wallpaper.applyFailed" => {
+            let msg = jstr(&value, "msg");
+            let text = if msg.is_empty() {
+                "应用动态壁纸失败".to_owned()
+            } else {
+                format!("应用失败：{msg}")
+            };
+            toast(ui, &text);
+        }
         _ => {
             library::on_library_event(ui, ctx, name, &value);
         }

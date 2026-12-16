@@ -271,6 +271,10 @@ pub(crate) fn handle_wp_card_action(
         (state.library.source, find_cell(&state.library, idx))
     };
     let Some(cell) = cell else { return };
+    crate::utils::write_diagnostic_log_entry(
+        &format!("[settings] wallpaper card action idx={idx} kind={kind} source={source}"),
+        crate::utils::DiagnosticLogLevel::Info,
+    );
     match kind {
         0 => {
             if cell.path.is_empty() {
@@ -466,7 +470,6 @@ pub(crate) fn load_library(ui: &MainWindow, ctx: &Rc<UiContext>, reset: bool) {
                 for cell in state.library.cells.iter_mut() {
                     cell.downloaded = downloaded_ids.contains(&cell.store_id);
                     if cell.downloaded {
-                        cell.badge = merge_badge(&cell.badge, "✓ 已下载");
                         cell.action = "已下载, 见\"已下载\"列表".to_owned();
                         cell.kind = 3;
                     }
@@ -578,6 +581,7 @@ fn load_downloads(ui: &MainWindow, ctx: &Rc<UiContext>, seq: u64) {
         }
         let Ok(data) = result else {
             ctx.state.borrow_mut().library.loading = false;
+            ui.set_wp_count(0);
             ui.set_grid_loading(false);
             ui.set_grid_state(SharedString::from("⚠ 读取已下载壁纸失败"));
             return;
@@ -656,6 +660,10 @@ fn load_downloads(ui: &MainWindow, ctx: &Rc<UiContext>, seq: u64) {
             }
         }
         let empty = ctx.state.borrow().library.cells.is_empty();
+        // 已下载列表一次全部载入；同步总数，避免沿用在线商店的计数
+        // 在底部显示「加载更多（1 / 3230）」。
+        let count = ctx.state.borrow().library.count;
+        ui.set_wp_count(count);
         ui.set_grid_loading(false);
         ui.set_grid_state(SharedString::from(if empty {
             if search.is_empty() {
@@ -687,7 +695,7 @@ fn make_list_cell(state: &super::UiState, source: i32, item: &JsonValue) -> Card
             .library
             .downloaded_store_ids
             .contains(&store_id);
-        let mut badge = if needs_browser {
+        let badge = if needs_browser {
             "需浏览器引擎".to_owned()
         } else {
             match kind_name.as_str() {
@@ -700,7 +708,6 @@ fn make_list_cell(state: &super::UiState, source: i32, item: &JsonValue) -> Card
         let (action, kind) = if needs_browser {
             (String::new(), 2)
         } else if downloaded {
-            badge = merge_badge(&badge, "✓ 已下载");
             ("已下载, 见\"已下载\"列表".to_owned(), 3)
         } else {
             ("下载并应用".to_owned(), 1)
@@ -973,7 +980,7 @@ pub(crate) fn push_library_model(ui: &MainWindow, ctx: &Rc<UiContext>) {
 fn build_items(library: &LibraryState) -> (Vec<WallpaperItem>, Vec<i32>) {
     let cols = library.cols.max(1) as usize;
     let cells = &library.cells;
-    let rows = cells.len().div_ceil(cols).max(1);
+    let rows = cells.len().div_ceil(cols);
     let mut items = Vec::with_capacity(rows * cols);
     for row in 0..rows {
         for col in 0..cols {
@@ -1115,7 +1122,6 @@ pub(crate) fn on_library_event(ui: &MainWindow, ctx: &Rc<UiContext>, name: &str,
                         cell.downloading = false;
                         cell.progress = -1;
                         cell.downloaded = true;
-                        cell.badge = merge_badge(&cell.badge, "✓ 已下载");
                         cell.action = "已下载, 见\"已下载\"列表".to_owned();
                         cell.kind = 3;
                     }
