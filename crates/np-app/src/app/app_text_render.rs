@@ -218,18 +218,22 @@ impl DesktopApp {
             let mut visible_text = text.to_owned();
             if !selected {
                 if let Some(measure) = create_configured(text, tw, 10000.0) {
+                    // 注意：GetLineMetrics(NULL, 0, &count) 在部分 DirectWrite 版本会
+                    // 返回 E_INVALIDARG，但仍会把真实行数写进 count；不能以 HRESULT
+                    // 判定成功，否则两行截断永远不会执行。
                     let mut line_count = 0u32;
                     // SAFETY: COM measure call with a writable count.
-                    if unsafe { measure.GetLineMetrics(None, &mut line_count) }.is_ok()
-                        && line_count > 2
-                    {
+                    let _ = unsafe { measure.GetLineMetrics(None, &mut line_count) };
+                    if line_count > 2 {
                         let mut lines = vec![DWRITE_LINE_METRICS::default(); line_count as usize];
                         let mut actual = 0u32;
                         // SAFETY: the buffer is sized for `line_count` entries.
-                        if unsafe { measure.GetLineMetrics(Some(&mut lines), &mut actual) }.is_ok() {
+                        let _ = unsafe { measure.GetLineMetrics(Some(&mut lines), &mut actual) };
+                        let actual = (actual as usize).min(lines.len());
+                        if actual > 0 {
                             let units: Vec<u16> = text.encode_utf16().collect();
                             let length = visible_text_length_for_line_limit(
-                                &lines[..actual as usize],
+                                &lines[..actual],
                                 2,
                                 units.len(),
                             );
@@ -243,11 +247,12 @@ impl DesktopApp {
                                     .is_some_and(|candidate_layout| {
                                         let mut count = 0u32;
                                         // SAFETY: COM measure call with a writable count.
+                                        // HRESULT 同样不可靠，直接使用写回的 count。
                                         unsafe {
-                                            candidate_layout.GetLineMetrics(None, &mut count)
+                                            let _ = candidate_layout
+                                                .GetLineMetrics(None, &mut count);
                                         }
-                                        .is_ok()
-                                            && count <= 2
+                                        count <= 2
                                     });
                                 if fits || prefix.is_empty() {
                                     visible_text = candidate;
