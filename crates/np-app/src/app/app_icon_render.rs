@@ -282,8 +282,13 @@ impl DesktopApp {
         }
         let beautify = allow_beautify && self.icon_beautify_enabled;
         let cache_key = ((system_icon_index as u32 as u64) << 1) | u64::from(beautify);
-        let bitmap = if let Some(cached) = self.placeholder_icon_cache.borrow().get(&cache_key) {
-            cached.clone()
+        // Clone the cached handle out before the potential cache insertion so
+        // the immutable `Ref` is dropped: the borrow would otherwise live for
+        // the whole `if let` (including the `else` branch) and panic the
+        // `borrow_mut` below.
+        let cached = self.placeholder_icon_cache.borrow().get(&cache_key).cloned();
+        let bitmap = if let Some(cached) = cached {
+            cached
         } else {
             let Some(created) = self.load_image_list_icon(
                 system_icon_index,
@@ -321,9 +326,15 @@ impl DesktopApp {
         if system_icon_index < 0 {
             return;
         }
-        let bitmap = if let Some(cached) = self.quick_nav_sys_icon_cache.borrow().get(&system_icon_index)
-        {
-            cached.clone()
+        // Drop the immutable borrow before the cache insert (see
+        // `draw_placeholder_icon_allow_beautify`).
+        let cached = self
+            .quick_nav_sys_icon_cache
+            .borrow()
+            .get(&system_icon_index)
+            .cloned();
+        let bitmap = if let Some(cached) = cached {
+            cached
         } else {
             let Some(created) =
                 self.load_image_list_icon(system_icon_index, 48, 48, self.icon_beautify_enabled)
