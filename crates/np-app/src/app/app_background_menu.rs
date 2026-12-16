@@ -1351,7 +1351,12 @@ impl DesktopApp {
         else {
             return PreviewBitmap::default();
         };
-        let scene_ptr: *mut WidgetPreviewScene = &mut *scene.borrow_mut() as *mut _;
+        // 显式限定 RefMut 的作用域：直接写在 let 初始化里会被延长到函数末尾，
+        // 之后 1403 行的 scene.borrow() 就会因“already mutably borrowed”panic。
+        let scene_ptr: *mut WidgetPreviewScene = {
+            let mut scene_guard = scene.borrow_mut();
+            &mut *scene_guard as *mut _
+        };
         // SAFETY: plain D2D draw batch against the off-screen target.
         unsafe {
             context.BeginDraw();
