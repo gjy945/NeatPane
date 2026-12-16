@@ -197,8 +197,10 @@ impl DesktopApp {
                 // SAFETY: the instance lives in `widget_instances` for the
                 // whole rebuild generation.
                 let container = unsafe { &mut *container_ptr };
+                // 旧版对桌面组件只调 `WidgetContainer::DrawChrome`（内容在内部按圆角
+                // 裁剪绘制）；`DrawContents` 仅用于 Dock。多调一次会把滚动视口外的
+                // slot 以未裁剪的方式再画一遍，内容就会溢出组件面板。
                 container.draw_chrome(context, mouse_point);
-                container.draw_contents(context);
             } else {
                 // SAFETY: drawing into the frame's device context.
                 Item::draw(&mut **instance, context, bounds, state);
