@@ -548,6 +548,41 @@ impl DesktopApp {
             }
         }
 
+        // Legacy: a press outside every search box defocuses all widget search
+        // boxes so their placeholders return; pressing a search box keeps focus
+        // handling to that widget's own branch below.
+        let clicked_search_box = self.widget_instances.iter().any(|instance| {
+            if let Some(data) = instance.widget_data() {
+                // SAFETY: the widget data lives in the app model.
+                if self.desktop_icons_hidden && !unsafe { (*data).keep_when_desktop_hidden } {
+                    return false;
+                }
+            }
+            let rect = widget_instance_search_box_rect(instance);
+            rect.right > rect.left && rect.bottom > rect.top && pt_in_rect(&rect, pt)
+        });
+        if !clicked_search_box {
+            let mut search_defocused = false;
+            for instance in &mut self.widget_instances {
+                if let Some(searchable) = widget_instance_scrolling_mut(instance) {
+                    if searchable.is_search_focused() {
+                        searchable.set_search_focused(false);
+                        search_defocused = true;
+                    }
+                }
+            }
+            if search_defocused && !self.hwnd.0.is_null() {
+                // SAFETY: plain invalidation of the overlay window.
+                unsafe {
+                    let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
+                        Some(self.hwnd),
+                        None,
+                        false,
+                    );
+                }
+            }
+        }
+
         // Widget press (move/resize handles, contents and standalone widgets).
         if let Some((widget_index, hit)) = self.hit_test_widget_at(pt) {
             // Legacy `OnLeftButtonDown` widget-hit order: tabs, the search box,
@@ -942,6 +977,28 @@ impl DesktopApp {
                 }
             }
             return;
+        }
+
+        // Legacy: pressing the desktop body defocuses every widget search box,
+        // so the placeholder returns once the caret leaves the box.
+        let mut search_defocused = false;
+        for instance in &mut self.widget_instances {
+            if let Some(searchable) = widget_instance_scrolling_mut(instance) {
+                if searchable.is_search_focused() {
+                    searchable.set_search_focused(false);
+                    search_defocused = true;
+                }
+            }
+        }
+        if search_defocused && !self.hwnd.0.is_null() {
+            // SAFETY: plain invalidation of the overlay window.
+            unsafe {
+                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
+                    Some(self.hwnd),
+                    None,
+                    false,
+                );
+            }
         }
 
         // Desktop icon press.
