@@ -5,7 +5,7 @@
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct2D::{ID2D1RenderTarget, D2D1_DRAW_TEXT_OPTIONS_CLIP};
 use windows::Win32::Graphics::DirectWrite::{
-    IDWriteTextFormat, IDWriteTextLayout, DWRITE_FONT_WEIGHT,
+    IDWriteTextFormat, IDWriteTextLayout, DWRITE_FONT_WEIGHT, DWRITE_LINE_METRICS,
     DWRITE_LINE_SPACING_METHOD_UNIFORM, DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT,
     DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT,
     DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_METRICS, DWRITE_TEXT_RANGE, DWRITE_TRIMMING,
@@ -16,7 +16,18 @@ use windows::Win32::Graphics::DirectWrite::{
 use crate::app::desktop_app::DesktopApp;
 use crate::app::quick_navigation_theme::{K_QUICK_NAV_DARK, K_QUICK_NAV_LIGHT};
 use crate::app::app_render_primitives::to_d2d_color;
+use crate::item_layout_rules::{visible_text_length_for_line_limit, LineMetric};
 use crate::utils::is_rect_empty_rect;
+
+impl LineMetric for DWRITE_LINE_METRICS {
+    fn length(&self) -> usize {
+        self.length as usize
+    }
+
+    fn newline_length(&self) -> usize {
+        self.newlineLength as usize
+    }
+}
 
 fn color(r: f32, g: f32, b: f32, a: f32) -> windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F {
     windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F { r, g, b, a }
@@ -201,8 +212,10 @@ impl DesktopApp {
                 Some(layout)
             };
 
-            // 名称两行封顶：超过两行时由 DWrite 在第二行末尾修剪并补省略号。
-            let mut truncated = false;
+            // 名称两行封顶：超过两行时截到前两行，并在第二行能放下的前提下
+            // 末尾补省略号。DWrite 的高度修剪在部分行高下仍会露出第三行笔画，
+            // 所以直接在文本层面截断。
+            let mut visible_text = text.to_owned();
             if !selected {
                 if let Some(measure) = create_configured(text, tw, 10000.0) {
                     let mut line_count = 0u32;
@@ -210,25 +223,46 @@ impl DesktopApp {
                     if unsafe { measure.GetLineMetrics(None, &mut line_count) }.is_ok()
                         && line_count > 2
                     {
-                        truncated = true;
+                        let mut lines = vec![DWRITE_LINE_METRICS::default(); line_count as usize];
+                        let mut actual = 0u32;
+                        // SAFETY: the buffer is sized for `line_count` entries.
+                        if unsafe { measure.GetLineMetrics(Some(&mut lines), &mut actual) }.is_ok() {
+                            let units: Vec<u16> = text.encode_utf16().collect();
+                            let length = visible_text_length_for_line_limit(
+                                &lines[..actual as usize],
+                                2,
+                                units.len(),
+                            );
+                            let mut prefix =
+                                String::from_utf16_lossy(&units[..length.min(units.len())]);
+                            // 第二行通常已被占满，追加省略号会挤出第三行，逐字回退。
+                            loop {
+                                let mut candidate = prefix.clone();
+                                candidate.push('\u{2026}');
+                                let fits = create_configured(&candidate, tw, 10000.0)
+                                    .is_some_and(|candidate_layout| {
+                                        let mut count = 0u32;
+                                        // SAFETY: COM measure call with a writable count.
+                                        unsafe {
+                                            candidate_layout.GetLineMetrics(None, &mut count)
+                                        }
+                                        .is_ok()
+                                            && count <= 2
+                                    });
+                                if fits || prefix.is_empty() {
+                                    visible_text = candidate;
+                                    break;
+                                }
+                                prefix.pop();
+                            }
+                        }
                     }
                 }
             }
 
-            let Some(layout) = create_configured(text, tw, th) else {
+            let Some(layout) = create_configured(&visible_text, tw, th) else {
                 return;
             };
-            if truncated {
-                let trimming = DWRITE_TRIMMING {
-                    granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
-                    delimiter: 0,
-                    delimiterCount: 0,
-                };
-                // SAFETY: COM getter/setter on live DirectWrite objects.
-                if let Ok(sign) = unsafe { factory.CreateEllipsisTrimmingSign(item_format) } {
-                    let _ = unsafe { layout.SetTrimming(&trimming, &sign) };
-                }
-            }
             let mut metrics = DWRITE_TEXT_METRICS::default();
             // SAFETY: COM getter with a writable structure.
             let _ = unsafe { layout.GetMetrics(&mut metrics) };
