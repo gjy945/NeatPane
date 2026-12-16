@@ -891,6 +891,101 @@ impl DesktopApp {
                     );
                 }
             }
+            // Legacy `WidgetHit::Content`: pressing a member item selects it
+            // (so a follow-up drag can start), pressing empty body space
+            // starts a widget-local marquee instead of bubbling to the desktop.
+            if hit == WidgetHit::Content
+                && widget_type != DesktopWidgetType::LuaScript
+                && !host_input_area
+            {
+                let mut member_item: Option<*mut dyn Item> = None;
+                let mut container_ptr: crate::core::container::ContainerPtr =
+                    crate::app::app_host::null_container_ptr();
+                if let Some(instance_index) = self.widget_instance_index_for_data(widget_index) {
+                    let body_rect = self.widget_instances[instance_index]
+                        .widget_container_ref()
+                        .map(crate::widgets::widget_base::WidgetContainer::body_rect)
+                        .unwrap_or_default();
+                    if let Some(ptr) = self.widget_instances[instance_index].container_ptr() {
+                        container_ptr = ptr;
+                        // SAFETY: the container lives in the runtime tree.
+                        let container = unsafe { &mut *ptr };
+                        let slots = container.slots();
+                        for slot in slots {
+                            let bounds = slot.bounds();
+                            if pt_in_rect(&bounds, pt) && pt_in_rect(&body_rect, pt) {
+                                member_item = slot.item();
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                if let Some(member_item) = member_item {
+                    // SAFETY: the slot item is owned by the desktop model and
+                    // outlives the widget.
+                    let selected = unsafe { (*member_item).is_selected() };
+                    if ctrl {
+                        self.clear_selection_outside_widget(widget_index);
+                        if selected {
+                            self.pending_ctrl_toggle_widget_item = Some(member_item);
+                        } else {
+                            // SAFETY: the item pointer is live for the press.
+                            unsafe { (*member_item).set_selected(true) };
+                        }
+                    } else if !selected {
+                        self.clear_selection();
+                        // SAFETY: the item pointer is live for the press.
+                        unsafe { (*member_item).set_selected(true) };
+                    } else {
+                        self.clear_selection_outside_widget(widget_index);
+                    }
+                    self.mouse_down_widget_index = widget_index;
+                    self.mouse_down_hit = Some(member_item);
+                    self.mouse_down_hit_container = Some(container_ptr);
+                    // SAFETY: captures the pointer stream for the item drag.
+                    unsafe {
+                        let _ = SetCapture(self.hwnd);
+                    }
+                    if !self.hwnd.0.is_null() {
+                        // SAFETY: plain invalidation of the overlay window.
+                        unsafe {
+                            let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
+                                Some(self.hwnd),
+                                None,
+                                false,
+                            );
+                        }
+                    }
+                    self.sync_keyboard_nav_from_selection();
+                    return;
+                }
+
+                // Empty content selects the widget itself and starts a marquee
+                // clamped to this widget's viewport.
+                self.clear_selection();
+                self.widgets[widget_index].selected = true;
+                self.mouse_down_widget_index = widget_index;
+                self.marquee_widget_index = widget_index;
+                self.marquee_initial_scroll_offset = self.get_marquee_scroll_offset();
+                self.mouse_down_hit = None;
+                // SAFETY: captures the pointer stream for the marquee.
+                unsafe {
+                    let _ = SetCapture(self.hwnd);
+                }
+                if !self.hwnd.0.is_null() {
+                    // SAFETY: plain invalidation of the overlay window.
+                    unsafe {
+                        let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
+                            Some(self.hwnd),
+                            None,
+                            false,
+                        );
+                    }
+                }
+                return;
+            }
+
             // An input field owns its pointer interaction; do not select the
             // containing Lua widget, otherwise the selection frame overlaps it.
             if host_input_area {
