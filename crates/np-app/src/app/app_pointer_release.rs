@@ -566,7 +566,35 @@ impl DesktopApp {
             return;
         }
 
-        // Search-pointer release branches land with their suites.
+        // Legacy: finish the search-box drag selection before anything else.
+        for instance in &mut self.widget_instances {
+            let search_rect =
+                crate::app::app_pointer_context::widget_instance_search_box_rect(instance);
+            let Some(searchable) =
+                crate::app::app_pointer_context::widget_instance_scrolling_mut(instance)
+            else {
+                continue;
+            };
+            if !searchable.is_search_pointer_selecting() {
+                continue;
+            }
+            searchable.update_search_pointer_selection(up_point, search_rect);
+            searchable.end_search_pointer_selection();
+            self.mouse_down = false;
+            self.mouse_down_hit = None;
+            self.mouse_down_widget_index = usize::MAX;
+            // SAFETY: releases the pointer capture owned by the press.
+            let _ = unsafe { ReleaseCapture() };
+            // SAFETY: parks the IME at the host input position.
+            unsafe { self.update_host_input_ime_position() };
+            if !self.hwnd.0.is_null() {
+                // SAFETY: plain invalidation of the overlay window.
+                unsafe {
+                    let _ = InvalidateRect(Some(self.hwnd), None, false);
+                }
+            }
+            return;
+        }
 
         // Guide buttons open modal UI only after the initiating click releases.
         if self.pending_guide_action != WidgetHit::None {

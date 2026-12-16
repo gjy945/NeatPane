@@ -1125,7 +1125,11 @@ impl DesktopApp {
     }
 
     /// Refreshes the widget content after a menu toggle.
-    fn invalidate_widget_content(&mut self, widget_index: usize, kind: WidgetInvalidation) {
+    pub(crate) fn invalidate_widget_content(
+        &mut self,
+        widget_index: usize,
+        kind: WidgetInvalidation,
+    ) {
         let Some(instance_index) = self.widget_instance_index_for_data(widget_index) else {
             return;
         };
@@ -1190,7 +1194,7 @@ impl DesktopApp {
 
 /// Which cache a widget toggle must invalidate.
 #[derive(Clone, Copy)]
-enum WidgetInvalidation {
+pub(crate) enum WidgetInvalidation {
     Slots,
     FileCategories,
     SearchBox,

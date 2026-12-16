@@ -85,6 +85,35 @@ impl DesktopApp {
             return;
         }
 
+        // Legacy: drag-select inside a focused widget search box.
+        for instance in &mut self.widget_instances {
+            let search_rect =
+                crate::app::app_pointer_context::widget_instance_search_box_rect(instance);
+            let Some(searchable) =
+                crate::app::app_pointer_context::widget_instance_scrolling_mut(instance)
+            else {
+                continue;
+            };
+            if !searchable.is_search_pointer_selecting() {
+                continue;
+            }
+            searchable.update_search_pointer_selection(current, search_rect);
+            // SAFETY: parks the IME at the host input position.
+            unsafe { self.update_host_input_ime_position() };
+            if !self.hwnd.0.is_null() {
+                // SAFETY: plain invalidation of the overlay window.
+                unsafe {
+                    let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
+                        Some(self.hwnd),
+                        None,
+                        false,
+                    );
+                }
+            }
+            self.present_desktop_pointer_update();
+            return;
+        }
+
         if !self.drag_session.is_active()
             && self.widget_action == WidgetAction::None
             && self.mouse_down_widget_index < self.widgets.len()

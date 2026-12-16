@@ -18,6 +18,31 @@ fn pt_in_rect(rect: &RECT, pt: POINT) -> bool {
     pt.x >= rect.left && pt.x < rect.right && pt.y >= rect.top && pt.y < rect.bottom
 }
 
+/// Mutable scrolling base of a widget instance, if the type owns one.
+pub(crate) fn widget_instance_scrolling_mut(
+    instance: &mut WidgetInstance,
+) -> Option<&mut crate::widgets::widget_base::ScrollingItemWidget> {
+    match instance {
+        WidgetInstance::Collection(widget) => Some(&mut widget.scrolling),
+        WidgetInstance::CollectionGroup(widget) => Some(&mut widget.scrolling),
+        WidgetInstance::FileGroup(widget) => Some(&mut widget.scrolling),
+        WidgetInstance::FileCategories(widget) => Some(&mut widget.scrolling),
+        WidgetInstance::FolderMapping(widget) => Some(&mut widget.scrolling),
+        WidgetInstance::LuaScript(_) | WidgetInstance::Guide(_) => None,
+    }
+}
+
+/// Search box rect of a widget instance; empty when the type has none.
+pub(crate) fn widget_instance_search_box_rect(instance: &WidgetInstance) -> RECT {
+    match instance {
+        WidgetInstance::CollectionGroup(widget) => widget.search_box_rect(),
+        WidgetInstance::FileGroup(widget) => widget.search_box_rect(),
+        WidgetInstance::FileCategories(widget) => widget.search_box_rect(),
+        WidgetInstance::FolderMapping(widget) => widget.search_box_rect(),
+        _ => RECT::default(),
+    }
+}
+
 /// Legacy virtual `WidgetContainer::HitTestWidget` dispatch.
 pub(crate) fn widget_instance_hit_test(instance: &WidgetInstance, pt: POINT) -> WidgetHit {
     match instance {

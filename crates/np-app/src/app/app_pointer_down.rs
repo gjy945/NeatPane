@@ -1,15 +1,23 @@
 //! Port of the legacy `src/app/app_pointer_down.cpp` (desktop, widget and dock
 //! press handling; popup/Lua layers land with their subsystems).
 
+use windows::core::PCWSTR;
 use windows::Win32::Foundation::{LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::SetCapture;
+use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
+use crate::app::app_pointer_context::{
+    widget_instance_scrolling_mut, widget_instance_search_box_rect,
+};
+use crate::app::app_widget_context_menu::WidgetInvalidation;
 use crate::app::desktop_app::{
-    DesktopApp, DockWindowVisualState, FloatingDockCloseFocusPolicy, WidgetAction,
+    wide_z, DesktopApp, DockWindowVisualState, FloatingDockCloseFocusPolicy, WidgetAction,
 };
 use crate::core::item::Item;
 use crate::dock_window_rules::{resolve_dock_click_action, DockClickAction};
-use crate::widgets::widget_base::WidgetHit;
+use crate::types::DesktopWidgetType;
+use crate::widgets::widget_base::{WidgetHit, WidgetInstance};
 
 fn point_from_lparam(lp: LPARAM) -> POINT {
     POINT {
@@ -542,6 +550,295 @@ impl DesktopApp {
 
         // Widget press (move/resize handles, contents and standalone widgets).
         if let Some((widget_index, hit)) = self.hit_test_widget_at(pt) {
+            // Legacy `OnLeftButtonDown` widget-hit order: tabs, the search box,
+            // bottom-bar toggles and the folder button are handled before the
+            // generic content press and do not select the widget first.
+            let widget_type = self.widgets[widget_index].widget_type;
+            match hit {
+                WidgetHit::ListToggleBtn => {
+                    if matches!(
+                        widget_type,
+                        DesktopWidgetType::FolderMapping
+                            | DesktopWidgetType::FileCategories
+                            | DesktopWidgetType::Collection
+                            | DesktopWidgetType::CollectionGroup
+                            | DesktopWidgetType::FileGroup
+                    ) {
+                        self.widgets[widget_index].list_mode =
+                            !self.widgets[widget_index].list_mode;
+                        self.invalidate_widget_content(widget_index, WidgetInvalidation::Slots);
+                        self.save_layout_slots();
+                        if !self.hwnd.0.is_null() {
+                            // SAFETY: plain invalidation of the overlay window.
+                            unsafe {
+                                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
+                                    Some(self.hwnd),
+                                    None,
+                                    false,
+                                );
+                            }
+                        }
+                    }
+                    return;
+                }
+                WidgetHit::DateHeaderToggleBtn => {
+                    if matches!(
+                        widget_type,
+                        DesktopWidgetType::FileCategories
+                            | DesktopWidgetType::FolderMapping
+                            | DesktopWidgetType::FileGroup
+                    ) {
+                        self.widgets[widget_index].date_headers =
+                            !self.widgets[widget_index].date_headers;
+                        self.widgets[widget_index].scroll_offset = 0;
+                        if widget_type == DesktopWidgetType::FolderMapping {
+                            if let Some(instance_index) =
+                                self.widget_instance_index_for_data(widget_index)
+                            {
+                                if let WidgetInstance::FolderMapping(mapping) =
+                                    &mut *self.widget_instances[instance_index]
+                                {
+                                    mapping.invalidate_filter_cache();
+                                }
+                            }
+                        } else if widget_type == DesktopWidgetType::FileGroup {
+                            if let Some(group) = self.file_group_mut(widget_index) {
+                                group.invalidate_hosted_view();
+                            }
+                        } else {
+                            self.rebuild_containers_and_items();
+                        }
+                        self.save_layout_slots();
+                        if !self.hwnd.0.is_null() {
+                            // SAFETY: plain invalidation of the overlay window.
+                            unsafe {
+                                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
+                                    Some(self.hwnd),
+                                    None,
+                                    false,
+                                );
+                            }
+                        }
+                    }
+                    return;
+                }
+                WidgetHit::OpenFolderBtn => {
+                    let mut folder_index = Some(widget_index);
+                    if widget_type == DesktopWidgetType::FileGroup {
+                        folder_index = self
+                            .file_group_mut(widget_index)
+                            .map(|group| group.active_source_id())
+                            .and_then(|id| self.find_widget_index_by_id(&id));
+                    }
+                    if let Some(index) = folder_index {
+                        if self.widgets[index].widget_type == DesktopWidgetType::FolderMapping
+                            && !self.widgets[index].source_folder_path.is_empty()
+                        {
+                            let path = self.widgets[index].source_folder_path.clone();
+                            let operation = wide_z("open");
+                            let path_wide = wide_z(&path);
+                            // SAFETY: plain shell open of the mapped folder.
+                            unsafe {
+                                ShellExecuteW(
+                                    Some(self.hwnd),
+                                    PCWSTR(operation.as_ptr()),
+                                    PCWSTR(path_wide.as_ptr()),
+                                    PCWSTR::null(),
+                                    PCWSTR::null(),
+                                    SW_SHOWNORMAL,
+                                );
+                            }
+                        }
+                    }
+                    return;
+                }
+                WidgetHit::SourceTab => {
+                    let id = self
+                        .file_group_mut(widget_index)
+                        .map(|group| group.source_id_at_point(pt))
+                        .unwrap_or_default();
+                    if !id.is_empty() {
+                        self.widgets[widget_index].active_category_id = id.clone();
+                        self.widgets[widget_index].scroll_offset = 0;
+                        let mut mouse_hit: Option<*mut dyn Item> = None;
+                        if let Some(group) = self.file_group_mut(widget_index) {
+                            group.invalidate_hosted_view();
+                            mouse_hit = group
+                                .source_tab_item_at_point(pt)
+                                .map(|item| item as *mut dyn Item);
+                        }
+                        self.clear_selection();
+                        if let Some(child_index) = self.find_widget_index_by_id(&id) {
+                            self.widgets[child_index].selected = true;
+                        }
+                        self.mouse_down_widget_index = widget_index;
+                        self.mouse_down_hit = mouse_hit;
+                        if mouse_hit.is_some() {
+                            // SAFETY: captures the pointer stream for the tab drag.
+                            unsafe {
+                                let _ = SetCapture(self.hwnd);
+                            }
+                            self.sync_keyboard_nav_from_selection();
+                        }
+                        self.save_layout_slots();
+                        if !self.hwnd.0.is_null() {
+                            // SAFETY: plain invalidation of the overlay window.
+                            unsafe {
+                                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
+                                    Some(self.hwnd),
+                                    None,
+                                    false,
+                                );
+                            }
+                        }
+                    }
+                    return;
+                }
+                WidgetHit::CategoryTab => {
+                    if matches!(
+                        widget_type,
+                        DesktopWidgetType::FileCategories
+                            | DesktopWidgetType::FolderMapping
+                            | DesktopWidgetType::CollectionGroup
+                            | DesktopWidgetType::FileGroup
+                    ) {
+                        let instance_index = self.widget_instance_index_for_data(widget_index);
+                        let category_id = instance_index.map_or_else(String::new, |index| {
+                            match &*self.widget_instances[index] {
+                                WidgetInstance::FileCategories(widget) => {
+                                    widget.category_id_at_point(pt)
+                                }
+                                WidgetInstance::FolderMapping(widget) => {
+                                    widget.category_id_at_point(pt)
+                                }
+                                WidgetInstance::CollectionGroup(widget) => {
+                                    widget.category_id_at_point(pt)
+                                }
+                                WidgetInstance::FileGroup(widget) => {
+                                    widget.group_category_id_at_point(pt)
+                                }
+                                _ => String::new(),
+                            }
+                        });
+                        if !category_id.is_empty() {
+                            // FileGroup forwards the active category to its
+                            // hosted source; other types store it themselves.
+                            let target_data = if widget_type == DesktopWidgetType::FileGroup {
+                                self.file_group_mut(widget_index)
+                                    .and_then(|group| group.active_source_data_ptr())
+                            } else {
+                                Some(
+                                    &mut self.widgets[widget_index]
+                                        as *mut crate::types::DesktopWidget,
+                                )
+                            };
+                            let Some(target_data) = target_data else {
+                                return;
+                            };
+                            // SAFETY: the widget data lives in the app model.
+                            unsafe {
+                                (*target_data).active_category_id = category_id.clone();
+                            }
+                            self.widgets[widget_index].scroll_offset = 0;
+                            if widget_type == DesktopWidgetType::CollectionGroup {
+                                let mut tab_item: Option<*mut dyn Item> = None;
+                                if let Some(group) = self.collection_group_mut(widget_index) {
+                                    group.invalidate_filter_cache();
+                                    tab_item = group
+                                        .tab_item_at_point(pt)
+                                        .map(|item| item as *mut dyn Item);
+                                }
+                                self.clear_selection();
+                                if let Some(child_index) =
+                                    self.find_widget_index_by_id(&category_id)
+                                {
+                                    self.widgets[child_index].selected = true;
+                                }
+                                self.mouse_down_widget_index = widget_index;
+                                self.mouse_down_hit = tab_item;
+                                if tab_item.is_some() {
+                                    // SAFETY: captures the pointer for the tab drag.
+                                    unsafe {
+                                        let _ = SetCapture(self.hwnd);
+                                    }
+                                    self.sync_keyboard_nav_from_selection();
+                                }
+                            } else if widget_type == DesktopWidgetType::FileGroup {
+                                if let Some(group) = self.file_group_mut(widget_index) {
+                                    group.invalidate_hosted_view();
+                                }
+                            } else {
+                                self.invalidate_widget_content(
+                                    widget_index,
+                                    WidgetInvalidation::Slots,
+                                );
+                            }
+                            self.save_layout_slots();
+                            if !self.hwnd.0.is_null() {
+                                // SAFETY: plain invalidation of the overlay window.
+                                unsafe {
+                                    let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
+                                        Some(self.hwnd),
+                                        None,
+                                        false,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    return;
+                }
+                WidgetHit::SearchBox => {
+                    let target_instance = self.widget_instance_index_for_data(widget_index);
+                    // Blur every other widget search box.
+                    if let Some(target) = target_instance {
+                        for (index, instance) in self.widget_instances.iter_mut().enumerate() {
+                            if index == target {
+                                continue;
+                            }
+                            if let Some(searchable) = widget_instance_scrolling_mut(instance) {
+                                searchable.set_search_focused(false);
+                            }
+                        }
+                    }
+                    self.select_widget_only(widget_index);
+                    const MK_SHIFT: u32 = 0x0004;
+                    let extend_selection = (wp.0 as u32 & MK_SHIFT) != 0;
+                    if let Some(index) = target_instance {
+                        let search_rect =
+                            widget_instance_search_box_rect(&self.widget_instances[index]);
+                        if let Some(searchable) =
+                            widget_instance_scrolling_mut(&mut self.widget_instances[index])
+                        {
+                            searchable.begin_search_pointer_selection(
+                                pt,
+                                extend_selection,
+                                search_rect,
+                            );
+                        }
+                    }
+                    self.mouse_down_widget_index = widget_index;
+                    self.mouse_down_hit = None;
+                    // SAFETY: captures the pointer stream for the selection drag.
+                    unsafe {
+                        let _ = SetCapture(self.hwnd);
+                    }
+                    // SAFETY: parks the IME at the host input position.
+                    unsafe { self.update_host_input_ime_position() };
+                    if !self.hwnd.0.is_null() {
+                        // SAFETY: plain invalidation of the overlay window.
+                        unsafe {
+                            let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
+                                Some(self.hwnd),
+                                None,
+                                false,
+                            );
+                        }
+                    }
+                    return;
+                }
+                _ => {}
+            }
             let mut host_input_area = false;
             let mut lua_frame = RECT::default();
             if self.widget_engine.is_some()

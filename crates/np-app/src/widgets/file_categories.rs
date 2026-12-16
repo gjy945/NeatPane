@@ -2290,6 +2290,20 @@ mod tests {
     }
 
     #[test]
+    fn hit_testing_reports_the_search_box() {
+        let mut data = widget_data();
+        data.show_search_box = true;
+        data.show_file_categories = true;
+        let panel = make_panel(&mut data);
+        let search = panel.search_box_rect();
+        let center = windows::Win32::Foundation::POINT {
+            x: (search.left + search.right) / 2,
+            y: (search.top + search.bottom) / 2,
+        };
+        assert_eq!(panel.file_hit_test_widget(center), WidgetHit::SearchBox);
+    }
+
+    #[test]
     fn searching_suppresses_tabs_and_uses_the_search_box() {
         let mut data = widget_data();
         data.show_search_box = true;
