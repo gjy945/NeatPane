@@ -10,8 +10,8 @@ use windows::Win32::UI::Shell::{
     ILFree,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreatePopupMenu, DestroyMenu, GetMenuItemCount, GetSubMenu, RemoveMenu, TrackPopupMenuEx,
-    MF_BYPOSITION,
+    CreatePopupMenu, DestroyMenu, GetMenuItemCount, GetSubMenu, RemoveMenu, SetForegroundWindow,
+    TrackPopupMenuEx, MF_BYPOSITION,
     SW_SHOWNORMAL, TPM_LEFTALIGN, TPM_LEFTBUTTON, TPM_RETURNCMD, TPM_RIGHTBUTTON,
 };
 
@@ -487,6 +487,16 @@ impl DesktopApp {
         }
 
         let menu_owner = self.shell_dialog_owner_hwnd();
+        // 旧版把 New 菜单的 IContextMenu2/3 挂到成员上，WndProc 才能把
+        // WM_INITMENUPOPUP 转发给 shell 扩展；子菜单里的
+        // 新建文件夹/快捷方式/Office 模板正是这段消息里懒加载出来的。
+        self.active_context_menu2 = context_menu.cast::<IContextMenu2>().ok();
+        self.active_context_menu3 = context_menu.cast::<IContextMenu3>().ok();
+        // SAFETY: plain foreground activation for the popup owner.
+        unsafe {
+            let _ = SetForegroundWindow(menu_owner);
+        }
+        self.begin_shell_popup_menu_layer();
         // SAFETY: the submenu belongs to the popup menu above.
         let command = unsafe {
             TrackPopupMenuEx(
@@ -500,6 +510,9 @@ impl DesktopApp {
             )
         }
         .0 as u32;
+        self.active_context_menu2 = None;
+        self.active_context_menu3 = None;
+        self.end_shell_popup_menu_layer();
 
         if command != 0 && command >= 1 {
             let mut directory_storage = ShellInvocationDirectoryStorage::new("");
@@ -526,6 +539,8 @@ impl DesktopApp {
             let _ = DestroyMenu(menu);
         }
         self.restore_desktop_window_layer();
+        // SAFETY: restores focus to the app-owned input proxy (legacy tail).
+        unsafe { self.restore_interaction_input_focus() };
     }
 }
 
