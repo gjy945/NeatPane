@@ -166,7 +166,7 @@ impl DesktopApp {
         let mut items = vec![MenuItem {
             command: 0,
             label: crate::l10n::tr("app.interact.desktop_icon_settings"),
-            glyph: "\u{f12b}".to_owned(),
+            glyph: "\u{f359}".to_owned(),
             children: icon_items,
             icon_font: IconFont::FluentRegular,
             ..Default::default()
@@ -185,9 +185,9 @@ impl DesktopApp {
                 }),
             ),
             if native_active {
-                "\u{f12b}"
+                "\u{f359}"
             } else {
-                "\u{f156}"
+                "\u{f2f5}"
             },
         ));
 
@@ -203,7 +203,7 @@ impl DesktopApp {
                     "app.interact.wallpaper_stopped"
                 }),
             ),
-            "\u{f0a4}",
+            "\u{f867}",
         ));
         // 下一张壁纸: 轮换运行时可用(未开启置灰).
         let rotation_running = self
@@ -214,30 +214,32 @@ impl DesktopApp {
         let mut next_item = menu_row(
             crate::constants::TRAY_WALLPAPER_NEXT_COMMAND,
             &crate::l10n::tr("app.interact.wallpaper_next"),
-            "\u{f0a9}",
+            "\u{f061}",
         );
         next_item.enabled = rotation_running;
+        // 旧版该字形未收录翻译表，回退 Font Awesome 箭头。
+        next_item.icon_font = IconFont::FontAwesomeSolid;
         items.push(next_item);
         items.push(separator());
         items.push(menu_row(
             crate::constants::TRAY_SETTINGS_COMMAND,
             &crate::l10n::tr("app.menu.settings"),
-            "\u{f13a}",
+            "\u{f6a9}",
         ));
         items.push(menu_row(
             crate::constants::TRAY_RESTART_EXPLORER_COMMAND,
             &crate::l10n::tr("app.interact.restart_explorer_menu"),
-            "\u{f2ef}",
+            "\u{f13d}",
         ));
         items.push(menu_row(
             crate::constants::TRAY_RESTART_COMMAND,
             &crate::l10n::tr("app.interact.restart_app"),
-            "\u{f2ef}",
+            "\u{f13d}",
         ));
         items.push(menu_row(
             crate::constants::TRAY_EXIT_COMMAND,
             &crate::l10n::tr("app.interact.exit_app"),
-            "\u{f15d}",
+            "\u{f369}",
         ));
 
         let menu_owner = if self.control_hwnd.0.is_null() {

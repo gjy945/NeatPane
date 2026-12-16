@@ -24,8 +24,8 @@ const GLYPH_CUT: &str = "\u{F33A}";
 const GLYPH_COPY: &str = "\u{F32B}";
 const GLYPH_DELETE: &str = "\u{F34C}";
 const GLYPH_DISMISS: &str = "\u{F369}";
-const GLYPH_TRASH: &str = "\u{F2ED}";
-const GLYPH_CLOSE: &str = "\u{F00D}";
+const GLYPH_TRASH: &str = "\u{F34C}";
+const GLYPH_CLOSE: &str = "\u{F369}";
 
 impl DesktopApp {
     /// Legacy `PrepareMenuIconsForPoint`.

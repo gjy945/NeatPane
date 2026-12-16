@@ -930,7 +930,7 @@ impl DesktopApp {
             ];
             items.push(MenuItem {
                 label: crate::l10n::tr("app.menu.page_pin_both"),
-                glyph: "\u{F08D}".to_owned(),
+                glyph: "\u{F601}".to_owned(),
                 children,
                 ..Default::default()
             });
@@ -954,7 +954,7 @@ impl DesktopApp {
             items.push(MenuItem {
                 command: CONTEXT_PAGE_PREV,
                 label: crate::l10n::tr("app.menu.prev_page"),
-                glyph: "\u{F177}".to_owned(),
+                glyph: "\u{F15B}".to_owned(),
                 ..Default::default()
             });
         }
@@ -962,7 +962,7 @@ impl DesktopApp {
             items.push(MenuItem {
                 command: CONTEXT_PAGE_NEXT,
                 label: crate::l10n::tr("app.menu.next_page"),
-                glyph: "\u{F178}".to_owned(),
+                glyph: "\u{F181}".to_owned(),
                 ..Default::default()
             });
         }
@@ -995,7 +995,7 @@ impl DesktopApp {
         }
         items.push(MenuItem {
             label: crate::l10n::tr("app.menu.goto_page"),
-            glyph: "\u{F141}".to_owned(),
+            glyph: "\u{E824}".to_owned(),
             children: jump_children,
             ..Default::default()
         });
@@ -1017,7 +1017,7 @@ impl DesktopApp {
         items.push(MenuItem {
             command: CONTEXT_PASTE_COMMAND,
             label: crate::l10n::tr("app.menu.paste"),
-            glyph: "\u{F0EA}".to_owned(),
+            glyph: "\u{F2D5}".to_owned(),
             enabled: paste_enabled,
             quick_action: true,
             ..Default::default()
@@ -1032,7 +1032,7 @@ impl DesktopApp {
         items.push(MenuItem {
             command: CONTEXT_REFRESH_COMMAND,
             label: crate::l10n::tr("app.menu.refresh"),
-            glyph: "\u{F021}".to_owned(),
+            glyph: "\u{F13D}".to_owned(),
             quick_action: true,
             ..Default::default()
         });
@@ -1118,13 +1118,13 @@ impl DesktopApp {
         spacing_children.push(MenuItem {
             command: CONTEXT_SPACING_INCREASE,
             label: crate::l10n::tr("app.menu.inc_spacing"),
-            glyph: "\u{F067}".to_owned(),
+            glyph: "\u{F109}".to_owned(),
             ..Default::default()
         });
         spacing_children.push(MenuItem {
             command: CONTEXT_SPACING_DECREASE,
             label: crate::l10n::tr("app.menu.dec_spacing"),
-            glyph: "\u{F068}".to_owned(),
+            glyph: "\u{EBD0}".to_owned(),
             ..Default::default()
         });
 
@@ -1184,7 +1184,7 @@ impl DesktopApp {
                     let rows = snapshot.clicked_page.rows.to_string();
                     crate::l10n::tr_format("app.menu.grid_adjust", &[&columns, &rows])
                 },
-                glyph: "\u{F00A}".to_owned(),
+                glyph: "\u{F462}".to_owned(),
                 ..Default::default()
             },
             MenuItem {
@@ -1192,7 +1192,7 @@ impl DesktopApp {
                     let percent = current_spacing_percent.to_string();
                     crate::l10n::tr_format("app.menu.icon_spacing_pct", &[&percent])
                 },
-                glyph: "\u{F337}".to_owned(),
+                glyph: "\u{EC45}".to_owned(),
                 children: spacing_children,
                 ..Default::default()
             },
@@ -1201,13 +1201,13 @@ impl DesktopApp {
                     let size = current_font_size.to_string();
                     crate::l10n::tr_format("app.menu.title_font_size_pt", &[&size])
                 },
-                glyph: "\u{F031}".to_owned(),
+                glyph: "\u{F7E4}".to_owned(),
                 children: font_size_children,
                 ..Default::default()
             },
             MenuItem {
                 label: crate::l10n::tr(weight_key),
-                glyph: "\u{F032}".to_owned(),
+                glyph: "\u{F7A4}".to_owned(),
                 children: font_weight_children,
                 ..Default::default()
             },
@@ -1218,13 +1218,13 @@ impl DesktopApp {
             MenuItem {
                 command: CONTEXT_DISPLAY_APPEARANCE_MORE,
                 label: crate::l10n::tr("app.menu.more_appearance_options"),
-                glyph: "\u{F013}".to_owned(),
+                glyph: "\u{F6A9}".to_owned(),
                 ..Default::default()
             },
         ];
         items.push(MenuItem {
             label: crate::l10n::tr("app.menu.display_settings"),
-            glyph: "\u{F1DE}".to_owned(),
+            glyph: "\u{F587}".to_owned(),
             children: display_children,
             ..Default::default()
         });
@@ -1251,7 +1251,7 @@ impl DesktopApp {
         items.push(MenuItem {
             command: CONTEXT_PAGE_ADD,
             label: crate::l10n::tr("app.menu.add_page"),
-            glyph: "\u{F067}".to_owned(),
+            glyph: "\u{F109}".to_owned(),
             ..Default::default()
         });
         items.push(MenuItem {
@@ -1261,7 +1261,7 @@ impl DesktopApp {
         items.push(MenuItem {
             command: CONTEXT_SETTINGS_COMMAND,
             label: crate::l10n::tr("app.menu.settings"),
-            glyph: "\u{F013}".to_owned(),
+            glyph: "\u{F6A9}".to_owned(),
             ..Default::default()
         });
 

@@ -119,7 +119,8 @@ static SERVICE_VTBL: ServiceVtbl = ServiceVtbl {
 };
 
 unsafe fn vtable_ptr(ptr: *mut c_void) -> *const *const c_void {
-    ptr as *const *const c_void
+    // COM 对象首字段才是 vtable 指针，必须解引用取出，不能直接强转。
+    unsafe { *(ptr as *const *const *const c_void) }
 }
 
 unsafe fn raw_add_ref(ptr: *mut c_void) -> u32 {

@@ -223,17 +223,24 @@ impl SettingsWindow {
         }
 
         if self.web_ui_.is_none() {
-            let mut web_ui = WebSettingsBridge::new();
             let user_data_directory = get_data_directory_path().join("webview");
             let user_data = user_data_directory.to_string_lossy().into_owned();
-            if web_ui.create(self.hwnd_, &user_data) {
-                self.web_ui_ = Some(web_ui);
+            // 必须先放入结构体再 create：WebView2 回调保存的是
+            // WebSettingsBridge 的地址，若 create 的是随后被移走的栈上临时值，
+            // 回调就会通过悬垂指针访问已复用的内存（misaligned panic）。
+            self.web_ui_ = Some(WebSettingsBridge::new());
+            let created = self
+                .web_ui_
+                .as_mut()
+                .is_some_and(|web_ui| web_ui.create(self.hwnd_, &user_data));
+            if created {
                 self.register_web_settings_commands();
                 write_diagnostic_log_entry(
                     "[settings] web UI ready (WebView2)",
                     DiagnosticLogLevel::Info,
                 );
             } else {
+                self.web_ui_ = None;
                 write_diagnostic_log_entry(
                     "[settings] web UI unavailable",
                     DiagnosticLogLevel::Error,

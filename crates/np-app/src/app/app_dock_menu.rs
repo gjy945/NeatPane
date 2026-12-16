@@ -128,13 +128,13 @@ impl DesktopApp {
             submenu_row(
                 CONTEXT_DOCK_POSITION_BOTTOM,
                 &crate::l10n::tr("app.dock.position"),
-                "\u{F0B2}",
+                "\u{F8E5}",
                 position_children,
             ),
             submenu_row(
                 CONTEXT_DOCK_LAYOUT_ISLAND,
                 &crate::l10n::tr("app.dock.layout"),
-                "\u{F58D}",
+                "\u{F8CB}",
                 layout_children,
             ),
             menu_separator(),
@@ -167,7 +167,7 @@ impl DesktopApp {
                 CONTEXT_DOCK_DETAILED_SETTINGS,
                 &crate::l10n::tr("app.dock.detailed"),
                 true,
-                "\u{F013}",
+                "\u{F6A9}",
                 IconFont::FluentRegular,
             ),
         ];
@@ -278,7 +278,7 @@ impl DesktopApp {
             CONTEXT_DOCK_CLOSE_APPLICATION,
             &crate::l10n::tr("app.dock.close_application"),
             true,
-            "\u{F00D}",
+            "\u{F369}",
             IconFont::FluentRegular,
         )];
 

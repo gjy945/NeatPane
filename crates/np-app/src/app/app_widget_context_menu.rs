@@ -33,6 +33,7 @@ const GLYPH_OPEN: &str = "\u{F582}";
 const GLYPH_FOLDER_OPEN: &str = "\u{F42E}";
 const GLYPH_SEARCH: &str = "\u{F68F}";
 const GLYPH_RENAME: &str = "\u{F0A39}";
+const GLYPH_PASTE: &str = "\u{F2D5}";
 const GLYPH_DELETE: &str = "\u{F34C}";
 const GLYPH_EDIT: &str = "\u{F6A9}";
 const GLYPH_HOVER: &str = "\u{E5F2}";
@@ -324,7 +325,7 @@ impl DesktopApp {
                         CONTEXT_PASTE_COMMAND,
                         &crate::l10n::tr("app.menu.paste"),
                         self.has_pasteable_file_clipboard_data(),
-                        "",
+                        GLYPH_PASTE,
                         IconFont::FluentRegular,
                     ));
                     items.push(menu_row(
@@ -368,7 +369,7 @@ impl DesktopApp {
                         CONTEXT_PASTE_COMMAND,
                         &crate::l10n::tr("app.menu.paste"),
                         self.has_pasteable_file_clipboard_data(),
-                        "",
+                        GLYPH_PASTE,
                         IconFont::FluentRegular,
                     ));
                 }
@@ -422,7 +423,7 @@ impl DesktopApp {
                     CONTEXT_PASTE_COMMAND,
                     &crate::l10n::tr("app.menu.paste"),
                     self.has_pasteable_file_clipboard_data(),
-                    "",
+                    GLYPH_PASTE,
                     IconFont::FluentRegular,
                 ));
                 items.push(menu_row(
@@ -491,7 +492,7 @@ impl DesktopApp {
                     CONTEXT_PASTE_COMMAND,
                     &crate::l10n::tr("app.menu.paste"),
                     self.has_pasteable_file_clipboard_data(),
-                    "",
+                    GLYPH_PASTE,
                     IconFont::FluentRegular,
                 ));
                 items.push(menu_row(
