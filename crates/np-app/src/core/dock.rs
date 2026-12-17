@@ -989,6 +989,7 @@ impl DockContainer {
     /// Legacy `GetDesktopItemVisualRect`.
     #[must_use]
     pub fn get_desktop_item_visual_rect(&mut self, item_index: usize, pointer: POINT) -> RECT {
+        let _ = self.slots();
         let Some(host) = self.host_ref() else {
             return RECT::default();
         };
@@ -2033,10 +2034,15 @@ impl Container for DockContainer {
     }
 
     fn draw_chrome(&mut self, context: &windows::Win32::Graphics::Direct2D::ID2D1DeviceContext, mouse_pt: POINT) {
+        // Legacy `GetSlots()` rebuilt the slot cache lazily on every read; the
+        // renderer reads `slot_bounds`/`slot_item` directly, so rebuild here
+        // after running apps or entries invalidated the cache.
+        let _ = self.slots();
         self.draw_dock_chrome(context, mouse_pt);
     }
 
     fn draw_contents(&mut self, context: &windows::Win32::Graphics::Direct2D::ID2D1DeviceContext) {
+        let _ = self.slots();
         self.draw_dock_contents(context);
     }
 
@@ -3459,6 +3465,7 @@ impl DockContainer {
     /// Legacy `IsSearchPoint`.
     #[must_use]
     pub fn is_search_point(&mut self, pt: POINT) -> bool {
+        let _ = self.slots();
         let rect = self.get_search_rect();
         self.is_focused_element_rect(&rect, pt)
     }
@@ -3466,6 +3473,7 @@ impl DockContainer {
     /// Legacy `EntryAtPoint`.
     #[must_use]
     pub fn entry_at_point(&mut self, pt: POINT) -> Option<*mut DockEntryItem> {
+        let _ = self.slots();
         let count = self.entries_ref().len();
         let fixed_count = self.sortable_entry_count();
         let in_scroll_viewport = self.is_point_in_scroll_viewport(pt);
@@ -3525,6 +3533,7 @@ impl DockContainer {
     /// Legacy `RunningItemAtPoint`.
     #[must_use]
     pub fn running_item_at_point(&mut self, pt: POINT) -> Option<*mut DockRunningItem> {
+        let _ = self.slots();
         if !self.is_point_in_scroll_viewport(pt) {
             return None;
         }
@@ -3540,6 +3549,7 @@ impl DockContainer {
     /// Legacy `FrequentItemAtPoint`.
     #[must_use]
     pub fn frequent_item_at_point(&mut self, pt: POINT) -> Option<*mut DockFrequentItem> {
+        let _ = self.slots();
         if !self.is_point_in_scroll_viewport(pt) {
             return None;
         }
@@ -3553,6 +3563,7 @@ impl DockContainer {
     }
 
     fn hit_test_drag_at(&mut self, pt: POINT) -> (*mut Slot, HitRegion) {
+        let _ = self.slots();
         let host_ptr = self.host;
         let reset_dwell = || {
             if let Some(host) = host_ptr.map(|host| unsafe { &*host }) {
