@@ -1222,6 +1222,18 @@ fn rebuild_wallpaper_cards(ui: &MainWindow, ctx: &Rc<UiContext>) {
 
 // ── 设置项事件 ───────────────────────────────────────────────────────────
 
+/// 开关控件（kind 0）的勾选状态直接绑定在设置项模型的 num 上，
+/// 点击后必须回写模型，否则滑块会保持原位、看起来「点不动」。
+fn is_switch_item(ctx: &Rc<UiContext>, id: &str) -> bool {
+    let state = ctx.state.borrow();
+    state
+        .cards
+        .as_ref()
+        .and_then(|cards| cards.locs.get(id))
+        .and_then(|loc| loc.items.row_data(loc.index))
+        .is_some_and(|item| item.kind == 0)
+}
+
 pub(crate) fn handle_item_action(
     ui: &MainWindow,
     ctx: &Rc<UiContext>,
@@ -1229,12 +1241,36 @@ pub(crate) fn handle_item_action(
     value: f32,
     _text: &SharedString,
 ) {
+    if is_switch_item(ctx, id) {
+        update_item_view(ctx, id, Some(value), "");
+    }
     if id == "wp.volume" {
         update_item_view(ctx, id, Some(value), &format!("{value:.0}%"));
         ctx.state
             .borrow_mut()
             .pending_slider
             .replace((id.to_owned(), value));
+        return;
+    }
+    if id == "wp.muted" {
+        let volume = ctx
+            .state
+            .borrow()
+            .wall_state
+            .find("volume")
+            .map(|v| v.number)
+            .unwrap_or(0.5);
+        let args = format!(
+            "{{\"volume\":{},\"muted\":{}}}",
+            volume,
+            bool_str(value > 0.5)
+        );
+        request(ui, ctx, "wallpaper.volume", &args, |ui, ctx, result| {
+            if let Err(error) = result {
+                super::toast(ui, &format!("⚠ {error}"));
+            }
+            refresh_wallpaper_state(ui, ctx);
+        });
         return;
     }
     if is_percent_slider(id) {
@@ -1266,17 +1302,32 @@ pub(crate) fn handle_item_action(
     if id == "wp.fps" {
         let index = (value.round().max(0.0) as usize).min(FPS_LIMIT_VALUES.len() - 1);
         let args = format!("{{\"fpsLimit\":{}}}", FPS_LIMIT_VALUES[index]);
-        request(ui, ctx, "wallpaper.rules", &args, |_ui, _ctx, _| {});
+        request(ui, ctx, "wallpaper.rules", &args, |ui, ctx, result| {
+            if let Err(error) = result {
+                super::toast(ui, &format!("⚠ {error}"));
+            }
+            refresh_wallpaper_state(ui, ctx);
+        });
         return;
     }
     if id == "wp.quality" {
         let args = format!("{{\"quality\":{}}}", value.round() as i32);
-        request(ui, ctx, "wallpaper.rules", &args, |_ui, _ctx, _| {});
+        request(ui, ctx, "wallpaper.rules", &args, |ui, ctx, result| {
+            if let Err(error) = result {
+                super::toast(ui, &format!("⚠ {error}"));
+            }
+            refresh_wallpaper_state(ui, ctx);
+        });
         return;
     }
     if id == "wp.powersave" {
         let args = format!("{{\"powerSaving\":{}}}", value > 0.5);
-        request(ui, ctx, "wallpaper.rules", &args, |_ui, _ctx, _| {});
+        request(ui, ctx, "wallpaper.rules", &args, |ui, ctx, result| {
+            if let Err(error) = result {
+                super::toast(ui, &format!("⚠ {error}"));
+            }
+            refresh_wallpaper_state(ui, ctx);
+        });
         return;
     }
     if id.starts_with("wp.rot.") {
