@@ -75,6 +75,8 @@ pub(super) fn run_ui(host: HWND, rx: Receiver<UiEvent>, tx: Sender<UiEvent>) {
                     if let Some(ui) = weak_timer.upgrade() {
                         let _ = ui.show();
                         activate(&ui);
+                        #[cfg(windows)]
+                        apply_native_window_icon();
                     }
                 }
                 Ok(UiEvent::Quit) => {
@@ -100,11 +102,81 @@ pub(super) fn run_ui(host: HWND, rx: Receiver<UiEvent>, tx: Sender<UiEvent>) {
     let _ = ui.show();
     center_window(&ui);
     activate(&ui);
+    #[cfg(windows)]
+    {
+        apply_native_window_icon();
+        // winit may create the HWND just after show(); retry once the first
+        // frame of the event loop has run.
+        Timer::single_shot(Duration::from_millis(100), apply_native_window_icon);
+    }
     let _ = slint::run_event_loop();
     drop(timer);
     // 窗口关闭时确保键盘钩子已卸载，避免泄漏。
     super::hotkey::uninstall();
     super::ui_finished(host);
+}
+
+/// The Slint winit backend creates a plain "Window Class" window without an
+/// icon, so the settings title bar and the dock entry fell back to the generic
+/// Windows icon even after the exe/app icons were replaced. Apply the embedded
+/// NeatPane icons to every window owned by this UI thread.
+#[cfg(windows)]
+fn apply_native_window_icon() {
+    use std::sync::Mutex;
+    use windows::core::BOOL;
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::System::Threading::GetCurrentThreadId;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumThreadWindows, SendMessageW, SetClassLongPtrW, GCLP_HICON, GCLP_HICONSM, ICON_BIG,
+        ICON_SMALL, WM_SETICON,
+    };
+
+    static ICONS: Mutex<Option<(isize, isize)>> = Mutex::new(None);
+
+    unsafe extern "system" fn apply_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let (big, small) = unsafe { *(lparam.0 as *const (isize, isize)) };
+        unsafe {
+            if big != 0 {
+                let _ = SendMessageW(
+                    hwnd,
+                    WM_SETICON,
+                    Some(WPARAM(ICON_BIG as usize)),
+                    Some(LPARAM(big)),
+                );
+                let _ = SetClassLongPtrW(hwnd, GCLP_HICON, big);
+            }
+            if small != 0 {
+                let _ = SendMessageW(
+                    hwnd,
+                    WM_SETICON,
+                    Some(WPARAM(ICON_SMALL as usize)),
+                    Some(LPARAM(small)),
+                );
+                let _ = SetClassLongPtrW(hwnd, GCLP_HICONSM, small);
+            }
+        }
+        BOOL(1)
+    }
+
+    let mut icons = ICONS.lock().unwrap_or_else(|error| error.into_inner());
+    if icons.is_none() {
+        let big = crate::utils::load_app_icon().map_or(0, |icon| icon.0 as isize);
+        let small = crate::utils::load_app_icon_small().map_or(0, |icon| icon.0 as isize);
+        if big == 0 && small == 0 {
+            return;
+        }
+        *icons = Some((big, small));
+    }
+    let Some(handles) = *icons else {
+        return;
+    };
+    unsafe {
+        let _ = EnumThreadWindows(
+            GetCurrentThreadId(),
+            Some(apply_proc),
+            LPARAM(&handles as *const (isize, isize) as isize),
+        );
+    }
 }
 
 fn center_window(ui: &MainWindow) {

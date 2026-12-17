@@ -38,6 +38,12 @@ fn stage_runtime_assets(manifest_dir: &Path) {
     let web_source = workspace_dir.join("assets").join("web-settings");
     println!("cargo:rerun-if-changed={}", web_source.display());
     copy_tree(&web_source, &profile_dir.join("data").join("web-settings"));
+
+    // The About/status bar reads version.json next to the executable; stage it
+    // so debug runs do not report v0.0.0.0.
+    let version_source = workspace_dir.join("version.json");
+    println!("cargo:rerun-if-changed={}", version_source.display());
+    let _ = std::fs::copy(&version_source, profile_dir.join("version.json"));
 }
 
 /// Locates the Windows SDK resource compiler. Embedding the icon is a
