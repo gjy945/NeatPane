@@ -38,77 +38,45 @@ pub(crate) fn refresh_widgets(ui: &MainWindow, ctx: &Rc<UiContext>) {
 
 fn rebuild_widgets(ui: &MainWindow, ctx: &Rc<UiContext>) {
     let state = ctx.state.borrow();
-    let active: Vec<&JsonValue> = state
+    let enabled_count = state
         .widget_items
         .iter()
-        .filter(|item| jbool(item, "active"))
-        .collect();
-    let total = active.len() as i32;
-    let builtin_count = active.iter().filter(|item| jbool(item, "builtin")).count() as i32;
-    let installed_count = active
-        .iter()
-        .filter(|item| !jbool(item, "builtin") && !jbool(item, "development"))
+        .filter(|item| jbool(item, "enabled"))
         .count() as i32;
-    let development_count = active
+    let disabled_count = state
+        .widget_items
         .iter()
-        .filter(|item| jbool(item, "development"))
+        .filter(|item| !jbool(item, "enabled"))
         .count() as i32;
+    let total = state.widget_items.len() as i32;
 
-    let mut filter = state.widget_filter;
-    let filter_available = match filter {
-        1 => builtin_count > 0,
-        2 => installed_count > 0,
-        3 => development_count > 0,
-        _ => true,
-    };
-    if !filter_available {
-        filter = 0;
-    }
+    let filter = ctx.state.borrow().widget_filter.clamp(0, 2);
 
-    let mut tabs = vec![WidgetTab {
-        name: SharedString::from("全部"),
-        count: total,
-        filter: 0,
-    }];
-    if builtin_count > 0 {
-        tabs.push(WidgetTab {
-            name: SharedString::from("内置"),
-            count: builtin_count,
+    let tabs = vec![
+        WidgetTab {
+            name: SharedString::from("全部"),
+            count: total,
+            filter: 0,
+        },
+        WidgetTab {
+            name: SharedString::from("已启用"),
+            count: enabled_count,
             filter: 1,
-        });
-    }
-    if installed_count > 0 {
-        tabs.push(WidgetTab {
-            name: SharedString::from("已安装"),
-            count: installed_count,
+        },
+        WidgetTab {
+            name: SharedString::from("已停用"),
+            count: disabled_count,
             filter: 2,
-        });
-    }
-    if development_count > 0 {
-        tabs.push(WidgetTab {
-            name: SharedString::from("开发中"),
-            count: development_count,
-            filter: 3,
-        });
-    }
+        },
+    ];
 
-    let entries: Vec<WidgetEntry> = active
+    let entries: Vec<WidgetEntry> = state
+        .widget_items
         .iter()
         .filter(|item| match filter {
-            1 => jbool(item, "builtin"),
-            2 => !jbool(item, "builtin") && !jbool(item, "development"),
-            3 => jbool(item, "development"),
+            1 => jbool(item, "enabled"),
+            2 => !jbool(item, "enabled"),
             _ => true,
-        })
-        .copied()
-        .map(make_entry)
-        .collect();
-
-    let old_entries: Vec<WidgetEntry> = state
-        .widget_items
-        .iter()
-        .filter(|item| {
-            !jbool(item, "active") && !jbool(item, "builtin") && !jbool(item, "development")
         })
         .map(make_entry)
         .collect();
@@ -117,7 +85,7 @@ fn rebuild_widgets(ui: &MainWindow, ctx: &Rc<UiContext>) {
     drop(state);
 
     ui.set_widget_entries(ModelRc::new(VecModel::from(entries)));
-    ui.set_widget_old_entries(ModelRc::new(VecModel::from(old_entries)));
+    ui.set_widget_old_entries(ModelRc::new(VecModel::from(Vec::<WidgetEntry>::new())));
     ui.set_legacy_widgets(ModelRc::new(VecModel::from(
         legacy
             .iter()
@@ -138,9 +106,9 @@ fn make_entry(item: &JsonValue) -> WidgetEntry {
     } else if development {
         "开发中"
     } else if enabled {
-        "启用"
+        "已启用"
     } else {
-        "已禁用"
+        "已停用"
     };
     let permissions = item
         .find("permissions")
@@ -373,31 +341,40 @@ pub(crate) fn refresh_backups(ui: &MainWindow, ctx: &Rc<UiContext>) {
 
 fn rebuild_backups(ui: &MainWindow, ctx: &Rc<UiContext>) {
     let state = ctx.state.borrow();
-    let mut entries = Vec::new();
-    for backup in &state.layout_backups {
-        entries.push(BackupEntry {
+    let layout_entries: Vec<BackupEntry> = state
+        .layout_backups
+        .iter()
+        .map(|backup| BackupEntry {
             id: SharedString::from(jstr(backup, "filename")),
             primary: SharedString::from(jstr(backup, "name")),
             secondary: SharedString::default(),
             kind: 0,
-        });
-    }
-    for backup in &state.full_backups {
-        let created = jstr(backup, "createdAt");
-        let files = jnum(backup, "fileCount") as i64;
-        let bytes = jnum(backup, "totalBytes");
-        entries.push(BackupEntry {
-            id: SharedString::from(jstr(backup, "id")),
-            primary: SharedString::from(format!(
-                "{created} ({files} 文件, {:.1}MB)",
-                bytes / 1_048_576.0
-            )),
-            secondary: SharedString::default(),
-            kind: 1,
-        });
-    }
+        })
+        .collect();
+    let full_entries: Vec<BackupEntry> = state
+        .full_backups
+        .iter()
+        .map(|backup| {
+            let created = jstr(backup, "createdAt");
+            let files = jnum(backup, "fileCount") as i64;
+            let bytes = jnum(backup, "totalBytes");
+            BackupEntry {
+                id: SharedString::from(jstr(backup, "id")),
+                primary: SharedString::from(format!(
+                    "{created} ({files} 文件, {:.1} MB)",
+                    bytes / 1_048_576.0
+                )),
+                secondary: SharedString::default(),
+                kind: 1,
+            }
+        })
+        .collect();
+    let mut combined = layout_entries.clone();
+    combined.extend(full_entries.iter().cloned());
     drop(state);
-    ui.set_backup_entries(ModelRc::new(VecModel::from(entries)));
+    ui.set_layout_backups(ModelRc::new(VecModel::from(layout_entries)));
+    ui.set_full_backups(ModelRc::new(VecModel::from(full_entries)));
+    ui.set_backup_entries(ModelRc::new(VecModel::from(combined)));
 }
 
 pub(crate) fn handle_backup_create(
@@ -492,17 +469,17 @@ pub(crate) fn handle_backup_action(
             );
         }
         (2, _) => {
-            // 旧 Web 页的“迁移所有数据”按钮实际发送 full.create。
             request(
                 ui,
                 ctx,
-                "settings.backup",
-                "{\"action\":\"full.create\"}",
+                "settings.action",
+                "{\"action\":\"migrate\"}",
                 |ui, ctx, result| {
-                    if result.is_ok() {
-                        toast(ui, "已开始迁移");
-                        refresh_backups(ui, ctx);
+                    match result {
+                        Ok(_) => toast(ui, "已开始迁移"),
+                        Err(error) => toast(ui, &format!("⚠ {error}")),
                     }
+                    refresh_backups(ui, ctx);
                 },
             );
         }

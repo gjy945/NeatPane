@@ -10,7 +10,6 @@ use std::time::Duration;
 
 use slint::{ComponentHandle, Timer, TimerMode};
 use windows::Win32::Foundation::HWND;
-use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
 
 use super::{model, UiEvent};
 use crate::utils::{write_diagnostic_log_entry, DiagnosticLogLevel};
@@ -74,6 +73,7 @@ pub(super) fn run_ui(host: HWND, rx: Receiver<UiEvent>, tx: Sender<UiEvent>) {
                 Ok(UiEvent::Show) => {
                     if let Some(ui) = weak_timer.upgrade() {
                         let _ = ui.show();
+                        center_window(&ui);
                         activate(&ui);
                         #[cfg(windows)]
                         apply_native_window_icon();
@@ -109,6 +109,14 @@ pub(super) fn run_ui(host: HWND, rx: Receiver<UiEvent>, tx: Sender<UiEvent>) {
         // frame of the event loop has run.
         Timer::single_shot(Duration::from_millis(100), apply_native_window_icon);
     }
+    // The first frame may resize the window (DPI / layout), so re-center once
+    // the final size is known; otherwise the footer can fall off-screen.
+    let weak_center = ui.as_weak();
+    Timer::single_shot(Duration::from_millis(220), move || {
+        if let Some(ui) = weak_center.upgrade() {
+            center_window(&ui);
+        }
+    });
     let _ = slint::run_event_loop();
     drop(timer);
     super::ui_finished(host);
@@ -178,13 +186,53 @@ fn apply_native_window_icon() {
 }
 
 fn center_window(ui: &MainWindow) {
-    let size = ui.window().size();
-    let screen_width = unsafe { GetSystemMetrics(SM_CXSCREEN) };
-    let screen_height = unsafe { GetSystemMetrics(SM_CYSCREEN) };
-    let x = ((screen_width - size.width as i32) / 2).max(0);
-    let y = ((screen_height - size.height as i32) / 2).max(0);
-    ui.window()
-        .set_position(slint::PhysicalPosition::new(x, y));
+    use raw_window_handle::HasWindowHandle;
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowRect, SetWindowPos, SystemParametersInfoW, SPI_GETWORKAREA, SWP_NOACTIVATE,
+        SWP_NOSIZE, SWP_NOZORDER,
+    };
+
+    let handle = ui.window().window_handle();
+    let Ok(handle) = handle.window_handle() else {
+        return;
+    };
+    let raw_window_handle::RawWindowHandle::Win32(win32) = handle.as_raw() else {
+        return;
+    };
+    let hwnd = HWND(win32.hwnd.get() as *mut std::ffi::c_void);
+    let mut window_rect = RECT::default();
+    let mut work_area = RECT::default();
+    unsafe {
+        if GetWindowRect(hwnd, &mut window_rect).is_err() {
+            return;
+        }
+        if SystemParametersInfoW(
+            SPI_GETWORKAREA,
+            0,
+            Some(&mut work_area as *mut RECT as *mut std::ffi::c_void),
+            Default::default(),
+        )
+        .is_err()
+        {
+            return;
+        }
+        let width = window_rect.right - window_rect.left;
+        let height = window_rect.bottom - window_rect.top;
+        let work_width = work_area.right - work_area.left;
+        let work_height = work_area.bottom - work_area.top;
+        let x = work_area.left + ((work_width - width) / 2).max(0);
+        let y = work_area.top + ((work_height - height) / 2).max(0);
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            x,
+            y,
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+    }
 }
 
 fn activate(ui: &MainWindow) {
@@ -224,8 +272,8 @@ fn wire_callbacks(ui: &MainWindow, ctx: &Rc<UiContext>) {
         }};
     }
 
-    wire0!(on_theme_toggled, model::handle_theme_toggled);
     wire1!(on_wp_source_changed, i32, model::handle_wp_source);
+    wire1!(on_theme_mode_changed, i32, model::handle_theme_mode_changed);
     wire1!(on_wp_search_changed, slint::SharedString, model::handle_wp_search);
     wire1!(on_wp_category_changed, i32, model::handle_wp_category);
     wire0!(on_wp_load_more, model::handle_wp_load_more);

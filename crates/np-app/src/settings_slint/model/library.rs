@@ -184,16 +184,39 @@ pub(crate) fn handle_wp_remove_folder(ui: &MainWindow, ctx: &Rc<UiContext>, inde
 }
 
 pub(crate) fn handle_wp_refresh_store(ui: &MainWindow, ctx: &Rc<UiContext>) {
-    super::toast(ui, "正在刷新在线壁纸…");
+    let source = ctx.state.borrow().library.source;
+    if source == 2 {
+        super::toast(ui, "正在刷新在线壁纸…");
+        {
+            let mut state = ctx.state.borrow_mut();
+            state.library.downloaded_store_ids.clear();
+            state.library.downloads_loaded = false;
+            state.library.seq += 1;
+        }
+        request(ui, ctx, "store.load", "{\"force\":true}", |_ui, _ctx, _| {});
+        ui.set_grid_loading(true);
+        ui.set_grid_state(SharedString::from("正在刷新壁纸目录…"));
+        return;
+    }
     {
         let mut state = ctx.state.borrow_mut();
-        state.library.downloaded_store_ids.clear();
-        state.library.downloads_loaded = false;
         state.library.seq += 1;
+        if source == 3 {
+            state.library.downloads_loaded = false;
+        }
+        if source == 0 {
+            state.library.downloaded_store_ids.clear();
+        }
     }
-    request(ui, ctx, "store.load", "{\"force\":true}", |_ui, _ctx, _| {});
-    ui.set_grid_loading(true);
-    ui.set_grid_state(SharedString::from("正在刷新壁纸目录…"));
+    super::toast(ui, "正在刷新…");
+    if source == 0 {
+        request(ui, ctx, "wallpaper.folders", "{}", |ui, ctx, _| {
+            super::refresh_folders(ui, ctx);
+            load_library(ui, ctx, true);
+        });
+    } else {
+        load_library(ui, ctx, true);
+    }
 }
 
 pub(crate) fn handle_wp_launch_we(ui: &MainWindow, ctx: &Rc<UiContext>) {
@@ -473,7 +496,7 @@ pub(crate) fn load_library(ui: &MainWindow, ctx: &Rc<UiContext>, reset: bool) {
                 for cell in state.library.cells.iter_mut() {
                     cell.downloaded = downloaded_ids.contains(&cell.store_id);
                     if cell.downloaded {
-                        cell.action = "已下载, 见\"已下载\"列表".to_owned();
+                        cell.action = "已下载".to_owned();
                         cell.kind = 3;
                     }
                 }
@@ -627,7 +650,7 @@ fn load_downloads(ui: &MainWindow, ctx: &Rc<UiContext>, seq: u64) {
                 title,
                 badge: if is_video { "视频".to_owned() } else { "图片".to_owned() },
                 sub: format!("{:.1} MB", size as f64 / 1_048_576.0),
-                action: if in_use { "✓ 使用中".to_owned() } else { "应用".to_owned() },
+                action: if in_use { "使用中".to_owned() } else { "应用".to_owned() },
                 kind: if in_use { 3 } else { 0 },
                 in_use,
                 has_thumb: false,
@@ -711,7 +734,7 @@ fn make_list_cell(state: &super::UiState, source: i32, item: &JsonValue) -> Card
         let (action, kind) = if needs_browser {
             (String::new(), 2)
         } else if downloaded {
-            ("已下载, 见\"已下载\"列表".to_owned(), 3)
+            ("已下载".to_owned(), 3)
         } else {
             ("下载并应用".to_owned(), 1)
         };
@@ -758,7 +781,7 @@ fn make_list_cell(state: &super::UiState, source: i32, item: &JsonValue) -> Card
         let (action, kind) = if needs_engine {
             (String::new(), 2)
         } else if in_use {
-            ("✓ 使用中".to_owned(), 3)
+            ("使用中".to_owned(), 3)
         } else if is_video {
             ("应用动态壁纸".to_owned(), 0)
         } else {

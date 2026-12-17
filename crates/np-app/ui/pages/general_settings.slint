@@ -1,0 +1,20 @@
+// NeatPane 设置界面 — 通用设置页
+//
+// 页面结构由 Rust 侧生成的卡片模型驱动；视觉与间距全部来自 components.slint。
+
+import { SettingsCardsPage } from "../components.slint";
+import { SettingCard } from "../models.slint";
+
+export component GeneralSettingsPage inherits Rectangle {
+    in property <[SettingCard]> cards;
+    callback changed(string, float, string);
+    callback released(string, float);
+    callback clicked(string);
+
+    SettingsCardsPage {
+        cards: root.cards;
+        changed(id, value, text) => { root.changed(id, value, text); }
+        released(id, value) => { root.released(id, value); }
+        clicked(id) => { root.clicked(id); }
+    }
+}

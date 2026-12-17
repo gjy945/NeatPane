@@ -1,0 +1,91 @@
+// NeatPane 设置界面 — 共享数据模型
+//
+// 这些结构由 Rust 侧填充；字段命名与 `settings_slint` 中的 setter 一一对应。
+
+// kind:
+//   0 开关 / 1 滑块 / 2 下拉 / 3 按钮行 / 5 提示框 / 8 键值行
+export struct SettingItem {
+    id: string,
+    kind: int,
+    label: string,
+    hint: string,
+    num: float,
+    min: float,
+    max: float,
+    step: float,
+    text: string,
+    options: [string],
+    values: [string],
+    suffix: string,
+    enabled: bool,
+    danger: bool,
+    secondary: bool,
+    reset-id: string,
+    control-width: float,
+}
+
+export struct SettingCard {
+    title: string,
+    hint: string,
+    // -1 纯文本提示 / 0 中性徽章 / 1 主色徽章 / 2 成功徽章 / 3 警示徽章
+    hint-tone: int,
+    items: [SettingItem],
+}
+
+export struct CategoryRule {
+    id: string,
+    label: string,
+    extensions: string,
+    tags: [string],
+}
+
+export struct WidgetEntry {
+    id: string,
+    name: string,
+    version: string,
+    state: string,
+    desc: string,
+    perms: string,
+    manage: bool,
+    enabled: bool,
+    outdated: bool,
+}
+
+export struct WidgetTab {
+    name: string,
+    count: int,
+    filter: int,
+}
+
+export struct BackupEntry {
+    id: string,
+    primary: string,
+    secondary: string,
+    kind: int, // 0 布局备份 / 1 完整备份
+}
+
+export struct FolderEntry {
+    path: string,
+}
+
+export struct WallpaperItem {
+    idx: int,
+    title: string,
+    badge: string,
+    sub: string,
+    action: string,
+    kind: int, // 0 应用 / 1 下载并应用 / 2 无按钮 / 3 禁用按钮(使用中)
+    in-use: bool,
+    thumb: image,
+    has-thumb: bool,
+    progress: int, // -1 无进度 / 0-100 / -2 未知进度下载中
+    downloading: bool,
+    downloaded: bool,
+    deletable: bool,
+    key: string,
+}
+
+export struct NamedOption {
+    label: string,
+    value: int,
+}

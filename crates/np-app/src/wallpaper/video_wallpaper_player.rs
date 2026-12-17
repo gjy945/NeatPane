@@ -696,6 +696,8 @@ struct AppliedRender {
 struct Shared {
     mpv: Mutex<MpvState>,
     playing: AtomicBool,
+    /// 规则暂停：进程仍在、mpv 的 `pause` 属性为 yes。
+    paused: AtomicBool,
     rule_stop: AtomicBool,
     hwnd_host: AtomicIsize,
     video_path: Mutex<String>,
@@ -906,6 +908,7 @@ impl Shared {
         let path_utf8 = c_string_lossy(&video_path);
         let _ = Self::loadfile(api, mpv, &path_utf8);
         self.apply_mute_and_volume_locked(state);
+        self.paused.store(false, Ordering::SeqCst);
         write_diagnostic_log_entry(
             "[wallpaper] rule cleared → RESUMED",
             DiagnosticLogLevel::Info,
@@ -924,6 +927,7 @@ impl Shared {
                         self.apply_mute_and_volume_locked(&state);
                     }
                 }
+                self.paused.store(false, Ordering::SeqCst);
             }
             RuleAction::Pause => {
                 if state.stopped_by_rule {
@@ -934,6 +938,7 @@ impl Shared {
                         Self::set_mpv_string_property(api, mpv.0, "pause", "yes");
                     }
                 }
+                self.paused.store(true, Ordering::SeqCst);
             }
             RuleAction::Mute => {
                 if state.stopped_by_rule {
@@ -945,9 +950,11 @@ impl Shared {
                         Self::set_mpv_string_property(api, mpv.0, "mute", "yes");
                     }
                 }
+                self.paused.store(false, Ordering::SeqCst);
             }
             RuleAction::Close => {
                 self.stop_for_rule_locked(&mut state);
+                self.paused.store(false, Ordering::SeqCst);
             }
         }
     }
@@ -1109,6 +1116,7 @@ impl VideoWallpaperPlayer {
             shared: Arc::new(Shared {
                 mpv: Mutex::new(MpvState::default()),
                 playing: AtomicBool::new(false),
+                paused: AtomicBool::new(false),
                 rule_stop: AtomicBool::new(false),
                 hwnd_host: AtomicIsize::new(0),
                 video_path: Mutex::new(String::new()),
@@ -1203,6 +1211,7 @@ impl VideoWallpaperPlayer {
             self.shared.apply_mute_and_volume_locked(&state);
         }
         self.shared.playing.store(true, Ordering::SeqCst);
+        self.shared.paused.store(false, Ordering::SeqCst);
         {
             let get_string_property = |name: &str| -> String {
                 let key = c_property(name);
@@ -1250,6 +1259,7 @@ impl VideoWallpaperPlayer {
     /// Stops playback and destroys the mpv instance.
     pub fn stop(&self) {
         self.shared.playing.store(false, Ordering::SeqCst);
+        self.shared.paused.store(false, Ordering::SeqCst);
         let handle = self.rule_thread.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some(handle) = handle {
             self.shared.rule_stop.store(true, Ordering::Relaxed);
@@ -1589,6 +1599,15 @@ impl DynamicWallpaperManager {
         player
             .as_ref()
             .map(|player| player.is_playing())
+            .unwrap_or(false)
+    }
+
+    /// 播放进程是否被播放规则暂停（mpv `pause` = yes）。
+    pub fn is_paused() -> bool {
+        let player = player_slot().lock().unwrap_or_else(|e| e.into_inner());
+        player
+            .as_ref()
+            .map(|player| player.shared.paused.load(Ordering::SeqCst))
             .unwrap_or(false)
     }
 

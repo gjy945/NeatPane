@@ -27,46 +27,23 @@ use crate::json_value::{parse_json, JsonValue};
 /// 壁纸库每页条数（与 Web 设置页一致）。
 pub(super) const PAGE_SIZE: i32 = 60;
 
-/// 壁纸播放规则：(设置键, 文案, 是否支持「仅静音」)。
-pub(super) const RULE_KEYS: [(&str, &str, bool); 8] = [
-    ("focus", "其他窗口在前台时", false),
-    ("maximize", "其他窗口最大化时", false),
-    ("fullscreen", "其他窗口全屏时", false),
-    ("audio", "其他程序播放音频时", true),
-    ("sleep", "系统休眠时", false),
-    ("screensaver", "屏幕保护运行时", false),
-    ("battery", "笔记本电脑使用电池时", false),
-    ("batterySaver", "电池节能模式开启时", false),
-];
-
-/// 任务栏动态主题规则：(设置键, 文案)。
-pub(super) const TASKBAR_DYNAMIC_RULES: [(&str, &str); 3] = [
-    ("dynamicVisibleWindow", "有可见窗口时"),
-    ("dynamicMaximizedWindow", "有最大化窗口时"),
-    ("dynamicShellUi", "显示 Shell UI 时"),
+/// 壁纸播放规则：(设置键, 文案)。
+pub(super) const RULE_KEYS: [(&str, &str); 8] = [
+    ("focus", "其他窗口在前台时"),
+    ("maximize", "其他窗口最大化时"),
+    ("fullscreen", "其他窗口全屏时"),
+    ("audio", "其他程序播放音频时"),
+    ("sleep", "系统休眠时"),
+    ("screensaver", "屏幕保护启动时"),
+    ("battery", "使用电池供电时"),
+    ("batterySaver", "开启节电模式时"),
 ];
 
 /// 壁纸帧率上限选项（0 = 不限制）。
-pub(super) const FPS_LIMIT_VALUES: [i32; 5] = [0, 60, 30, 24, 15];
+pub(super) const FPS_LIMIT_VALUES: [i32; 3] = [0, 30, 60];
 
 /// 壁纸帧率上限文案。
-pub(super) const FPS_LIMIT_LABELS: [&str; 5] = ["不限制", "60 fps", "30 fps", "24 fps", "15 fps"];
-
-/// 定时轮换间隔（分钟）。
-pub(super) const ROTATION_INTERVALS: [i64; 9] = [1, 5, 10, 30, 60, 180, 360, 720, 1440];
-
-/// 定时轮换间隔文案。
-pub(super) const ROTATION_INTERVAL_LABELS: [&str; 9] = [
-    "1 分钟",
-    "5 分钟",
-    "10 分钟",
-    "30 分钟",
-    "1 小时",
-    "3 小时",
-    "6 小时",
-    "12 小时",
-    "24 小时",
-];
+pub(super) const FPS_LIMIT_LABELS: [&str; 3] = ["不限制", "30 FPS", "60 FPS"];
 
 // ── 状态 ─────────────────────────────────────────────────────────────────
 
@@ -77,6 +54,8 @@ pub(super) struct UiState {
     pub(super) host_languages: Vec<(String, String)>,
     pub(super) host_version: String,
     pub(super) wall_state: JsonValue,
+    pub(super) status_playing: bool,
+    pub(super) status_paused: bool,
     pub(super) rotation: JsonValue,
     pub(super) folders: Vec<String>,
     pub(super) widget_items: Vec<JsonValue>,
@@ -288,12 +267,19 @@ pub(super) fn boot(ui: &MainWindow, ctx: &Rc<UiContext>) {
             }
             state.host_languages = languages;
         }
-        ui.set_dark(ctx.state.borrow().host_dark);
+        ui.set_host_dark(ctx.state.borrow().host_dark);
         rebuild_settings(ui, ctx);
     });
 
     request(ui, ctx, "settings.read", "{}", |ui, ctx, result| {
         if let Ok(data) = result {
+            let theme_mode = data
+                .find("general")
+                .and_then(|general| general.find("themeMode"))
+                .map(|mode| mode.number as i32)
+                .unwrap_or(0)
+                .clamp(0, 2);
+            ui.set_theme_mode(theme_mode);
             ctx.state.borrow_mut().settings = Some(data);
             rebuild_settings(ui, ctx);
         } else {
@@ -301,16 +287,12 @@ pub(super) fn boot(ui: &MainWindow, ctx: &Rc<UiContext>) {
         }
     });
     refresh_wallpaper_state(ui, ctx);
-    refresh_rotation(ui, ctx);
     refresh_folders(ui, ctx);
     refresh_widgets(ui, ctx);
     refresh_backups(ui, ctx);
     load_initial_library(ui, ctx);
 }
 
-pub(super) fn handle_theme_toggled(ui: &MainWindow, _ctx: &Rc<UiContext>) {
-    ui.set_dark(!ui.get_dark());
-}
 
 pub(super) fn on_image_ready(_ui: &MainWindow, ctx: &Rc<UiContext>, key: &str, path: &str) {
     let Some(image) = load_image_scaled(path) else {
@@ -350,13 +332,41 @@ pub(super) fn on_event(ui: &MainWindow, ctx: &Rc<UiContext>, name: &str, data: &
         "status" => {
             let memory = value.find("memoryMb").map(|v| v.number).unwrap_or(0.0);
             let playing = value.find("playing").is_some_and(|v| v.boolean);
+            let paused = value.find("paused").is_some_and(|v| v.boolean);
+            let state = if playing && paused {
+                2
+            } else if playing {
+                1
+            } else {
+                0
+            };
             ui.set_status_memory(SharedString::from(format!("{memory:.1} MB")));
             ui.set_status_playing(playing);
-            ui.set_status_play(SharedString::from(if playing {
-                "壁纸播放中"
-            } else {
-                "壁纸已停止"
+            ui.set_status_state(state);
+            ui.set_status_play(SharedString::from(match state {
+                1 => "壁纸播放中",
+                2 => "壁纸已暂停",
+                _ => "壁纸已停止",
             }));
+            let changed = {
+                let mut ui_state = ctx.state.borrow_mut();
+                let changed = ui_state.status_playing != playing
+                    || ui_state.status_paused != paused;
+                ui_state.status_playing = playing;
+                ui_state.status_paused = paused;
+                changed
+            };
+            if changed {
+                refresh_wallpaper_state(ui, ctx);
+            }
+        }
+        "theme.changed" => {
+            let mode = value
+                .find("mode")
+                .map(|mode| mode.number as i32)
+                .unwrap_or(0)
+                .clamp(0, 2);
+            ui.set_theme_mode(mode);
         }
         "exit.confirm" => {
             ui.set_exit_confirm_visible(true);
@@ -533,8 +543,34 @@ pub(super) fn push_setting_card(
     SettingCard {
         title: SharedString::from(title),
         hint: SharedString::from(hint),
+        hint_tone: -1,
         items: ModelRc::from(model),
     }
+}
+
+/// 将扩展名字符串拆成展示标签（去重、统一小写、最多 8 个）。
+pub(crate) fn category_tags(extensions: &str) -> ModelRc<SharedString> {
+    let mut tags: Vec<SharedString> = Vec::new();
+    for raw in extensions.split(|c: char| {
+        c.is_whitespace() || matches!(c, ',' | ';' | '，' | '；' | '、' | '/')
+    }) {
+        let token = raw
+            .trim()
+            .trim_start_matches('*')
+            .trim_start_matches('.');
+        if token.is_empty() {
+            continue;
+        }
+        let tag = format!(".{}", token.to_lowercase());
+        if tags.iter().any(|existing| existing.as_str() == tag) {
+            continue;
+        }
+        tags.push(SharedString::from(tag));
+        if tags.len() >= 8 {
+            break;
+        }
+    }
+    ModelRc::new(VecModel::from(tags))
 }
 
 pub(super) fn model_of<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {

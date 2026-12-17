@@ -8,16 +8,14 @@ use super::super::ui::{MainWindow, UiContext};
 use super::super::{CategoryRule, SettingCard, SettingItem};
 use super::{
     bool_str, jnum, jstr, push_setting_card, request, strings, update_item_view, CardModels,
-    Registry, FPS_LIMIT_LABELS, FPS_LIMIT_VALUES, ROTATION_INTERVALS, ROTATION_INTERVAL_LABELS,
-    RULE_KEYS, TASKBAR_DYNAMIC_RULES,
-    UiState,
+    Registry, FPS_LIMIT_LABELS, FPS_LIMIT_VALUES, RULE_KEYS, UiState,
 };
 use crate::json_value::JsonValue;
 
 // ── 卡片构建 ─────────────────────────────────────────────────────────────
 
 pub(crate) fn rebuild_settings(ui: &MainWindow, ctx: &Rc<UiContext>) {
-    let (wallpaper, general, personalization, category, about, registry, version, debug) = {
+    let (wallpaper, general, personalization, category, about, registry, version, debug, category_rules) = {
         let state = ctx.state.borrow();
         let Some(settings) = state.settings.as_ref() else {
             return;
@@ -33,6 +31,29 @@ pub(crate) fn rebuild_settings(ui: &MainWindow, ctx: &Rc<UiContext>) {
             .and_then(|about| about.find("version"))
             .map(|v| v.string.clone())
             .unwrap_or_default();
+        let category_rules: Vec<CategoryRule> = settings
+            .find("category")
+            .and_then(|category| category.find("rules"))
+            .map(|rules| {
+                rules
+                    .array
+                    .iter()
+                    .filter_map(|rule| {
+                        let id = jstr(rule, "id");
+                        if id.is_empty() {
+                            return None;
+                        }
+                        let extensions = jstr(rule, "extensions");
+                        Some(CategoryRule {
+                            id: SharedString::from(id),
+                            label: SharedString::from(jstr(rule, "label")),
+                            tags: super::category_tags(&extensions),
+                            extensions: SharedString::from(extensions),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         let debug = settings
             .find("debug")
             .and_then(|debug| debug.find("unlocked"))
@@ -46,6 +67,7 @@ pub(crate) fn rebuild_settings(ui: &MainWindow, ctx: &Rc<UiContext>) {
             registry,
             version,
             debug,
+            category_rules,
         )
     };
 
@@ -62,6 +84,7 @@ pub(crate) fn rebuild_settings(ui: &MainWindow, ctx: &Rc<UiContext>) {
     ui.set_about_cards(ModelRc::from(about_model.clone()));
     ui.set_version_text(SharedString::from(format!("NeatPane v{version}")));
     ui.set_debug_unlocked(debug);
+    ui.set_category_rules(ModelRc::new(VecModel::from(category_rules)));
 
     ctx.state.borrow_mut().cards = Some(CardModels {
         wallpaper: Some(wallpaper_model),
@@ -100,18 +123,21 @@ fn build_general(
         .position(|code| code == &current_language)
         .unwrap_or(0) as f32;
 
+    let mut software_desktop = switch(
+        "g.softwareDesktopEnabled",
+        "软件桌面",
+        gb("softwareDesktopEnabled"),
+    );
+    software_desktop.hint = SharedString::from("接管桌面并替代系统图标层");
+
     let mut cards = vec![
         push_setting_card(
             registry,
-            "基础",
+            "基础设置",
             "",
             vec![
                 switch("g.autoStart", "开机自启", gb("autoStart")),
-                switch(
-                    "g.softwareDesktopEnabled",
-                    "软件桌面(替代系统图标)",
-                    gb("softwareDesktopEnabled"),
-                ),
+                software_desktop,
                 select_owned(
                     "g.language",
                     "界面语言",
@@ -132,112 +158,18 @@ fn build_general(
         ),
     ];
 
-    if let Some(dock) = dock {
-        let db = |key: &str| dock.find(key).is_some_and(|v| v.boolean);
-        let dn = |key: &str| dock.find(key).map(|v| v.number).unwrap_or(0.0);
-        let dock_enabled = db("enabled");
-        let mut rows = vec![switch("dock.enabled", "启用 Dock", dock_enabled)];
-        if dock_enabled {
-            let personalization = settings.find("personalization");
-            let pn = |key: &str| {
-                personalization
-                    .and_then(|p| p.find(key))
-                    .map(|v| v.number)
-                    .unwrap_or(1.0)
-            };
-            rows.extend([
-                switch(
-                    "dock.floatingEdgeSwipe",
-                    "屏幕边缘手势唤出",
-                    db("floatingEdgeSwipe"),
-                ),
-                select(
-                    "dock.position",
-                    "位置",
-                    dn("position") as f32,
-                    &["底部", "顶部", "左侧", "右侧"],
-                ),
-                select(
-                    "dock.monitorScope",
-                    "显示范围",
-                    dn("monitorScope") as f32,
-                    &["第一屏", "末屏", "所有屏幕"],
-                ),
-                select(
-                    "dock.layout",
-                    "布局",
-                    if db("edgeAttached") { 1.0 } else { 0.0 },
-                    &["岛式", "贴边"],
-                ),
-                slider(
-                    "dock.thickness",
-                    "Dock 厚度",
-                    (dn("thicknessScale") * 100.0).round() as f32,
-                    50.0,
-                    100.0,
-                    1.0,
-                    &format!("{:.0}%", dn("thicknessScale") * 100.0),
-                ),
-                button(
-                    "dock.reset.thickness",
-                    "厚度恢复默认",
-                    "恢复默认",
-                    false,
-                ),
-                slider(
-                    "p.dockIconOpacity",
-                    "Dock 图标透明度",
-                    (pn("dockIconOpacity") * 100.0).round() as f32,
-                    0.0,
-                    100.0,
-                    1.0,
-                    &format!("{:.0}%", pn("dockIconOpacity") * 100.0),
-                ),
-                button(
-                    "p.reset.dockIconOpacity",
-                    "Dock 图标透明度恢复默认",
-                    "恢复默认",
-                    false,
-                ),
-                slider(
-                    "p.dockTitleOpacity",
-                    "Dock 标题透明度",
-                    (pn("dockTitleOpacity") * 100.0).round() as f32,
-                    0.0,
-                    100.0,
-                    1.0,
-                    &format!("{:.0}%", pn("dockTitleOpacity") * 100.0),
-                ),
-                button(
-                    "p.reset.dockTitleOpacity",
-                    "Dock 标题透明度恢复默认",
-                    "恢复默认",
-                    false,
-                ),
-                switch(
-                    "dock.showWindowsButton",
-                    "显示 Windows 按钮",
-                    db("showWindowsButton"),
-                ),
-                switch(
-                    "dock.showFrequentItems",
-                    "显示常用项目",
-                    db("showFrequentItems"),
-                ),
-            ]);
-            if db("showFrequentItems") {
-                rows.push(slider(
-                    "dock.frequentItemCount",
-                    "项目数量",
-                    dn("frequentItemCount").max(1.0) as f32,
-                    1.0,
-                    8.0,
-                    1.0,
-                    &format!("{:.0}", dn("frequentItemCount").max(1.0)),
-                ));
-            }
-        }
-        cards.push(push_setting_card(registry, "Dock 栏", "", rows));
+    if dock.is_some() {
+        cards.push(push_setting_card(
+            registry,
+            "Dock 栏",
+            "",
+            vec![switch(
+                "dock.enabled",
+                "启用 Dock 栏",
+                dock.and_then(|d| d.find("enabled"))
+                    .is_some_and(|v| v.boolean),
+            )],
+        ));
     }
     cards
 }
@@ -249,501 +181,107 @@ fn build_personalization(
 ) -> Vec<SettingCard> {
     let p = settings.find("personalization");
     let display = settings.find("display");
-    let taskbar = settings.find("taskbar");
-    let dock = settings.find("dock");
     let pn = |key: &str| p.and_then(|v| v.find(key)).map(|v| v.number).unwrap_or(0.0);
-    let pb = |key: &str| p.and_then(|v| v.find(key)).is_some_and(|v| v.boolean);
     let dn = |key: &str| display.and_then(|v| v.find(key)).map(|v| v.number).unwrap_or(0.0);
-    let db = |key: &str| display.and_then(|v| v.find(key)).is_some_and(|v| v.boolean);
-    let tn = |key: &str| taskbar.and_then(|v| v.find(key)).map(|v| v.number).unwrap_or(0.0);
-    let tb = |key: &str| taskbar.and_then(|v| v.find(key)).is_some_and(|v| v.boolean);
-    let _ = jnum;
-
-    let preset = pn("backgroundPreset") as i32;
-    let preset_ids = [0_i32, 1, 6, 7, 9, 10, 11];
-    let preset_index = preset_ids
-        .iter()
-        .position(|id| *id == preset)
-        .unwrap_or(4) as f32;
+    let theme_mode = settings
+        .find("general")
+        .and_then(|general| general.find("themeMode"))
+        .map(|mode| mode.number as i32)
+        .unwrap_or(0)
+        .clamp(0, 2);
+    // 右键菜单 5 种底层样式折叠为「跟随系统 / 现代圆角 / 经典样式」三档。
+    let menu_style = pn("contextMenuStyle") as i32;
+    let menu_index = match menu_style {
+        1 | 2 => 1,
+        3 | 4 => 2,
+        _ => 0,
+    };
     let component_spacing_max = pn("componentSpacingMax").max(150.0);
 
-    let mut cards = vec![push_setting_card(
-        registry,
-        "全局主题",
-        "",
-        vec![select(
-            "p.backgroundPreset",
-            "主题",
-            preset_index,
-            &[
-                "深色",
-                "浅色",
-                "深色毛玻璃",
-                "浅色毛玻璃",
-                "自定义",
-                "深色亚克力",
-                "浅色亚克力",
+    vec![
+        push_setting_card(
+            registry,
+            "主题与外观",
+            "",
+            vec![
+                select(
+                    "p.themeMode",
+                    "全局主题",
+                    theme_mode as f32,
+                    &["跟随系统", "浅色", "深色"],
+                ),
+                select(
+                    "p.contextMenuStyle",
+                    "右键菜单样式",
+                    menu_index as f32,
+                    &["跟随系统", "现代圆角", "经典样式"],
+                ),
             ],
-        )],
-    )];
-
-    if preset == 9 {
-        let gradient_enabled = pn("gradientEndA") > 0.001;
-        let glass = pb("glassEnabled");
-        let mut rows = vec![
-            color(
-                "p.color.widgetBg",
-                "组件背景色",
-                [pn("widgetBgR"), pn("widgetBgG"), pn("widgetBgB")],
-            ),
-            color(
-                "p.color.widgetBorder",
-                "组件边框色",
-                [
-                    pn("widgetBorderR"),
-                    pn("widgetBorderG"),
-                    pn("widgetBorderB"),
-                ],
-            ),
-            slider(
-                "p.widgetAlpha",
-                "背景透明度",
-                (pn("widgetAlpha") * 100.0).round() as f32,
-                0.0,
-                100.0,
-                1.0,
-                &format!("{:.0}%", pn("widgetAlpha") * 100.0),
-            ),
-            slider(
-                "p.widgetBorderAlpha",
-                "边框透明度",
-                (pn("widgetBorderAlpha") * 100.0).round() as f32,
-                0.0,
-                100.0,
-                1.0,
-                &format!("{:.0}%", pn("widgetBorderAlpha") * 100.0),
-            ),
-            switch("p.gradientEnabled", "启用渐变", gradient_enabled),
-        ];
-        if gradient_enabled {
-            rows.push(slider(
-                "p.gradientEndA",
-                "渐变末端透明度",
-                (pn("gradientEndA") * 100.0).round() as f32,
-                0.0,
-                100.0,
-                1.0,
-                &format!("{:.0}%", pn("gradientEndA") * 100.0),
-            ));
-        }
-        rows.push(switch("p.glassEnabled", "毛玻璃效果", glass));
-        if glass {
-            rows.push(slider(
-                "p.glassBlurRadius",
-                "模糊半径",
-                pn("glassBlurRadius"),
-                4.0,
-                48.0,
-                1.0,
-                &format!("{:.0}px", pn("glassBlurRadius")),
-            ));
-            rows.push(switch("p.acrylicEnabled", "亚克力噪点", pb("acrylicEnabled")));
-        }
-        rows.push(select(
-            "p.contentTheme",
-            "文字颜色主题",
-            pn("contentTheme") as f32,
-            &["浅色（白字）", "深色（黑字）"],
-        ));
-        cards.push(push_setting_card(registry, "自定义颜色", "", rows));
-    }
-
-    cards.push(push_setting_card(
-        registry,
-        "右键菜单外观",
-        "",
-        vec![select(
-            "p.contextMenuStyle",
-            "右键菜单样式",
-            pn("contextMenuStyle") as f32,
-            &[
-                "跟随系统",
-                "浅色模糊",
-                "深色模糊",
-                "浅色不透明",
-                "深色不透明",
-            ],
-        )],
-    ));
-
-    cards.push(push_setting_card(
-        registry,
-        "组件布局",
-        "",
-        vec![
-            slider(
-                "p.componentSpacingPct",
-                "组件间距",
-                pn("componentSpacingPct"),
-                50.0,
-                component_spacing_max,
-                1.0,
-                &format!("{:.0}%", pn("componentSpacingPct")),
-            ),
-            button("p.reset.spacing", "间距恢复默认", "恢复默认", false),
-            slider(
-                "p.cornerRadius",
-                "圆角半径",
-                pn("cornerRadius"),
-                4.0,
-                28.0,
-                1.0,
-                &format!("{:.0} cu", pn("cornerRadius")),
-            ),
-            button("p.reset.cornerRadius", "圆角恢复默认", "恢复默认", false),
-            slider(
-                "p.barHeight",
-                "底栏高度",
-                pn("barHeight"),
-                16.0,
-                48.0,
-                1.0,
-                &format!("{:.0} cu", pn("barHeight")),
-            ),
-            button("p.reset.barHeight", "底栏恢复默认", "恢复默认", false),
-            slider(
-                "p.categorizedTabFontSize",
-                "分类标签字号",
-                pn("categorizedTabFontSize"),
-                10.0,
-                22.0,
-                1.0,
-                &format!("{:.0} cu", pn("categorizedTabFontSize")),
-            ),
-            button("p.reset.tabFontSize", "标签字号恢复默认", "恢复默认", false),
-        ],
-    ));
-
-    let beautify = db("iconBeautifyEnabled");
-    let beautify_preset = dn("iconBeautifyBgPreset") as i32;
-    let mut display_rows = vec![
-        slider(
-            "d.iconSpacingPct",
-            "图标间距",
-            dn("iconSpacingPct"),
-            50.0,
-            200.0,
-            1.0,
-            &format!("{:.0}%", dn("iconSpacingPct")),
         ),
-        button("d.reset.iconSpacing", "图标间距恢复默认", "恢复默认", false),
-        slider(
-            "d.itemFontSize",
-            "标题字号",
-            dn("itemFontSize"),
-            10.0,
-            24.0,
-            0.5,
-            &format!("{:.1} pt", dn("itemFontSize")),
-        ),
-        button("d.reset.itemFontSize", "标题字号恢复默认", "恢复默认", false),
-        slider(
-            "d.itemFontWeight",
-            "标题字重",
-            dn("itemFontWeight"),
-            100.0,
-            900.0,
-            10.0,
-            &format!("{:.0}", dn("itemFontWeight")),
-        ),
-        button("d.reset.itemFontWeight", "标题字重恢复默认", "恢复默认", false),
-        slider(
-            "p.iconOpacity",
-            "图标透明度",
-            (pn("iconOpacity") * 100.0).round() as f32,
-            0.0,
-            100.0,
-            1.0,
-            &format!("{:.0}%", pn("iconOpacity") * 100.0),
-        ),
-        button("p.reset.iconOpacity", "图标透明度恢复默认", "恢复默认", false),
-        slider(
-            "p.titleOpacity",
-            "标题透明度",
-            (pn("titleOpacity") * 100.0).round() as f32,
-            0.0,
-            100.0,
-            1.0,
-            &format!("{:.0}%", pn("titleOpacity") * 100.0),
-        ),
-        button("p.reset.titleOpacity", "标题透明度恢复默认", "恢复默认", false),
-        select(
-            "d.shortcutArrowMode",
-            "快捷方式小箭头",
-            dn("shortcutArrowMode") as f32,
-            &["默认", "全部隐藏", "全部显示"],
-        ),
-        switch("d.iconBeautifyEnabled", "图标美化", beautify),
-    ];
-    if beautify {
-        display_rows.push(select(
-            "d.iconBeautifyMode",
-            "美化模式",
-            dn("iconBeautifyMode") as f32,
-            &["智能", "缩小加背景"],
-        ));
-        display_rows.push(select(
-            "d.iconBeautifyBgPreset",
-            "背景预设",
-            beautify_preset as f32,
-            &["自定义", "默认灰", "白色光晕", "蓝色渐变", "暖色渐变", "深色玻璃"],
-        ));
-        if beautify_preset == 0 {
-            display_rows.push(color(
-                "d.color.beautifyStart",
-                "背景色",
-                [
-                    dn("iconBeautifyBgStartR"),
-                    dn("iconBeautifyBgStartG"),
-                    dn("iconBeautifyBgStartB"),
-                ],
-            ));
-            display_rows.push(slider(
-                "d.iconBeautifyBgOpacity",
-                "背景不透明度",
-                (dn("iconBeautifyBgOpacity") * 100.0).round() as f32,
-                0.0,
-                100.0,
-                1.0,
-                &format!("{:.0}%", dn("iconBeautifyBgOpacity") * 100.0),
-            ));
-            display_rows.push(switch(
-                "d.iconBeautifyGradientEnabled",
-                "启用渐变背景",
-                db("iconBeautifyGradientEnabled"),
-            ));
-            if db("iconBeautifyGradientEnabled") {
-                display_rows.push(color(
-                    "d.color.beautifyEnd",
-                    "渐变末端色",
-                    [
-                        dn("iconBeautifyBgEndR"),
-                        dn("iconBeautifyBgEndG"),
-                        dn("iconBeautifyBgEndB"),
-                    ],
-                ));
-                display_rows.push(select(
-                    "d.iconBeautifyGradientDirection",
-                    "渐变方向",
-                    dn("iconBeautifyGradientDirection") as f32,
-                    &["上下", "左右", "左上→右下", "左下→右上"],
-                ));
-            }
-        }
-    }
-    cards.push(push_setting_card(registry, "桌面图标", "", display_rows));
-
-    if taskbar.is_some() {
-        let backdrop = tb("backdropEnabled");
-        let follow = tb("followPersonalization");
-        let appearance_preset = tn("appearancePreset") as i32;
-        let mode = if !backdrop {
-            0
-        } else if follow {
-            1
-        } else if appearance_preset == 9 {
-            8
-        } else {
-            match appearance_preset {
-                0 => 2,
-                1 => 3,
-                6 => 4,
-                7 => 5,
-                10 => 6,
-                11 => 7,
-                _ => 2,
-            }
-        };
-        let mut rows = vec![select(
-            "tb.themeMode",
-            "任务栏主题",
-            mode as f32,
-            &TASKBAR_THEME_OPTIONS,
-        )];
-        if mode != 0 {
-            let content_options: &[&str] = if mode == 8 {
-                &["浅色", "深色"]
-            } else {
-                &["跟随主题", "浅色", "深色"]
-            };
-            let content_value = if mode == 8 {
-                let value = tn("contentTheme");
-                let value = if value < 0.0 {
-                    tn("appearanceContentTheme")
-                } else {
-                    value
-                };
-                value as f32
-            } else {
-                (tn("contentTheme") + 1.0) as f32
-            };
-            rows.push(select(
-                "tb.contentTheme",
-                "内容颜色主题",
-                content_value,
-                content_options,
-            ));
-        }
-        if mode == 8 {
-            let glass = tb("appearanceGlassEnabled");
-            rows.push(color(
-                "tb.color.bg",
-                "背景色",
-                [
-                    tn("appearanceBgR"),
-                    tn("appearanceBgG"),
-                    tn("appearanceBgB"),
-                ],
-            ));
-            rows.push(color(
-                "tb.color.border",
-                "边框色",
-                [
-                    tn("appearanceBorderR"),
-                    tn("appearanceBorderG"),
-                    tn("appearanceBorderB"),
-                ],
-            ));
-            rows.push(slider(
-                "tb.appearanceAlpha",
-                "背景透明度",
-                (tn("appearanceAlpha") * 100.0).round() as f32,
-                0.0,
-                100.0,
-                1.0,
-                &format!("{:.0}%", tn("appearanceAlpha") * 100.0),
-            ));
-            rows.push(slider(
-                "tb.appearanceBorderAlpha",
-                "边框透明度",
-                (tn("appearanceBorderAlpha") * 100.0).round() as f32,
-                0.0,
-                100.0,
-                1.0,
-                &format!("{:.0}%", tn("appearanceBorderAlpha") * 100.0),
-            ));
-            rows.push(switch("tb.appearanceGlass", "毛玻璃", glass));
-            if glass {
-                rows.push(slider(
-                    "tb.appearanceBlur",
-                    "模糊半径",
-                    tn("appearanceGlassBlurRadius"),
+        push_setting_card(
+            registry,
+            "组件布局",
+            "",
+            vec![
+                slider_with_reset(
+                    "p.componentSpacingPct",
+                    "组件间距",
+                    pn("componentSpacingPct"),
+                    50.0,
+                    component_spacing_max,
+                    1.0,
+                    &format!("{:.0}%", pn("componentSpacingPct")),
+                    "p.reset.spacing",
+                ),
+                slider_with_reset(
+                    "p.cornerRadius",
+                    "圆角半径",
+                    pn("cornerRadius"),
                     4.0,
+                    28.0,
+                    1.0,
+                    &format!("{:.0}px", pn("cornerRadius")),
+                    "p.reset.cornerRadius",
+                ),
+                slider_with_reset(
+                    "p.barHeight",
+                    "底栏高度",
+                    pn("barHeight"),
+                    16.0,
                     48.0,
                     1.0,
-                    &format!("{:.0}px", tn("appearanceGlassBlurRadius")),
-                ));
-                rows.push(switch(
-                    "tb.appearanceAcrylic",
-                    "亚克力噪点",
-                    tb("appearanceAcrylicEnabled"),
-                ));
-            }
-        }
-        cards.push(push_setting_card(registry, "系统任务栏", "", rows));
-
-        for (key, label) in TASKBAR_DYNAMIC_RULES {
-            let Some(rule) = taskbar.and_then(|t| t.find(key)) else {
-                continue;
-            };
-            let enabled = rule.find("enabled").is_some_and(|v| v.boolean);
-            let mut rule_rows = vec![switch(
-                &format!("tb.dyn.{key}.enabled"),
-                "启用规则",
-                enabled,
-            )];
-            if enabled {
-                rule_rows.push(select(
-                    &format!("tb.dyn.{key}.mode"),
-                    "切换主题",
-                    rule.find("themeMode").map(|v| v.number).unwrap_or(0.0) as f32,
-                    &TASKBAR_THEME_OPTIONS,
-                ));
-                rule_rows.push(select(
-                    &format!("tb.dyn.{key}.ct"),
-                    "内容颜色",
-                    (rule.find("contentTheme").map(|v| v.number).unwrap_or(-1.0) + 1.0) as f32,
-                    &["跟随主题", "浅色", "深色"],
-                ));
-            }
-            cards.push(push_setting_card(registry, label, "", rule_rows));
-        }
-
-        let system_light = tb("windowsSystemLightTheme");
-        cards.push(push_setting_card(
-            registry,
-            "Windows 系统外观",
-            "",
-            vec![
-                select(
-                    "tb.systemLight",
-                    "系统面板",
-                    if system_light { 0.0 } else { 1.0 },
-                    &["浅色", "深色"],
+                    &format!("{:.0}px", pn("barHeight")),
+                    "p.reset.barHeight",
                 ),
-                button(
-                    "tb.restartExplorer",
-                    "重启资源管理器",
-                    "重启",
-                    false,
+                slider_with_reset(
+                    "p.categorizedTabFontSize",
+                    "分类标签字号",
+                    pn("categorizedTabFontSize"),
+                    10.0,
+                    22.0,
+                    1.0,
+                    &format!("{:.0}px", pn("categorizedTabFontSize")),
+                    "p.reset.tabFontSize",
                 ),
             ],
-        ));
-    }
-
-    if let Some(dock) = dock {
-        let policy = dock
-            .find("taskbarPolicy")
-            .map(|v| v.string.clone())
-            .unwrap_or_else(|| "keep".to_owned());
-        cards.push(push_setting_card(
+        ),
+        push_setting_card(
             registry,
-            "任务栏行为",
+            "桌面图标",
             "",
-            vec![
-                select(
-                    "dock.taskbarPolicy",
-                    "系统任务栏处置",
-                    if policy == "autoHide" { 1.0 } else { 0.0 },
-                    &["保留（默认）", "自动隐藏"],
-                ),
-                select(
-                    "dock.taskbarAlignment",
-                    "任务栏对齐",
-                    dock.find("taskbarAlignment")
-                        .map(|v| v.number)
-                        .unwrap_or(0.0) as f32,
-                    &["靠左", "居中"],
-                ),
-            ],
-        ));
-    }
-
-    cards
+            vec![slider_with_reset(
+                "d.iconSpacingPct",
+                "图标间距",
+                dn("iconSpacingPct"),
+                50.0,
+                200.0,
+                1.0,
+                &format!("{:.0}%", dn("iconSpacingPct")),
+                "d.reset.iconSpacing",
+            )],
+        ),
+    ]
 }
-
-const TASKBAR_THEME_OPTIONS: [&str; 10] = [
-    "Windows 原生",
-    "跟随全局主题",
-    "深色",
-    "浅色",
-    "深色毛玻璃",
-    "浅色毛玻璃",
-    "深色亚克力",
-    "浅色亚克力",
-    "自定义",
-    "透明",
-];
 
 fn build_category(settings: &JsonValue, registry: &mut Registry) -> Vec<SettingCard> {
     let tab_font = settings
@@ -753,16 +291,17 @@ fn build_category(settings: &JsonValue, registry: &mut Registry) -> Vec<SettingC
         .unwrap_or(15.0);
     vec![push_setting_card(
         registry,
-        "显示",
+        "显示设置",
         "",
-        vec![slider(
+        vec![slider_with_reset(
             "cat.tabFontSize",
-            "标签字号",
-            tab_font as f32,
+            "分类标签字号",
+            tab_font,
             12.0,
             20.0,
             0.5,
             &format!("{tab_font:.1}px"),
+            "cat.reset.tabFontSize",
         )],
     )]
 }
@@ -778,209 +317,132 @@ fn build_wallpaper(state: &UiState, registry: &mut Registry) -> Vec<SettingCard>
         .unwrap_or(0) as f32;
     let quality = wall.find("quality").map(|v| v.number).unwrap_or(0.0) as i32;
     let power_saving = wall.find("powerSaving").is_some_and(|v| v.boolean);
-    let active = wall.find("active").is_some_and(|v| v.boolean);
-    let playing = wall.find("playing").is_some_and(|v| v.boolean);
+    let current_kind = wall
+        .find("currentKind")
+        .map(|v| v.string.clone())
+        .unwrap_or_default();
+    let current_path = wall
+        .find("currentPath")
+        .map(|v| v.string.clone())
+        .unwrap_or_default();
+    let playing = wall.find("playing").is_some_and(|v| v.boolean) || current_kind == "web";
+    let paused = wall.find("paused").is_some_and(|v| v.boolean);
     let rules = wall.find("rules");
     let rule_value = |key: &str| {
-        rules
+        (rules
             .and_then(|r| r.find(key))
             .map(|v| v.number)
-            .unwrap_or(0.0) as f32
-    };
-    let current = if active {
-        if playing {
-            "正在播放"
-        } else {
-            "已设置"
-        }
-    } else {
-        "未设置"
+            .unwrap_or(0.0) as i32)
+            .clamp(0, 2) as f32
     };
 
-    let rotation = &state.rotation;
-    let rotation_enabled = rotation.find("enabled").is_some_and(|v| v.boolean);
-    let running = rotation.find("running").is_some_and(|v| v.boolean);
-    let interval = rotation
-        .find("intervalMinutes")
-        .map(|v| v.number)
-        .unwrap_or(30.0);
-    let interval_index = ROTATION_INTERVALS
-        .iter()
-        .position(|value| (*value as f64 - interval).abs() < 0.5)
-        .unwrap_or(3);
-    let status = if !rotation_enabled {
-        "未启用"
-    } else if running {
-        "轮换运行中"
+    let wallpaper_name = std::path::Path::new(&current_path)
+        .file_stem()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let (badge, badge_tone) = if playing && paused {
+        ("已暂停", 3)
+    } else if playing {
+        ("播放中", 2)
     } else {
-        "已启用"
+        ("已停止", 0)
     };
-    let candidates = rotation
-        .find("candidates")
-        .map(|v| v.number)
-        .unwrap_or(0.0);
+    let current_text = if current_kind == "none" || current_path.is_empty() {
+        "未启用动态壁纸".to_owned()
+    } else if playing && paused {
+        format!("已暂停 · {wallpaper_name}")
+    } else if playing {
+        format!("正在播放 · {wallpaper_name}")
+    } else {
+        format!("已停止 · {wallpaper_name}")
+    };
 
-    let rule_options_full = ["保持", "暂停", "停止", "仅静音"];
-    let rule_options_short = ["保持", "暂停", "停止"];
+    let mut control = push_setting_card(
+        registry,
+        "播放控制",
+        badge,
+        vec![
+            slider(
+                "wp.volume",
+                "音量",
+                (volume * 100.0).round() as f32,
+                0.0,
+                100.0,
+                1.0,
+                &format!("{:.0}%", volume * 100.0),
+            ),
+            switch("wp.muted", "静音", muted),
+            value("wp.current", "当前壁纸", &current_text),
+            button("wp.stop", "停止动态壁纸", "停止", true),
+        ],
+    );
+    control.hint_tone = badge_tone;
+
+    let performance = push_setting_card(
+        registry,
+        "播放性能",
+        "4K 视频 GPU 占用主要来自硬件解码",
+        vec![
+            select("wp.fps", "帧率上限", fps_index, &FPS_LIMIT_LABELS),
+            select(
+                "wp.quality",
+                "画质",
+                quality as f32,
+                &["流畅", "均衡", "高清"],
+            ),
+            switch("wp.powersave", "省电模式", power_saving),
+            note(
+                "省电模式跳过低参考帧解码，GPU 解码占用约减半，动态画面帧率也随之降低；帧率上限只限制渲染刷新，不影响解码功耗。",
+            ),
+        ],
+    );
+
     let mut rule_rows = Vec::new();
-    for (key, label, full) in RULE_KEYS {
-        rule_rows.push(select(
+    for (key, label) in RULE_KEYS {
+        let mut item = select(
             &format!("wp.rule.{key}"),
             label,
             rule_value(key),
-            if full {
-                &rule_options_full
-            } else {
-                &rule_options_short
-            },
-        ));
+            &["保持", "暂停", "停止"],
+        );
+        item.control_width = 120.0;
+        rule_rows.push(item);
     }
-    rule_rows.push(note(
-        "动作: 保持 = 继续播放 · 暂停 · 停止(释放资源) · 仅静音(视频继续, 音频规则专属)",
-    ));
+    let mut rule_card = push_setting_card(
+        registry,
+        "播放规则",
+        "优先级：停止 > 暂停 > 保持",
+        rule_rows,
+    );
+    rule_card.hint_tone = 0;
 
-    vec![
-        push_setting_card(
-            registry,
-            "播放",
-            "",
-            vec![
-                slider(
-                    "wp.volume",
-                    "音量",
-                    (volume * 100.0).round() as f32,
-                    0.0,
-                    100.0,
-                    1.0,
-                    &format!("{:.0}%", volume * 100.0),
-                ),
-                switch("wp.muted", "静音", muted),
-                note(&format!("当前壁纸: {current}")),
-                button("wp.stop", "停止动态壁纸", "停止", true),
-            ],
-        ),
-        push_setting_card(
-            registry,
-            "播放性能",
-            "4K 视频的 GPU 占用主要来自硬件解码",
-            vec![
-                select(
-                    "wp.fps",
-                    "帧率上限",
-                    fps_index,
-                    &FPS_LIMIT_LABELS,
-                ),
-                select(
-                    "wp.quality",
-                    "画质",
-                    quality as f32,
-                    &["流畅", "均衡", "高清"],
-                ),
-                switch("wp.powersave", "省电模式", power_saving),
-                note("省电模式跳过低参考帧解码，GPU 解码占用约减半，动态画面帧率也随之降低；帧率上限只限制渲染刷新，不影响解码功耗。"),
-            ],
-        ),
-        push_setting_card(
-            registry,
-            "播放规则",
-            "触发时执行 · 停止 > 暂停 > 保持",
-            rule_rows,
-        ),
-        push_setting_card(
-            registry,
-            "定时轮换",
-            "按间隔自动切换壁纸",
-            vec![
-                switch("wp.rot.enabled", "启用轮换", rotation_enabled),
-                note(&format!("轮换状态: {status}")),
-                select(
-                    "wp.rot.interval",
-                    "切换间隔",
-                    interval_index as f32,
-                    &ROTATION_INTERVAL_LABELS,
-                ),
-                select(
-                    "wp.rot.order",
-                    "切换顺序",
-                    rotation.find("order").map(|v| v.number).unwrap_or(0.0) as f32,
-                    &["顺序切换", "随机切换"],
-                ),
-                switch(
-                    "wp.rot.local",
-                    "本地壁纸",
-                    rotation.find("includeLocal").is_some_and(|v| v.boolean),
-                ),
-                switch(
-                    "wp.rot.downloads",
-                    "已下载",
-                    rotation
-                        .find("includeDownloads")
-                        .is_some_and(|v| v.boolean),
-                ),
-                switch(
-                    "wp.rot.workshop",
-                    "Steam 工坊",
-                    rotation
-                        .find("includeWorkshop")
-                        .is_some_and(|v| v.boolean),
-                ),
-                button("wp.rot.advance", "立即切下一张", "立即切换", false),
-                note(&format!("参与轮换 {candidates:.0} 张")),
-            ],
-        ),
-    ]
+    vec![control, performance, rule_card]
 }
 
 fn build_about(settings: &JsonValue, registry: &mut Registry) -> Vec<SettingCard> {
-    let mut cards = vec![
-        push_setting_card(
-            registry,
-            "关于 NeatPane",
-            "",
-            vec![note(
-                "简洁、高效的 Windows 桌面整理工具: 自动分类、Dock 栏、动态壁纸与小组件。",
-            )],
-        ),
-        push_setting_card(
-            registry,
-            "作者与版权",
-            "",
-            vec![note("作者: gjy945"), note("版权所有 © gjy945 · 保留所有权利")],
-        ),
-        push_setting_card(
-            registry,
-            "相关链接",
-            "",
-            vec![
-                button("about.open.github", "GitHub 主页", "打开", false),
-                button("about.open.releases", "项目发布页 (Releases)", "打开", false),
-                button("about.open.source", "项目源码", "打开", false),
-            ],
-        ),
-    ];
     let unlocked = settings
         .find("debug")
         .and_then(|debug| debug.find("unlocked"))
         .is_some_and(|v| v.boolean);
-    if unlocked {
-        cards.push(push_setting_card(
-            registry,
-            "调试 (实验性)",
-            "",
-            vec![
-                switch(
-                    "debug.anim",
-                    "动画诊断",
-                    settings
-                        .find("debug")
-                        .and_then(|debug| debug.find("animationDiagnosticsEnabled"))
-                        .is_some_and(|v| v.boolean),
-                ),
-                button("debug.crash", "触发崩溃测试", "触发", true),
-            ],
-        ));
+    if !unlocked {
+        return Vec::new();
     }
-    cards
+    vec![push_setting_card(
+        registry,
+        "调试 (实验性)",
+        "",
+        vec![
+            switch(
+                "debug.anim",
+                "动画诊断",
+                settings
+                    .find("debug")
+                    .and_then(|debug| debug.find("animationDiagnosticsEnabled"))
+                    .is_some_and(|v| v.boolean),
+            ),
+            button("debug.crash", "触发崩溃测试", "触发", true),
+        ],
+    )]
 }
 
 // ── 卡片行构造辅助 ───────────────────────────────────────────────────────
@@ -1002,6 +464,8 @@ fn base(id: &str, kind: i32, label: &str) -> SettingItem {
         enabled: true,
         danger: false,
         secondary: false,
+        reset_id: SharedString::default(),
+        control_width: 0.0,
     }
 }
 
@@ -1025,6 +489,29 @@ pub(crate) fn slider(
     item.min = min.into() as f32;
     item.max = max.into() as f32;
     item.step = step.into() as f32;
+    item.text = SharedString::from(text);
+    item
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn slider_with_reset(
+    id: &str,
+    label: &str,
+    value: impl Into<f64>,
+    min: impl Into<f64>,
+    max: impl Into<f64>,
+    step: impl Into<f64>,
+    text: &str,
+    reset_id: &str,
+) -> SettingItem {
+    let mut item = slider(id, label, value, min, max, step, text);
+    item.reset_id = SharedString::from(reset_id);
+    item
+}
+
+/// 只读键值行（kind 8）：右侧显示当前值/状态文案。
+pub(crate) fn value(id: &str, label: &str, text: &str) -> SettingItem {
+    let mut item = base(id, 8, label);
     item.text = SharedString::from(text);
     item
 }
@@ -1057,44 +544,18 @@ pub(crate) fn note(text: &str) -> SettingItem {
     item
 }
 
-pub(crate) fn color(id: &str, label: &str, rgb: [f64; 3]) -> SettingItem {
-    let mut item = base(id, 6, label);
-    let channel = |value: f64| (value.clamp(0.0, 1.0) * 255.0).round() as f32;
-    item.min = channel(rgb[0]);
-    item.max = channel(rgb[1]);
-    item.num = channel(rgb[2]);
-    item
-}
-
-
-fn virtual_key_name(vk: u32) -> String {
-    match vk {
-        0x20 => "Space".to_owned(),
-        0x0D => "Enter".to_owned(),
-        0x09 => "Tab".to_owned(),
-        0x1B => "Esc".to_owned(),
-        192 => "`".to_owned(),
-        189 => "-".to_owned(),
-        187 => "=".to_owned(),
-        219 => "[".to_owned(),
-        221 => "]".to_owned(),
-        186 => ";".to_owned(),
-        222 => "'".to_owned(),
-        188 => ",".to_owned(),
-        190 => ".".to_owned(),
-        191 => "/".to_owned(),
-        _ if (b'0' as u32..=b'9' as u32).contains(&vk) => char::from(vk as u8).to_string(),
-        _ if (b'A' as u32..=b'Z' as u32).contains(&vk) => char::from(vk as u8).to_string(),
-        _ if (0x70..=0x87).contains(&vk) => format!("F{}", vk - 0x6F),
-        _ => "?".to_owned(),
-    }
-}
-
 // ── 设置刷新 ─────────────────────────────────────────────────────────────
 
 pub(crate) fn refresh_settings(ui: &MainWindow, ctx: &Rc<UiContext>) {
     request(ui, ctx, "settings.read", "{}", |ui, ctx, result| {
         if let Ok(data) = result {
+            let theme_mode = data
+                .find("general")
+                .and_then(|general| general.find("themeMode"))
+                .map(|mode| mode.number as i32)
+                .unwrap_or(0)
+                .clamp(0, 2);
+            ui.set_theme_mode(theme_mode);
             ctx.state.borrow_mut().settings = Some(data);
             rebuild_settings(ui, ctx);
         }
@@ -1105,15 +566,6 @@ pub(crate) fn refresh_wallpaper_state(ui: &MainWindow, ctx: &Rc<UiContext>) {
     request(ui, ctx, "wallpaper.state", "{}", |ui, ctx, result| {
         if let Ok(data) = result {
             ctx.state.borrow_mut().wall_state = data;
-            rebuild_wallpaper_cards(ui, ctx);
-        }
-    });
-}
-
-pub(crate) fn refresh_rotation(ui: &MainWindow, ctx: &Rc<UiContext>) {
-    request(ui, ctx, "rotation.read", "{}", |ui, ctx, result| {
-        if let Ok(data) = result {
-            ctx.state.borrow_mut().rotation = data;
             rebuild_wallpaper_cards(ui, ctx);
         }
     });
@@ -1138,14 +590,29 @@ fn rebuild_wallpaper_cards(ui: &MainWindow, ctx: &Rc<UiContext>) {
 
 /// 开关控件（kind 0）的勾选状态直接绑定在设置项模型的 num 上，
 /// 点击后必须回写模型，否则滑块会保持原位、看起来「点不动」。
-fn is_switch_item(ctx: &Rc<UiContext>, id: &str) -> bool {
+fn item_kind(ctx: &Rc<UiContext>, id: &str) -> Option<i32> {
     let state = ctx.state.borrow();
     state
         .cards
         .as_ref()
         .and_then(|cards| cards.locs.get(id))
         .and_then(|loc| loc.items.row_data(loc.index))
-        .is_some_and(|item| item.kind == 0)
+        .map(|item| item.kind)
+}
+
+fn is_switch_item(ctx: &Rc<UiContext>, id: &str) -> bool {
+    item_kind(ctx, id) == Some(0)
+}
+
+fn is_select_item(ctx: &Rc<UiContext>, id: &str) -> bool {
+    item_kind(ctx, id) == Some(2)
+}
+
+/// 顶栏主题按钮：跟随系统 → 浅色 → 深色循环，持久化到 general.themeMode。
+pub(crate) fn handle_theme_mode_changed(ui: &MainWindow, ctx: &Rc<UiContext>, mode: i32) {
+    let mode = mode.clamp(0, 2);
+    ui.set_theme_mode(mode);
+    write_group(ui, ctx, "general", &format!("{{\"themeMode\":{mode}}}"), false);
 }
 
 pub(crate) fn handle_item_action(
@@ -1155,7 +622,7 @@ pub(crate) fn handle_item_action(
     value: f32,
     _text: &SharedString,
 ) {
-    if is_switch_item(ctx, id) {
+    if is_switch_item(ctx, id) || is_select_item(ctx, id) {
         update_item_view(ctx, id, Some(value), "");
     }
     if id == "wp.volume" {
@@ -1246,10 +713,6 @@ pub(crate) fn handle_item_action(
         });
         return;
     }
-    if id.starts_with("wp.rot.") {
-        write_rotation(ui, ctx, id, value);
-        return;
-    }
     if id == "cat.tabFontSize" {
         update_item_view(ctx, id, Some(value), &format!("{value:.1}px"));
         ctx.state
@@ -1285,8 +748,35 @@ pub(crate) fn handle_item_action(
         write_group(ui, ctx, "general", &payload, reload);
         return;
     }
+    if id == "p.themeMode" {
+        let mode = value.round().clamp(0.0, 2.0) as i32;
+        ui.set_theme_mode(mode);
+        write_group(ui, ctx, "general", &format!("{{\"themeMode\":{mode}}}"), false);
+        return;
+    }
     if let Some(rest) = id.strip_prefix("p.") {
         let (payload, reload) = match rest {
+            "contextMenuStyle" => {
+                let dark = ctx.state.borrow().host_dark;
+                let style = match value.round() as i32 {
+                    0 => 0,
+                    1 => {
+                        if dark {
+                            2
+                        } else {
+                            1
+                        }
+                    }
+                    _ => {
+                        if dark {
+                            4
+                        } else {
+                            3
+                        }
+                    }
+                };
+                (format!("{{\"contextMenuStyle\":{style}}}"), false)
+            }
             "backgroundPreset" => {
                 let preset_ids = [0_i32, 1, 6, 7, 9, 10, 11];
                 let index = (value.round().max(0.0) as usize).min(preset_ids.len() - 1);
@@ -1308,10 +798,6 @@ pub(crate) fn handle_item_action(
             ),
             "acrylicEnabled" => (
                 format!("{{\"acrylicEnabled\":{}}}", bool_str(value > 0.5)),
-                false,
-            ),
-            "contextMenuStyle" => (
-                format!("{{\"contextMenuStyle\":{}}}", value.round() as i32),
                 false,
             ),
             "contentTheme" => (
@@ -1522,47 +1008,19 @@ fn taskbar_mode(ctx: &Rc<UiContext>) -> i32 {
 fn is_percent_slider(id: &str) -> bool {
     matches!(
         id,
-        "p.widgetAlpha"
-            | "p.widgetBorderAlpha"
-            | "p.gradientEndA"
-            | "p.iconOpacity"
-            | "p.titleOpacity"
-            | "p.dockIconOpacity"
-            | "p.dockTitleOpacity"
-            | "d.iconSpacingPct"
-            | "d.iconBeautifyBgOpacity"
-            | "p.componentSpacingPct"
-            | "dock.thickness"
-            | "tb.appearanceAlpha"
-            | "tb.appearanceBorderAlpha"
+        "d.iconSpacingPct" | "p.componentSpacingPct"
     )
 }
 
 fn is_plain_slider(id: &str) -> bool {
     matches!(
         id,
-        "p.cornerRadius"
-            | "p.barHeight"
-            | "p.categorizedTabFontSize"
-            | "p.glassBlurRadius"
-            | "d.itemFontSize"
-            | "d.itemFontWeight"
-            | "dock.frequentItemCount"
-            | "tb.appearanceBlur"
+        "p.cornerRadius" | "p.barHeight" | "p.categorizedTabFontSize"
     )
 }
 
-fn slider_plain_text(id: &str, value: f32) -> String {
-    match id {
-        "p.cornerRadius" | "p.barHeight" | "p.categorizedTabFontSize" => {
-            format!("{value:.0} cu")
-        }
-        "p.glassBlurRadius" | "tb.appearanceBlur" => format!("{value:.0}px"),
-        "d.itemFontSize" => format!("{value:.1} pt"),
-        "d.itemFontWeight" => format!("{value:.0}"),
-        "dock.frequentItemCount" => format!("{value:.0}"),
-        _ => format!("{value:.0}"),
-    }
+fn slider_plain_text(_id: &str, value: f32) -> String {
+    format!("{value:.0}px")
 }
 
 fn current_slider_value(ctx: &Rc<UiContext>, id: &str) -> Option<f32> {
@@ -1696,50 +1154,6 @@ fn write_group(
     });
 }
 
-fn write_rotation(ui: &MainWindow, ctx: &Rc<UiContext>, id: &str, value: f32) {
-    let rotation = ctx.state.borrow().rotation.clone();
-    let mut enabled = rotation.find("enabled").is_some_and(|v| v.boolean);
-    let mut include_local = rotation
-        .find("includeLocal")
-        .is_some_and(|v| v.boolean);
-    let mut include_downloads = rotation
-        .find("includeDownloads")
-        .is_some_and(|v| v.boolean);
-    let mut include_workshop = rotation
-        .find("includeWorkshop")
-        .is_some_and(|v| v.boolean);
-    let mut interval = rotation
-        .find("intervalMinutes")
-        .map(|v| v.number as i64)
-        .unwrap_or(30);
-    let mut order = rotation.find("order").map(|v| v.number as i32).unwrap_or(0);
-    match id {
-        "wp.rot.enabled" => enabled = value > 0.5,
-        "wp.rot.local" => include_local = value > 0.5,
-        "wp.rot.downloads" => include_downloads = value > 0.5,
-        "wp.rot.workshop" => include_workshop = value > 0.5,
-        "wp.rot.interval" => {
-            let index = (value.round().max(0.0) as usize).min(ROTATION_INTERVALS.len() - 1);
-            interval = ROTATION_INTERVALS[index];
-        }
-        "wp.rot.order" => order = value.round() as i32,
-        _ => return,
-    }
-    let args = format!(
-        "{{\"enabled\":{},\"includeLocal\":{},\"includeDownloads\":{},\"includeWorkshop\":{},\"intervalMinutes\":{interval},\"order\":{order}}}",
-        bool_str(enabled),
-        bool_str(include_local),
-        bool_str(include_downloads),
-        bool_str(include_workshop),
-    );
-    request(ui, ctx, "rotation.write", &args, |ui, ctx, result| {
-        match result {
-            Ok(_) => refresh_rotation(ui, ctx),
-            Err(error) => super::toast(ui, &format!("⚠ {error}")),
-        }
-    });
-}
-
 // ── 按钮 / 颜色 ─────────────────────────────────────────────────────────
 
 pub(crate) fn handle_item_click(ui: &MainWindow, ctx: &Rc<UiContext>, id: &str) {
@@ -1749,17 +1163,15 @@ pub(crate) fn handle_item_click(ui: &MainWindow, ctx: &Rc<UiContext>, id: &str) 
                 refresh_wallpaper_state(ui, ctx);
             });
         }
-        "wp.rot.advance" => {
-            request(ui, ctx, "rotation.advance", "{}", |ui, _ctx, result| {
-                match result {
-                    Ok(_) => super::toast(ui, "▶ 已切换到下一张壁纸"),
-                    Err(error) => super::toast(ui, &format!("⚠ {error}")),
-                }
-            });
-        }
         "p.color.widgetBg" | "p.color.widgetBorder" | "d.color.beautifyStart"
         | "d.color.beautifyEnd" | "tb.color.bg" | "tb.color.border" => {
             pick_color(ui, ctx, id);
+        }
+        "cat.reset.tabFontSize" => {
+            write_group(ui, ctx, "category", "{\"tabFontSize\":15}", true)
+        }
+        "about.open.changelog" => {
+            open_url(ui, ctx, "https://github.com/gjy945/NeatPane/releases")
         }
         "p.reset.spacing" => {
             write_group(ui, ctx, "personalization", "{\"componentSpacingPct\":100}", true)
@@ -1914,6 +1326,7 @@ pub(crate) fn handle_category_edit(
     if let Some(rule) = list.get_mut(index.max(0) as usize) {
         rule.label = label.clone();
         rule.extensions = extensions.clone();
+        rule.tags = crate::settings_slint::model::category_tags(extensions.as_str());
     }
     ui.set_category_rules(ModelRc::new(VecModel::from(list)));
 }
@@ -1947,6 +1360,7 @@ pub(crate) fn handle_category_add(
         id: SharedString::from(id),
         label: SharedString::from(label_text),
         extensions: SharedString::from(extensions_text),
+        tags: crate::settings_slint::model::category_tags(extensions_text),
     });
     ui.set_category_rules(ModelRc::new(VecModel::from(list.clone())));
     write_category_rules(ui, ctx, &list);

@@ -1,0 +1,555 @@
+// NeatPane 设置窗口 — Slint 原生界面入口
+//
+// 三段式布局：52px 顶栏 / 可滚动主内容 / 32px 状态栏。
+// 所有数据由 Rust 侧通过模型推送，交互通过语义化回调上报。
+
+import { Theme } from "theme.slint";
+import {
+    SettingCard, CategoryRule, WidgetEntry, WidgetTab, BackupEntry, FolderEntry, WallpaperItem
+} from "models.slint";
+import { AppButton, ToastView, ConfirmOverlay, SelectOverlay, Dropdown } from "components.slint";
+
+import { WallpaperSettingsPage } from "pages/wallpaper_settings.slint";
+import { GeneralSettingsPage } from "pages/general_settings.slint";
+import { AppearanceSettingsPage } from "pages/appearance_settings.slint";
+import { CategorySettingsPage } from "pages/category_settings.slint";
+import { PluginSettingsPage } from "pages/plugin_settings.slint";
+import { BackupSettingsPage } from "pages/backup_settings.slint";
+import { AboutPage } from "pages/about_page.slint";
+import { WallpaperLibraryPage } from "pages/wallpaper_library.slint";
+
+import { Palette } from "std-widgets.slint";
+
+component SideNavItem inherits Rectangle {
+    in property <string> icon;
+    in property <string> text;
+    in property <bool> active;
+    callback clicked();
+
+    height: 38px;
+    border-radius: 8px;
+    background: active ? Theme.accent-soft : (ta.has-hover ? Theme.secondary-hover : transparent);
+
+    HorizontalLayout {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 10px;
+        cross-axis-alignment: center;
+
+        Text {
+            width: 18px;
+            text: root.icon;
+            color: root.active ? Theme.accent : Theme.text-2;
+            font-family: "Segoe Fluent Icons";
+            font-size: 15px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.text;
+            color: root.active ? Theme.accent : Theme.text;
+            font-size: 13px;
+            font-weight: root.active ? 600 : 400;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component MainWindow inherits Window {
+    title: "NeatPane";
+    background: Theme.window;
+    preferred-width: 1120px;
+    preferred-height: 760px;
+    min-width: 880px;
+    min-height: 560px;
+
+    // ── 主题 ────────────────────────────────────────────────────────────
+    in property <bool> host-dark: false;
+    in-out property <int> theme-mode: 0; // 0 跟随系统 / 1 浅色 / 2 深色
+    property <bool> effective-dark: theme-mode == 0 ? host-dark : theme-mode == 2;
+    changed effective-dark => {
+        Theme.dark = root.effective-dark;
+        Palette.color-scheme = root.effective-dark ? ColorScheme.dark : ColorScheme.light;
+    }
+    init => {
+        Theme.dark = root.effective-dark;
+        Palette.color-scheme = root.effective-dark ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    // ── 页面路由 ────────────────────────────────────────────────────────
+    in-out property <int> page: 1; // 0 壁纸库 / 1 设置
+    in-out property <int> settings-group: 1;
+
+    // ── 设置数据 ────────────────────────────────────────────────────────
+    in property <[SettingCard]> wallpaper-setting-cards;
+    in property <[SettingCard]> general-cards;
+    in property <[SettingCard]> personalization-cards;
+    in property <[SettingCard]> category-cards;
+    in property <[SettingCard]> about-cards;
+
+    in-out property <[CategoryRule]> category-rules;
+    in property <[WidgetEntry]> widget-entries;
+    in property <[WidgetEntry]> widget-old-entries;
+    in property <[string]> legacy-widgets;
+    in property <[WidgetTab]> widget-tabs;
+    in-out property <int> widget-filter: 0;
+    in property <[BackupEntry]> backup-entries;
+    in property <[BackupEntry]> layout-backups;
+    in property <[BackupEntry]> full-backups;
+    in property <[FolderEntry]> folders;
+    in property <string> folders-empty-text;
+
+    // ── 壁纸库 ──────────────────────────────────────────────────────────
+    in property <[WallpaperItem]> wallpaper-cards;
+    in property <[int]> wp-row-index;
+    in property <[int]> wp-slot-index: [0, 1, 2, 3, 4];
+    in-out property <int> wp-source: 0;
+    in-out property <string> wp-search: "";
+    in-out property <[string]> wp-categories;
+    in-out property <int> wp-category-index: 0;
+    in property <bool> wp-store-mode: false;
+    in property <bool> wp-we-mode: false;
+    in property <bool> wp-is-local: true;
+    in property <int> wp-count: 0;
+    in property <int> wp-loaded: 0;
+    in property <bool> wp-loading: false;
+    in property <bool> wp-scanning: false;
+    in property <string> grid-state: "";
+    in property <bool> grid-loading: false;
+
+    // ── 状态栏 / 全局状态 ───────────────────────────────────────────────
+    in property <string> version-text: "NeatPane";
+    in property <string> status-memory: "— MB";
+    in property <string> status-play: "未播放";
+    in property <bool> status-playing: false;
+    in property <int> status-state: 0; // 0 停止 / 1 播放中 / 2 暂停
+    in property <bool> debug-unlocked: false;
+
+    in property <string> toast-text: "";
+    in property <bool> toast-visible: false;
+    in property <bool> exit-confirm-visible: false;
+    in property <string> install-confirm-text: "";
+    in property <bool> install-confirm-visible: false;
+
+    in-out property <string> backup-name: "";
+
+    // ── 通用设置项事件 ──────────────────────────────────────────────────
+    callback item-action(string, float, string);
+    callback item-released(string, float);
+    callback item-click(string);
+    callback theme-mode-changed(int);
+
+    // ── 壁纸库事件 ──────────────────────────────────────────────────────
+    callback wp-cols-changed(int);
+    callback wp-source-changed(int);
+    callback wp-search-changed(string);
+    callback wp-category-changed(int);
+    callback wp-load-more();
+    callback wp-card-action(int, int);
+    callback wp-delete(int);
+    callback wp-open-location(int);
+    callback wp-remove-folder(int);
+    callback wp-add-folder();
+    callback wp-refresh-store();
+    callback wp-launch-we();
+
+    // ── 分类规则 ────────────────────────────────────────────────────────
+    callback category-edit(int, string, string);
+    callback category-add(string, string);
+    callback category-delete(int);
+    callback category-apply();
+    callback category-reset();
+
+    // ── 组件 ────────────────────────────────────────────────────────────
+    callback widget-filter-changed(int);
+    callback widget-action(string, string, string);
+    callback widget-migrate-all();
+
+    // ── 备份与迁移 ──────────────────────────────────────────────────────
+    callback backup-create(string);
+    callback backup-action(int, string, string);
+    callback open-data-folder();
+    callback restart-explorer();
+    callback check-update();
+    callback unlock-debug();
+
+    callback exit-confirmed(bool);
+    callback install-confirmed(bool);
+
+    VerticalLayout {
+        spacing: 0px;
+
+        // ── 顶栏 ────────────────────────────────────────────────────────
+        Rectangle {
+            height: 52px;
+            background: Theme.header;
+
+            Rectangle {
+                y: parent.height - 1px;
+                height: 1px;
+                background: Theme.border;
+            }
+
+            HorizontalLayout {
+                x: 0;
+                y: 0;
+                width: parent.width;
+                height: parent.height;
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 10px;
+                cross-axis-alignment: center;
+
+                Rectangle {
+                    width: 24px;
+                    height: 24px;
+                    border-radius: 6px;
+                    clip: true;
+                    Image {
+                        source: @image-url("assets/logo.png");
+                        width: 100%;
+                        height: 100%;
+                        image-fit: cover;
+                    }
+                }
+                Text {
+                    text: "NeatPane";
+                    color: Theme.text;
+                    font-size: 15px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+
+                Rectangle { width: 8px; }
+
+                Rectangle {
+                    height: 32px;
+                    border-radius: 8px;
+                    background: Theme.control;
+
+                    HorizontalLayout {
+                        padding: 3px;
+                        spacing: 4px;
+
+                        Rectangle {
+                            width: 76px;
+                            height: 26px;
+                            border-radius: 6px;
+                            background: root.page == 0 ? Theme.accent : transparent;
+                            Text {
+                                text: "壁纸库";
+                                color: root.page == 0 ? Theme.on-accent : Theme.text-2;
+                                font-size: 12px;
+                                font-weight: root.page == 0 ? 600 : 400;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            mode-lib-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.page = 0; }
+                            }
+                        }
+                        Rectangle {
+                            width: 76px;
+                            height: 26px;
+                            border-radius: 6px;
+                            background: root.page == 1 ? Theme.accent : transparent;
+                            Text {
+                                text: "设置";
+                                color: root.page == 1 ? Theme.on-accent : Theme.text-2;
+                                font-size: 12px;
+                                font-weight: root.page == 1 ? 600 : 400;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            mode-set-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.page = 1; }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle { horizontal-stretch: 1; }
+
+                AppButton {
+                    text: root.theme-mode == 0
+                        ? "◐ 跟随系统"
+                        : root.theme-mode == 1 ? "☀ 浅色" : "☾ 深色";
+                    variant: "secondary";
+                    clicked => {
+                        root.theme-mode = root.theme-mode == 0 ? 1 : (root.theme-mode == 1 ? 2 : 0);
+                        root.theme-mode-changed(root.theme-mode);
+                    }
+                }
+            }
+        }
+
+        // ── 设置模式 ────────────────────────────────────────────────────
+        if root.page == 1 : HorizontalLayout {
+            vertical-stretch: 1;
+            spacing: 0px;
+
+            Rectangle {
+                width: 204px;
+                background: Theme.sidebar;
+
+                Rectangle {
+                    x: parent.width - 1px;
+                    width: 1px;
+                    background: Theme.border;
+                }
+
+                VerticalLayout {
+                    x: 0;
+                    y: 0;
+                    width: parent.width;
+                    height: parent.height;
+                    padding-top: 14px;
+                    padding-bottom: 14px;
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    spacing: 4px;
+
+                    SideNavItem {
+                        icon: "\u{E8B9}";
+                        text: "壁纸";
+                        active: root.settings-group == 0;
+                        clicked => { root.settings-group = 0; }
+                    }
+                    SideNavItem {
+                        icon: "\u{E713}";
+                        text: "通用";
+                        active: root.settings-group == 1;
+                        clicked => { root.settings-group = 1; }
+                    }
+                    SideNavItem {
+                        icon: "\u{E771}";
+                        text: "个性化";
+                        active: root.settings-group == 2;
+                        clicked => { root.settings-group = 2; }
+                    }
+                    SideNavItem {
+                        icon: "\u{E8F1}";
+                        text: "分类设置";
+                        active: root.settings-group == 3;
+                        clicked => { root.settings-group = 3; }
+                    }
+                    SideNavItem {
+                        icon: "\u{E74C}";
+                        text: "组件";
+                        active: root.settings-group == 4;
+                        clicked => { root.settings-group = 4; }
+                    }
+                    SideNavItem {
+                        icon: "\u{E81C}";
+                        text: "备份与迁移";
+                        active: root.settings-group == 5;
+                        clicked => { root.settings-group = 5; }
+                    }
+                    SideNavItem {
+                        icon: "\u{E946}";
+                        text: "关于";
+                        active: root.settings-group == 6;
+                        clicked => { root.settings-group = 6; }
+                    }
+
+                    Rectangle { vertical-stretch: 1; }
+                }
+            }
+
+            if root.settings-group == 0 : WallpaperSettingsPage {
+                cards: root.wallpaper-setting-cards;
+                changed(id, value, text) => { root.item-action(id, value, text); }
+                released(id, value) => { root.item-released(id, value); }
+                clicked(id) => { root.item-click(id); }
+            }
+            if root.settings-group == 1 : GeneralSettingsPage {
+                cards: root.general-cards;
+                changed(id, value, text) => { root.item-action(id, value, text); }
+                released(id, value) => { root.item-released(id, value); }
+                clicked(id) => { root.item-click(id); }
+            }
+            if root.settings-group == 2 : AppearanceSettingsPage {
+                cards: root.personalization-cards;
+                changed(id, value, text) => { root.item-action(id, value, text); }
+                released(id, value) => { root.item-released(id, value); }
+                clicked(id) => { root.item-click(id); }
+            }
+            if root.settings-group == 3 : CategorySettingsPage {
+                cards: root.category-cards;
+                rules <=> root.category-rules;
+                changed(id, value, text) => { root.item-action(id, value, text); }
+                released(id, value) => { root.item-released(id, value); }
+                clicked(id) => { root.item-click(id); }
+                rule-add(name, ext) => { root.category-add(name, ext); }
+                rule-delete(index) => { root.category-delete(index); }
+                rules-apply => { root.category-apply(); }
+                rules-reset => { root.category-reset(); }
+            }
+            if root.settings-group == 4 : PluginSettingsPage {
+                entries: root.widget-entries;
+                tabs: root.widget-tabs;
+                filter: root.widget-filter;
+                legacy-widgets: root.legacy-widgets;
+                filter-changed(v) => { root.widget-filter-changed(v); }
+                widget-action(action, id, version) => { root.widget-action(action, id, version); }
+                migrate-all => { root.widget-migrate-all(); }
+            }
+            if root.settings-group == 5 : BackupSettingsPage {
+                layout-backups: root.layout-backups;
+                full-backups: root.full-backups;
+                backup-name <=> root.backup-name;
+                backup-create(name) => { root.backup-create(name); }
+                backup-action(kind, id, action) => { root.backup-action(kind, id, action); }
+                open-data-folder => { root.open-data-folder(); }
+                restart-explorer => { root.restart-explorer(); }
+            }
+            if root.settings-group == 6 : AboutPage {
+                cards: root.about-cards;
+                version-text: root.version-text;
+                changed(id, value, text) => { root.item-action(id, value, text); }
+                released(id, value) => { root.item-released(id, value); }
+                clicked(id) => { root.item-click(id); }
+                check-update => { root.check-update(); }
+            }
+        }
+
+        // ── 壁纸库模式 ──────────────────────────────────────────────────
+        if root.page == 0 : WallpaperLibraryPage {
+            vertical-stretch: 1;
+            cards: root.wallpaper-cards;
+            row-index: root.wp-row-index;
+            slot-index: root.wp-slot-index;
+            folders: root.folders;
+            folders-empty-text: root.folders-empty-text;
+            source <=> root.wp-source;
+            search <=> root.wp-search;
+            categories <=> root.wp-categories;
+            category-index <=> root.wp-category-index;
+            store-mode: root.wp-store-mode;
+            we-mode: root.wp-we-mode;
+            is-local: root.wp-is-local;
+            count: root.wp-count;
+            loaded: root.wp-loaded;
+            loading: root.wp-loading;
+            scanning: root.wp-scanning;
+            grid-state: root.grid-state;
+            grid-loading: root.grid-loading;
+            source-changed(v) => { root.wp-source-changed(v); }
+            search-changed(v) => { root.wp-search-changed(v); }
+            category-changed(v) => { root.wp-category-changed(v); }
+            load-more => { root.wp-load-more(); }
+            card-action(idx, kind) => { root.wp-card-action(idx, kind); }
+            remove(idx) => { root.wp-delete(idx); }
+            open-location(idx) => { root.wp-open-location(idx); }
+            remove-folder(index) => { root.wp-remove-folder(index); }
+            add-folder => { root.wp-add-folder(); }
+            refresh => { root.wp-refresh-store(); }
+            launch-we => { root.wp-launch-we(); }
+            cols-changed(cols) => { root.wp-cols-changed(cols); }
+        }
+
+        // ── 状态栏 ──────────────────────────────────────────────────────
+        Rectangle {
+            height: 32px;
+            background: Theme.header;
+
+            Rectangle {
+                y: 0px;
+                height: 1px;
+                background: Theme.border;
+            }
+
+            HorizontalLayout {
+                x: 0;
+                y: 0;
+                width: parent.width;
+                height: parent.height;
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 10px;
+                cross-axis-alignment: center;
+
+                Text {
+                    text: root.version-text;
+                    color: Theme.text-2;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                }
+                Text { text: "·"; color: Theme.text-2; font-size: 11px; }
+                Text {
+                    text: root.status-memory;
+                    color: Theme.text-2;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                }
+                Text { text: "·"; color: Theme.text-2; font-size: 11px; }
+
+                Rectangle {
+                    width: 7px;
+                    height: 7px;
+                    border-radius: 4px;
+                    background: root.status-state == 1
+                        ? Theme.success
+                        : root.status-state == 2 ? Theme.warning : Theme.stopped;
+                }
+                Text {
+                    text: root.status-state == 1
+                        ? "壁纸播放中"
+                        : root.status-state == 2 ? "壁纸已暂停" : "壁纸已停止";
+                    color: Theme.text-2;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                }
+
+                Rectangle { horizontal-stretch: 1; }
+            }
+        }
+    }
+
+    // ── 轻提示 ──────────────────────────────────────────────────────────
+    ToastView {
+        x: (parent.width - self.width) / 2;
+        y: parent.height - self.height - 54px;
+        text: root.toast-text;
+        shown: root.toast-visible;
+    }
+
+    // ── 确认弹窗 ────────────────────────────────────────────────────────
+    if root.exit-confirm-visible : ConfirmOverlay {
+        title: "退出 NeatPane";
+        message: "确定要退出 NeatPane 吗？桌面整理与动态壁纸将停止。";
+        confirm-text: "退出";
+        cancel-text: "取消";
+        danger: true;
+        confirmed(ok) => { root.exit-confirmed(ok); }
+    }
+    if root.install-confirm-visible : ConfirmOverlay {
+        title: "安装组件包";
+        message: root.install-confirm-text;
+        confirm-text: "继续安装";
+        cancel-text: "取消";
+        confirmed(ok) => { root.install-confirmed(ok); }
+    }
+
+    // ── 顶层下拉浮层 ────────────────────────────────────────────────────
+    if Dropdown.open : SelectOverlay {
+        picked(source, index) => {
+            Dropdown.open = false;
+            if source == "library.category" {
+                root.wp-category-changed(index);
+            } else {
+                root.item-action(source, index * 1.0, "");
+            }
+        }
+    }
+}

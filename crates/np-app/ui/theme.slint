@@ -1,0 +1,55 @@
+// NeatPane 设置界面 — 主题令牌
+//
+// 浅色为默认；深色由 main.slint 依据「跟随系统 / 浅色 / 深色」模式写入。
+
+export global Theme {
+    in-out property <bool> dark: false;
+
+    // 窗口层级
+    out property <color> window: dark ? #12151C : #F4F6F9;
+    out property <color> header: dark ? #181D27 : #FFFFFF;
+    out property <color> sidebar: dark ? #161B24 : #F8FAFC;
+    out property <color> card: dark ? #1B202B : #FFFFFF;
+    out property <color> inset: dark ? #141821 : #F8FAFC;
+
+    // 边框
+    out property <color> border: dark ? #2A3142 : #E5EAF0;
+    out property <color> border-strong: dark ? #3A4356 : #CBD5E1;
+
+    // 文字
+    out property <color> text: dark ? #F1F5F9 : #0F172A;
+    out property <color> text-2: dark ? #94A3B8 : #64748B;
+
+    // 强调色
+    out property <color> accent: #0284C7;
+    out property <color> accent-hover: #0369A1;
+    out property <color> accent-pressed: #075985;
+    out property <color> accent-soft: dark ? #1E3A5F : #E0F2FE;
+    out property <color> on-accent: #FFFFFF;
+
+    // 次级控件
+    out property <color> secondary: dark ? #232A38 : #F8FAFC;
+    out property <color> secondary-hover: dark ? #2C3444 : #F1F5F9;
+    out property <color> control: dark ? #202634 : #F8FAFC;
+
+    // 状态
+    out property <color> success: #16A34A;
+    out property <color> success-soft: dark ? #14351F : #DCFCE7;
+    out property <color> warning: #D97706;
+    out property <color> warning-soft: dark ? #3A2A12 : #FEF3C7;
+    out property <color> stopped: #64748B;
+    out property <color> danger-bg: dark ? #3A1D22 : #FEF2F2;
+    out property <color> danger-border: dark ? #7F1D1D : #FECACA;
+    out property <color> danger-text: dark ? #FCA5A5 : #B91C1C;
+    out property <color> danger-hover: dark ? #4A2226 : #FEE2E2;
+
+    // 骨架 / 阴影
+    out property <color> skeleton: dark ? #262E3D : #E2E8F0;
+    out property <color> shadow: dark ? #00000066 : #0F172A24;
+    out property <color> scrollbar: dark ? #3A4356 : #CBD5E1;
+
+    // 尺寸
+    out property <length> radius-card: 12px;
+    out property <length> radius-control: 8px;
+    out property <length> radius-small: 6px;
+}

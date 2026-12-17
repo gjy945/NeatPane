@@ -984,8 +984,9 @@ impl SettingsWindow {
                     (path, kind)
                 };
                 format!(
-                    "{{\"playing\":{},\"active\":{},\"currentPath\":{},\"currentKind\":\"{}\",\"volume\":{},\"muted\":{},\"fpsLimit\":{},\"quality\":{},\"powerSaving\":{},\"pauseOnFullscreen\":{},\"pauseOnBattery\":{},\"rules\":{{\"focus\":{},\"maximize\":{},\"fullscreen\":{},\"audio\":{},\"sleep\":{},\"battery\":{},\"screensaver\":{},\"batterySaver\":{}}}}}",
+                    "{{\"playing\":{},\"paused\":{},\"active\":{},\"currentPath\":{},\"currentKind\":\"{}\",\"volume\":{},\"muted\":{},\"fpsLimit\":{},\"quality\":{},\"powerSaving\":{},\"pauseOnFullscreen\":{},\"pauseOnBattery\":{},\"rules\":{{\"focus\":{},\"maximize\":{},\"fullscreen\":{},\"audio\":{},\"sleep\":{},\"battery\":{},\"screensaver\":{},\"batterySaver\":{}}}}}",
                     bool_str(DynamicWallpaperManager::is_playing()),
+                    bool_str(DynamicWallpaperManager::is_paused()),
                     bool_str(playback.active),
                     json_str(&current_path),
                     current_kind,

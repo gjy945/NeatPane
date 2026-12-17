@@ -1,0 +1,718 @@
+// NeatPane 设置界面 — 基础组件
+//
+// 所有页面共享这里定义的按钮、卡片、设置行、开关、下拉与滑块行，
+// 保证 32px 控件高度、8px 圆角与右对齐控件列完全一致。
+
+import { Theme } from "theme.slint";
+import { SettingItem, SettingCard } from "models.slint";
+import { Slider, ScrollView } from "std-widgets.slint";
+
+// ── 全局下拉状态（顶层弹层，避免 ScrollView / 重复项内弹层失效） ─────────
+
+export global Dropdown {
+    in-out property <bool> open: false;
+    in-out property <[string]> options;
+    in-out property <int> current: 0;
+    in-out property <string> source: "";
+    in-out property <length> anchor-x: 0px;
+    in-out property <length> anchor-y: 0px;
+    in-out property <length> anchor-w: 150px;
+}
+
+// ── 按钮 ─────────────────────────────────────────────────────────────────
+
+export component AppButton inherits Rectangle {
+    in property <string> text;
+    // primary | secondary | danger | ghost
+    in property <string> variant: "primary";
+    in property <bool> compact: false;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    height: compact ? 26px : 32px;
+    min-width: label.preferred-width + (compact ? 16px : 28px);
+    border-radius: compact ? Theme.radius-small : Theme.radius-control;
+    background: !enabled
+        ? Theme.control
+        : variant == "danger"
+            ? (ta.has-hover ? Theme.danger-hover : Theme.danger-bg)
+            : variant == "secondary"
+                ? (ta.has-hover ? Theme.secondary-hover : Theme.secondary)
+                : variant == "ghost"
+                    ? (ta.has-hover ? Theme.secondary-hover : transparent)
+                    : (ta.pressed ? Theme.accent-pressed : (ta.has-hover ? Theme.accent-hover : Theme.accent));
+    border-width: variant == "secondary" || variant == "danger" ? 1px : 0px;
+    border-color: variant == "danger" ? Theme.danger-border : Theme.border-strong;
+    opacity: enabled ? 1.0 : 0.45;
+    animate background { duration: 100ms; }
+
+    label := Text {
+        text: root.text;
+        color: variant == "danger"
+            ? Theme.danger-text
+            : variant == "secondary" || variant == "ghost" ? Theme.text : Theme.on-accent;
+        font-size: compact ? 12px : 13px;
+        font-weight: 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// ── 状态徽章 ─────────────────────────────────────────────────────────────
+
+export component Badge inherits Rectangle {
+    in property <string> text;
+    // 0 neutral / 1 accent / 2 success / 3 warning / 4 danger
+    in property <int> tone: 0;
+
+    height: 20px;
+    min-width: label.preferred-width + 14px;
+    border-radius: 10px;
+    background: tone == 1
+        ? Theme.accent-soft
+        : tone == 2
+            ? Theme.success-soft
+            : tone == 3
+                ? Theme.warning-soft
+                : tone == 4 ? Theme.danger-bg : Theme.control;
+
+    label := Text {
+        text: root.text;
+        color: tone == 1
+            ? Theme.accent
+            : tone == 2
+                ? Theme.success
+                : tone == 3 ? Theme.warning : tone == 4 ? Theme.danger-text : Theme.text-2;
+        font-size: 11px;
+        font-weight: 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+// ── 开关（40 × 22 胶囊） ─────────────────────────────────────────────────
+
+export component Toggle inherits Rectangle {
+    in-out property <bool> checked: false;
+    in property <bool> enabled: true;
+    callback toggled(bool);
+
+    width: 40px;
+    height: 22px;
+    border-radius: 11px;
+    background: checked ? Theme.accent : (Theme.dark ? #3A4356 : #CBD5E1);
+    opacity: enabled ? 1.0 : 0.45;
+    animate background { duration: 120ms; }
+
+    Rectangle {
+        width: 16px;
+        height: 16px;
+        border-radius: 8px;
+        background: #FFFFFF;
+        y: 3px;
+        x: root.checked ? 21px : 3px;
+        animate x { duration: 120ms; easing: ease-out; }
+    }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+}
+
+// ── 下拉选择（顶层 Popup 浮层，圆角 + 阴影） ────────────────────────────
+
+export component SelectField inherits Rectangle {
+    in property <[string]> options;
+    in-out property <int> current-index: 0;
+    in property <length> field-width: 150px;
+    in property <bool> enabled: true;
+    // 打开顶层下拉时回传的标识（设置项 id 或页面专用键）。
+    in property <string> source: "";
+    callback selected(int);
+
+    width: field-width;
+    height: 32px;
+    border-radius: Theme.radius-control;
+    background: ta.has-hover ? Theme.secondary-hover : Theme.secondary;
+    border-width: 1px;
+    border-color: Dropdown.open && Dropdown.source == root.source
+        ? Theme.accent
+        : (ta.has-hover ? Theme.border-strong : Theme.border);
+    opacity: enabled ? 1.0 : 0.45;
+
+    Text {
+        x: 10px;
+        width: parent.width - 32px;
+        height: parent.height;
+        text: root.current-index >= 0 && root.current-index < root.options.length
+            ? root.options[root.current-index] : "";
+        color: Theme.text;
+        font-size: 13px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Text {
+        x: parent.width - 24px;
+        width: 16px;
+        height: parent.height;
+        text: "\u{E70D}";
+        color: Theme.text-2;
+        font-family: "Segoe Fluent Icons";
+        font-size: 12px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            Dropdown.source = root.source;
+            Dropdown.options = root.options;
+            Dropdown.current = root.current-index;
+            Dropdown.anchor-x = root.absolute-position.x;
+            Dropdown.anchor-y = root.absolute-position.y + root.height + 4px;
+            Dropdown.anchor-w = max(root.width, 150px);
+            Dropdown.open = true;
+        }
+    }
+}
+
+// ── 顶层下拉浮层 ─────────────────────────────────────────────────────────
+
+export component SelectOverlay inherits Rectangle {
+    callback picked(string, int);
+
+    width: 100%;
+    height: 100%;
+
+    dismiss := TouchArea {
+        clicked => { Dropdown.open = false; }
+    }
+
+    panel := Rectangle {
+        x: min(max(8px, Dropdown.anchor-x), root.width - self.width - 8px);
+        y: min(max(8px, Dropdown.anchor-y), max(8px, root.height - self.height - 8px));
+        width: max(Dropdown.anchor-w, 150px);
+        height: min(Dropdown.options.length * 32px + 8px, 360px);
+        background: Theme.card;
+        border-radius: 10px;
+        border-width: 1px;
+        border-color: Theme.border;
+        drop-shadow-color: Theme.shadow;
+        drop-shadow-blur: 16px;
+        drop-shadow-offset-y: 6px;
+        clip: true;
+
+        ScrollView {
+            width: 100%;
+            height: 100%;
+            horizontal-scrollbar-policy: always-off;
+
+            VerticalLayout {
+                padding: 4px;
+                spacing: 2px;
+
+                for option[index] in Dropdown.options : Rectangle {
+                    height: 30px;
+                    border-radius: 6px;
+                    background: index == Dropdown.current
+                        ? Theme.accent-soft
+                        : option-ta.has-hover ? Theme.secondary-hover : transparent;
+
+                    Text {
+                        x: 10px;
+                        width: parent.width - 20px;
+                        height: parent.height;
+                        text: option;
+                        color: index == Dropdown.current ? Theme.accent : Theme.text;
+                        font-size: 13px;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    option-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.picked(Dropdown.source, index);
+                            Dropdown.open = false;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ── 文本输入（32px 高，8px 圆角） ────────────────────────────────────────
+
+export component TextField inherits Rectangle {
+    in-out property <string> text: "";
+    in property <string> placeholder: "";
+    in property <length> min-field-width: 160px;
+    in property <bool> enabled: true;
+    callback edited(string);
+    callback accepted(string);
+
+    height: 32px;
+    min-width: min-field-width;
+    border-radius: Theme.radius-control;
+    background: Theme.secondary;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.accent : Theme.border;
+    opacity: enabled ? 1.0 : 0.45;
+
+    if root.text == "" : Text {
+        x: 10px;
+        width: parent.width - 20px;
+        height: parent.height;
+        text: root.placeholder;
+        color: Theme.text-2;
+        font-size: 13px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    input := TextInput {
+        x: 10px;
+        width: parent.width - 20px;
+        height: parent.height;
+        vertical-alignment: center;
+        text <=> root.text;
+        color: Theme.text;
+        font-size: 13px;
+        enabled: root.enabled;
+        edited => { root.edited(self.text); }
+        accepted => { root.accepted(self.text); }
+    }
+}
+
+// ── 卡片容器 ─────────────────────────────────────────────────────────────
+
+export component Card inherits Rectangle {
+    in property <string> title;
+    in property <string> hint;
+    // -1 纯文本提示 / 0+ 状态徽章（tone 与 Badge 一致）
+    in property <int> hint-tone: -1;
+    in property <bool> show-hint: title != "" && hint != "";
+
+    background: Theme.card;
+    border-radius: Theme.radius-card;
+    border-width: 1px;
+    border-color: Theme.border;
+    height: content.height + 36px;
+
+    content := VerticalLayout {
+        x: 20px;
+        y: 18px;
+        width: parent.width - 40px;
+        height: content.preferred-height;
+        spacing: 10px;
+
+        if title != "" : HorizontalLayout {
+            width: 100%;
+            spacing: 10px;
+            cross-axis-alignment: center;
+            Text {
+                text: root.title;
+                color: Theme.text;
+                font-size: 14px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            if root.show-hint && root.hint-tone >= 0 : Badge {
+                text: root.hint;
+                tone: root.hint-tone;
+            }
+            if root.show-hint && root.hint-tone < 0 : Text {
+                text: root.hint;
+                color: Theme.text-2;
+                font-size: 12px;
+                vertical-alignment: center;
+                horizontal-alignment: right;
+                wrap: word-wrap;
+                width: 380px;
+            }
+        }
+
+        @children
+    }
+}
+
+// ── 标准设置行 ───────────────────────────────────────────────────────────
+
+export component SettingRow inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle;
+    in property <bool> enabled: true;
+
+    min-height: 44px;
+    horizontal-stretch: 1;
+
+    HorizontalLayout {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        spacing: 8px;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+
+            Text {
+                text: root.title;
+                color: root.enabled ? Theme.text : Theme.text-2;
+                font-size: 14px;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if root.subtitle != "" : Text {
+                text: root.subtitle;
+                color: Theme.text-2;
+                font-size: 12px;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+
+        @children
+    }
+}
+
+// ── 单个设置项 ───────────────────────────────────────────────────────────
+
+export component SettingItemView inherits Rectangle {
+    in property <SettingItem> item;
+    callback changed(string, float, string);
+    callback released(string, float);
+    callback clicked(string);
+
+    horizontal-stretch: 1;
+    height: item.kind == 5 ? 60px : 44px;
+
+    if item.kind == 5 : Rectangle {
+        width: 100%;
+        height: 100%;
+        border-radius: Theme.radius-control;
+        background: Theme.inset;
+        border-width: 1px;
+        border-color: Theme.border;
+
+        note := Text {
+            x: 12px;
+            y: 10px;
+            width: parent.width - 24px;
+            text: item.text;
+            color: Theme.text-2;
+            font-size: 12px;
+            
+            wrap: word-wrap;
+        }
+    }
+
+    if item.kind != 5 : SettingRow {
+        width: 100%;
+        height: 100%;
+        title: item.label;
+        subtitle: item.hint;
+        enabled: item.enabled;
+
+        if item.kind == 0 : Toggle {
+            checked: item.num > 0.5;
+            enabled: item.enabled;
+            toggled(v) => { root.changed(root.item.id, v ? 1.0 : 0.0, ""); }
+        }
+
+        if item.kind == 1 : HorizontalLayout {
+            alignment: end;
+            spacing: 8px;
+
+            Slider {
+                width: 160px;
+                minimum: item.min;
+                maximum: item.max;
+                step: item.step;
+                value: item.num;
+                enabled: item.enabled;
+                changed(v) => { root.changed(root.item.id, v, ""); }
+                released(v) => { root.released(root.item.id, v); }
+            }
+            Text {
+                width: 54px;
+                text: item.text;
+                color: Theme.text-2;
+                font-size: 12px;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if item.reset-id != "" : AppButton {
+                text: "重置";
+                variant: "secondary";
+                compact: true;
+                enabled: item.enabled;
+                clicked => { root.clicked(root.item.reset-id); }
+            }
+        }
+
+        if item.kind == 2 : SelectField {
+            field-width: item.control-width > 0 ? item.control-width * 1px : 150px;
+            options: item.options;
+            current-index: round(item.num);
+            enabled: item.enabled;
+            source: item.id;
+        }
+
+        if item.kind == 3 : AppButton {
+            text: item.text;
+            variant: item.danger ? "danger" : (item.secondary ? "secondary" : "primary");
+            enabled: item.enabled;
+            clicked => { root.clicked(root.item.id); }
+        }
+
+        if item.kind == 8 : Text {
+            text: item.text;
+            color: Theme.text-2;
+            font-size: 12px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+// ── 设置卡片（行列表） ───────────────────────────────────────────────────
+
+export component SettingCardView inherits Rectangle {
+    in property <SettingCard> card;
+    callback changed(string, float, string);
+    callback released(string, float);
+    callback clicked(string);
+
+    background: Theme.card;
+    border-radius: Theme.radius-card;
+    border-width: 1px;
+    border-color: Theme.border;
+    horizontal-stretch: 1;
+    height: content.height + 36px;
+
+    content := VerticalLayout {
+        x: 20px;
+        y: 18px;
+        width: parent.width - 40px;
+        height: content.preferred-height;
+        spacing: 4px;
+
+        if card.title != "" : HorizontalLayout {
+            width: 100%;
+            spacing: 10px;
+            cross-axis-alignment: center;
+            Text {
+                text: card.title;
+                color: Theme.text;
+                font-size: 14px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            if card.hint != "" && card.hint-tone >= 0 : Badge {
+                text: card.hint;
+                tone: card.hint-tone;
+            }
+            if card.hint != "" && card.hint-tone < 0 : Text {
+                text: card.hint;
+                color: Theme.text-2;
+                font-size: 12px;
+                vertical-alignment: center;
+                horizontal-alignment: right;
+                wrap: word-wrap;
+                width: 380px;
+            }
+        }
+        if card.title != "" : Rectangle { height: 6px; }
+
+        for item in card.items : SettingItemView {
+            item: item;
+            changed(id, value, text) => { root.changed(id, value, text); }
+            released(id, value) => { root.released(id, value); }
+            clicked(id) => { root.clicked(id); }
+        }
+    }
+}
+
+// ── 页面容器：滚动 + 最大宽度 920px ─────────────────────────────────────
+
+export component SettingsCardsPage inherits ScrollView {
+    in property <[SettingCard]> cards;
+    callback changed(string, float, string);
+    callback released(string, float);
+    callback clicked(string);
+
+    vertical-stretch: 1;
+    horizontal-scrollbar-policy: always-off;
+
+    VerticalLayout {
+        alignment: start;
+        padding-top: 18px;
+        padding-bottom: 18px;
+        padding-left: 24px;
+        padding-right: 24px;
+        spacing: 14px;
+
+        // 内容区最大宽度 920px，超出时左对齐留白
+        HorizontalLayout {
+            alignment: start;
+            spacing: 0px;
+            VerticalLayout {
+                width: min(root.width - 48px, 920px);
+                spacing: 14px;
+                alignment: start;
+                for card in root.cards : SettingCardView {
+                    card: card;
+                    changed(id, value, text) => { root.changed(id, value, text); }
+                    released(id, value) => { root.released(id, value); }
+                    clicked(id) => { root.clicked(id); }
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+        }
+    }
+}
+
+// ── 空状态 ───────────────────────────────────────────────────────────────
+
+export component EmptyState inherits Rectangle {
+    in property <string> icon;
+    in property <string> title;
+    in property <string> detail;
+
+    background: transparent;
+
+    VerticalLayout {
+        alignment: center;
+        spacing: 8px;
+        Text {
+            text: root.icon;
+            color: Theme.text-2;
+            font-size: 28px;
+            horizontal-alignment: center;
+        }
+        Text {
+            text: root.title;
+            color: Theme.text;
+            font-size: 13px;
+            font-weight: 500;
+            horizontal-alignment: center;
+        }
+        if detail != "" : Text {
+            text: root.detail;
+            color: Theme.text-2;
+            font-size: 12px;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+}
+
+// ── 轻提示 ───────────────────────────────────────────────────────────────
+
+export component ToastView inherits Rectangle {
+    in property <string> text;
+    in property <bool> shown: false;
+
+    width: max(140px, toast-text.preferred-width + 36px);
+    height: 36px;
+    border-radius: 18px;
+    background: Theme.dark ? #1F2633F2 : #0F172AF2;
+    drop-shadow-color: Theme.shadow;
+    drop-shadow-blur: 18px;
+    drop-shadow-offset-y: 6px;
+    opacity: shown ? 1.0 : 0.0;
+    visible: shown;
+    animate opacity { duration: 140ms; }
+
+    toast-text := Text {
+        text: root.text;
+        color: #F8FAFC;
+        font-size: 12px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        wrap: word-wrap;
+    }
+}
+
+// ── 确认弹窗 ─────────────────────────────────────────────────────────────
+
+export component ConfirmOverlay inherits Rectangle {
+    in property <string> title;
+    in property <string> message;
+    in property <string> confirm-text: "确定";
+    in property <string> cancel-text: "取消";
+    in property <bool> danger: false;
+    callback confirmed(bool);
+
+    width: 100%;
+    height: 100%;
+    background: #0F172A66;
+
+    dialog := Rectangle {
+        width: min(420px, parent.width - 48px);
+        height: content.preferred-height + 36px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: Theme.radius-card;
+        background: Theme.card;
+        border-width: 1px;
+        border-color: Theme.border;
+        drop-shadow-color: Theme.shadow;
+        drop-shadow-blur: 24px;
+        drop-shadow-offset-y: 10px;
+
+        content := VerticalLayout {
+            x: 20px;
+            y: 18px;
+            width: parent.width - 40px;
+            spacing: 10px;
+
+            Text {
+                text: root.title;
+                color: Theme.text;
+                font-size: 15px;
+                font-weight: 600;
+            }
+            Text {
+                text: root.message;
+                color: Theme.text-2;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                alignment: end;
+                spacing: 10px;
+                Rectangle { height: 30px; }
+                AppButton {
+                    text: root.cancel-text;
+                    variant: "secondary";
+                    clicked => { root.confirmed(false); }
+                }
+                AppButton {
+                    text: root.confirm-text;
+                    variant: root.danger ? "danger" : "primary";
+                    clicked => { root.confirmed(true); }
+                }
+            }
+        }
+    }
+}

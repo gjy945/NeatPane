@@ -287,11 +287,12 @@ impl SettingsWindow {
                 let mut os = String::new();
                 let _ = write!(
                     os,
-                    "{{\"general\":{{\"autoStart\":{},\"softwareDesktopEnabled\":{},\"language\":{},\"doubleClickHide\":{}}},",
+                    "{{\"general\":{{\"autoStart\":{},\"softwareDesktopEnabled\":{},\"language\":{},\"doubleClickHide\":{},\"themeMode\":{}}},",
                     bool_str(settings.is_auto_start_enabled()),
                     bool_str(settings.general_settings_.software_desktop_enabled),
                     json_str(&settings.general_settings_.language),
                     bool_str(settings.general_settings_.double_click_hide_desktop),
+                    settings.general_settings_.theme_mode,
                 );
                 let p = &settings.personalization_;
                 let _ = write!(
@@ -463,6 +464,17 @@ impl SettingsWindow {
                             settings.general_settings_dirty_ = true;
                             call_language_changed(settings);
                             settings.render_requested_ = true;
+                        }
+                    }
+                    if let Some(v) = data.find("themeMode") {
+                        if v.is_number() {
+                            let mode = (v.number as i32).clamp(0, 2);
+                            settings.general_settings_.theme_mode = mode;
+                            settings.general_settings_dirty_ = true;
+                            crate::settings_slint::post_event_to_ui(
+                                "theme.changed",
+                                &format!("{{\"mode\":{mode}}}"),
+                            );
                         }
                     }
                     return "{\"ok\":true}".to_owned();

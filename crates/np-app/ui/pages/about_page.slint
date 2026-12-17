@@ -1,0 +1,156 @@
+// NeatPane 设置界面 — 关于页
+//
+// 产品介绍、作者版权、相关链接、版本与第三方库为固定版式；
+// 末尾仍渲染 Rust 侧下发的卡片（调试页等）。
+
+import { Theme } from "../theme.slint";
+import { Card, SettingRow, AppButton, Badge, SettingCardView } from "../components.slint";
+import { SettingCard } from "../models.slint";
+import { ScrollView } from "std-widgets.slint";
+
+component LinkRow inherits SettingRow {
+    in property <string> name;
+    callback open();
+    title: name;
+    AppButton {
+        text: "打开";
+        variant: "secondary";
+        clicked => { root.open(); }
+    }
+}
+
+component LicenseRow inherits SettingRow {
+    in property <string> library;
+    in property <string> license;
+    title: library;
+    Badge { text: license; tone: 0; }
+}
+
+export component AboutPage inherits Rectangle {
+    in property <[SettingCard]> cards;
+    in property <string> version-text;
+    callback changed(string, float, string);
+    callback released(string, float);
+    callback clicked(string);
+    callback check-update();
+
+    ScrollView {
+        vertical-stretch: 1;
+        horizontal-scrollbar-policy: always-off;
+
+        VerticalLayout {
+            alignment: start;
+            padding-top: 18px;
+            padding-bottom: 18px;
+            padding-left: 24px;
+            padding-right: 24px;
+
+            HorizontalLayout {
+                alignment: start;
+                VerticalLayout {
+                    width: min(root.width - 48px, 920px);
+                    spacing: 14px;
+                    alignment: start;
+
+                    // 产品介绍
+                    Card {
+                        HorizontalLayout {
+                            spacing: 16px;
+                            cross-axis-alignment: center;
+                            Rectangle {
+                                width: 48px;
+                                height: 48px;
+                                border-radius: 12px;
+                                clip: true;
+                                Image {
+                                    source: @image-url("../assets/logo.png");
+                                    width: 100%;
+                                    height: 100%;
+                                    image-fit: cover;
+                                }
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 4px;
+                                alignment: center;
+                                Text {
+                                    text: "NeatPane";
+                                    color: Theme.text;
+                                    font-size: 18px;
+                                    font-weight: 600;
+                                }
+                                Text {
+                                    text: "简洁、高效的 Windows 桌面整理工具：自动分类、Dock 栏、动态壁纸与小组件。";
+                                    color: Theme.text-2;
+                                    font-size: 12px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+
+                    // 作者与版权
+                    Card {
+                        title: "作者与版权";
+                        SettingRow {
+                            title: "开发者";
+                            Text { text: "gjy945"; color: Theme.text-2; font-size: 12px; vertical-alignment: center; }
+                        }
+                        SettingRow {
+                            title: "版权声明";
+                            Text { text: "版权所有 © gjy945 · 保留所有权利"; color: Theme.text-2; font-size: 12px; vertical-alignment: center; }
+                        }
+                    }
+
+                    // 相关链接
+                    Card {
+                        title: "相关链接";
+                        LinkRow { name: "GitHub 主页"; open => { root.clicked("about.open.github"); } }
+                        LinkRow { name: "项目发布页 (Releases)"; open => { root.clicked("about.open.releases"); } }
+                        LinkRow { name: "项目源码"; open => { root.clicked("about.open.source"); } }
+                    }
+
+                    // 版本信息
+                    Card {
+                        title: "版本信息";
+                        SettingRow {
+                            title: "当前版本";
+                            subtitle: root.version-text;
+                            Rectangle { width: 8px; }
+                            AppButton {
+                                text: "更新日志";
+                                variant: "secondary";
+                                clicked => { root.clicked("about.open.changelog"); }
+                            }
+                            AppButton {
+                                text: "检查更新";
+                                clicked => { root.check-update(); }
+                            }
+                        }
+                    }
+
+                    // 第三方库
+                    Card {
+                        title: "第三方库";
+                        LicenseRow { library: "Everything SDK"; license: "MIT"; }
+                        LicenseRow { library: "Dear ImGui"; license: "MIT"; }
+                        LicenseRow { library: "Lua"; license: "MIT"; }
+                        LicenseRow { library: "spdlog"; license: "MIT"; }
+                        LicenseRow { library: "pinyin-data"; license: "MIT"; }
+                        LicenseRow { library: "Slint"; license: "GPL-3.0 / 商业双许可"; }
+                        LicenseRow { library: "TranslucentTB"; license: "GPL-3.0（修改部分）"; }
+                    }
+
+                    // Rust 下发的附加卡片（调试页等）
+                    for card in root.cards : SettingCardView {
+                        card: card;
+                        changed(id, value, text) => { root.changed(id, value, text); }
+                        released(id, value) => { root.released(id, value); }
+                        clicked(id) => { root.clicked(id); }
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+        }
+    }
+}

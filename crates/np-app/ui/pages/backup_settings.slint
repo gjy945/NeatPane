@@ -1,0 +1,216 @@
+// NeatPane 设置界面 — 备份与迁移页
+
+import { Theme } from "../theme.slint";
+import { Card, SettingRow, AppButton, TextField } from "../components.slint";
+import { BackupEntry } from "../models.slint";
+import { ScrollView } from "std-widgets.slint";
+
+export component BackupSettingsPage inherits Rectangle {
+    in property <[BackupEntry]> layout-backups;
+    in property <[BackupEntry]> full-backups;
+    in-out property <string> backup-name: "";
+
+    callback backup-create(string);
+    callback backup-action(int, string, string);
+    callback open-data-folder();
+    callback restart-explorer();
+
+    ScrollView {
+        vertical-stretch: 1;
+        horizontal-scrollbar-policy: always-off;
+
+        VerticalLayout {
+            alignment: start;
+            padding-top: 18px;
+            padding-bottom: 18px;
+            padding-left: 24px;
+            padding-right: 24px;
+
+            HorizontalLayout {
+                alignment: start;
+                VerticalLayout {
+                    width: min(root.width - 48px, 920px);
+                    spacing: 14px;
+                    alignment: start;
+
+                    // 布局备份
+                    Card {
+                        title: "布局备份";
+
+                        HorizontalLayout {
+                            spacing: 10px;
+                            cross-axis-alignment: center;
+
+                            TextField {
+                                horizontal-stretch: 1;
+                                min-field-width: 260px;
+                                placeholder: "备份名称（可选，默认按时间命名）";
+                                text <=> root.backup-name;
+                                accepted(t) => { root.backup-create(t); }
+                            }
+                            AppButton {
+                                text: "保存当前布局";
+                                clicked => { root.backup-create(root.backup-name); }
+                            }
+                            AppButton {
+                                text: "打开数据文件夹";
+                                variant: "secondary";
+                                clicked => { root.open-data-folder(); }
+                            }
+                        }
+
+                        Rectangle { height: 6px; }
+
+                        if root.layout-backups.length == 0 : Text {
+                            height: 52px;
+                            text: "尚无布局备份";
+                            color: Theme.text-2;
+                            font-size: 12px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+
+                        for entry in root.layout-backups : Rectangle {
+                            height: 40px;
+                            border-radius: Theme.radius-control;
+                            background: Theme.inset;
+                            border-width: 1px;
+                            border-color: Theme.border;
+
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 10px;
+                                spacing: 10px;
+                                cross-axis-alignment: center;
+
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: entry.primary;
+                                    color: Theme.text;
+                                    font-size: 13px;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                if entry.secondary != "" : Text {
+                                    text: entry.secondary;
+                                    color: Theme.text-2;
+                                    font-size: 11px;
+                                    vertical-alignment: center;
+                                }
+                                AppButton {
+                                    text: "恢复";
+                                    variant: "secondary";
+                                    compact: true;
+                                    clicked => { root.backup-action(0, entry.id, "restore"); }
+                                }
+                                AppButton {
+                                    text: "删除";
+                                    variant: "danger";
+                                    compact: true;
+                                    clicked => { root.backup-action(0, entry.id, "delete"); }
+                                }
+                            }
+                        }
+                    }
+
+                    // 完整数据备份
+                    Card {
+                        title: "完整数据备份";
+
+                        SettingRow {
+                            title: "完整快照备份与恢复";
+                            subtitle: "包含桌面布局、系统设置、已装组件与壁纸配置";
+                            AppButton {
+                                text: "创建完整备份";
+                                clicked => { root.backup-action(1, "", "full.create"); }
+                            }
+                            AppButton {
+                                text: "从备份文件导入";
+                                variant: "secondary";
+                                clicked => { root.backup-action(1, "", "full.import"); }
+                            }
+                            AppButton {
+                                text: "打开备份文件夹";
+                                variant: "secondary";
+                                clicked => { root.backup-action(1, "", "full.openFolder"); }
+                            }
+                        }
+
+                        for entry in root.full-backups : Rectangle {
+                            height: 40px;
+                            border-radius: Theme.radius-control;
+                            background: Theme.inset;
+                            border-width: 1px;
+                            border-color: Theme.border;
+
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 10px;
+                                spacing: 8px;
+                                cross-axis-alignment: center;
+
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: entry.primary;
+                                    color: Theme.text;
+                                    font-size: 12px;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                AppButton {
+                                    text: "恢复";
+                                    variant: "secondary";
+                                    compact: true;
+                                    clicked => { root.backup-action(1, entry.id, "full.restore"); }
+                                }
+                                AppButton {
+                                    text: "导出";
+                                    variant: "secondary";
+                                    compact: true;
+                                    clicked => { root.backup-action(1, entry.id, "full.export"); }
+                                }
+                                AppButton {
+                                    text: "打开";
+                                    variant: "secondary";
+                                    compact: true;
+                                    clicked => { root.backup-action(1, entry.id, "full.open"); }
+                                }
+                                AppButton {
+                                    text: "删除";
+                                    variant: "danger";
+                                    compact: true;
+                                    clicked => { root.backup-action(1, entry.id, "full.delete"); }
+                                }
+                            }
+                        }
+                    }
+
+                    // 数据迁移
+                    Card {
+                        title: "数据迁移";
+
+                        SettingRow {
+                            title: "跨目录 / 旧版数据迁移";
+                            subtitle: "将其他 NeatPane 或桌面整理工具的数据迁移至当前目录";
+                            AppButton {
+                                text: "迁移所有数据";
+                                clicked => { root.backup-action(2, "", "migrate"); }
+                            }
+                            AppButton {
+                                text: "打开数据文件夹";
+                                variant: "secondary";
+                                clicked => { root.open-data-folder(); }
+                            }
+                            AppButton {
+                                text: "重启资源管理器";
+                                variant: "secondary";
+                                clicked => { root.restart-explorer(); }
+                            }
+                        }
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+        }
+    }
+}

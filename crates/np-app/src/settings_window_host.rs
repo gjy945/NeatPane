@@ -420,12 +420,15 @@ impl SettingsWindow {
                 0.0
             }
         };
-        let playing = crate::wallpaper::video_wallpaper_player::DynamicWallpaperManager::is_playing();
+        let playing = crate::wallpaper::video_wallpaper_player::DynamicWallpaperManager::is_playing()
+            || crate::wallpaper::web_wallpaper_host::is_web_wallpaper_playing();
+        let paused =
+            crate::wallpaper::video_wallpaper_player::DynamicWallpaperManager::is_paused();
         web_ui.post_event(
             "status",
             &format!(
-                "{{\"memoryMb\":{},\"playing\":{},\"applyOk\":true}}",
-                memory_mb, playing
+                "{{\"memoryMb\":{},\"playing\":{},\"paused\":{},\"applyOk\":true}}",
+                memory_mb, playing, paused
             ),
         );
     }

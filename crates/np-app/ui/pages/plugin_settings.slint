@@ -1,0 +1,228 @@
+// NeatPane 设置界面 — 组件页
+//
+// 组件包安装、我的组件（启用/停用/卸载）与开发者工具。
+
+import { Theme } from "../theme.slint";
+import {
+    Card, SettingRow, AppButton, Badge, Toggle, EmptyState
+} from "../components.slint";
+import { WidgetEntry, WidgetTab } from "../models.slint";
+import { ScrollView } from "std-widgets.slint";
+
+export component PluginSettingsPage inherits Rectangle {
+    in property <[WidgetEntry]> entries;
+    in property <[WidgetTab]> tabs;
+    in property <int> filter: 0;
+    in property <[string]> legacy-widgets;
+
+    callback filter-changed(int);
+    callback widget-action(string, string, string);
+    callback migrate-all();
+
+    ScrollView {
+        vertical-stretch: 1;
+        horizontal-scrollbar-policy: always-off;
+
+        VerticalLayout {
+            alignment: start;
+            padding-top: 18px;
+            padding-bottom: 18px;
+            padding-left: 24px;
+            padding-right: 24px;
+
+            HorizontalLayout {
+                alignment: start;
+                VerticalLayout {
+                    width: min(root.width - 48px, 920px);
+                    spacing: 14px;
+                    alignment: start;
+
+                    Card {
+                        title: "组件管理";
+                        SettingRow {
+                            title: "安装本地组件包";
+                            subtitle: "导入组件包或目录，扩展桌面功能";
+                            AppButton {
+                                text: "安装组件包";
+                                clicked => { root.widget-action("installLocal", "", ""); }
+                            }
+                        }
+                    }
+
+                    Card {
+                        HorizontalLayout {
+                            spacing: 10px;
+                            cross-axis-alignment: center;
+
+                            Text {
+                                text: "我的组件";
+                                color: Theme.text;
+                                font-size: 14px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+
+                            Rectangle {
+                                height: 30px;
+                                border-radius: 8px;
+                                background: Theme.control;
+
+                                HorizontalLayout {
+                                    padding: 3px;
+                                    spacing: 2px;
+                                    for tab in root.tabs : Rectangle {
+                                        height: 24px;
+                                        min-width: tab-label.preferred-width + 20px;
+                                        border-radius: 6px;
+                                        background: root.filter == tab.filter
+                                            ? Theme.accent
+                                            : (tab-ta.has-hover ? Theme.secondary-hover : transparent);
+
+                                        tab-label := Text {
+                                            text: tab.name + " " + tab.count;
+                                            color: root.filter == tab.filter ? Theme.on-accent : Theme.text-2;
+                                            font-size: 12px;
+                                            font-weight: root.filter == tab.filter ? 600 : 400;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                        tab-ta := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.filter-changed(tab.filter); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle { height: 4px; }
+
+                        if root.entries.length == 0 : EmptyState {
+                            height: 150px;
+                            icon: "◫";
+                            title: "还没有已安装的组件";
+                            detail: "点击上方“安装组件包”，或前往开发者目录创建";
+                        }
+
+                        for entry in root.entries : Rectangle {
+                            height: 66px;
+                            border-radius: Theme.radius-control;
+                            background: Theme.inset;
+                            border-width: 1px;
+                            border-color: Theme.border;
+
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                spacing: 12px;
+                                cross-axis-alignment: center;
+
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 3px;
+                                    alignment: center;
+
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        cross-axis-alignment: center;
+                                        Text {
+                                            text: entry.name;
+                                            color: Theme.text;
+                                            font-size: 13px;
+                                            font-weight: 500;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                        }
+                                        Badge {
+                                            text: "v" + entry.version;
+                                            tone: 0;
+                                        }
+                                        if entry.state != "" : Text {
+                                            text: entry.state;
+                                            color: Theme.text-2;
+                                            font-size: 11px;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                    if entry.desc != "" : Text {
+                                        text: entry.desc;
+                                        color: Theme.text-2;
+                                        font-size: 12px;
+                                        overflow: elide;
+                                    }
+                                    if entry.perms != "" : Text {
+                                        text: entry.perms;
+                                        color: Theme.text-2;
+                                        font-size: 11px;
+                                        overflow: elide;
+                                    }
+                                }
+
+                                if entry.manage : Toggle {
+                                    checked: entry.enabled;
+                                    toggled(v) => {
+                                        root.widget-action("toggle", entry.id, entry.version);
+                                    }
+                                }
+                                if entry.manage : AppButton {
+                                    text: "卸载";
+                                    variant: "danger";
+                                    compact: true;
+                                    clicked => {
+                                        root.widget-action("uninstall", entry.id, entry.version);
+                                    }
+                                }
+                            }
+                        }
+
+                        if root.legacy-widgets.length > 0 : Rectangle {
+                            height: 44px;
+                            border-radius: Theme.radius-control;
+                            background: Theme.warning-soft;
+
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                spacing: 10px;
+                                cross-axis-alignment: center;
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: "检测到旧版组件（" + root.legacy-widgets.length + " 个待迁移）";
+                                    color: Theme.text;
+                                    font-size: 12px;
+                                    vertical-alignment: center;
+                                }
+                                AppButton {
+                                    text: "迁移全部";
+                                    variant: "secondary";
+                                    compact: true;
+                                    clicked => { root.migrate-all(); }
+                                }
+                            }
+                        }
+                    }
+
+                    Card {
+                        title: "开发者工具";
+                        SettingRow {
+                            title: "本地开发与扩展制作";
+                            subtitle: "快速打开组件源码目录或制作指南";
+                            AppButton {
+                                text: "打开组件开发文件夹";
+                                variant: "secondary";
+                                clicked => { root.widget-action("openDevFolder", "", ""); }
+                            }
+                            AppButton {
+                                text: "打开组件制作 Skill";
+                                variant: "secondary";
+                                clicked => { root.widget-action("openBuildSkill", "", ""); }
+                            }
+                        }
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+        }
+    }
+}

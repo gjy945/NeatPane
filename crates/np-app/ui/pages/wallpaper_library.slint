@@ -1,0 +1,410 @@
+// NeatPane 设置界面 — 壁纸库
+//
+// 顶部筛选工具栏（来源胶囊 / 分类 / 搜索 / 刷新 / 计数），
+// 本地模式附壁纸目录管理，四列响应式卡片网格，底部显式加载更多。
+
+import { Theme } from "../theme.slint";
+import { AppButton, Badge, Card, SelectField, TextField, EmptyState } from "../components.slint";
+import { WallpaperItem, FolderEntry } from "../models.slint";
+import { ScrollView } from "std-widgets.slint";
+
+component SegmentButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> active;
+    callback clicked();
+
+    height: 30px;
+    border-radius: 6px;
+    background: active ? Theme.accent : (ta.has-hover ? Theme.secondary-hover : transparent);
+
+    Text {
+        text: root.text;
+        color: root.active ? Theme.on-accent : Theme.text-2;
+        font-size: 12px;
+        font-weight: root.active ? 600 : 400;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component WallpaperCardView inherits Rectangle {
+    in property <WallpaperItem> item;
+    in property <length> card-width: 200px;
+    in property <length> thumb-height: 112px;
+
+    callback action(int);
+    callback remove(int);
+    callback open-location(int);
+
+    width: card-width;
+    height: thumb-height + 88px;
+    border-radius: Theme.radius-card;
+    background: Theme.card;
+    border-width: 1px;
+    border-color: hover.has-hover ? Theme.accent : Theme.border;
+    animate border-color { duration: 100ms; }
+
+    VerticalLayout {
+        padding: 10px;
+        spacing: 8px;
+
+        Rectangle {
+            height: root.thumb-height;
+            border-radius: 8px;
+            clip: true;
+            background: Theme.skeleton;
+
+            if item.has-thumb : Image {
+                source: item.thumb;
+                width: 100%;
+                height: 100%;
+                image-fit: cover;
+            }
+            if !item.has-thumb && !item.downloading : Text {
+                text: "▣";
+                color: Theme.text-2;
+                font-size: 26px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+
+            if item.downloading : Rectangle {
+                background: #0F172A99;
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 6px;
+                    Text {
+                        text: item.progress >= 0 ? item.progress + "%" : "下载中…";
+                        color: #F8FAFC;
+                        font-size: 12px;
+                        horizontal-alignment: center;
+                    }
+                    if item.progress >= 0 : Rectangle {
+                        width: 110px;
+                        height: 4px;
+                        border-radius: 2px;
+                        background: #FFFFFF33;
+                        Rectangle {
+                            width: parent.width * item.progress / 100;
+                            height: 4px;
+                            border-radius: 2px;
+                            background: Theme.accent;
+                        }
+                    }
+                }
+            }
+
+            if item.downloaded && !item.in-use : Rectangle {
+                x: parent.width - self.width - 8px;
+                y: 8px;
+                height: 20px;
+                width: downloaded-label.preferred-width + 14px;
+                border-radius: 10px;
+                background: Theme.accent;
+                downloaded-label := Text {
+                    text: "✓ 已下载";
+                    color: Theme.on-accent;
+                    font-size: 10px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 6px;
+            cross-axis-alignment: center;
+            Text {
+                horizontal-stretch: 1;
+                text: item.title;
+                color: Theme.text;
+                font-size: 13px;
+                font-weight: 500;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if item.badge != "" : Badge {
+                text: item.badge;
+                tone: 1;
+            }
+            if item.deletable : AppButton {
+                text: "删除";
+                variant: "danger";
+                compact: true;
+                clicked => { root.remove(root.item.idx); }
+            }
+        }
+
+        Text {
+            text: item.sub;
+            color: Theme.text-2;
+            font-size: 11px;
+            visible: item.sub != "";
+            height: item.sub != "" ? 14px : 0px;
+            overflow: elide;
+        }
+
+        action-btn := AppButton {
+            text: item.action;
+            variant: item.in-use || item.kind == 3 ? "secondary" : "primary";
+            enabled: item.kind != 2 && !item.downloading && !item.in-use && item.action != "";
+            clicked => { root.action(root.item.idx); }
+        }
+    }
+
+    hover := TouchArea {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        mouse-cursor: item.in-use ? default : pointer;
+        pointer-event(event) => {
+            if (event.button == PointerEventButton.right && event.kind == PointerEventKind.up) {
+                root.open-location(root.item.idx);
+            }
+        }
+    }
+}
+
+export component WallpaperLibraryPage inherits Rectangle {
+    in property <[WallpaperItem]> cards;
+    in property <[int]> row-index;
+    in property <[int]> slot-index;
+    in property <[FolderEntry]> folders;
+    in property <string> folders-empty-text;
+
+    in-out property <int> source: 0;
+    in-out property <string> search: "";
+    in-out property <[string]> categories;
+    in-out property <int> category-index: 0;
+    in property <bool> store-mode: false;
+    in property <bool> we-mode: false;
+    in property <bool> is-local: true;
+    in property <int> count: 0;
+    in property <int> loaded: 0;
+    in property <bool> loading: false;
+    in property <bool> scanning: false;
+    in property <string> grid-state: "";
+    in property <bool> grid-loading: false;
+
+    callback source-changed(int);
+    callback search-changed(string);
+    callback category-changed(int);
+    callback load-more();
+    callback card-action(int, int);
+    callback remove(int);
+    callback open-location(int);
+    callback remove-folder(int);
+    callback add-folder();
+    callback refresh();
+    callback launch-we();
+    callback cols-changed(int);
+
+    property <int> cols: root.width >= 980px ? 4 : (root.width >= 760px ? 3 : 2);
+    changed cols => { root.cols-changed(root.cols); }
+
+    property <length> card-width: (root.width - 56px - 14px * (root.cols - 1)) / root.cols;
+    property <length> thumb-height: root.card-width * 9 / 16;
+
+    VerticalLayout {
+        padding-top: 18px;
+        padding-bottom: 18px;
+        padding-left: 24px;
+        padding-right: 24px;
+        spacing: 14px;
+
+        // ── 筛选工具栏 ──────────────────────────────────────────────
+        HorizontalLayout {
+            spacing: 10px;
+            cross-axis-alignment: center;
+
+            Rectangle {
+                height: 36px;
+                width: 300px;
+                border-radius: 8px;
+                background: Theme.control;
+
+                HorizontalLayout {
+                    padding: 3px;
+                    spacing: 2px;
+                    SegmentButton {
+                        width: (parent.width - 6px) / 4;
+                        text: "本地";
+                        active: root.source == 0;
+                        clicked => { root.source-changed(0); }
+                    }
+                    SegmentButton {
+                        width: (parent.width - 6px) / 4;
+                        text: "Steam 工坊";
+                        active: root.source == 1;
+                        clicked => { root.source-changed(1); }
+                    }
+                    SegmentButton {
+                        width: (parent.width - 6px) / 4;
+                        text: "在线商店";
+                        active: root.source == 2;
+                        clicked => { root.source-changed(2); }
+                    }
+                    SegmentButton {
+                        width: (parent.width - 6px) / 4;
+                        text: "已下载";
+                        active: root.source == 3;
+                        clicked => { root.source-changed(3); }
+                    }
+                }
+            }
+
+            if root.store-mode : SelectField {
+                field-width: 150px;
+                options: root.categories;
+                current-index: root.category-index;
+                source: "library.category";
+            }
+
+            TextField {
+                width: 200px;
+                min-field-width: 200px;
+                placeholder: "搜索壁纸...";
+                text <=> root.search;
+                edited(v) => { root.search-changed(v); }
+            }
+
+            AppButton {
+                text: "刷新";
+                variant: "secondary";
+                clicked => { root.refresh(); }
+            }
+
+            if root.we-mode : AppButton {
+                text: "启动 WE";
+                variant: "secondary";
+                clicked => { root.launch-we(); }
+            }
+
+            Rectangle { horizontal-stretch: 1; }
+
+            Text {
+                text: root.scanning ? "扫描中…" : (root.count > 0 ? root.count + " 项" : "");
+                color: Theme.text-2;
+                font-size: 12px;
+                vertical-alignment: center;
+            }
+        }
+
+        // ── 本地壁纸目录 ────────────────────────────────────────────
+        if root.is-local : Card {
+            if root.folders.length == 0 : EmptyState {
+                height: 96px;
+                icon: "▤";
+                title: "尚未添加壁纸文件夹";
+                detail: "";
+            }
+            if root.folders.length == 0 : HorizontalLayout {
+                alignment: center;
+                cross-axis-alignment: center;
+                AppButton {
+                    text: "添加 / 重新选择文件夹";
+                    compact: false;
+                    clicked => { root.add-folder(); }
+                }
+            }
+            for folder[index] in root.folders : Rectangle {
+                height: 34px;
+                border-radius: 6px;
+                background: transparent;
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    cross-axis-alignment: center;
+                    Text {
+                        horizontal-stretch: 1;
+                        text: folder.path;
+                        color: Theme.text;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    AppButton {
+                        text: "移除";
+                        variant: "secondary";
+                        compact: true;
+                        clicked => { root.remove-folder(index); }
+                    }
+                }
+            }
+            if root.folders.length > 0 : HorizontalLayout {
+                alignment: start;
+                AppButton {
+                    text: "添加 / 重新选择文件夹";
+                    variant: "secondary";
+                    clicked => { root.add-folder(); }
+                }
+            }
+        }
+
+        // ── 状态提示 ────────────────────────────────────────────────
+        if root.grid-state != "" : Rectangle {
+            height: 72px;
+            border-radius: Theme.radius-control;
+            background: Theme.inset;
+            border-width: 1px;
+            border-color: Theme.border;
+
+            Text {
+                text: root.grid-state;
+                color: Theme.text-2;
+                font-size: 12px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                wrap: word-wrap;
+            }
+        }
+
+        // ── 卡片网格 ────────────────────────────────────────────────
+        ScrollView {
+            vertical-stretch: 1;
+            horizontal-scrollbar-policy: always-off;
+
+            VerticalLayout {
+                alignment: start;
+                spacing: 14px;
+
+                for row-idx in root.row-index : HorizontalLayout {
+                    height: root.thumb-height + 88px;
+                    spacing: 14px;
+                    alignment: start;
+
+                    for slot in root.slot-index : card := WallpaperCardView {
+                        visible: slot < root.cols
+                            && row-idx * root.cols + Math.min(slot, root.cols - 1) < root.cards.length
+                            && root.cards[row-idx * root.cols + Math.min(slot, root.cols - 1)].idx >= 0;
+                        card-width: root.card-width;
+                        thumb-height: root.thumb-height;
+                        item: root.cards[row-idx * root.cols + Math.min(slot, root.cols - 1)];
+                        action(idx) => { root.card-action(idx, card.item.kind); }
+                        remove(idx) => { root.remove(idx); }
+                        open-location(idx) => { root.open-location(idx); }
+                    }
+                }
+
+                if root.loaded < root.count && !root.scanning : HorizontalLayout {
+                    height: 40px;
+                    cross-axis-alignment: center;
+                    AppButton {
+                        text: root.loading
+                            ? "加载中…"
+                            : "加载更多 (" + root.loaded + " / " + root.count + ")";
+                        variant: "secondary";
+                        enabled: !root.loading;
+                        clicked => { root.load-more(); }
+                    }
+                }
+            }
+        }
+    }
+}

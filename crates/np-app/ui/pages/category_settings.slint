@@ -1,0 +1,153 @@
+// NeatPane 设置界面 — 分类设置页
+//
+// 上方为 Rust 下发的「显示设置」卡片；下方是文件分类规则编辑器。
+
+import { Theme } from "../theme.slint";
+import { Card, SettingCardView, TextField, AppButton, Badge } from "../components.slint";
+import { SettingCard, CategoryRule } from "../models.slint";
+import { ScrollView } from "std-widgets.slint";
+
+export component CategorySettingsPage inherits Rectangle {
+    in property <[SettingCard]> cards;
+    in-out property <[CategoryRule]> rules;
+    in-out property <string> new-label: "";
+    in-out property <string> new-extensions: "";
+
+    callback changed(string, float, string);
+    callback released(string, float);
+    callback clicked(string);
+    callback rule-add(string, string);
+    callback rule-delete(int);
+    callback rules-apply();
+    callback rules-reset();
+
+    ScrollView {
+        vertical-stretch: 1;
+        horizontal-scrollbar-policy: always-off;
+
+        VerticalLayout {
+            alignment: start;
+            padding-top: 18px;
+            padding-bottom: 18px;
+            padding-left: 24px;
+            padding-right: 24px;
+
+            HorizontalLayout {
+                alignment: start;
+                VerticalLayout {
+                    width: min(root.width - 48px, 920px);
+                    spacing: 14px;
+                    alignment: start;
+
+                    for card in root.cards : SettingCardView {
+                        card: card;
+                        changed(id, value, text) => { root.changed(id, value, text); }
+                        released(id, value) => { root.released(id, value); }
+                        clicked(id) => { root.clicked(id); }
+                    }
+
+                    Card {
+                        title: "文件分类规则";
+                        hint: "按扩展名自动归类桌面文件";
+                        hint-tone: -1;
+
+                        HorizontalLayout {
+                            spacing: 10px;
+                            cross-axis-alignment: center;
+
+                            TextField {
+                                min-field-width: 170px;
+                                width: 170px;
+                                placeholder: "新分类名";
+                                text <=> root.new-label;
+                            }
+                            TextField {
+                                horizontal-stretch: 1;
+                                min-field-width: 200px;
+                                placeholder: "扩展名，如 .pdf .doc .zip";
+                                text <=> root.new-extensions;
+                                accepted(t) => {
+                                    root.rule-add(root.new-label, t);
+                                    root.new-label = "";
+                                    root.new-extensions = "";
+                                }
+                            }
+                            AppButton {
+                                text: "添加";
+                                clicked => {
+                                    root.rule-add(root.new-label, root.new-extensions);
+                                    root.new-label = "";
+                                    root.new-extensions = "";
+                                }
+                            }
+                        }
+
+                        Rectangle { height: 8px; }
+
+                        if root.rules.length == 0 : Text {
+                            height: 56px;
+                            text: "暂无自定义分类规则，在上方输入分类名和扩展名后点击“添加”";
+                            color: Theme.text-2;
+                            font-size: 12px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            wrap: word-wrap;
+                        }
+
+                        for rule[index] in root.rules : Rectangle {
+                            height: 38px;
+                            border-radius: Theme.radius-control;
+                            background: Theme.inset;
+                            border-width: 1px;
+                            border-color: Theme.border;
+
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                spacing: 8px;
+                                cross-axis-alignment: center;
+
+                                Text {
+                                    text: rule.label;
+                                    color: Theme.text;
+                                    font-size: 13px;
+                                    font-weight: 500;
+                                    vertical-alignment: center;
+                                }
+                                for tag in rule.tags : Badge {
+                                    text: tag;
+                                    tone: 0;
+                                }
+                                Rectangle { horizontal-stretch: 1; }
+                                AppButton {
+                                    text: "删除";
+                                    variant: "danger";
+                                    compact: true;
+                                    clicked => { root.rule-delete(index); }
+                                }
+                            }
+                        }
+
+                        Rectangle { height: 4px; }
+
+                        HorizontalLayout {
+                            alignment: end;
+                            spacing: 10px;
+                            Rectangle { height: 2px; }
+                            AppButton {
+                                text: "应用更改";
+                                clicked => { root.rules-apply(); }
+                            }
+                            AppButton {
+                                text: "恢复默认";
+                                variant: "secondary";
+                                clicked => { root.rules-reset(); }
+                            }
+                        }
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+        }
+    }
+}
