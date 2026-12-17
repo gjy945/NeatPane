@@ -240,7 +240,7 @@ fn build_personalization(
                     4.0,
                     28.0,
                     1.0,
-                    &format!("{:.0}px", pn("cornerRadius")),
+                    &px_text(pn("cornerRadius") as f32),
                     "p.reset.cornerRadius",
                 ),
                 slider_with_reset(
@@ -250,18 +250,18 @@ fn build_personalization(
                     16.0,
                     48.0,
                     1.0,
-                    &format!("{:.0}px", pn("barHeight")),
+                    &px_text(pn("barHeight") as f32),
                     "p.reset.barHeight",
                 ),
                 slider_with_reset(
-                    "p.categorizedTabFontSize",
-                    "分类标签字号",
-                    pn("categorizedTabFontSize"),
+                    "d.itemFontSize",
+                    "标题字号",
+                    dn("itemFontSize"),
                     10.0,
                     22.0,
                     1.0,
-                    &format!("{:.0}px", pn("categorizedTabFontSize")),
-                    "p.reset.tabFontSize",
+                    &px_text(dn("itemFontSize") as f32),
+                    "d.reset.itemFontSize",
                 ),
             ],
         ),
@@ -300,7 +300,7 @@ fn build_category(settings: &JsonValue, registry: &mut Registry) -> Vec<SettingC
             12.0,
             20.0,
             0.5,
-            &format!("{tab_font:.1}px"),
+            &px_text(tab_font as f32),
             "cat.reset.tabFontSize",
         )],
     )]
@@ -612,7 +612,14 @@ fn is_select_item(ctx: &Rc<UiContext>, id: &str) -> bool {
 pub(crate) fn handle_theme_mode_changed(ui: &MainWindow, ctx: &Rc<UiContext>, mode: i32) {
     let mode = mode.clamp(0, 2);
     ui.set_theme_mode(mode);
+    update_item_view(ctx, "p.themeMode", Some(mode as f32), "");
     write_group(ui, ctx, "general", &format!("{{\"themeMode\":{mode}}}"), false);
+    let label = match mode {
+        0 => "跟随系统",
+        1 => "浅色",
+        _ => "深色",
+    };
+    super::toast(ui, &format!("主题已切换：{label}"));
 }
 
 pub(crate) fn handle_item_action(
@@ -714,7 +721,7 @@ pub(crate) fn handle_item_action(
         return;
     }
     if id == "cat.tabFontSize" {
-        update_item_view(ctx, id, Some(value), &format!("{value:.1}px"));
+        update_item_view(ctx, id, Some(value), &px_text(value));
         ctx.state
             .borrow_mut()
             .pending_slider
@@ -1015,12 +1022,21 @@ fn is_percent_slider(id: &str) -> bool {
 fn is_plain_slider(id: &str) -> bool {
     matches!(
         id,
-        "p.cornerRadius" | "p.barHeight" | "p.categorizedTabFontSize"
+        "p.cornerRadius" | "p.barHeight" | "p.categorizedTabFontSize" | "d.itemFontSize"
     )
 }
 
+/// 统一像素文案：整数不带小数（15px），半像素保留一位（15.5px）。
+fn px_text(value: f32) -> String {
+    if (value - value.round()).abs() < 0.05 {
+        format!("{value:.0}px")
+    } else {
+        format!("{value:.1}px")
+    }
+}
+
 fn slider_plain_text(_id: &str, value: f32) -> String {
-    format!("{value:.0}px")
+    px_text(value)
 }
 
 fn current_slider_value(ctx: &Rc<UiContext>, id: &str) -> Option<f32> {

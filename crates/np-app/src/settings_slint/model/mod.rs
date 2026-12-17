@@ -47,6 +47,19 @@ pub(super) const FPS_LIMIT_LABELS: [&str; 3] = ["不限制", "30 FPS", "60 FPS"]
 
 // ── 状态 ─────────────────────────────────────────────────────────────────
 
+#[derive(Default, Clone)]
+pub(super) struct ContextMenuState {
+    pub(super) idx: i32,
+}
+
+#[derive(Default, Clone)]
+pub(super) struct PendingDelete {
+    pub(super) source: i32,
+    pub(super) path: String,
+    pub(super) dir: String,
+    pub(super) title: String,
+}
+
 #[derive(Default)]
 pub(super) struct UiState {
     pub(super) settings: Option<JsonValue>,
@@ -67,6 +80,8 @@ pub(super) struct UiState {
     pub(super) pending_slider: Option<(String, f32)>,
     pub(super) cards: Option<CardModels>,
     pub(super) install_pending: Option<(String, String)>,
+    pub(super) ctx_menu: Option<ContextMenuState>,
+    pub(super) pending_delete: Option<PendingDelete>,
 }
 
 pub(super) struct LibraryState {

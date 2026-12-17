@@ -40,17 +40,46 @@ component WallpaperCardView inherits Rectangle {
     callback action(int);
     callback remove(int);
     callback open-location(int);
+    callback context-menu(int, length, length);
 
     width: card-width;
-    height: thumb-height + 88px;
+    height: content.height;
     border-radius: Theme.radius-card;
     background: Theme.card;
     border-width: 1px;
-    border-color: hover.has-hover ? Theme.accent : Theme.border;
-    animate border-color { duration: 100ms; }
+    border-color: hover.has-hover ? Theme.accent : transparent;
+    drop-shadow-color: hover.has-hover ? Theme.shadow : transparent;
+    drop-shadow-blur: hover.has-hover ? 12px : 0px;
+    drop-shadow-offset-y: hover.has-hover ? 4px : 0px;
+    animate border-color { duration: 150ms; }
 
-    VerticalLayout {
-        padding: 10px;
+    // 右键菜单热区位于内容下层：不拦截按钮左键点击。
+    hover := TouchArea {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        mouse-cursor: pointer;
+        pointer-event(event) => {
+            if (event.button == PointerEventButton.right && event.kind == PointerEventKind.up) {
+                root.context-menu(
+                    root.item.idx,
+                    hover.absolute-position.x + hover.mouse-x,
+                    hover.absolute-position.y + hover.mouse-y
+                );
+            }
+        }
+    }
+
+    content := VerticalLayout {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: content.preferred-height;
+        padding-top: 10px;
+        padding-left: 10px;
+        padding-right: 10px;
+        padding-bottom: 12px;
         spacing: 8px;
 
         Rectangle {
@@ -156,19 +185,6 @@ component WallpaperCardView inherits Rectangle {
             clicked => { root.action(root.item.idx); }
         }
     }
-
-    hover := TouchArea {
-        x: 0;
-        y: 0;
-        width: root.width;
-        height: root.height;
-        mouse-cursor: item.in-use ? default : pointer;
-        pointer-event(event) => {
-            if (event.button == PointerEventButton.right && event.kind == PointerEventKind.up) {
-                root.open-location(root.item.idx);
-            }
-        }
-    }
 }
 
 export component WallpaperLibraryPage inherits Rectangle {
@@ -201,6 +217,8 @@ export component WallpaperLibraryPage inherits Rectangle {
     callback open-location(int);
     callback remove-folder(int);
     callback add-folder();
+    callback change-folder();
+    callback context-menu(int, length, length);
     callback refresh();
     callback launch-we();
     callback cols-changed(int);
@@ -298,51 +316,96 @@ export component WallpaperLibraryPage inherits Rectangle {
 
         // ── 本地壁纸目录 ────────────────────────────────────────────
         if root.is-local : Card {
-            if root.folders.length == 0 : EmptyState {
-                height: 96px;
-                icon: "▤";
-                title: "尚未添加壁纸文件夹";
-                detail: "";
-            }
-            if root.folders.length == 0 : HorizontalLayout {
-                alignment: center;
-                cross-axis-alignment: center;
-                AppButton {
-                    text: "添加 / 重新选择文件夹";
-                    compact: false;
-                    clicked => { root.add-folder(); }
+            if root.folders.length == 0 && root.count == 0 : VerticalLayout {
+                spacing: 10px;
+                EmptyState {
+                    height: 64px;
+                    icon: "▤";
+                    title: "尚未添加壁纸文件夹";
+                    detail: "";
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    AppButton {
+                        text: "添加文件夹";
+                        clicked => { root.add-folder(); }
+                    }
                 }
             }
-            for folder[index] in root.folders : Rectangle {
-                height: 34px;
-                border-radius: 6px;
-                background: transparent;
+            if root.folders.length > 0 || root.count > 0 : VerticalLayout {
+                spacing: 8px;
 
                 HorizontalLayout {
                     spacing: 8px;
                     cross-axis-alignment: center;
+
                     Text {
-                        horizontal-stretch: 1;
-                        text: folder.path;
+                        text: "当前壁纸目录";
                         color: Theme.text;
-                        font-size: 12px;
+                        font-size: 13px;
+                        font-weight: 600;
                         vertical-alignment: center;
-                        overflow: elide;
+                    }
+                    if root.folders.length > 0 : Badge {
+                        text: root.folders.length + " 个文件夹";
+                        tone: 1;
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    AppButton {
+                        text: "添加文件夹";
+                        variant: "secondary";
+                        clicked => { root.add-folder(); }
                     }
                     AppButton {
-                        text: "移除";
+                        text: "更换文件夹";
                         variant: "secondary";
-                        compact: true;
-                        clicked => { root.remove-folder(index); }
+                        clicked => { root.change-folder(); }
                     }
                 }
-            }
-            if root.folders.length > 0 : HorizontalLayout {
-                alignment: start;
-                AppButton {
-                    text: "添加 / 重新选择文件夹";
-                    variant: "secondary";
-                    clicked => { root.add-folder(); }
+
+                for folder[index] in root.folders : Rectangle {
+                    height: 32px;
+                    border-radius: Theme.radius-control;
+                    background: Theme.inset;
+                    border-width: 1px;
+                    border-color: Theme.border;
+
+                    HorizontalLayout {
+                        x: 10px;
+                        y: 0;
+                        width: parent.width - 20px;
+                        height: parent.height;
+                        spacing: 8px;
+                        cross-axis-alignment: center;
+
+                        Text {
+                            text: "\u{E8B7}";
+                            color: Theme.text-2;
+                            font-family: "Segoe Fluent Icons";
+                            font-size: 13px;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            horizontal-stretch: 1;
+                            text: folder.path;
+                            color: Theme.text;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        AppButton {
+                            text: "移除";
+                            variant: "secondary";
+                            compact: true;
+                            clicked => { root.remove-folder(index); }
+                        }
+                    }
+                }
+
+                if root.folders.length == 0 : Text {
+                    text: "未读取到目录配置，当前显示已扫描到的壁纸";
+                    color: Theme.text-2;
+                    font-size: 12px;
                 }
             }
         }
@@ -373,9 +436,9 @@ export component WallpaperLibraryPage inherits Rectangle {
             VerticalLayout {
                 alignment: start;
                 spacing: 14px;
+                padding-bottom: 18px;
 
                 for row-idx in root.row-index : HorizontalLayout {
-                    height: root.thumb-height + 88px;
                     spacing: 14px;
                     alignment: start;
 
@@ -389,6 +452,7 @@ export component WallpaperLibraryPage inherits Rectangle {
                         action(idx) => { root.card-action(idx, card.item.kind); }
                         remove(idx) => { root.remove(idx); }
                         open-location(idx) => { root.open-location(idx); }
+                        context-menu(idx, x, y) => { root.context-menu(idx, x, y); }
                     }
                 }
 

@@ -15,21 +15,25 @@ export component BackupSettingsPage inherits Rectangle {
     callback open-data-folder();
     callback restart-explorer();
 
-    ScrollView {
-        vertical-stretch: 1;
+    page-scroll := ScrollView {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
         horizontal-scrollbar-policy: always-off;
 
         VerticalLayout {
             alignment: start;
             padding-top: 18px;
-            padding-bottom: 18px;
+            padding-bottom: 28px;
             padding-left: 24px;
             padding-right: 24px;
 
             HorizontalLayout {
                 alignment: start;
+                Rectangle { horizontal-stretch: 1; }
                 VerticalLayout {
-                    width: min(root.width - 48px, 920px);
+                    width: min(page-scroll.width - 48px, 1060px);
                     spacing: 14px;
                     alignment: start;
 

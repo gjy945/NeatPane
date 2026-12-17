@@ -15,7 +15,7 @@ use crate::constants::{TRAY_CALLBACK_MESSAGE, TRAY_ICON_ID};
 pub enum TrayCallbackAction {
     None,
     ShowContextMenu,
-    ReloadItems,
+    OpenSettings,
 }
 
 /// Owns the Windows notification icon and its resource lifetime.
@@ -122,7 +122,7 @@ impl TrayIconController {
             value if value == WM_CONTEXTMENU || value == WM_RBUTTONUP => {
                 TrayCallbackAction::ShowContextMenu
             }
-            value if value == WM_LBUTTONDBLCLK => TrayCallbackAction::ReloadItems,
+            value if value == WM_LBUTTONDBLCLK => TrayCallbackAction::OpenSettings,
             _ => TrayCallbackAction::None,
         }
     }
@@ -175,7 +175,7 @@ mod tests {
         );
         assert_eq!(
             TrayIconController::classify_callback(LPARAM(WM_LBUTTONDBLCLK as isize)),
-            TrayCallbackAction::ReloadItems
+            TrayCallbackAction::OpenSettings
         );
         assert_eq!(
             TrayIconController::classify_callback(LPARAM(0x7FFF_0002)),

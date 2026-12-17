@@ -8,7 +8,9 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, Vec
 
 use super::super::ui::{MainWindow, UiContext};
 use super::super::{FolderEntry, WallpaperItem};
-use super::{jbool, jnum, jstr, request, CardCell, LibraryState, PAGE_SIZE};
+use super::{
+    jbool, jnum, jstr, request, CardCell, ContextMenuState, LibraryState, PendingDelete, PAGE_SIZE,
+};
 use crate::data_paths::get_data_directory_path;
 use crate::json_value::JsonValue;
 
@@ -157,6 +159,10 @@ pub(crate) fn handle_wp_add_folder(ui: &MainWindow, ctx: &Rc<UiContext>) {
     request(ui, ctx, "wallpaper.folder", "{}", |_ui, _ctx, _| {});
 }
 
+pub(crate) fn handle_wp_change_folder(ui: &MainWindow, ctx: &Rc<UiContext>) {
+    request(ui, ctx, "wallpaper.folder", "{\"replace\":true}", |_ui, _ctx, _| {});
+}
+
 pub(crate) fn handle_wp_remove_folder(ui: &MainWindow, ctx: &Rc<UiContext>, index: i32) {
     let path = ctx
         .state
@@ -281,6 +287,161 @@ pub(crate) fn handle_wp_open_location(ui: &MainWindow, ctx: &Rc<UiContext>, idx:
     }
 }
 
+pub(crate) fn handle_wp_context_menu(
+    ui: &MainWindow,
+    ctx: &Rc<UiContext>,
+    idx: i32,
+    x: f32,
+    y: f32,
+) {
+    let (source, cell) = {
+        let state = ctx.state.borrow();
+        (state.library.source, find_cell(&state.library, idx))
+    };
+    let Some(cell) = cell else { return };
+    let mut labels: Vec<SharedString> = Vec::new();
+    let mut danger_index = -1;
+    match source {
+        0 | 1 => {
+            if cell.path.is_empty() {
+                return;
+            }
+            labels.push(SharedString::from("打开文件所在位置"));
+            labels.push(SharedString::from("删除"));
+            danger_index = 1;
+        }
+        3 => {
+            if cell.dir.is_empty() {
+                return;
+            }
+            labels.push(SharedString::from("打开文件所在位置"));
+            labels.push(SharedString::from("删除"));
+            danger_index = 1;
+        }
+        2 => {
+            if cell.kind != 1 {
+                return;
+            }
+            labels.push(SharedString::from("下载并应用"));
+        }
+        _ => return,
+    }
+    ctx.state.borrow_mut().ctx_menu = Some(ContextMenuState { idx });
+    ui.set_ctx_menu_items(ModelRc::new(VecModel::from(labels)));
+    ui.set_ctx_menu_danger_index(danger_index);
+    ui.set_ctx_menu_x(x.max(0.0));
+    ui.set_ctx_menu_y(y.max(0.0));
+    ui.set_ctx_menu_visible(true);
+}
+
+pub(crate) fn handle_wp_context_dismiss(ui: &MainWindow, ctx: &Rc<UiContext>) {
+    ctx.state.borrow_mut().ctx_menu = None;
+    ui.set_ctx_menu_visible(false);
+}
+
+pub(crate) fn handle_wp_context_action(ui: &MainWindow, ctx: &Rc<UiContext>, index: i32) {
+    ui.set_ctx_menu_visible(false);
+    let Some(menu) = ctx.state.borrow_mut().ctx_menu.take() else {
+        return;
+    };
+    let source = ctx.state.borrow().library.source;
+    match source {
+        0 | 1 | 3 => match index {
+            0 => handle_wp_open_location(ui, ctx, menu.idx),
+            1 => show_delete_confirm(ui, ctx, menu.idx),
+            _ => {}
+        },
+        2 if index == 0 => handle_wp_card_action(ui, ctx, menu.idx, 1),
+        _ => {}
+    }
+}
+
+fn show_delete_confirm(ui: &MainWindow, ctx: &Rc<UiContext>, idx: i32) {
+    let (source, cell) = {
+        let state = ctx.state.borrow();
+        (state.library.source, find_cell(&state.library, idx))
+    };
+    let Some(cell) = cell else { return };
+    let (title, text) = if source == 3 {
+        (
+            "删除已下载壁纸",
+            format!(
+                "确定从本地删除已下载的「{}」吗？该操作不可撤销。",
+                cell.title
+            ),
+        )
+    } else {
+        (
+            "删除壁纸文件",
+            format!(
+                "确定删除壁纸「{}」吗？\n文件将移入回收站，可从回收站恢复。",
+                cell.title
+            ),
+        )
+    };
+    ctx.state.borrow_mut().pending_delete = Some(PendingDelete {
+        source,
+        path: cell.path,
+        dir: cell.dir,
+        title: cell.title,
+    });
+    ui.set_delete_confirm_title(SharedString::from(title));
+    ui.set_delete_confirm_text(SharedString::from(text));
+    ui.set_delete_confirm_visible(true);
+}
+
+pub(crate) fn handle_delete_confirmed(ui: &MainWindow, ctx: &Rc<UiContext>, ok: bool) {
+    ui.set_delete_confirm_visible(false);
+    let Some(pending) = ctx.state.borrow_mut().pending_delete.take() else {
+        return;
+    };
+    if !ok {
+        return;
+    }
+    if pending.source == 3 {
+        if pending.dir.is_empty() {
+            return;
+        }
+        let args = format!(
+            "{{\"dir\":\"{}\"}}",
+            crate::utils::json_escape_utf8(&pending.dir)
+        );
+        request(ui, ctx, "store.delete", &args, |ui, ctx, result| {
+            match result {
+                Ok(_) => {
+                    super::toast(ui, "✅ 已删除");
+                    {
+                        let mut state = ctx.state.borrow_mut();
+                        state.library.downloaded_store_ids.clear();
+                        state.library.downloads_loaded = false;
+                    }
+                    load_library(ui, ctx, true);
+                }
+                Err(error) => super::toast(ui, &format!("⚠ {error}")),
+            }
+        });
+    } else {
+        if pending.path.is_empty() {
+            return;
+        }
+        let args = format!(
+            "{{\"path\":\"{}\"}}",
+            crate::utils::json_escape_utf8(&pending.path)
+        );
+        let title = pending.title.clone();
+        request(ui, ctx, "wallpaper.deleteFile", &args, move |ui, ctx, result| {
+            match result {
+                Ok(_) => {
+                    super::toast(ui, &format!("✅ 已删除「{title}」"));
+                    super::refresh_wallpaper_state(ui, ctx);
+                    load_library(ui, ctx, true);
+                }
+                Err(error) => super::toast(ui, &format!("⚠ {error}")),
+            }
+        });
+    }
+}
+
 pub(crate) fn handle_wp_card_action_clicked(_ui: &MainWindow, _ctx: &Rc<UiContext>, _idx: i32) {}
 
 pub(crate) fn handle_wp_card_action(
@@ -363,32 +524,7 @@ pub(crate) fn handle_wp_card_action(
 }
 
 pub(crate) fn handle_wp_delete(ui: &MainWindow, ctx: &Rc<UiContext>, idx: i32) {
-    let (source, cell) = {
-        let state = ctx.state.borrow();
-        (state.library.source, find_cell(&state.library, idx))
-    };
-    let Some(cell) = cell else { return };
-    if source != 3 || cell.dir.is_empty() {
-        return;
-    }
-    let args = format!(
-        "{{\"dir\":\"{}\"}}",
-        crate::utils::json_escape_utf8(&cell.dir)
-    );
-    request(ui, ctx, "store.delete", &args, |ui, ctx, result| {
-        match result {
-            Ok(_) => {
-                super::toast(ui, "✅ 已删除");
-                {
-                    let mut state = ctx.state.borrow_mut();
-                    state.library.downloaded_store_ids.clear();
-                    state.library.downloads_loaded = false;
-                }
-                load_library(ui, ctx, true);
-            }
-            Err(error) => super::toast(ui, &format!("⚠ {error}")),
-        }
-    });
+    show_delete_confirm(ui, ctx, idx);
 }
 
 // ── 加载 ─────────────────────────────────────────────────────────────────
@@ -1139,6 +1275,9 @@ pub(crate) fn on_library_event(ui: &MainWindow, ctx: &Rc<UiContext>, name: &str,
             let current = ctx.state.borrow().library.source;
             if (source == "we" && current == 1) || (source == "local" && current == 0) {
                 ctx.state.borrow_mut().library.scanning = false;
+                if source == "local" {
+                    refresh_folders(ui, ctx);
+                }
                 load_library(ui, ctx, true);
             }
         }

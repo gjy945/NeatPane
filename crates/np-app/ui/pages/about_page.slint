@@ -19,11 +19,33 @@ component LinkRow inherits SettingRow {
     }
 }
 
-component LicenseRow inherits SettingRow {
-    in property <string> library;
+component LicenseCell inherits Rectangle {
+    in property <string> name;
     in property <string> license;
-    title: library;
-    Badge { text: license; tone: 0; }
+    height: 26px;
+
+    HorizontalLayout {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        spacing: 6px;
+        cross-axis-alignment: center;
+
+        Text {
+            text: root.name + " —";
+            color: Theme.text;
+            font-size: 12px;
+            font-weight: 500;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Badge {
+            text: root.license;
+            tone: 0;
+        }
+        Rectangle { horizontal-stretch: 1; }
+    }
 }
 
 export component AboutPage inherits Rectangle {
@@ -34,21 +56,26 @@ export component AboutPage inherits Rectangle {
     callback clicked(string);
     callback check-update();
 
-    ScrollView {
-        vertical-stretch: 1;
+    page-scroll := ScrollView {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
         horizontal-scrollbar-policy: always-off;
 
         VerticalLayout {
             alignment: start;
             padding-top: 18px;
-            padding-bottom: 18px;
+            padding-bottom: 32px;
             padding-left: 24px;
             padding-right: 24px;
 
             HorizontalLayout {
                 alignment: start;
+                spacing: 0px;
+                Rectangle { horizontal-stretch: 1; }
                 VerticalLayout {
-                    width: min(root.width - 48px, 920px);
+                    width: min(page-scroll.width - 48px, 1060px);
                     spacing: 14px;
                     alignment: start;
 
@@ -129,16 +156,32 @@ export component AboutPage inherits Rectangle {
                         }
                     }
 
-                    // 第三方库
+                    // 第三方库（两列清晰排版：库名 — 协议徽章）
                     Card {
                         title: "第三方库";
-                        LicenseRow { library: "Everything SDK"; license: "MIT"; }
-                        LicenseRow { library: "Dear ImGui"; license: "MIT"; }
-                        LicenseRow { library: "Lua"; license: "MIT"; }
-                        LicenseRow { library: "spdlog"; license: "MIT"; }
-                        LicenseRow { library: "pinyin-data"; license: "MIT"; }
-                        LicenseRow { library: "Slint"; license: "GPL-3.0 / 商业双许可"; }
-                        LicenseRow { library: "TranslucentTB"; license: "GPL-3.0（修改部分）"; }
+                        HorizontalLayout {
+                            width: 100%;
+                            spacing: 28px;
+                            alignment: start;
+
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 8px;
+                                alignment: start;
+                                LicenseCell { name: "Everything SDK"; license: "MIT"; }
+                                LicenseCell { name: "Dear ImGui"; license: "MIT"; }
+                                LicenseCell { name: "Lua"; license: "MIT"; }
+                                LicenseCell { name: "spdlog"; license: "MIT"; }
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 8px;
+                                alignment: start;
+                                LicenseCell { name: "pinyin-data"; license: "MIT"; }
+                                LicenseCell { name: "Slint"; license: "GPL-3.0-only / 商业双许可"; }
+                                LicenseCell { name: "TranslucentTB"; license: "GPL-3.0-only，修改部分"; }
+                            }
+                        }
                     }
 
                     // Rust 下发的附加卡片（调试页等）

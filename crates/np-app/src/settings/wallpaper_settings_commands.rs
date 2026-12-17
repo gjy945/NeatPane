@@ -25,8 +25,9 @@ use windows::Win32::System::Registry::{
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId, Sleep};
 use windows::Win32::UI::Shell::{
-    FileOpenDialog, IFileOpenDialog, IShellItem, ShellExecuteW, FOS_FORCEFILESYSTEM,
-    FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
+    FileOpenDialog, IFileOpenDialog, IShellItem, ShellExecuteW, FOF_ALLOWUNDO,
+    FOF_NOCONFIRMATION, FOF_NOERRORUI, FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS,
+    FO_DELETE, SIGDN_FILESYSPATH,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
@@ -42,6 +43,9 @@ use crate::settings::web_settings_commands::{
     bool_str, format_g6, json_str, local_read_version_text,
 };
 use crate::settings_window::SettingsWindow;
+use crate::shell_file_operation_worker::{
+    ShellFileOperationRequest, ShellFileOperationStep, ShellFileOperationWorker,
+};
 use crate::utils::{write_diagnostic_log_entry, DiagnosticLogLevel};
 use crate::wallpaper::local_folder_wallpaper_source::LocalFolderWallpaperSource;
 use crate::wallpaper::set_desktop_wallpaper::{
@@ -895,9 +899,12 @@ impl SettingsWindow {
         // ── wallpaper.folder ──────────────────────────────────────────
         ui.register_command(
             "wallpaper.folder",
-            Box::new(move |_args| {
+            Box::new(move |args| {
                 let settings = unsafe { &mut *this };
                 settings.ensure_wallpaper_folders_loaded();
+                settings.folder_picker_replace_ = args
+                    .find("replace")
+                    .is_some_and(|value| value.is_boolean() && value.boolean);
                 settings.folder_picker_requested_ = true;
                 // SAFETY: plain timer on the settings window.
                 unsafe {
@@ -959,6 +966,57 @@ impl SettingsWindow {
                 settings
                     .web_scan_triggered_local_
                     .store(false, Ordering::SeqCst);
+                "{}".to_owned()
+            }),
+        );
+
+        // ── wallpaper.deleteFile ──────────────────────────────────────
+        ui.register_command(
+            "wallpaper.deleteFile",
+            Box::new(move |args| {
+                let Some(path) = args.find("path") else {
+                    return json_str("missing path");
+                };
+                if !path.is_string() {
+                    return json_str("missing path");
+                }
+                let settings = unsafe { &mut *this };
+                settings.ensure_wallpaper_folders_loaded();
+                let target = path.string.clone();
+                let canonical = std::fs::canonicalize(&target)
+                    .unwrap_or_else(|_| std::path::PathBuf::from(&target));
+                let allowed = settings.wallpaper_folders_.folders.iter().any(|folder| {
+                    let root = std::fs::canonicalize(&folder.path)
+                        .unwrap_or_else(|_| std::path::PathBuf::from(&folder.path));
+                    canonical.starts_with(&root)
+                });
+                if !allowed {
+                    return json_str("该文件不在已配置的壁纸目录中");
+                }
+                if !canonical.is_file() {
+                    return json_str("文件不存在或已被删除");
+                }
+                let flags = (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI).0 as u16;
+                let request = ShellFileOperationRequest {
+                    steps: vec![ShellFileOperationStep {
+                        function: FO_DELETE,
+                        sources: vec![canonical.to_string_lossy().into_owned()],
+                        destination: String::new(),
+                        flags,
+                    }],
+                };
+                if !ShellFileOperationWorker::execute(&request) {
+                    return json_str("无法将文件移入回收站");
+                }
+                settings
+                    .wallpaper_items_
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .retain(|item| item.path != target);
+                write_diagnostic_log_entry(
+                    &format!("[webui] local wallpaper recycled: {target}"),
+                    DiagnosticLogLevel::Info,
+                );
                 "{}".to_owned()
             }),
         );
@@ -1758,6 +1816,7 @@ impl SettingsWindow {
     /// Legacy `SettingsWindow::ShowFolderPickerDeferred`.
     pub(crate) fn show_folder_picker_deferred(&mut self) {
         self.folder_picker_requested_ = false;
+        let replace = std::mem::take(&mut self.folder_picker_replace_);
         if !self.hwnd_.0.is_null() {
             // SAFETY: plain timer operation.
             unsafe {
@@ -1802,6 +1861,9 @@ impl SettingsWindow {
                 String::from_utf16_lossy(std::slice::from_raw_parts(selected.0, length));
             CoTaskMemFree(Some(selected.0 as *const c_void));
 
+            if replace {
+                self.wallpaper_folders_.folders.clear();
+            }
             if self.wallpaper_folders_.find_by_path(&folder).is_none() {
                 self.wallpaper_folders_.folders.push(WallpaperFolderConfig {
                     id: format!(

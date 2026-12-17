@@ -93,8 +93,8 @@ impl DesktopApp {
     /// Legacy `OnTrayCallback`.
     pub(crate) unsafe fn on_tray_callback(&mut self, lparam: LPARAM) {
         match crate::app::tray_icon_controller::TrayIconController::classify_callback(lparam) {
-            crate::app::tray_icon_controller::TrayCallbackAction::ReloadItems => {
-                self.reload_items();
+            crate::app::tray_icon_controller::TrayCallbackAction::OpenSettings => {
+                self.show_settings_window();
             }
             crate::app::tray_icon_controller::TrayCallbackAction::ShowContextMenu => {
                 let mut point = POINT::default();

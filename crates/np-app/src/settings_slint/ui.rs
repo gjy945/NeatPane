@@ -278,6 +278,10 @@ fn wire_callbacks(ui: &MainWindow, ctx: &Rc<UiContext>) {
     wire1!(on_wp_category_changed, i32, model::handle_wp_category);
     wire0!(on_wp_load_more, model::handle_wp_load_more);
     wire0!(on_wp_add_folder, model::handle_wp_add_folder);
+    wire0!(on_wp_change_folder, model::handle_wp_change_folder);
+    wire0!(on_ctx_menu_dismiss, model::handle_wp_context_dismiss);
+    wire1!(on_ctx_menu_picked, i32, model::handle_wp_context_action);
+    wire1!(on_delete_confirmed, bool, model::handle_delete_confirmed);
     wire0!(on_wp_refresh_store, model::handle_wp_refresh_store);
     wire0!(on_wp_launch_we, model::handle_wp_launch_we);
     wire1!(on_wp_open_location, i32, model::handle_wp_open_location);
@@ -308,6 +312,15 @@ fn wire_callbacks(ui: &MainWindow, ctx: &Rc<UiContext>) {
             );
             if let Some(ui) = weak.upgrade() {
                 model::handle_wp_card_action(&ui, &ctx, idx, kind);
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let ctx = ctx.clone();
+        ui.on_wp_context_menu(move |idx, x, y| {
+            if let Some(ui) = weak.upgrade() {
+                model::handle_wp_context_menu(&ui, &ctx, idx, x, y);
             }
         });
     }

@@ -552,7 +552,7 @@ export component SettingCardView inherits Rectangle {
     }
 }
 
-// ── 页面容器：滚动 + 最大宽度 920px ─────────────────────────────────────
+// ── 页面容器：滚动 + 最大宽度 1060px（左右均衡留白） ────────────────────
 
 export component SettingsCardsPage inherits ScrollView {
     in property <[SettingCard]> cards;
@@ -566,17 +566,18 @@ export component SettingsCardsPage inherits ScrollView {
     VerticalLayout {
         alignment: start;
         padding-top: 18px;
-        padding-bottom: 18px;
+        padding-bottom: 28px;
         padding-left: 24px;
         padding-right: 24px;
         spacing: 14px;
 
-        // 内容区最大宽度 920px，超出时左对齐留白
+        // 内容区最大宽度 1060px，超出时居中留白
         HorizontalLayout {
             alignment: start;
             spacing: 0px;
+            Rectangle { horizontal-stretch: 1; }
             VerticalLayout {
-                width: min(root.width - 48px, 920px);
+                width: min(root.width - 48px, 1060px);
                 spacing: 14px;
                 alignment: start;
                 for card in root.cards : SettingCardView {

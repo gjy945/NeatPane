@@ -63,6 +63,50 @@ component SideNavItem inherits Rectangle {
     }
 }
 
+component ThemeCycleButton inherits Rectangle {
+    in property <int> mode: 0;
+    callback clicked();
+
+    width: 112px;
+    height: 32px;
+    border-radius: Theme.radius-control;
+    background: ta.pressed ? Theme.secondary-hover : (ta.has-hover ? Theme.secondary-hover : Theme.secondary);
+    border-width: 1px;
+    border-color: ta.has-hover ? Theme.border-strong : Theme.border;
+
+    HorizontalLayout {
+        x: 10px;
+        y: 0;
+        width: parent.width - 20px;
+        height: parent.height;
+        spacing: 6px;
+        cross-axis-alignment: center;
+
+        Text {
+            width: 16px;
+            text: root.mode == 0 ? "\u{E793}" : (root.mode == 1 ? "\u{E706}" : "\u{E708}");
+            color: root.mode == 0 ? Theme.text : Theme.accent;
+            font-family: "Segoe Fluent Icons";
+            font-size: 14px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.mode == 0 ? "跟随系统" : (root.mode == 1 ? "浅色" : "深色");
+            color: Theme.text;
+            font-size: 12px;
+            font-weight: 500;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
 export component MainWindow inherits Window {
     title: "NeatPane";
     background: Theme.window;
@@ -141,6 +185,19 @@ export component MainWindow inherits Window {
 
     in-out property <string> backup-name: "";
 
+    // ── 右键菜单 / 删除确认 ─────────────────────────────────────────────
+    in property <bool> ctx-menu-visible: false;
+    in property <length> ctx-menu-x: 0px;
+    in property <length> ctx-menu-y: 0px;
+    in property <[string]> ctx-menu-items;
+    in property <int> ctx-menu-danger-index: -1;
+    callback ctx-menu-picked(int);
+    callback ctx-menu-dismiss();
+
+    in property <bool> delete-confirm-visible: false;
+    in property <string> delete-confirm-title: "删除壁纸";
+    in property <string> delete-confirm-text: "";
+
     // ── 通用设置项事件 ──────────────────────────────────────────────────
     callback item-action(string, float, string);
     callback item-released(string, float);
@@ -156,10 +213,13 @@ export component MainWindow inherits Window {
     callback wp-card-action(int, int);
     callback wp-delete(int);
     callback wp-open-location(int);
+    callback wp-context-menu(int, length, length);
     callback wp-remove-folder(int);
     callback wp-add-folder();
+    callback wp-change-folder();
     callback wp-refresh-store();
     callback wp-launch-we();
+    callback delete-confirmed(bool);
 
     // ── 分类规则 ────────────────────────────────────────────────────────
     callback category-edit(int, string, string);
@@ -204,7 +264,7 @@ export component MainWindow inherits Window {
                 width: parent.width;
                 height: parent.height;
                 padding-left: 16px;
-                padding-right: 16px;
+                padding-right: 20px;
                 spacing: 10px;
                 cross-axis-alignment: center;
 
@@ -280,11 +340,8 @@ export component MainWindow inherits Window {
 
                 Rectangle { horizontal-stretch: 1; }
 
-                AppButton {
-                    text: root.theme-mode == 0
-                        ? "◐ 跟随系统"
-                        : root.theme-mode == 1 ? "☀ 浅色" : "☾ 深色";
-                    variant: "secondary";
+                ThemeCycleButton {
+                    mode: root.theme-mode;
                     clicked => {
                         root.theme-mode = root.theme-mode == 0 ? 1 : (root.theme-mode == 1 ? 2 : 0);
                         root.theme-mode-changed(root.theme-mode);
@@ -453,6 +510,8 @@ export component MainWindow inherits Window {
             open-location(idx) => { root.wp-open-location(idx); }
             remove-folder(index) => { root.wp-remove-folder(index); }
             add-folder => { root.wp-add-folder(); }
+            change-folder => { root.wp-change-folder(); }
+            context-menu(idx, x, y) => { root.wp-context-menu(idx, x, y); }
             refresh => { root.wp-refresh-store(); }
             launch-we => { root.wp-launch-we(); }
             cols-changed(cols) => { root.wp-cols-changed(cols); }
@@ -551,5 +610,77 @@ export component MainWindow inherits Window {
                 root.item-action(source, index * 1.0, "");
             }
         }
+    }
+
+    // ── 卡片右键菜单 ────────────────────────────────────────────────────
+    if root.ctx-menu-visible : Rectangle {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+
+        menu-dismiss := TouchArea {
+            clicked => { root.ctx-menu-dismiss(); }
+            pointer-event(event) => {
+                if (event.button == PointerEventButton.right && event.kind == PointerEventKind.up) {
+                    root.ctx-menu-dismiss();
+                }
+            }
+        }
+
+        menu-panel := Rectangle {
+            x: min(max(6px, root.ctx-menu-x), root.width - self.width - 6px);
+            y: min(max(6px, root.ctx-menu-y), root.height - self.height - 6px);
+            width: 184px;
+            height: root.ctx-menu-items.length * 32px + 10px;
+            background: Theme.card;
+            border-radius: 10px;
+            border-width: 1px;
+            border-color: Theme.border;
+            drop-shadow-color: Theme.shadow;
+            drop-shadow-blur: 16px;
+            drop-shadow-offset-y: 6px;
+
+            VerticalLayout {
+                x: 5px;
+                y: 5px;
+                width: parent.width - 10px;
+                height: parent.height - 10px;
+                spacing: 2px;
+
+                for item[index] in root.ctx-menu-items : Rectangle {
+                    height: 30px;
+                    border-radius: 6px;
+                    background: index == root.ctx-menu-danger-index
+                        ? (item-ta.has-hover ? Theme.danger-hover : transparent)
+                        : (item-ta.has-hover ? Theme.secondary-hover : transparent);
+
+                    Text {
+                        x: 10px;
+                        width: parent.width - 20px;
+                        height: parent.height;
+                        text: item;
+                        color: index == root.ctx-menu-danger-index ? Theme.danger-text : Theme.text;
+                        font-size: 13px;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    item-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.ctx-menu-picked(index); }
+                    }
+                }
+            }
+        }
+    }
+
+    // ── 删除确认 ────────────────────────────────────────────────────────
+    if root.delete-confirm-visible : ConfirmOverlay {
+        title: root.delete-confirm-title;
+        message: root.delete-confirm-text;
+        confirm-text: "删除";
+        cancel-text: "取消";
+        danger: true;
+        confirmed(ok) => { root.delete-confirmed(ok); }
     }
 }
