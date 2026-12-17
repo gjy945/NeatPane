@@ -978,7 +978,13 @@ impl SettingsWindow {
                 if g == "category" {
                     if let Some(v) = data.find("tabFontSize") {
                         if v.is_number() {
-                            settings.category_settings_.tab_font_size = v.number as f32;
+                            let value = (v.number as f32).clamp(10.0, 22.0);
+                            settings.category_settings_.tab_font_size = value;
+                            // Categorized widgets read their tab font size from
+                            // personalization; keep both copies in sync so the
+                            // category settings slider takes effect immediately.
+                            settings.personalization_.categorized_tab_font_size = value;
+                            mark_personalization(settings);
                             settings.category_settings_dirty_ = true;
                             settings.category_settings_save_requested_ = true;
                         }
@@ -1015,12 +1021,18 @@ impl SettingsWindow {
                     if let Some(v) = data.find("restoreDefaults") {
                         if v.is_boolean() && v.boolean {
                             settings.category_settings_ = CategorySettings::defaults();
+                            settings.personalization_.categorized_tab_font_size =
+                                settings.category_settings_.tab_font_size;
+                            mark_personalization(settings);
                             settings.category_settings_dirty_ = true;
                             settings.category_settings_save_requested_ = true;
                         }
                     }
                     if settings.category_settings_dirty_ {
                         call_category_changed(settings);
+                    }
+                    if settings.personalization_dirty_ {
+                        call_personalization_changed(settings);
                     }
                     return "{\"ok\":true}".to_owned();
                 }
