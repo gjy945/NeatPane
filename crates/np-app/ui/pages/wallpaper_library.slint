@@ -6,7 +6,7 @@
 import { Theme } from "../theme.slint";
 import { AppButton, Badge, Card, SelectField, TextField, EmptyState } from "../components.slint";
 import { WallpaperItem, FolderEntry, LocalFileEntry } from "../models.slint";
-import { ScrollView } from "std-widgets.slint";
+import { ListView } from "std-widgets.slint";
 
 component SegmentButton inherits Rectangle {
     in property <string> text;
@@ -38,28 +38,59 @@ component PageButton inherits Rectangle {
     in property <bool> enabled: true;
     callback clicked();
 
-    width: value == 0 ? 24px : 32px;
-    height: 30px;
-    border-radius: 6px;
+    property <bool> ellipsis: value == 0;
+    height: 32px;
+    width: ellipsis ? 24px : Math.max(32px, label.preferred-width + 16px);
+    border-radius: 8px;
     background: active
         ? Theme.accent
-        : value == 0
-            ? transparent
-            : (ta.has-hover && enabled ? Theme.secondary-hover : Theme.secondary);
-    border-width: value != 0 && !active ? 1px : 0px;
-    border-color: Theme.border-strong;
-    opacity: enabled ? 1.0 : 0.5;
+        : (!ellipsis && enabled && ta.has-hover ? Theme.accent-soft : transparent);
+    opacity: enabled ? 1.0 : 0.45;
+    animate background { duration: 120ms; }
 
-    Text {
-        text: root.value == 0 ? "…" : "\{root.value}";
-        color: root.active ? Theme.on-accent : Theme.text-2;
+    label := Text {
+        text: root.ellipsis ? "…" : "\{root.value}";
+        color: root.active
+            ? Theme.on-accent
+            : root.ellipsis
+                ? Theme.text-2
+                : (root.enabled && ta.has-hover ? Theme.accent : Theme.text);
         font-size: 12px;
-        font-weight: root.active ? 600 : 400;
+        font-weight: root.active ? 700 : 500;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
     ta := TouchArea {
-        enabled: root.enabled && root.value != 0 && !root.active;
+        enabled: root.enabled && !root.ellipsis && !root.active;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component PagerNavButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    height: 32px;
+    width: label.preferred-width + 24px;
+    border-radius: 8px;
+    background: enabled && ta.has-hover ? Theme.accent-soft : transparent;
+    opacity: enabled ? 1.0 : 0.45;
+    animate background { duration: 120ms; }
+
+    label := Text {
+        text: root.text;
+        color: root.enabled
+            ? (ta.has-hover ? Theme.accent : Theme.text)
+            : Theme.text-2;
+        font-size: 12px;
+        font-weight: 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
@@ -69,6 +100,7 @@ component WallpaperCardView inherits Rectangle {
     in property <WallpaperItem> item;
     in property <length> card-width: 200px;
     in property <length> thumb-height: 112px;
+    in property <length> card-height: 300px;
 
     callback action(int);
     callback remove(int);
@@ -76,7 +108,7 @@ component WallpaperCardView inherits Rectangle {
     callback context-menu(int, length, length);
 
     width: card-width;
-    height: content.height;
+    height: root.card-height;
     border-radius: Theme.radius-card;
     background: Theme.card;
     border-width: 1px;
@@ -188,6 +220,7 @@ component WallpaperCardView inherits Rectangle {
         }
 
         HorizontalLayout {
+            height: 26px;
             spacing: 6px;
             cross-axis-alignment: center;
             Text {
@@ -254,6 +287,7 @@ export component WallpaperLibraryPage inherits Rectangle {
     in property <int> page-count: 1;
     in property <[int]> page-buttons;
     in property <bool> loading: false;
+    property <string> page-input: "";
     in property <bool> scanning: false;
     in property <string> grid-state: "";
     in property <bool> grid-loading: false;
@@ -264,6 +298,7 @@ export component WallpaperLibraryPage inherits Rectangle {
     callback provider-changed(int);
     callback sort-changed(int);
     callback page-changed(int);
+    callback page-jump(string);
     callback card-action(int, int);
     callback remove(int);
     callback open-location(int);
@@ -283,10 +318,11 @@ export component WallpaperLibraryPage inherits Rectangle {
 
     property <length> card-width: (root.width - 56px - 14px * (root.cols - 1)) / root.cols;
     property <length> thumb-height: root.card-width * 9 / 16;
+    property <length> card-height: root.thumb-height + 118px;
 
     VerticalLayout {
         padding-top: 18px;
-        padding-bottom: 18px;
+        padding-bottom: 12px;
         padding-left: 24px;
         padding-right: 24px;
         spacing: 14px;
@@ -571,16 +607,20 @@ export component WallpaperLibraryPage inherits Rectangle {
         }
 
         // ── 卡片网格 ────────────────────────────────────────────────
-        grid-scroll := ScrollView {
+        grid-scroll := ListView {
             vertical-stretch: 1;
             horizontal-scrollbar-policy: always-off;
+            content-height: root.row-index.length * (root.card-height + 14px);
 
-            VerticalLayout {
-                alignment: start;
-                spacing: 14px;
-                padding-bottom: 18px;
+            for row-idx in root.row-index : Rectangle {
+                height: root.card-height + 14px;
+                background: transparent;
 
-                for row-idx in root.row-index : HorizontalLayout {
+                HorizontalLayout {
+                    x: 0;
+                    y: 0;
+                    width: parent.width;
+                    height: root.card-height;
                     spacing: 14px;
                     alignment: start;
 
@@ -590,6 +630,7 @@ export component WallpaperLibraryPage inherits Rectangle {
                             && root.cards[row-idx * root.cols + Math.min(slot, root.cols - 1)].idx >= 0;
                         card-width: root.card-width;
                         thumb-height: root.thumb-height;
+                        card-height: root.card-height;
                         item: root.cards[row-idx * root.cols + Math.min(slot, root.cols - 1)];
                         action(idx) => { root.card-action(idx, card.item.kind); }
                         remove(idx) => { root.remove(idx); }
@@ -597,45 +638,72 @@ export component WallpaperLibraryPage inherits Rectangle {
                         context-menu(idx, x, y) => { root.context-menu(idx, x, y); }
                     }
                 }
-
             }
         }
 
         // ── 分页器 ──────────────────────────────────────────────────
         if root.page-count > 1 : HorizontalLayout {
-            height: 30px;
+            height: 34px;
+            padding-top: 2px;
             alignment: center;
-            spacing: 6px;
+            spacing: 16px;
 
-            AppButton {
-                text: "‹ 上一页";
-                variant: "secondary";
-                compact: true;
-                enabled: root.page > 1 && !root.loading;
-                clicked => { root.page-changed(root.page - 1); }
-            }
-            for value in root.page-buttons : PageButton {
-                value: value;
-                active: value == root.page && value != 0;
-                enabled: !root.loading;
-                clicked => {
-                    if value != 0 && value != root.page {
-                        root.page-changed(value);
+            HorizontalLayout {
+                alignment: center;
+                spacing: 6px;
+
+                PagerNavButton {
+                    text: "← 上一页";
+                    enabled: root.page > 1 && !root.loading;
+                    clicked => { root.page-changed(root.page - 1); }
+                }
+                for value in root.page-buttons : PageButton {
+                    value: value;
+                    active: value == root.page && value != 0;
+                    enabled: !root.loading;
+                    clicked => {
+                        if value != 0 && value != root.page {
+                            root.page-changed(value);
+                        }
                     }
                 }
+                PagerNavButton {
+                    text: "下一页 →";
+                    enabled: root.page < root.page-count && !root.loading;
+                    clicked => { root.page-changed(root.page + 1); }
+                }
             }
-            AppButton {
-                text: "下一页 ›";
-                variant: "secondary";
-                compact: true;
-                enabled: root.page < root.page-count && !root.loading;
-                clicked => { root.page-changed(root.page + 1); }
-            }
+
             Text {
                 text: "第 \{root.page} / \{root.page-count} 页";
                 color: Theme.text-2;
                 font-size: 12px;
                 vertical-alignment: center;
+            }
+
+            HorizontalLayout {
+                alignment: center;
+                spacing: 6px;
+
+                TextField {
+                    width: 68px;
+                    min-field-width: 68px;
+                    placeholder: "页码";
+                    text <=> root.page-input;
+                    enabled: root.page-count > 1 && !root.loading;
+                    accepted(v) => {
+                        root.page-jump(v);
+                        root.page-input = "";
+                    }
+                }
+                PagerNavButton {
+                    text: "跳转";
+                    enabled: root.page-count > 1 && !root.loading;
+                    clicked => {
+                        root.page-jump(root.page-input);
+                        root.page-input = "";
+                    }
+                }
             }
         }
     }

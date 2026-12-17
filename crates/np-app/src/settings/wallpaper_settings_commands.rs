@@ -1691,7 +1691,7 @@ impl SettingsWindow {
                 };
                 let provider = text("provider");
                 let provider = if provider.is_empty() {
-                    "wallhaven".to_owned()
+                    "sucrose".to_owned()
                 } else {
                     provider
                 };

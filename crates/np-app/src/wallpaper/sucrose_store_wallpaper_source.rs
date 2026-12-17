@@ -660,9 +660,16 @@ impl SucroseStoreWallpaperSource {
                 index_text = bytes;
             }
             // Backend marker mismatch (cache from the other backend) ->
-            // discard and fetch again.
+            // discard and fetch again. The raw soferity Store.json has no
+            // "backend" field, so accept its "Categories" object as well.
             let mark = format!("\"backend\":\"{}\"", backend_mark);
-            if !String::from_utf8_lossy(&index_text).contains(&mark) {
+            let text = String::from_utf8_lossy(&index_text);
+            let accepted = if backend_mark == "soferity" {
+                text.contains(&mark) || text.contains("\"Categories\"")
+            } else {
+                text.contains(&mark)
+            };
+            if !accepted {
                 index_text.clear();
             }
         }
@@ -719,7 +726,7 @@ impl SucroseStoreWallpaperSource {
     /// Soferity index (`Store.json`).
     fn load_index_soferity(&self) -> bool {
         let mut index_text =
-            self.read_cached_index("\"backend\":\"soferity\"", None);
+            self.read_cached_index("\"backend\":\"soferity\"", Some("\"Categories\""));
         if index_text.is_empty() {
             let mut downloaded = Vec::new();
             let mut err = String::new();

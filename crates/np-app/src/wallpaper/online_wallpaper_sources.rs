@@ -396,7 +396,7 @@ fn query_sucrose(
         .filter(|entry| search.is_empty() || entry.title.to_ascii_lowercase().contains(&search))
         .collect();
     let total = matched.len() as i32;
-    let limit = 60i32;
+    let limit = 24i32;
     let offset = ((query.page.max(1) - 1) * limit) as usize;
     let items: Vec<OnlineItem> = matched
         .iter()

@@ -156,7 +156,7 @@ export component MainWindow inherits Window {
     // ── 壁纸库 ──────────────────────────────────────────────────────────
     in property <[WallpaperItem]> wallpaper-cards;
     in property <[int]> wp-row-index;
-    in property <[int]> wp-slot-index: [0, 1, 2, 3, 4];
+    in property <[int]> wp-slot-index: [0, 1, 2, 3];
     in-out property <int> wp-source: 0;
     in-out property <string> wp-search: "";
     in-out property <[string]> wp-categories;
@@ -221,6 +221,7 @@ export component MainWindow inherits Window {
     callback wp-provider-changed(int);
     callback wp-sort-changed(int);
     callback wp-page-changed(int);
+    callback wp-page-jump(string);
     callback wp-card-action(int, int);
     callback wp-delete(int);
     callback wp-open-location(int);
@@ -528,6 +529,7 @@ export component MainWindow inherits Window {
             provider-changed(v) => { root.wp-provider-changed(v); }
             sort-changed(v) => { root.wp-sort-changed(v); }
             page-changed(v) => { root.wp-page-changed(v); }
+            page-jump(v) => { root.wp-page-jump(v); }
             card-action(idx, kind) => { root.wp-card-action(idx, kind); }
             remove(idx) => { root.wp-delete(idx); }
             open-location(idx) => { root.wp-open-location(idx); }

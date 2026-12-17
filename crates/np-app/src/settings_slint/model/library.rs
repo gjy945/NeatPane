@@ -414,6 +414,23 @@ pub(crate) fn handle_wp_page(ui: &MainWindow, ctx: &Rc<UiContext>, page: i32) {
     load_library(ui, ctx, true);
 }
 
+pub(crate) fn handle_wp_page_jump(ui: &MainWindow, ctx: &Rc<UiContext>, text: SharedString) {
+    let text = text.trim();
+    let Ok(page) = text.parse::<i32>() else {
+        super::toast(ui, "请输入有效页码");
+        return;
+    };
+    let pages = {
+        let state = ctx.state.borrow();
+        page_count_of(&state.library)
+    };
+    if page < 1 || page > pages {
+        super::toast(ui, &format!("页码超出范围（1 - {pages}）"));
+        return;
+    }
+    handle_wp_page(ui, ctx, page);
+}
+
 pub(crate) fn handle_wp_add_folder(ui: &MainWindow, ctx: &Rc<UiContext>) {
     request(ui, ctx, "wallpaper.folder", "{}", |_ui, _ctx, _| {});
 }

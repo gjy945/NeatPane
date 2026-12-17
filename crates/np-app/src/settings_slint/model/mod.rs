@@ -25,7 +25,7 @@ use crate::json_value::{parse_json, JsonValue};
 // ── 常量 ─────────────────────────────────────────────────────────────────
 
 /// 壁纸库每页条数（与 Web 设置页一致）。
-pub(super) const PAGE_SIZE: i32 = 60;
+pub(super) const PAGE_SIZE: i32 = 24;
 
 /// 壁纸播放规则：(设置键, 文案)。
 pub(super) const RULE_KEYS: [(&str, &str); 8] = [
@@ -126,7 +126,7 @@ impl Default for LibraryState {
             category: String::new(),
             categories: Vec::new(),
             category_labels: Vec::new(),
-            online_provider: "wallhaven".to_owned(),
+            online_provider: "sucrose".to_owned(),
             online_providers: Vec::new(),
             online_sorts: Vec::new(),
             online_sort: String::new(),
@@ -343,6 +343,19 @@ pub(super) fn boot(ui: &MainWindow, ctx: &Rc<UiContext>) {
 
 
 pub(super) fn on_image_ready(_ui: &MainWindow, ctx: &Rc<UiContext>, key: &str, path: &str) {
+    // Skip decoding when the thumbnail belongs to a page that is no longer
+    // displayed; otherwise stale downloads would block the UI thread.
+    let wanted = {
+        let state = ctx.state.borrow();
+        state
+            .library
+            .cells
+            .iter()
+            .any(|cell| cell.thumb_url == key && !cell.has_thumb)
+    };
+    if !wanted {
+        return;
+    }
     let Some(image) = load_image_scaled(path) else {
         return;
     };
