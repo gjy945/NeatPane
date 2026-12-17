@@ -307,8 +307,7 @@ pub(crate) fn provider_sorts(provider: &str) -> Vec<(&'static str, &'static str)
         ],
         PROVIDER_UNSPLASH => vec![
             ("latest", "最新"),
-            ("popular", "最热"),
-            ("oldest", "最早"),
+            ("popular", "最热 / 相关"),
         ],
         PROVIDER_WIKIMEDIA => vec![
             ("relevance", "相关度"),
@@ -550,33 +549,24 @@ fn query_unsplash(query: &OnlineQuery, config: &OnlineConfig) -> OnlinePage {
         };
     }
     let page = query.page.max(1);
-    let search = query.search.trim();
-    let order_by = match query.sort.as_str() {
-        "popular" => {
-            if search.is_empty() {
-                "popular"
-            } else {
-                "relevant"
-            }
-        }
-        "oldest" if search.is_empty() => "oldest",
-        "oldest" => "relevant",
-        _ => "latest",
-    };
-    let url = if search.is_empty() {
-        format!(
-            "https://api.unsplash.com/photos?order_by={}&page={}&per_page={}&content_filter=high",
-            order_by, page, PAGE_SIZE_UNSPLASH
-        )
+    let mut search = query.search.trim().to_owned();
+    if search.is_empty() {
+        search = "wallpaper".to_owned();
+    }
+    // The /photos feed ignores order_by, so always use search: "latest" sorts
+    // by upload time while "relevant" surfaces the most liked/popular matches.
+    let order_by = if query.sort == "latest" {
+        "latest"
     } else {
-        format!(
-            "https://api.unsplash.com/search/photos?query={}&order_by={}&page={}&per_page={}&content_filter=high",
-            percent_encode(search),
-            order_by,
-            page,
-            PAGE_SIZE_UNSPLASH
-        )
+        "relevant"
     };
+    let url = format!(
+        "https://api.unsplash.com/search/photos?query={}&order_by={}&page={}&per_page={}&content_filter=high",
+        percent_encode(&search),
+        order_by,
+        page,
+        PAGE_SIZE_UNSPLASH
+    );
     let auth = format!("Client-ID {}", key);
     let root = match fetch_json(&url, &[("Authorization", auth.as_str())]) {
         Ok(value) => value,
@@ -594,22 +584,12 @@ fn query_unsplash(query: &OnlineQuery, config: &OnlineConfig) -> OnlinePage {
             ..Default::default()
         };
     }
-    let (entries, total, has_more) = if search.is_empty() {
-        let entries = root.array.clone();
-        let has_more = entries.len() as i32 >= PAGE_SIZE_UNSPLASH;
-        let total = (page - 1) * PAGE_SIZE_UNSPLASH
-            + entries.len() as i32
-            + if has_more { PAGE_SIZE_UNSPLASH } else { 0 };
-        (entries, total, has_more)
-    } else {
-        let entries = root
-            .find("results")
-            .map(|value| value.array.clone())
-            .unwrap_or_default();
-        let total = json_number(&root, "total") as i32;
-        let total_pages = json_number(&root, "total_pages") as i32;
-        (entries, total, page < total_pages)
-    };
+    let entries = root
+        .find("results")
+        .map(|value| value.array.clone())
+        .unwrap_or_default();
+    let total = json_number(&root, "total") as i32;
+    let total_pages = json_number(&root, "total_pages") as i32;
     let mut items = Vec::new();
     for entry in &entries {
         let id = json_string(entry, "id");
@@ -651,7 +631,7 @@ fn query_unsplash(query: &OnlineQuery, config: &OnlineConfig) -> OnlinePage {
     OnlinePage {
         items,
         total,
-        has_more,
+        has_more: page < total_pages,
         categories: Vec::new(),
         error: String::new(),
     }

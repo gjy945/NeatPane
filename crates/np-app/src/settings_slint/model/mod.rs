@@ -125,7 +125,7 @@ impl Default for LibraryState {
             category: String::new(),
             categories: Vec::new(),
             category_labels: Vec::new(),
-            online_provider: "sucrose".to_owned(),
+            online_provider: "wallhaven".to_owned(),
             online_providers: Vec::new(),
             online_sorts: Vec::new(),
             online_sort: String::new(),
