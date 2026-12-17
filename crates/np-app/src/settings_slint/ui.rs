@@ -77,6 +77,8 @@ pub(super) fn run_ui(host: HWND, rx: Receiver<UiEvent>, tx: Sender<UiEvent>) {
                         activate(&ui);
                         #[cfg(windows)]
                         apply_native_window_icon();
+                        #[cfg(windows)]
+                        install_activation_hook(&ui);
                     }
                 }
                 Ok(UiEvent::Quit) => {
@@ -108,6 +110,7 @@ pub(super) fn run_ui(host: HWND, rx: Receiver<UiEvent>, tx: Sender<UiEvent>) {
         // winit may create the HWND just after show(); retry once the first
         // frame of the event loop has run.
         Timer::single_shot(Duration::from_millis(100), apply_native_window_icon);
+        install_activation_hook(&ui);
     }
     // The first frame may resize the window (DPI / layout), so re-center once
     // the final size is known; otherwise the footer can fall off-screen.
@@ -245,6 +248,58 @@ fn activate(ui: &MainWindow) {
                 let _ = windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(hwnd);
             }
         }
+    }
+}
+
+/// Watch the Slint window for activation so the local wallpaper library can
+/// reflect files added or removed outside the app (for example in Explorer).
+#[cfg(windows)]
+fn install_activation_hook(ui: &MainWindow) {
+    use raw_window_handle::HasWindowHandle;
+    use std::cell::Cell;
+    use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+    use windows::Win32::UI::Shell::SetWindowSubclass;
+    use windows::Win32::UI::WindowsAndMessaging::WM_ACTIVATE;
+
+    thread_local! {
+        static HOOKED: Cell<isize> = const { Cell::new(0) };
+    }
+
+    unsafe extern "system" fn activation_proc(
+        hwnd: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+        _subclass_id: usize,
+        _ref_data: usize,
+    ) -> LRESULT {
+        if message == WM_ACTIVATE && (wparam.0 & 0xFFFF) != 0 {
+            crate::settings_slint::post_event_to_ui("settings.activated", "{}");
+        }
+        unsafe { windows::Win32::UI::Shell::DefSubclassProc(hwnd, message, wparam, lparam) }
+    }
+
+    let window_handle = ui.window().window_handle();
+    let Ok(handle) = window_handle.window_handle() else {
+        return;
+    };
+    let raw_window_handle::RawWindowHandle::Win32(win32) = handle.as_raw() else {
+        return;
+    };
+    let hwnd = HWND(win32.hwnd.get() as *mut std::ffi::c_void);
+    let hwnd_value = hwnd.0 as isize;
+    if HOOKED.with(|hooked| {
+        if hooked.get() == hwnd_value {
+            true
+        } else {
+            hooked.set(hwnd_value);
+            false
+        }
+    }) {
+        return;
+    }
+    unsafe {
+        let _ = SetWindowSubclass(hwnd, Some(activation_proc), 0x4E50, 0);
     }
 }
 

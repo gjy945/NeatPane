@@ -269,9 +269,8 @@ pub(crate) fn handle_wp_refresh_store(ui: &MainWindow, ctx: &Rc<UiContext>) {
     }
     super::toast(ui, "正在刷新…");
     if source == 0 {
-        request(ui, ctx, "wallpaper.folders", "{}", |ui, ctx, _| {
+        request(ui, ctx, "wallpaper.rescanLocal", "{}", |ui, ctx, _| {
             super::refresh_folders(ui, ctx);
-            load_library(ui, ctx, true);
         });
     } else {
         load_library(ui, ctx, true);
@@ -484,10 +483,16 @@ pub(crate) fn handle_delete_confirmed(ui: &MainWindow, ctx: &Rc<UiContext>, ok: 
         let title = pending.title.clone();
         request(ui, ctx, "wallpaper.deleteFile", &args, move |ui, ctx, result| {
             match result {
-                Ok(_) => {
-                    super::toast(ui, &format!("✅ 已删除「{title}」"));
-                    super::refresh_wallpaper_state(ui, ctx);
-                    load_library(ui, ctx, true);
+                Ok(data) => {
+                    let error = jstr(&data, "error");
+                    if !error.is_empty() {
+                        super::toast(ui, &format!("⚠ {error}"));
+                    } else {
+                        super::toast(ui, &format!("✅ 已删除「{title}」"));
+                        super::refresh_wallpaper_state(ui, ctx);
+                        super::refresh_folders(ui, ctx);
+                        load_library(ui, ctx, true);
+                    }
                 }
                 Err(error) => super::toast(ui, &format!("⚠ {error}")),
             }
@@ -1339,6 +1344,21 @@ pub(crate) fn on_library_event(ui: &MainWindow, ctx: &Rc<UiContext>, name: &str,
                     refresh_folders(ui, ctx);
                 }
                 load_library(ui, ctx, true);
+            }
+        }
+        "settings.activated" => {
+            let should_rescan = {
+                let state = ctx.state.borrow();
+                state.library.source == 0
+                    && !state.library.loading
+                    && (!state.folders.is_empty() || !state.local_files.is_empty())
+            };
+            if should_rescan {
+                request(ui, ctx, "wallpaper.rescanLocal", "{}", |ui, ctx, _| {
+                    if ctx.state.borrow().library.source == 0 {
+                        super::refresh_folders(ui, ctx);
+                    }
+                });
             }
         }
         "steamPath.saved" => {

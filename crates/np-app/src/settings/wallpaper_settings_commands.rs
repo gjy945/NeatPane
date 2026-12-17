@@ -1037,15 +1037,69 @@ impl SettingsWindow {
             }),
         );
 
+        // ── wallpaper.rescanLocal ─────────────────────────────────────
+        ui.register_command(
+            "wallpaper.rescanLocal",
+            Box::new(move |_args| {
+                let settings = unsafe { &mut *this };
+                if settings.web_scan_running_local_.load(Ordering::SeqCst) {
+                    return "{}".to_owned();
+                }
+                settings.ensure_wallpaper_folders_loaded();
+                settings
+                    .wallpaper_items_
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .clear();
+                settings
+                    .web_scan_running_local_
+                    .store(true, Ordering::SeqCst);
+                settings
+                    .web_scan_triggered_local_
+                    .store(true, Ordering::SeqCst);
+                if let Some(handle) = settings.wallpaper_scan_thread_.take() {
+                    let _ = handle.join();
+                }
+                let folders = settings.wallpaper_folders_.clone();
+                let closing = settings.settings_closing_.clone();
+                let items_sink = settings.wallpaper_items_.clone();
+                let running_flag = settings.web_scan_running_local_.clone();
+                let hwnd_raw = settings.hwnd_.0 as isize;
+                settings.wallpaper_scan_thread_ = Some(thread::spawn(move || {
+                    if closing.load(Ordering::SeqCst) {
+                        running_flag.store(false, Ordering::SeqCst);
+                        return;
+                    }
+                    let mut source = LocalFolderWallpaperSource::new(&folders);
+                    let items = source.scan();
+                    if closing.load(Ordering::SeqCst) {
+                        running_flag.store(false, Ordering::SeqCst);
+                        return;
+                    }
+                    write_diagnostic_log_entry(
+                        &format!("[webui] scan finished (local), items={}", items.len()),
+                        DiagnosticLogLevel::Info,
+                    );
+                    *items_sink
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner()) = items;
+                    running_flag.store(false, Ordering::SeqCst);
+                    let hwnd = HWND(hwnd_raw as *mut c_void);
+                    post_settings_event(hwnd, "scan.done", "{\"source\":\"local\"}".to_owned());
+                }));
+                "{}".to_owned()
+            }),
+        );
+
         // ── wallpaper.deleteFile ──────────────────────────────────────
         ui.register_command(
             "wallpaper.deleteFile",
             Box::new(move |args| {
                 let Some(path) = args.find("path") else {
-                    return json_str("missing path");
+                    return format!("{{\"error\":{}}}", json_str("缺少文件路径"));
                 };
                 if !path.is_string() {
-                    return json_str("missing path");
+                    return format!("{{\"error\":{}}}", json_str("缺少文件路径"));
                 }
                 let settings = unsafe { &mut *this };
                 settings.ensure_wallpaper_folders_loaded();
@@ -1064,22 +1118,48 @@ impl SettingsWindow {
                 });
                 let allowed = in_folder || listed_file;
                 if !allowed {
-                    return json_str("该文件不在已配置的壁纸目录中");
+                    return format!("{{\"error\":{}}}", json_str("该文件不在已配置的壁纸目录中"));
                 }
                 if !canonical.is_file() {
-                    return json_str("文件不存在或已被删除");
+                    return format!("{{\"error\":{}}}", json_str("文件不存在或已被删除"));
                 }
+                let shell_path = {
+                    let raw = canonical.to_string_lossy();
+                    if let Some(rest) = raw.strip_prefix("\\\\?\\UNC\\") {
+                        format!("\\\\{rest}")
+                    } else if let Some(rest) = raw.strip_prefix("\\\\?\\") {
+                        rest.to_owned()
+                    } else {
+                        raw.into_owned()
+                    }
+                };
                 let flags = (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI).0 as u16;
                 let request = ShellFileOperationRequest {
                     steps: vec![ShellFileOperationStep {
                         function: FO_DELETE,
-                        sources: vec![canonical.to_string_lossy().into_owned()],
+                        sources: vec![shell_path],
                         destination: String::new(),
                         flags,
                     }],
                 };
                 if !ShellFileOperationWorker::execute(&request) {
-                    return json_str("无法将文件移入回收站");
+                    write_diagnostic_log_entry(
+                        &format!("[webui] local wallpaper recycle failed: {target}"),
+                        DiagnosticLogLevel::Warning,
+                    );
+                    return format!("{{\"error\":{}}}", json_str("无法将文件移入回收站"));
+                }
+                if listed_file {
+                    settings.wallpaper_folders_.files.retain(|file| {
+                        let candidate = std::fs::canonicalize(file)
+                            .unwrap_or_else(|_| std::path::PathBuf::from(file));
+                        candidate != canonical
+                    });
+                    let config_path = get_data_file_path(wallpaper_folder_settings_default_file_name());
+                    wallpaper_folder_settings_save(
+                        &config_path.to_string_lossy(),
+                        &settings.wallpaper_folders_,
+                    );
                 }
                 settings
                     .wallpaper_items_
