@@ -50,10 +50,10 @@ impl DesktopApp {
         self.popup_animation.open(
             UiAnimationScheduler::monotonic_milliseconds().max(0.0) as u64,
         );
-        // The composition-animation overlay lands with
-        // `app_composition_animation_overlay.cpp`; until then the scheduler
-        // frame path below drives the popup animation.
-        self.ensure_ui_animation_frame();
+        if !self.start_collection_popup_composition_animation() {
+            let _ = self.update_collection_popup_composition_animation(true);
+            self.ensure_ui_animation_frame();
+        }
     }
 
     /// Legacy `InvalidateCollectionPopupAnimation`.
@@ -222,6 +222,9 @@ impl DesktopApp {
             self.finalize_close_collection_popup();
             return;
         }
+        if self.popup_animation_overlay.active {
+            self.clear_desktop_behind_composition_animation(self.popup_animation_cache_rect);
+        }
         self.popup_animation.close(
             UiAnimationScheduler::monotonic_milliseconds().max(0.0) as u64,
         );
@@ -229,7 +232,10 @@ impl DesktopApp {
             self.finalize_close_collection_popup();
             return;
         }
-        self.ensure_ui_animation_frame();
+        if !self.start_collection_popup_composition_animation() {
+            let _ = self.update_collection_popup_composition_animation(true);
+            self.ensure_ui_animation_frame();
+        }
         self.invalidate_collection_popup_animation(true);
     }
 }

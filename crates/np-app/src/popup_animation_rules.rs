@@ -1,7 +1,7 @@
 //! Port of the legacy `src/popup_animation_rules.h`.
 
-pub const OPEN_DURATION_MS: u64 = 90;
-pub const CLOSE_DURATION_MS: u64 = 90;
+pub const OPEN_DURATION_MS: u64 = 170;
+pub const CLOSE_DURATION_MS: u64 = 130;
 pub const MINIMUM_SCALE: f32 = 0.18;
 
 pub fn clamp_unit(value: f32) -> f32 {
@@ -194,14 +194,16 @@ mod tests {
         assert!(!occludes_surface(&state));
         state.open(100);
         assert!(occludes_surface(&state));
-        assert!(state.advance(145));
+        assert!(state.advance(100 + OPEN_DURATION_MS / 2));
         assert!((state.get_visual().progress - 0.5).abs() < 1e-4);
-        assert!(state.advance(190));
+        assert!(state.advance(100 + OPEN_DURATION_MS));
         assert!(!state.is_animating());
         assert_eq!(state.get_visual().progress, 1.0);
         state.close(300);
         assert!(occludes_surface(&state));
-        assert!(state.advance(390));
+        assert!(state.advance(300 + CLOSE_DURATION_MS / 2));
+        assert!((state.get_visual().progress - 0.5).abs() < 1e-4);
+        assert!(state.advance(300 + CLOSE_DURATION_MS));
         assert!(state.is_hidden());
         assert!(!occludes_surface(&state));
     }

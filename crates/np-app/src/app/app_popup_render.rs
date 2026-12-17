@@ -5,7 +5,7 @@ use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 use windows::Win32::Graphics::Direct2D::{
     ID2D1DeviceContext, ID2D1RenderTarget, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-    D2D1_DRAW_TEXT_OPTIONS_CLIP,
+    D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_INTERPOLATION_MODE_LINEAR,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_PARAGRAPH_ALIGNMENT, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT,
@@ -135,6 +135,9 @@ impl DesktopApp {
         if apply_animation && !animation.visible {
             return;
         }
+        if apply_animation && self.popup_animation_overlay.active {
+            return;
+        }
 
         let animation_applied = apply_animation && animation.progress < 1.0;
         let mut previous_transform = Matrix3x2::identity();
@@ -153,6 +156,23 @@ impl DesktopApp {
                 scale_about_origin((origin_x, origin_y), animation.scale, &previous_transform);
             // SAFETY: COM setter on a live render target.
             unsafe { context.SetTransform(&transform) };
+
+            // While the CPU fallback animates, reuse the pre-rendered popup
+            // bitmap instead of redrawing every item on each frame.
+            if !is_rect_empty_rect(&self.popup_animation_cache_rect)
+                && self.popup_animation_render_cache.draw_at(
+                    Some(context),
+                    Vector2 {
+                        X: self.popup_animation_cache_rect.left as f32,
+                        Y: self.popup_animation_cache_rect.top as f32,
+                    },
+                    D2D1_INTERPOLATION_MODE_LINEAR,
+                )
+            {
+                // SAFETY: restores the transform captured above.
+                unsafe { context.SetTransform(&previous_transform) };
+                return;
+            }
         }
 
         let popup_keys = Self::get_popup_item_keys(&widget);

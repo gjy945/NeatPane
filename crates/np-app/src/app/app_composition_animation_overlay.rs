@@ -519,8 +519,8 @@ impl DesktopApp {
                 crate::popup_animation_rules::MINIMUM_SCALE
             },
             anchor,
-            1.0,
-            1.0,
+            if opening { 0.0 } else { 1.0 },
+            if opening { 1.0 } else { 0.0 },
             duration,
         ) || !self.commit_composition_animation_frame()
         {
