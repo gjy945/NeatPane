@@ -80,6 +80,8 @@ pub(super) struct UiState {
     pub(super) widget_filter: i32,
     pub(super) layout_backups: Vec<JsonValue>,
     pub(super) full_backups: Vec<JsonValue>,
+    pub(super) backup_active_op: u64,
+    pub(super) backup_last_done_op: u64,
     pub(super) library: LibraryState,
     pub(super) pending_slider: Option<(String, f32)>,
     pub(super) cards: Option<CardModels>,
@@ -440,6 +442,9 @@ pub(super) fn on_event(ui: &MainWindow, ctx: &Rc<UiContext>, name: &str, data: &
                 format!("应用失败：{msg}")
             };
             toast(ui, &text);
+        }
+        "backup.progress" | "backup.done" => {
+            extras::on_backup_event(ui, ctx, name, &value);
         }
         _ => {
             library::on_library_event(ui, ctx, name, &value);

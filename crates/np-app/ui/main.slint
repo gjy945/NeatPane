@@ -212,6 +212,9 @@ export component MainWindow inherits Window {
     in property <string> backup-confirm-text: "";
     in property <string> backup-confirm-ok-text: "确定";
     in property <bool> backup-confirm-danger: false;
+    in property <bool> backup-busy: false;
+    in property <string> backup-status-text: "";
+    in property <int> backup-progress: -1;
 
     // ── 通用设置项事件 ──────────────────────────────────────────────────
     callback item-action(string, float, string);
@@ -486,6 +489,9 @@ export component MainWindow inherits Window {
                 layout-backups: root.layout-backups;
                 full-backups: root.full-backups;
                 backup-name <=> root.backup-name;
+                backup-busy: root.backup-busy;
+                backup-status-text: root.backup-status-text;
+                backup-progress: root.backup-progress;
                 backup-create(name) => { root.backup-create(name); }
                 backup-action(kind, id, action) => { root.backup-action(kind, id, action); }
                 open-data-folder => { root.open-data-folder(); }

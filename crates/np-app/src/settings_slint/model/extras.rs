@@ -443,6 +443,159 @@ fn finish_backup_action(
     }
 }
 
+fn backup_op_initial_text(op: &str) -> &'static str {
+    match op {
+        "full.create" => "正在创建完整备份…",
+        "full.export" => "正在导出备份…",
+        "full.restore" => "正在恢复完整备份…",
+        "full.importApply" => "正在导入备份…",
+        "full.delete" => "正在删除完整备份…",
+        _ => "正在处理备份任务…",
+    }
+}
+
+fn backup_progress_text(op: &str, stage: &str, done: usize, total: usize) -> String {
+    let base = match (op, stage) {
+        ("full.create", "copy") => "正在复制数据文件",
+        ("full.create", "hash") => "正在校验文件完整性",
+        ("full.create", "manifest") => "正在写入备份清单",
+        ("full.export", "validate") | ("full.export", "hash") => "正在校验备份",
+        ("full.export", "pack") => "正在打包归档",
+        ("full.export", "copy") => "正在准备导出数据",
+        ("full.restore", "validate") | ("full.restore", "hash") => "正在校验完整备份",
+        ("full.restore", "queue") => "正在排队应用恢复数据",
+        ("full.importApply", "extract") => "正在解压导入备份",
+        ("full.importApply", "validate") | ("full.importApply", "hash") => "正在校验导入备份",
+        ("full.importApply", "queue") => "正在排队应用导入数据",
+        ("full.delete", "delete") => "正在删除完整备份",
+        _ => "正在处理备份任务",
+    };
+    if total > 0 {
+        let done = done.min(total);
+        format!("{base}… ({done}/{total})")
+    } else {
+        format!("{base}…")
+    }
+}
+
+fn started_backup_action(
+    ui: &MainWindow,
+    ctx: &Rc<UiContext>,
+    result: Result<JsonValue, String>,
+    op: &str,
+) -> bool {
+    match action_result(result) {
+        Ok(data) => {
+            if !jbool(&data, "started") {
+                return false;
+            }
+            let op_id = jnum(&data, "opId").max(0.0) as u64;
+            let already_finished = {
+                let mut state = ctx.state.borrow_mut();
+                if state.backup_last_done_op == op_id {
+                    true
+                } else {
+                    state.backup_active_op = op_id;
+                    false
+                }
+            };
+            if !already_finished {
+                ui.set_backup_busy(true);
+                let current = ui.get_backup_status_text();
+                if current.is_empty() {
+                    ui.set_backup_status_text(SharedString::from(backup_op_initial_text(op)));
+                }
+                ui.set_backup_progress(-1);
+            }
+            true
+        }
+        Err(error) => {
+            let message = if error.is_empty() {
+                "操作失败".to_owned()
+            } else {
+                error
+            };
+            toast(ui, &format!("⚠ {message}"));
+            false
+        }
+    }
+}
+
+/// Handles progress/completion events posted by the background backup worker.
+pub(crate) fn on_backup_event(
+    ui: &MainWindow,
+    ctx: &Rc<UiContext>,
+    name: &str,
+    data: &JsonValue,
+) {
+    let op = jstr(data, "op");
+    let op_id = jnum(data, "opId").max(0.0) as u64;
+    if name == "backup.progress" {
+        let stage = jstr(data, "stage");
+        let done = jnum(data, "done").max(0.0) as usize;
+        let total = jnum(data, "total").max(0.0) as usize;
+        let text = backup_progress_text(&op, &stage, done, total);
+        let percent = if total > 0 {
+            ((done.min(total) as i64 * 100) / total as i64).clamp(0, 100) as i32
+        } else {
+            -1
+        };
+        let already_finished = ctx.state.borrow().backup_last_done_op == op_id;
+        if !already_finished {
+            ui.set_backup_busy(true);
+            ui.set_backup_status_text(SharedString::from(text));
+            ui.set_backup_progress(percent);
+        }
+        return;
+    }
+    if name != "backup.done" {
+        return;
+    }
+    {
+        let mut state = ctx.state.borrow_mut();
+        state.backup_last_done_op = op_id;
+        if state.backup_active_op == op_id {
+            state.backup_active_op = 0;
+        }
+    }
+    ui.set_backup_busy(false);
+    ui.set_backup_status_text(SharedString::default());
+    ui.set_backup_progress(-1);
+    let ok = jbool(data, "ok");
+    let restart = jbool(data, "restart");
+    if !ok {
+        let error = jstr(data, "error");
+        let message = if error.is_empty() {
+            "操作失败".to_owned()
+        } else {
+            error
+        };
+        toast(ui, &format!("⚠ {message}"));
+        refresh_backups(ui, ctx);
+        return;
+    }
+    let success = match op.as_str() {
+        "full.create" => "✅ 完整备份已创建",
+        "full.export" => "已导出备份文件",
+        "full.restore" => "已恢复完整备份，正在重启…",
+        "full.importApply" => "已导入备份，正在重启…",
+        "full.delete" => "已删除完整数据备份",
+        _ => "备份操作已完成",
+    };
+    toast(ui, success);
+    if restart {
+        request(
+            ui,
+            ctx,
+            "settings.backup",
+            "{\"action\":\"full.finishRestart\"}",
+            |_ui, _ctx, _result| {},
+        );
+    } else {
+        refresh_backups(ui, ctx);
+    }
+}
+
 pub(crate) fn handle_backup_create(
     ui: &MainWindow,
     ctx: &Rc<UiContext>,
@@ -485,17 +638,25 @@ pub(crate) fn handle_backup_action(
             });
         }
         (1, "full.create") => {
+            if ui.get_backup_busy() {
+                toast(ui, "已有备份任务正在进行，请稍候…");
+                return;
+            }
             request(
                 ui,
                 ctx,
                 "settings.backup",
                 "{\"action\":\"full.create\"}",
                 |ui, ctx, result| {
-                    finish_backup_action(ui, ctx, result, "✅ 完整备份已创建", true);
+                    started_backup_action(ui, ctx, result, "full.create");
                 },
             );
         }
         (1, "full.import") => {
+            if ui.get_backup_busy() {
+                toast(ui, "已有备份任务正在进行，请稍候…");
+                return;
+            }
             request(
                 ui,
                 ctx,
@@ -533,6 +694,10 @@ pub(crate) fn handle_backup_action(
             );
         }
         (1, "full.restore") => {
+            if ui.get_backup_busy() {
+                toast(ui, "已有备份任务正在进行，请稍候…");
+                return;
+            }
             show_backup_confirm(
                 ui,
                 PendingBackupAction::Restore(id.to_owned()),
@@ -543,8 +708,18 @@ pub(crate) fn handle_backup_action(
             );
         }
         (1, "full.export") => {
+            if ui.get_backup_busy() {
+                toast(ui, "已有备份任务正在进行，请稍候…");
+                return;
+            }
             let args = format!("{{\"action\":\"full.export\",\"id\":\"{id_json}\"}}");
-            request(ui, ctx, "settings.backup", &args, |ui, _ctx, result| {
+            request(ui, ctx, "settings.backup", &args, |ui, ctx, result| {
+                if let Ok(data) = &result {
+                    if jbool(data, "started") {
+                        started_backup_action(ui, ctx, Ok(data.clone()), "full.export");
+                        return;
+                    }
+                }
                 match action_result(result) {
                     Ok(data) => {
                         if !jbool(&data, "cancelled") {
@@ -564,6 +739,10 @@ pub(crate) fn handle_backup_action(
             });
         }
         (1, "full.delete") => {
+            if ui.get_backup_busy() {
+                toast(ui, "已有备份任务正在进行，请稍候…");
+                return;
+            }
             show_backup_confirm(
                 ui,
                 PendingBackupAction::Delete(id.to_owned()),
@@ -615,7 +794,7 @@ pub(crate) fn handle_backup_confirmed(ui: &MainWindow, ctx: &Rc<UiContext>, ok: 
                 crate::utils::json_escape_utf8(&id)
             );
             request(ui, ctx, "settings.backup", &args, |ui, ctx, result| {
-                finish_backup_action(ui, ctx, result, "已恢复完整备份，正在重启…", true);
+                started_backup_action(ui, ctx, result, "full.restore");
             });
         }
         PendingBackupAction::Delete(id) => {
@@ -624,7 +803,7 @@ pub(crate) fn handle_backup_confirmed(ui: &MainWindow, ctx: &Rc<UiContext>, ok: 
                 crate::utils::json_escape_utf8(&id)
             );
             request(ui, ctx, "settings.backup", &args, |ui, ctx, result| {
-                finish_backup_action(ui, ctx, result, "已删除完整数据备份", true);
+                started_backup_action(ui, ctx, result, "full.delete");
             });
         }
         PendingBackupAction::Import(path) => {
@@ -633,7 +812,7 @@ pub(crate) fn handle_backup_confirmed(ui: &MainWindow, ctx: &Rc<UiContext>, ok: 
                 crate::utils::json_escape_utf8(&path)
             );
             request(ui, ctx, "settings.backup", &args, |ui, ctx, result| {
-                finish_backup_action(ui, ctx, result, "已导入备份，正在重启…", true);
+                started_backup_action(ui, ctx, result, "full.importApply");
             });
         }
         PendingBackupAction::Migrate(path) => {

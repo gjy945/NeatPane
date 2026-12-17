@@ -43,6 +43,13 @@ pub struct BackupInfo {
     pub migration_rollback: bool,
 }
 
+/// Progress sink for long-running backup operations.
+///
+/// `stage` is a stable identifier (`copy`, `hash`, `pack`, `extract`,
+/// `validate`, `queue`, ...); `done` / `total` are item or byte counters and
+/// `total == 0` when the total is not known ahead of time.
+pub type BackupProgress<'a> = dyn FnMut(&str, usize, usize) + 'a;
+
 /// Result of a backup operation.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct OperationResult {
@@ -96,26 +103,61 @@ fn path_wide(path: &Path) -> Vec<u16> {
 }
 
 fn json_escape(value: &str) -> String {
-    let mut result = String::new();
+    let mut result = String::with_capacity(value.len());
     const HEX: &[u8; 16] = b"0123456789abcdef";
-    for &ch in value.as_bytes() {
+    for ch in value.chars() {
         match ch {
-            b'\\' => result.push_str("\\\\"),
-            b'"' => result.push_str("\\\""),
-            0x08 => result.push_str("\\b"),
-            0x0c => result.push_str("\\f"),
-            b'\n' => result.push_str("\\n"),
-            b'\r' => result.push_str("\\r"),
-            b'\t' => result.push_str("\\t"),
-            _ if ch < 0x20 => {
+            '\\' => result.push_str("\\\\"),
+            '"' => result.push_str("\\\""),
+            '\u{08}' => result.push_str("\\b"),
+            '\u{0c}' => result.push_str("\\f"),
+            '\n' => result.push_str("\\n"),
+            '\r' => result.push_str("\\r"),
+            '\t' => result.push_str("\\t"),
+            _ if (ch as u32) < 0x20 => {
+                let code = ch as u32;
                 result.push_str("\\u00");
-                result.push(HEX[((ch >> 4) & 0x0f) as usize] as char);
-                result.push(HEX[(ch & 0x0f) as usize] as char);
+                result.push(HEX[((code >> 4) & 0x0f) as usize] as char);
+                result.push(HEX[(code & 0x0f) as usize] as char);
             }
-            _ => result.push(ch as char),
+            _ => result.push(ch),
         }
     }
     result
+}
+
+/// Older builds escaped manifest paths byte-by-byte, turning non-ASCII UTF-8
+/// into Latin-1 mojibake. Recover those paths when the original spelling does
+/// not exist in the extracted/copied backup data but the repaired one does.
+fn repair_legacy_manifest_path(data_root: &Path, path: &str) -> String {
+    let disk_relative = path.replace('/', "\\");
+    if data_root.join(&disk_relative).exists() {
+        return path.to_owned();
+    }
+    let mut bytes = Vec::with_capacity(path.len());
+    let mut has_non_ascii = false;
+    for ch in path.chars() {
+        let code = ch as u32;
+        if code > 0xFF {
+            return path.to_owned();
+        }
+        if code >= 0x80 {
+            has_non_ascii = true;
+        }
+        bytes.push(code as u8);
+    }
+    if !has_non_ascii {
+        return path.to_owned();
+    }
+    match String::from_utf8(bytes) {
+        Ok(repaired)
+            if is_safe_archive_path(&repaired)
+                && data_root.join(repaired.replace('/', "\\")).exists() =>
+        {
+            repaired
+        }
+        _ => path.to_owned(),
+    }
 }
 
 fn timestamp_token() -> String {
@@ -266,6 +308,38 @@ fn collect_records(
     total_bytes: &mut u64,
     error: &mut String,
 ) -> Result<(), ()> {
+    collect_records_with_progress(data, records, total_bytes, error, &mut |_, _, _| {})
+}
+
+fn count_plain_files(dir: &Path) -> usize {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut count = 0usize;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if is_reparse_point(&path) {
+            continue;
+        }
+        let Ok(metadata) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if metadata.is_dir() {
+            count += count_plain_files(&path);
+        } else if metadata.is_file() {
+            count += 1;
+        }
+    }
+    count
+}
+
+fn collect_records_with_progress(
+    data: &Path,
+    records: &mut Vec<FileRecord>,
+    total_bytes: &mut u64,
+    error: &mut String,
+    progress: &mut BackupProgress,
+) -> Result<(), ()> {
     records.clear();
     *total_bytes = 0;
     let extended_data = match absolute_path(data) {
@@ -275,12 +349,17 @@ fn collect_records(
             return Err(());
         }
     };
+    let total_count = count_plain_files(&extended_data);
+    let mut seen_count = 0usize;
     fn walk(
         extended_data: &Path,
         dir: &Path,
         records: &mut Vec<FileRecord>,
         total_bytes: &mut u64,
         error: &mut String,
+        total_count: usize,
+        seen_count: &mut usize,
+        progress: &mut BackupProgress,
     ) -> Result<(), ()> {
         let entries = match fs::read_dir(dir) {
             Ok(entries) => entries,
@@ -307,7 +386,16 @@ fn collect_records(
                 Err(_) => continue,
             };
             if metadata.is_dir() {
-                walk(extended_data, &path, records, total_bytes, error)?;
+                walk(
+                    extended_data,
+                    &path,
+                    records,
+                    total_bytes,
+                    error,
+                    total_count,
+                    seen_count,
+                    progress,
+                )?;
                 continue;
             }
             if !metadata.is_file() {
@@ -331,6 +419,8 @@ fn collect_records(
                 return Err(());
             }
             *total_bytes += size;
+            *seen_count += 1;
+            progress("hash", *seen_count, total_count);
             records.push(FileRecord {
                 path: path_text,
                 size,
@@ -343,7 +433,16 @@ fn collect_records(
         }
         Ok(())
     }
-    walk(&extended_data, &extended_data, records, total_bytes, error)?;
+    walk(
+        &extended_data,
+        &extended_data,
+        records,
+        total_bytes,
+        error,
+        total_count,
+        &mut seen_count,
+        progress,
+    )?;
     records.sort_by(|left, right| left.path.as_bytes().cmp(right.path.as_bytes()));
     if records.is_empty() {
         return Err(());
@@ -493,7 +592,17 @@ fn read_manifest(path: &Path, manifest: &mut BackupManifest, error: &mut String)
             *error = "backup manifest file record fields are invalid".to_owned();
             return false;
         }
-        record.path = record_path.unwrap().string.clone();
+        let raw_path = record_path.unwrap().string.clone();
+        let data_root = path
+            .parent()
+            .map(|parent| parent.join("data"))
+            .unwrap_or_default();
+        let repaired_path = repair_legacy_manifest_path(&data_root, &raw_path);
+        if !is_safe_archive_path(&repaired_path) {
+            *error = "backup manifest file record fields are invalid".to_owned();
+            return false;
+        }
+        record.path = repaired_path;
         record.sha256 = hash.unwrap().string.to_ascii_lowercase();
         let canonical = record.path.to_ascii_lowercase();
         if !paths.insert(canonical)
@@ -526,6 +635,15 @@ fn validate_backup_directory(
     root: &Path,
     manifest: &mut BackupManifest,
     error: &mut String,
+) -> bool {
+    validate_backup_directory_with_progress(root, manifest, error, &mut |_, _, _| {})
+}
+
+fn validate_backup_directory_with_progress(
+    root: &Path,
+    manifest: &mut BackupManifest,
+    error: &mut String,
+    progress: &mut BackupProgress,
 ) -> bool {
     let data = root.join("data");
     if !looks_like_data_directory(&data) || !read_manifest(&root.join(K_MANIFEST_NAME), manifest, error)
@@ -572,7 +690,8 @@ fn validate_backup_directory(
     }
     let mut actual = Vec::new();
     let mut actual_bytes: u64 = 0;
-    if collect_records(&data, &mut actual, &mut actual_bytes, error).is_err() {
+    if collect_records_with_progress(&data, &mut actual, &mut actual_bytes, error, progress).is_err()
+    {
         return false;
     }
     if actual.len() != manifest.files.len() || actual_bytes != manifest.total_bytes {
@@ -591,7 +710,41 @@ fn validate_backup_directory(
     true
 }
 
+fn count_source_files(source_root: &Path, dir: &Path) -> usize {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut count = 0usize;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(relative) = path.strip_prefix(source_root) else {
+            continue;
+        };
+        if is_excluded_data_path(relative) || is_reparse_point(&path) {
+            continue;
+        }
+        let Ok(metadata) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if metadata.is_dir() {
+            count += count_source_files(source_root, &path);
+        } else if metadata.is_file() {
+            count += 1;
+        }
+    }
+    count
+}
+
 fn copy_data_for_backup(source: &Path, destination: &Path, error: &mut String) -> bool {
+    copy_data_for_backup_with_progress(source, destination, error, &mut |_, _, _| {})
+}
+
+fn copy_data_for_backup_with_progress(
+    source: &Path,
+    destination: &Path,
+    error: &mut String,
+    progress: &mut BackupProgress,
+) -> bool {
     if !looks_like_data_directory(source) || is_reparse_point(source) {
         *error = "source is not a valid NeatPane data directory".to_owned();
         return false;
@@ -614,7 +767,17 @@ fn copy_data_for_backup(source: &Path, destination: &Path, error: &mut String) -
         *error = format!("cannot create backup data directory: {err}");
         return false;
     }
-    fn copy_dir(source_root: &Path, dir: &Path, target_root: &Path, error: &mut String) -> bool {
+    let total_count = count_source_files(&extended_source, &extended_source);
+    let mut copied_count = 0usize;
+    fn copy_dir(
+        source_root: &Path,
+        dir: &Path,
+        target_root: &Path,
+        error: &mut String,
+        total_count: usize,
+        copied_count: &mut usize,
+        progress: &mut BackupProgress,
+    ) -> bool {
         let entries = match fs::read_dir(dir) {
             Ok(entries) => entries,
             Err(err) => {
@@ -662,7 +825,15 @@ fn copy_data_for_backup(source: &Path, destination: &Path, error: &mut String) -
                     *error = format!("cannot copy backup data: {err}");
                     return false;
                 }
-                if !copy_dir(source_root, &path, target_root, error) {
+                if !copy_dir(
+                    source_root,
+                    &path,
+                    target_root,
+                    error,
+                    total_count,
+                    copied_count,
+                    progress,
+                ) {
                     return false;
                 }
             } else if metadata.is_file() {
@@ -680,6 +851,8 @@ fn copy_data_for_backup(source: &Path, destination: &Path, error: &mut String) -
                     *error = format!("cannot copy backup data: {err}");
                     return false;
                 }
+                *copied_count += 1;
+                progress("copy", *copied_count, total_count);
             } else {
                 *error = "backup source contains an unsupported file type".to_owned();
                 return false;
@@ -687,7 +860,15 @@ fn copy_data_for_backup(source: &Path, destination: &Path, error: &mut String) -
         }
         true
     }
-    copy_dir(&extended_source, &extended_source, &extended_destination, error)
+    copy_dir(
+        &extended_source,
+        &extended_source,
+        &extended_destination,
+        error,
+        total_count,
+        &mut copied_count,
+        progress,
+    )
 }
 
 fn build_backup_directory(
@@ -699,8 +880,30 @@ fn build_backup_directory(
     info: &mut BackupInfo,
     error: &mut String,
 ) -> bool {
+    build_backup_directory_with_progress(
+        source_data,
+        destination,
+        id,
+        host_version,
+        source_type,
+        info,
+        error,
+        &mut |_, _, _| {},
+    )
+}
+
+fn build_backup_directory_with_progress(
+    source_data: &Path,
+    destination: &Path,
+    id: &str,
+    host_version: &str,
+    source_type: &str,
+    info: &mut BackupInfo,
+    error: &mut String,
+    progress: &mut BackupProgress,
+) -> bool {
     let data_root = destination.join("data");
-    if !copy_data_for_backup(source_data, &data_root, error) {
+    if !copy_data_for_backup_with_progress(source_data, &data_root, error, progress) {
         return false;
     }
     let mut manifest = BackupManifest {
@@ -710,19 +913,23 @@ fn build_backup_directory(
         source_type: source_type.to_owned(),
         ..Default::default()
     };
-    if collect_records(
+    if collect_records_with_progress(
         &data_root,
         &mut manifest.files,
         &mut manifest.total_bytes,
         error,
+        progress,
     )
     .is_err()
-        || !write_text_file(
-            &destination.join(K_MANIFEST_NAME),
-            &manifest_json(&manifest),
-            error,
-        )
     {
+        return false;
+    }
+    progress("manifest", 0, 0);
+    if !write_text_file(
+        &destination.join(K_MANIFEST_NAME),
+        &manifest_json(&manifest),
+        error,
+    ) {
         return false;
     }
     info.id = id.to_owned();
@@ -795,6 +1002,15 @@ fn calculate_crc(path: &Path, crc: &mut u32, error: &mut String) -> bool {
 }
 
 fn write_store_zip(root: &Path, output: &Path, error: &mut String) -> bool {
+    write_store_zip_with_progress(root, output, error, &mut |_, _, _| {})
+}
+
+fn write_store_zip_with_progress(
+    root: &Path,
+    output: &Path,
+    error: &mut String,
+    progress: &mut BackupProgress,
+) -> bool {
     let extended_root = match absolute_path(root) {
         Ok(path) => path,
         Err(err) => {
@@ -852,11 +1068,9 @@ fn write_store_zip(root: &Path, output: &Path, error: &mut String) -> bool {
                 }
             };
             let size = metadata.len();
-            let mut crc = 0u32;
             if !is_safe_archive_path(&item_path)
                 || size > u64::from(u32::MAX)
                 || *archive_payload > K_MAX_ARCHIVE_BYTES - size
-                || !calculate_crc(&path, &mut crc, error)
             {
                 if error.is_empty() {
                     *error = "backup archive exceeds ZIP32 limits".to_owned();
@@ -868,7 +1082,7 @@ fn write_store_zip(root: &Path, output: &Path, error: &mut String) -> bool {
                 path: item_path,
                 source: path,
                 size,
-                crc,
+                crc: 0,
                 offset: 0,
             });
             if items.len() > K_MAX_FILES {
@@ -886,6 +1100,15 @@ fn write_store_zip(root: &Path, output: &Path, error: &mut String) -> bool {
         return false;
     }
     items.sort_by(|left, right| left.path.as_bytes().cmp(right.path.as_bytes()));
+    let total_items = items.len();
+    for (index, item) in items.iter_mut().enumerate() {
+        let mut crc = 0u32;
+        if !calculate_crc(&item.source, &mut crc, error) {
+            return false;
+        }
+        item.crc = crc;
+        progress("pack", index + 1, total_items);
+    }
 
     let extended_output = match absolute_path(output) {
         Ok(path) => path,
@@ -1052,6 +1275,15 @@ fn read_exact_count(reader: &mut File, buffer: &mut [u8]) -> std::io::Result<usi
 }
 
 fn extract_store_zip(archive_path: &Path, destination: &Path, error: &mut String) -> bool {
+    extract_store_zip_with_progress(archive_path, destination, error, &mut |_, _, _| {})
+}
+
+fn extract_store_zip_with_progress(
+    archive_path: &Path,
+    destination: &Path,
+    error: &mut String,
+    progress: &mut BackupProgress,
+) -> bool {
     let extended_archive = match absolute_path(archive_path) {
         Ok(path) => path,
         Err(_) => {
@@ -1194,6 +1426,7 @@ fn extract_store_zip(archive_path: &Path, destination: &Path, error: &mut String
         }
         file_count += 1;
         total_bytes += u64::from(uncompressed_size);
+        progress("extract", total_bytes.min(archive_size) as usize, archive_size as usize);
         if file_count > K_MAX_FILES {
             *error = "backup archive contains too many files".to_owned();
             return false;
@@ -1413,6 +1646,10 @@ impl FullDataBackupManager {
     }
 
     pub fn create(&self) -> OperationResult {
+        self.create_with_progress(&mut |_, _, _| {})
+    }
+
+    pub fn create_with_progress(&self, progress: &mut BackupProgress) -> OperationResult {
         let mut result = OperationResult::default();
         let token = timestamp_token();
         let staging = self.backup_root.join(format!(".staging-{token}"));
@@ -1422,7 +1659,7 @@ impl FullDataBackupManager {
             return result;
         }
         let mut info = BackupInfo::default();
-        if !build_backup_directory(
+        if !build_backup_directory_with_progress(
             &self.active_data,
             &staging,
             &token,
@@ -1430,6 +1667,7 @@ impl FullDataBackupManager {
             &self.source_type,
             &mut info,
             &mut result.error,
+            progress,
         ) {
             let _ = remove_tree(&staging);
             return result;
@@ -1447,6 +1685,15 @@ impl FullDataBackupManager {
     }
 
     pub fn export(&self, backup: &BackupInfo, archive: &Path) -> OperationResult {
+        self.export_with_progress(backup, archive, &mut |_, _, _| {})
+    }
+
+    pub fn export_with_progress(
+        &self,
+        backup: &BackupInfo,
+        archive: &Path,
+        progress: &mut BackupProgress,
+    ) -> OperationResult {
         let mut result = OperationResult::default();
         if archive.as_os_str().is_empty() {
             result.error = "backup archive path is empty".to_owned();
@@ -1470,7 +1717,7 @@ impl FullDataBackupManager {
                 .join("BackupExport")
                 .join(&token);
             let mut generated = BackupInfo::default();
-            if !build_backup_directory(
+            if !build_backup_directory_with_progress(
                 &backup.data,
                 &temporary_root,
                 &token,
@@ -1478,6 +1725,7 @@ impl FullDataBackupManager {
                 "migration",
                 &mut generated,
                 &mut result.error,
+                progress,
             ) {
                 let _ = remove_tree(&temporary_root);
                 return result;
@@ -1485,9 +1733,13 @@ impl FullDataBackupManager {
             export_root = temporary_root.clone();
         }
         let mut manifest = BackupManifest::default();
-        if !validate_backup_directory(&export_root, &mut manifest, &mut result.error)
-            || !write_store_zip(&export_root, archive, &mut result.error)
-        {
+        progress("validate", 0, 0);
+        if !validate_backup_directory_with_progress(
+            &export_root,
+            &mut manifest,
+            &mut result.error,
+            progress,
+        ) || !write_store_zip_with_progress(&export_root, archive, &mut result.error, progress) {
             if !temporary_root.as_os_str().is_empty() {
                 let _ = remove_tree(&temporary_root);
             }
@@ -1502,13 +1754,28 @@ impl FullDataBackupManager {
     }
 
     pub fn queue_restore(&self, backup: &BackupInfo) -> OperationResult {
+        self.queue_restore_with_progress(backup, &mut |_, _, _| {})
+    }
+
+    pub fn queue_restore_with_progress(
+        &self,
+        backup: &BackupInfo,
+        progress: &mut BackupProgress,
+    ) -> OperationResult {
         let mut result = OperationResult::default();
         if !backup.migration_rollback {
             let mut manifest = BackupManifest::default();
-            if !validate_backup_directory(&backup.root, &mut manifest, &mut result.error) {
+            progress("validate", 0, 0);
+            if !validate_backup_directory_with_progress(
+                &backup.root,
+                &mut manifest,
+                &mut result.error,
+                progress,
+            ) {
                 return result;
             }
         }
+        progress("queue", 0, 0);
         result = queue_data_directory(&self.state_root, &backup.data);
         if result.ok {
             result.backup = backup.clone();
@@ -1517,6 +1784,14 @@ impl FullDataBackupManager {
     }
 
     pub fn import_and_queue(&self, archive: &Path) -> OperationResult {
+        self.import_and_queue_with_progress(archive, &mut |_, _, _| {})
+    }
+
+    pub fn import_and_queue_with_progress(
+        &self,
+        archive: &Path,
+        progress: &mut BackupProgress,
+    ) -> OperationResult {
         let mut result = OperationResult::default();
         let extension = archive
             .extension()
@@ -1532,15 +1807,23 @@ impl FullDataBackupManager {
             .join("TempState")
             .join("BackupImport")
             .join(&token);
-        if !extract_store_zip(archive, &extraction, &mut result.error) {
+        progress("extract", 0, 0);
+        if !extract_store_zip_with_progress(archive, &extraction, &mut result.error, progress) {
             let _ = remove_tree(&extraction);
             return result;
         }
         let mut manifest = BackupManifest::default();
-        if !validate_backup_directory(&extraction, &mut manifest, &mut result.error) {
+        progress("validate", 0, 0);
+        if !validate_backup_directory_with_progress(
+            &extraction,
+            &mut manifest,
+            &mut result.error,
+            progress,
+        ) {
             let _ = remove_tree(&extraction);
             return result;
         }
+        progress("queue", 0, 0);
         result = queue_data_directory(&self.state_root, &extraction.join("data"));
         if result.ok {
             result.backup = manifest_to_info(&extraction, &manifest);
@@ -1605,6 +1888,14 @@ mod tests {
         )
         .unwrap();
         fs::write(active_data.join("NeatPane.log"), b"log").unwrap();
+        fs::create_dir_all(active_data.join("backups")).unwrap();
+        fs::write(
+            active_data
+                .join("backups")
+                .join("2026-12-18 00-28-35（恢复前备份）.json"),
+            b"{\"layout\":2}",
+        )
+        .unwrap();
         let state_root = root.join("state");
         let manager = FullDataBackupManager::new(
             state_root.clone(),
@@ -1614,7 +1905,7 @@ mod tests {
         );
         let created = manager.create();
         assert!(created.ok, "{}", created.error);
-        assert_eq!(created.backup.file_count, 2);
+        assert_eq!(created.backup.file_count, 3);
         assert!(!created.backup.root.join("data").join("NeatPane.log").exists());
         assert!(!created
             .backup

@@ -58,6 +58,11 @@ impl DesktopApp {
                 (*app_ptr).on_settings_reload();
             }
         }));
+        window.set_layout_restore_callback(Box::new(move || unsafe {
+            if !app_ptr.is_null() {
+                (*app_ptr).on_layout_restore();
+            }
+        }));
         window.set_exit_callback(Box::new(move || unsafe {
             if !app_ptr.is_null() {
                 (*app_ptr).request_exit();
@@ -502,6 +507,17 @@ impl DesktopApp {
                 let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);
             }
         }
+    }
+
+    fn on_layout_restore(&mut self) {
+        // The restored backup has just been copied over the on-disk layout
+        // and storage files. Reload them from disk so the runtime model and
+        // widgets actually reflect the restored snapshot.
+        self.end_drag_session();
+        self.mouse_down = false;
+        self.mouse_down_hit = None;
+        self.clear_selection();
+        self.reload_items_with_layout(true);
     }
 
     /// Legacy `LoadCategorySettingsAndApply`.

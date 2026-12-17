@@ -9,6 +9,9 @@ export component BackupSettingsPage inherits Rectangle {
     in property <[BackupEntry]> layout-backups;
     in property <[BackupEntry]> full-backups;
     in-out property <string> backup-name: "";
+    in property <bool> backup-busy: false;
+    in property <string> backup-status-text: "";
+    in property <int> backup-progress: -1;
 
     callback backup-create(string);
     callback backup-action(int, string, string);
@@ -125,18 +128,60 @@ export component BackupSettingsPage inherits Rectangle {
                             title: "完整快照备份与恢复";
                             subtitle: "包含桌面布局、系统设置、已装组件与壁纸配置";
                             AppButton {
-                                text: "创建完整备份";
+                                text: root.backup-busy ? "正在处理…" : "创建完整备份";
+                                enabled: !root.backup-busy;
                                 clicked => { root.backup-action(1, "", "full.create"); }
                             }
                             AppButton {
                                 text: "从备份文件导入";
                                 variant: "secondary";
+                                enabled: !root.backup-busy;
                                 clicked => { root.backup-action(1, "", "full.import"); }
                             }
                             AppButton {
                                 text: "打开备份文件夹";
                                 variant: "secondary";
                                 clicked => { root.backup-action(1, "", "full.openFolder"); }
+                            }
+                        }
+
+                        if root.backup-busy : Rectangle {
+                            height: 44px;
+                            border-radius: Theme.radius-control;
+                            background: Theme.inset;
+                            border-width: 1px;
+                            border-color: Theme.border;
+
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                spacing: 12px;
+                                cross-axis-alignment: center;
+
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: root.backup-status-text;
+                                    color: Theme.text;
+                                    font-size: 12px;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                if root.backup-progress >= 0 : Rectangle {
+                                    width: 140px;
+                                    height: 6px;
+                                    border-radius: 3px;
+                                    background: Theme.border;
+
+                                    Rectangle {
+                                        x: 0;
+                                        y: 0;
+                                        height: parent.height;
+                                        border-radius: 3px;
+                                        background: Theme.accent;
+                                        width: parent.width * (root.backup-progress * 1.0 / 100.0);
+                                        animate width { duration: 120ms; }
+                                    }
+                                }
                             }
                         }
 
@@ -165,12 +210,14 @@ export component BackupSettingsPage inherits Rectangle {
                                     text: "恢复";
                                     variant: "secondary";
                                     compact: true;
+                                    enabled: !root.backup-busy;
                                     clicked => { root.backup-action(1, entry.id, "full.restore"); }
                                 }
                                 AppButton {
                                     text: "导出";
                                     variant: "secondary";
                                     compact: true;
+                                    enabled: !root.backup-busy;
                                     clicked => { root.backup-action(1, entry.id, "full.export"); }
                                 }
                                 AppButton {
@@ -183,6 +230,7 @@ export component BackupSettingsPage inherits Rectangle {
                                     text: "删除";
                                     variant: "danger";
                                     compact: true;
+                                    enabled: !root.backup-busy;
                                     clicked => { root.backup-action(1, entry.id, "full.delete"); }
                                 }
                             }

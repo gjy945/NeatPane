@@ -4,6 +4,8 @@
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use windows::core::{PCWSTR, PWSTR};
 use windows::Win32::UI::Controls::Dialogs::{
@@ -115,6 +117,93 @@ fn local_make_full_backup_manager() -> FullDataBackupManager {
     )
 }
 
+static FULL_BACKUP_BUSY: AtomicBool = AtomicBool::new(false);
+static NEXT_BACKUP_OP_ID: AtomicU64 = AtomicU64::new(1);
+
+struct BackupBusyGuard {
+    armed: bool,
+}
+
+impl BackupBusyGuard {
+    fn release(mut self) {
+        self.armed = false;
+        FULL_BACKUP_BUSY.store(false, Ordering::Release);
+    }
+}
+
+impl Drop for BackupBusyGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            FULL_BACKUP_BUSY.store(false, Ordering::Release);
+        }
+    }
+}
+
+/// Runs a heavy full-data backup operation on a worker thread so the main
+/// thread (and the settings UI) stays responsive, reporting throttled progress
+/// and a final result through the Slint event channel.
+fn spawn_full_backup_operation<F>(op: &'static str, restart: bool, work: F) -> String
+where
+    F: FnOnce(&mut dyn FnMut(&str, usize, usize)) -> crate::full_data_backup::OperationResult
+        + Send
+        + 'static,
+{
+    if FULL_BACKUP_BUSY
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return "{\"error\":\"已有备份任务正在进行，请稍候\"}".to_owned();
+    }
+    let op_id = NEXT_BACKUP_OP_ID.fetch_add(1, Ordering::Relaxed);
+    let guard = BackupBusyGuard { armed: true };
+    let spawned = std::thread::Builder::new()
+        .name(format!("neatpane-backup-{op}"))
+        .spawn(move || {
+            let guard = guard;
+            let mut last_stage = String::new();
+            let mut last_emit =
+                Instant::now() - Duration::from_secs(1);
+            let mut report = |stage: &str, done: usize, total: usize| {
+                let now = Instant::now();
+                let stage_changed = stage != last_stage;
+                let completed = total > 0 && done >= total;
+                if stage_changed
+                    || completed
+                    || now.duration_since(last_emit) >= Duration::from_millis(100)
+                {
+                    let json = format!(
+                        "{{\"opId\":{op_id},\"op\":{},\"stage\":{},\"done\":{done},\"total\":{total}}}",
+                        json_str(op),
+                        json_str(stage),
+                    );
+                    crate::settings_slint::post_event_to_ui("backup.progress", &json);
+                    last_stage.clear();
+                    last_stage.push_str(stage);
+                    last_emit = now;
+                }
+            };
+            let result = work(&mut report);
+            drop(report);
+            guard.release();
+            let json = format!(
+                "{{\"opId\":{op_id},\"op\":{},\"ok\":{},\"restart\":{},\"error\":{}}}",
+                json_str(op),
+                result.ok,
+                restart,
+                json_str(&result.error),
+            );
+            crate::settings_slint::post_event_to_ui("backup.done", &json);
+        });
+    if let Err(error) = spawned {
+        FULL_BACKUP_BUSY.store(false, Ordering::Release);
+        return format!(
+            "{{\"error\":{}}}",
+            json_str(&format!("cannot start backup operation: {error}"))
+        );
+    }
+    format!("{{\"started\":true,\"opId\":{op_id}}}")
+}
+
 fn dock_position_from_int(value: i32) -> DockPosition {
     match value {
         1 => DockPosition::Top,
@@ -194,6 +283,12 @@ fn call_language_changed(settings: &mut SettingsWindow) {
 
 fn call_reload(settings: &mut SettingsWindow) {
     if let Some(callback) = settings.reload_callback_.as_mut() {
+        callback();
+    }
+}
+
+fn call_layout_restore(settings: &mut SettingsWindow) {
+    if let Some(callback) = settings.layout_restore_callback_.as_mut() {
         callback();
     }
 }
@@ -1127,7 +1222,7 @@ impl SettingsWindow {
                     };
                     let restored = settings.restore_backup(&name.string);
                     if restored {
-                        call_reload(settings);
+                        call_layout_restore(settings);
                         return "{\"ok\":true}".to_owned();
                     }
                     return "{\"error\":\"restore failed\"}".to_owned();
@@ -1144,16 +1239,10 @@ impl SettingsWindow {
                 }
 
                 if act == "full.create" {
-                    let result = local_make_full_backup_manager().create();
-                    if result.ok {
-                        return "{\"ok\":true}".to_owned();
-                    }
-                    let error = if result.error.is_empty() {
-                        "create failed".to_owned()
-                    } else {
-                        result.error
-                    };
-                    return format!("{{\"error\":{}}}", json_str(&error));
+                    let manager = local_make_full_backup_manager();
+                    return spawn_full_backup_operation("full.create", false, move |progress| {
+                        manager.create_with_progress(progress)
+                    });
                 }
 
                 if act == "full.pickImport" {
@@ -1170,16 +1259,16 @@ impl SettingsWindow {
                     let Some(path) = args.find("path").filter(|v| v.is_string()) else {
                         return "{\"error\":\"missing path\"}".to_owned();
                     };
-                    let result = local_make_full_backup_manager()
-                        .import_and_queue(std::path::Path::new(&path.string));
-                    if !result.ok {
-                        let error = if result.error.is_empty() {
-                            "import failed".to_owned()
-                        } else {
-                            result.error
-                        };
-                        return format!("{{\"error\":{}}}", json_str(&error));
-                    }
+                    let manager = local_make_full_backup_manager();
+                    let archive = std::path::PathBuf::from(&path.string);
+                    return spawn_full_backup_operation(
+                        "full.importApply",
+                        true,
+                        move |progress| manager.import_and_queue_with_progress(&archive, progress),
+                    );
+                }
+
+                if act == "full.finishRestart" {
                     settings.finish_data_replacement();
                     return "{\"ok\":true}".to_owned();
                 }
@@ -1248,30 +1337,31 @@ impl SettingsWindow {
                     for backup in full_backups {
                         if backup.id == id.string {
                             if act == "full.restore" {
-                                let result = manager.queue_restore(&backup);
-                                if !result.ok {
-                                    let error = if result.error.is_empty() {
-                                        "restore failed".to_owned()
-                                    } else {
-                                        result.error
-                                    };
-                                    return format!("{{\"error\":{}}}", json_str(&error));
-                                }
-                                settings.finish_data_replacement();
+                                let worker_manager = manager.clone();
+                                let target = backup.clone();
+                                return spawn_full_backup_operation(
+                                    "full.restore",
+                                    true,
+                                    move |progress| {
+                                        worker_manager
+                                            .queue_restore_with_progress(&target, progress)
+                                    },
+                                );
                             } else if act == "full.export" {
                                 let Some(selected) = settings.pick_backup_export_file(&backup)
                                 else {
                                     return "{\"cancelled\":true}".to_owned();
                                 };
-                                let result = manager.export(&backup, &selected);
-                                if !result.ok {
-                                    let error = if result.error.is_empty() {
-                                        "export failed".to_owned()
-                                    } else {
-                                        result.error
-                                    };
-                                    return format!("{{\"error\":{}}}", json_str(&error));
-                                }
+                                let worker_manager = manager.clone();
+                                let target = backup.clone();
+                                return spawn_full_backup_operation(
+                                    "full.export",
+                                    false,
+                                    move |progress| {
+                                        worker_manager
+                                            .export_with_progress(&target, &selected, progress)
+                                    },
+                                );
                             } else if act == "full.open" {
                                 let operation = "open"
                                     .encode_utf16()
@@ -1292,15 +1382,16 @@ impl SettingsWindow {
                                     );
                                 }
                             } else {
-                                let result = manager.delete(&backup);
-                                if !result.ok {
-                                    let error = if result.error.is_empty() {
-                                        "delete failed".to_owned()
-                                    } else {
-                                        result.error
-                                    };
-                                    return format!("{{\"error\":{}}}", json_str(&error));
-                                }
+                                let worker_manager = manager.clone();
+                                let target = backup.clone();
+                                return spawn_full_backup_operation(
+                                    "full.delete",
+                                    false,
+                                    move |progress| {
+                                        progress("delete", 0, 0);
+                                        worker_manager.delete(&target)
+                                    },
+                                );
                             }
                             return "{\"ok\":true}".to_owned();
                         }

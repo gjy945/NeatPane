@@ -553,6 +553,7 @@ pub struct SettingsWindow {
 
 
     pub(crate) reload_callback_: Option<VoidCallback>,
+    pub(crate) layout_restore_callback_: Option<VoidCallback>,
     pub(crate) exit_callback_: Option<VoidCallback>,
     pub(crate) restart_callback_: Option<VoidCallback>,
     pub(crate) invalidate_callback_: Option<VoidCallback>,
@@ -647,6 +648,7 @@ impl SettingsWindow {
             packaged_auto_start_state_known_: Cell::new(false),
             packaged_auto_start_enabled_: Cell::new(false),
             reload_callback_: None,
+            layout_restore_callback_: None,
             exit_callback_: None,
             restart_callback_: None,
             invalidate_callback_: None,
@@ -687,6 +689,10 @@ impl SettingsWindow {
 
     pub fn set_reload_callback(&mut self, callback: VoidCallback) {
         self.reload_callback_ = Some(callback);
+    }
+
+    pub fn set_layout_restore_callback(&mut self, callback: VoidCallback) {
+        self.layout_restore_callback_ = Some(callback);
     }
 
     pub fn set_exit_callback(&mut self, callback: VoidCallback) {
