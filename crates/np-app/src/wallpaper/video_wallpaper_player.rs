@@ -531,33 +531,48 @@ struct MpvApi {
 unsafe impl Send for MpvApi {}
 unsafe impl Sync for MpvApi {}
 
-static MPV_API: OnceLock<Option<MpvApi>> = OnceLock::new();
+static MPV_API: OnceLock<MpvApi> = OnceLock::new();
 
 fn ensure_mpv_loaded() -> Option<&'static MpvApi> {
-    MPV_API
-        .get_or_init(|| {
-            // SAFETY: NUL-terminated literal library name.
-            let Ok(module) = (unsafe { LoadLibraryA(PCSTR(c"mpv-2.dll".as_ptr().cast())) })
-            else {
-                write_diagnostic_log_entry(
-                    "[wallpaper] LoadLibrary mpv-2.dll FAILED",
-                    DiagnosticLogLevel::Error,
-                );
-                return None;
-            };
-            if module.0.is_null() {
-                write_diagnostic_log_entry(
-                    "[wallpaper] LoadLibrary mpv-2.dll FAILED",
-                    DiagnosticLogLevel::Error,
-                );
-                return None;
-            }
+    if let Some(api) = MPV_API.get() {
+        return Some(api);
+    }
+    // 加载失败不缓存：用户稍后补上 mpv-2.dll 后无需重启应用。
+    let api = load_mpv_api()?;
+    let _ = MPV_API.set(api);
+    MPV_API.get()
+}
+
+fn load_mpv_api() -> Option<MpvApi> {
+    {
+        // SAFETY: NUL-terminated literal library name.
+        let Ok(module) = (unsafe { LoadLibraryA(PCSTR(c"mpv-2.dll".as_ptr().cast())) })
+        else {
+            write_diagnostic_log_entry(
+                "[wallpaper] LoadLibrary mpv-2.dll FAILED",
+                DiagnosticLogLevel::Error,
+            );
+            return None;
+        };
+        if module.0.is_null() {
+            write_diagnostic_log_entry(
+                "[wallpaper] LoadLibrary mpv-2.dll FAILED",
+                DiagnosticLogLevel::Error,
+            );
+            return None;
+        }
             macro_rules! bind_required {
                 ($name:literal, $ty:ty) => {{
                     let procedure = unsafe {
                         GetProcAddress(module, PCSTR(concat!($name, "\0").as_ptr().cast()))
                     };
-                    let procedure = procedure?;
+                    let Some(procedure) = procedure else {
+                        write_diagnostic_log_entry(
+                            &format!("[wallpaper] mpv export missing: {}", $name),
+                            DiagnosticLogLevel::Error,
+                        );
+                        return None;
+                    };
                     Some(unsafe {
                         std::mem::transmute::<unsafe extern "system" fn() -> isize, $ty>(
                             procedure,
@@ -599,7 +614,7 @@ fn ensure_mpv_loaded() -> Option<&'static MpvApi> {
             )?;
             let mpv_free =
                 bind_required!("mpv_free", unsafe extern "C" fn(*mut c_void))?;
-            Some(MpvApi {
+            let api = MpvApi {
                 mpv_create,
                 mpv_initialize,
                 mpv_set_property,
@@ -610,9 +625,13 @@ fn ensure_mpv_loaded() -> Option<&'static MpvApi> {
                 mpv_wait_event,
                 mpv_request_log_messages,
                 mpv_free,
-            })
-        })
-        .as_ref()
+            };
+            write_diagnostic_log_entry(
+                "[wallpaper] mpv-2.dll loaded",
+                DiagnosticLogLevel::Info,
+            );
+            Some(api)
+        }
 }
 
 fn c_string_lossy(value: &str) -> CString {
