@@ -22,7 +22,7 @@ use windows::Win32::Graphics::DirectComposition::{
     IDCompositionDesktopDevice, IDCompositionEffectGroup, IDCompositionScaleTransform,
     IDCompositionSurface, IDCompositionTarget, IDCompositionVisual2,
 };
-use windows::Win32::Graphics::Gdi::InvalidateRect;
+use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
 use windows::Win32::Graphics::Gdi::HFONT;
 use windows::Win32::Graphics::DirectWrite::{
     IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout, DWRITE_TEXT_METRICS,
@@ -1578,7 +1578,15 @@ impl DesktopApp {
         }
         match message {
             WM_PAINT => {
-                unsafe { self.on_paint(None) };
+                // Legacy `app_message_dispatch.cpp` pairs BeginPaint/EndPaint
+                // before OnPaint. EndPaint validates the update region; without
+                // it the region stays dirty forever and Windows synthesizes a
+                // new WM_PAINT every time the queue drains, which kept an idle
+                // desktop repainting at ~130 Hz.
+                let mut paint = PAINTSTRUCT::default();
+                let _ = unsafe { BeginPaint(self.hwnd, &mut paint) };
+                let _ = unsafe { EndPaint(self.hwnd, &paint) };
+                unsafe { self.on_paint(Some(&paint.rcPaint as *const _)) };
                 LRESULT(0)
             }
             WM_SIZE => {
