@@ -40,6 +40,85 @@ fn stage_runtime_assets(manifest_dir: &Path) {
     copy_tree(&web_source, &profile_dir.join("data").join("web-settings"));
 }
 
+/// Locates the Windows SDK resource compiler. Embedding the icon is a
+/// best-effort step: machines without the SDK still build, just without the
+/// Explorer icon.
+fn find_rc_exe() -> Option<PathBuf> {
+    if let Some(rc) = std::env::var_os("RC") {
+        let path = PathBuf::from(rc);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    if let Some(program_files) = std::env::var_os("ProgramFiles(x86)") {
+        let bin = Path::new(&program_files)
+            .join("Windows Kits")
+            .join("10")
+            .join("bin");
+        if let Ok(entries) = std::fs::read_dir(&bin) {
+            let mut versions: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+            versions.sort();
+            for version in versions.into_iter().rev() {
+                let rc = version.join("x64").join("rc.exe");
+                if rc.is_file() {
+                    return Some(rc);
+                }
+            }
+        }
+    }
+    if let Some(path) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path) {
+            let rc = dir.join("rc.exe");
+            if rc.is_file() {
+                return Some(rc);
+            }
+        }
+    }
+    None
+}
+
+/// Compiles `assets/icons/app_icon.rc` and links the resulting `.res` into the
+/// binary so Explorer, the taskbar and Alt+Tab see the NeatPane icon even
+/// before the app calls `WM_SETICON`.
+fn embed_exe_icon(manifest_dir: &Path) {
+    let icons_dir = manifest_dir.join("assets").join("icons");
+    let rc_file = icons_dir.join("app_icon.rc");
+    println!("cargo:rerun-if-changed={}", rc_file.display());
+    println!(
+        "cargo:rerun-if-changed={}",
+        icons_dir.join("icon.ico").display()
+    );
+    println!(
+        "cargo:rerun-if-changed={}",
+        icons_dir.join("icon_small.ico").display()
+    );
+
+    let Some(rc_exe) = find_rc_exe() else {
+        println!("cargo:warning=rc.exe not found; exe icon will not be embedded");
+        return;
+    };
+    let Some(out_dir) = std::env::var_os("OUT_DIR") else {
+        return;
+    };
+    let res_file = Path::new(&out_dir).join("app_icon.res");
+    let status = std::process::Command::new(&rc_exe)
+        .current_dir(&icons_dir)
+        .arg("/nologo")
+        .arg("/fo")
+        .arg(&res_file)
+        .arg(&rc_file)
+        .status();
+    match status {
+        Ok(status) if status.success() => {
+            println!("cargo:rustc-link-arg-bins={}", res_file.display());
+        }
+        Ok(status) => println!("cargo:warning=rc.exe failed ({status}); exe icon will not be embedded"),
+        Err(error) => {
+            println!("cargo:warning=failed to run rc.exe ({error}); exe icon will not be embedded");
+        }
+    }
+}
+
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     // 设置窗口的 Slint 界面：编译期生成 Rust 代码，运行时零解析开销。
@@ -53,4 +132,5 @@ fn main() {
     println!("cargo:rustc-link-lib=advapi32");
 
     stage_runtime_assets(Path::new(&manifest_dir));
+    embed_exe_icon(Path::new(&manifest_dir));
 }

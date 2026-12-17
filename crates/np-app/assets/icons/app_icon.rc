@@ -1,0 +1,5 @@
+// NeatPane executable resources. IDs mirror the legacy resource.h.
+// 1: application icon (Explorer / taskbar fallback)
+// 2: small icon (tray)
+1 ICON "icon.ico"
+2 ICON "icon_small.ico"

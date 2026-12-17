@@ -25,12 +25,12 @@ $root = Split-Path -Parent $PSScriptRoot
 Push-Location $root
 try {
     if (-not $SkipBuild) {
-        cargo build --release -p td-app
+        cargo build --release -p np-app
         if ($LASTEXITCODE -ne 0) { throw "release build failed" }
     }
     if (-not $Version) {
         $metadata = cargo metadata --no-deps --format-version 1 | ConvertFrom-Json
-        $package = $metadata.packages | Where-Object { $_.name -eq "td-app" } | Select-Object -First 1
+        $package = $metadata.packages | Where-Object { $_.name -eq "np-app" } | Select-Object -First 1
         $Version = "$($package.version).0"
     }
 
@@ -42,7 +42,7 @@ try {
     New-Item -ItemType Directory -Force -Path (Join-Path $stage "Assets") | Out-Null
     New-Item -ItemType Directory -Force -Path $out | Out-Null
 
-    Copy-Item (Join-Path $root "target\release\neatpane.exe") (Join-Path $stage "NeatPane.exe")
+    Copy-Item (Join-Path $root "target\release\neatpane-next.exe") (Join-Path $stage "NeatPane.exe")
     if (Test-Path (Join-Path $root "widgets")) {
         Copy-Item (Join-Path $root "widgets") (Join-Path $stage "widgets") -Recurse
     }
@@ -58,6 +58,29 @@ try {
     $manifest = $manifest -replace 'Version="0\.1\.0\.0"', "Version=`"$Version`""
     [IO.File]::WriteAllText((Join-Path $stage "AppxManifest.xml"), $manifest, (New-Object System.Text.UTF8Encoding($false)))
 
+    # Tile art comes from the same icon.ico the app embeds, so the Store
+    # listing never drifts from the exe/tray branding.
+    $appIcon = [System.Drawing.Icon]::new((Join-Path $root "crates\np-app\assets\icons\icon.ico"), 256, 256)
+    $iconBitmap = $appIcon.ToBitmap()
+    # Average the icon border so wide tiles blend into the artwork instead of
+    # showing a seam against a single sampled corner.
+    $edgeR = 0; $edgeG = 0; $edgeB = 0; $edgeCount = 0
+    $last = $iconBitmap.Width - 1
+    for ($i = 0; $i -le $last; $i += 4) {
+        foreach ($pixel in @(
+            $iconBitmap.GetPixel($i, 0),
+            $iconBitmap.GetPixel($i, $last),
+            $iconBitmap.GetPixel(0, $i),
+            $iconBitmap.GetPixel($last, $i)
+        )) {
+            $edgeR += $pixel.R; $edgeG += $pixel.G; $edgeB += $pixel.B; $edgeCount++
+        }
+    }
+    $background = [System.Drawing.Color]::FromArgb(
+        [Math]::Round($edgeR / $edgeCount),
+        [Math]::Round($edgeG / $edgeCount),
+        [Math]::Round($edgeB / $edgeCount)
+    )
     $logos = @{
         "StoreLogo.png" = 50
         "Square44x44Logo.png" = 44
@@ -69,14 +92,22 @@ try {
         $height = if ($logos[$name]) { $logos[$name] } else { 150 }
         $bitmap = New-Object System.Drawing.Bitmap $width, $height
         $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
-        $graphics.Clear([System.Drawing.Color]::FromArgb(32, 36, 44))
-        $brush = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(96, 165, 250))
-        $size = [Math]::Floor([Math]::Min($width, $height) * 0.5)
-        $graphics.FillEllipse($brush, [Math]::Floor(($width - $size) / 2), [Math]::Floor(($height - $size) / 2), $size, $size)
+        $graphics.Clear($background)
+        $graphics.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+        $graphics.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+        $graphics.CompositingQuality = [System.Drawing.Drawing2D.CompositingQuality]::HighQuality
+        if ($width -eq $height) {
+            $graphics.DrawImage($iconBitmap, 0, 0, $width, $height)
+        } else {
+            $side = $height
+            $graphics.DrawImage($iconBitmap, [Math]::Floor(($width - $side) / 2), 0, $side, $side)
+        }
         $graphics.Dispose()
         $bitmap.Save((Join-Path $stage "Assets\$name"), [System.Drawing.Imaging.ImageFormat]::Png)
         $bitmap.Dispose()
     }
+    $iconBitmap.Dispose()
+    $appIcon.Dispose()
 
     $makeappx = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\makeappx.exe" -ErrorAction SilentlyContinue |
         Sort-Object FullName -Descending | Select-Object -First 1
