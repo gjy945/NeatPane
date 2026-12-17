@@ -32,8 +32,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use super::dynamic_wallpaper_host::DynamicWallpaperHost;
 use super::wallpaper_playback_settings::{
-    clamp_volume, wallpaper_playback_settings_default_file_name, wallpaper_playback_settings_load,
-    wallpaper_playback_settings_save, WallpaperPlaybackSettings,
+    clamp_volume, normalize_fps_limit, wallpaper_playback_settings_default_file_name,
+    wallpaper_playback_settings_load, wallpaper_playback_settings_save,
+    WallpaperPlaybackSettings,
 };
 use crate::data_paths::get_data_file_path;
 use crate::utils::{write_diagnostic_log_entry, DiagnosticLogLevel};
@@ -489,6 +490,7 @@ const MPV_FORMAT_DOUBLE: i32 = 5;
 const MPV_EVENT_NONE: i32 = 0;
 const MPV_EVENT_LOG_MESSAGE: i32 = 2;
 const MPV_EVENT_END_FILE: i32 = 7;
+const MPV_EVENT_FILE_LOADED: i32 = 8;
 const MPV_END_FILE_REASON_STOP: i32 = 2;
 const MPV_END_FILE_REASON_QUIT: i32 = 3;
 const MPV_LOG_LEVEL_ERROR: i32 = 20;
@@ -665,6 +667,9 @@ struct AudioPrefs {
 
 #[derive(Clone, Copy)]
 struct RulePrefs {
+    fps_limit: i32,
+    quality: i32,
+    power_saving: bool,
     pause_on_fullscreen: bool,
     pause_on_battery: bool,
     rule_focus: i32,
@@ -677,6 +682,17 @@ struct RulePrefs {
     rule_battery_saver: i32,
 }
 
+/// Render options last pushed to the mpv instance, so live preference changes
+/// only touch properties that actually changed (re-setting `vd-lavc-skipframe`
+/// needlessly reconfigures the decoder).
+#[derive(Clone, Copy, PartialEq)]
+struct AppliedRender {
+    /// Frame-rate cap expressed through the `vf` filter; 0 = no filter.
+    fps_cap: i32,
+    quality: i32,
+    power_saving: bool,
+}
+
 struct Shared {
     mpv: Mutex<MpvState>,
     playing: AtomicBool,
@@ -685,6 +701,9 @@ struct Shared {
     video_path: Mutex<String>,
     audio: Mutex<AudioPrefs>,
     rule_prefs: Mutex<RulePrefs>,
+    /// `container-fps` of the loaded file; 0 until `FILE_LOADED` reports it.
+    source_fps: Mutex<f64>,
+    applied_render: Mutex<Option<AppliedRender>>,
 }
 
 impl Shared {
@@ -715,10 +734,16 @@ impl Shared {
     }
 
     fn set_mpv_string_property(api: &MpvApi, mpv: MpvHandle, key: &str, value: &str) {
-        let key = c_property(key);
-        let value = c_string_lossy(value);
-        unsafe {
-            (api.mpv_set_property_string)(mpv, key.as_ptr(), value.as_ptr());
+        let key_c = c_property(key);
+        let value_c = c_string_lossy(value);
+        let result = unsafe {
+            (api.mpv_set_property_string)(mpv, key_c.as_ptr(), value_c.as_ptr())
+        };
+        if result < 0 {
+            write_diagnostic_log_entry(
+                &format!("[wallpaper] set {}={} failed (rc={})", key, value, result),
+                DiagnosticLogLevel::Warning,
+            );
         }
     }
 
@@ -756,13 +781,72 @@ impl Shared {
         Self::set_mpv_string_property(api, mpv, "vd-queue-max-bytes", "96MiB");
         Self::set_mpv_string_property(api, mpv, "vd-queue-max-secs", "0.25");
         Self::set_mpv_string_property(api, mpv, "vd-queue-max-samples", "3");
-        // Cheap downscalers: 4K wallpapers on a 1080p screen do not benefit
-        // from lanczos here, and the simpler shaders cut GPU time.
-        Self::set_mpv_string_property(api, mpv, "scale", "bilinear");
-        Self::set_mpv_string_property(api, mpv, "dscale", "bilinear");
-        Self::set_mpv_string_property(api, mpv, "cscale", "bilinear");
-        Self::set_mpv_string_property(api, mpv, "correct-downscaling", "no");
-        Self::set_mpv_string_property(api, mpv, "linear-downscaling", "no");
+    }
+
+    /// Applies the scaler preset for the configured render quality.
+    fn apply_render_quality(api: &MpvApi, mpv: MpvHandle, quality: i32) {
+        // Wallpapers are mostly downscaled 4K video, so bilinear is the cheap
+        // default; higher presets trade GPU time for edge sharpness.
+        let (scaler, correct) = match quality {
+            0 => ("bilinear", "no"),
+            1 => ("bicubic", "no"),
+            _ => ("lanczos", "yes"),
+        };
+        for key in ["scale", "dscale", "cscale"] {
+            Self::set_mpv_string_property(api, mpv, key, scaler);
+        }
+        Self::set_mpv_string_property(api, mpv, "correct-downscaling", correct);
+        Self::set_mpv_string_property(api, mpv, "linear-downscaling", correct);
+    }
+
+    /// Pushes the fps cap, render quality and power-saving decode mode that
+    /// match the current preferences onto `mpv`.
+    ///
+    /// - The fps cap uses mpv's lavfi `fps` filter, which only paces the
+    ///   render path; hardware decode keeps running at the source rate.
+    /// - Power saving asks the decoder to skip non-reference frames
+    ///   (`vd-lavc-skipframe=nonref`), which measurably halves hardware
+    ///   decode load at the cost of motion frame rate.
+    fn apply_render_prefs(&self, api: &MpvApi, mpv: MpvHandle) {
+        let prefs = *self.rule_prefs.lock().unwrap_or_else(|e| e.into_inner());
+        let source_fps = *self.source_fps.lock().unwrap_or_else(|e| e.into_inner());
+        let fps_cap = if prefs.fps_limit > 0
+            && source_fps > f64::from(prefs.fps_limit) + 0.5
+        {
+            prefs.fps_limit
+        } else {
+            0
+        };
+        let desired = AppliedRender {
+            fps_cap,
+            quality: prefs.quality.clamp(0, 2),
+            power_saving: prefs.power_saving,
+        };
+        let mut applied = self.applied_render.lock().unwrap_or_else(|e| e.into_inner());
+        let previous = *applied;
+        if previous == Some(desired) {
+            return;
+        }
+        if previous.map(|p| p.fps_cap) != Some(desired.fps_cap) {
+            let value = if desired.fps_cap > 0 {
+                format!("lavfi=[fps={}]", desired.fps_cap)
+            } else {
+                String::new()
+            };
+            Self::set_mpv_string_property(api, mpv, "vf", &value);
+        }
+        if previous.map(|p| p.quality) != Some(desired.quality) {
+            Self::apply_render_quality(api, mpv, desired.quality);
+        }
+        if previous.map(|p| p.power_saving) != Some(desired.power_saving) {
+            Self::set_mpv_string_property(
+                api,
+                mpv,
+                "vd-lavc-skipframe",
+                if desired.power_saving { "nonref" } else { "default" },
+            );
+        }
+        *applied = Some(desired);
     }
 
     fn loadfile(api: &MpvApi, mpv: MpvHandle, path_utf8: &CString) -> i32 {
@@ -811,6 +895,9 @@ impl Shared {
         state.handle = Some(SendMpv(mpv));
         let hwnd = HWND(hwnd_raw as *mut c_void);
         Self::configure_mpv_common(api, mpv, hwnd, false);
+        *self.source_fps.lock().unwrap_or_else(|e| e.into_inner()) = 0.0;
+        *self.applied_render.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.apply_render_prefs(api, mpv);
         if unsafe { (api.mpv_initialize)(mpv) } < 0 {
             unsafe { (api.mpv_terminate_destroy)(mpv) };
             state.handle = None;
@@ -924,6 +1011,26 @@ impl Shared {
                                         );
                                     }
                                 }
+                            } else if event_id == MPV_EVENT_FILE_LOADED {
+                                // The fps cap can only be decided once the
+                                // container reports its frame rate.
+                                let key = c_property("container-fps");
+                                let mut fps = 0f64;
+                                let ok = unsafe {
+                                    (api.mpv_get_property)(
+                                        local,
+                                        key.as_ptr(),
+                                        MPV_FORMAT_DOUBLE,
+                                        &mut fps as *mut f64 as *mut c_void,
+                                    )
+                                };
+                                if ok >= 0 && fps.is_finite() && fps > 0.0 {
+                                    *shared
+                                        .source_fps
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner()) = fps;
+                                }
+                                shared.apply_render_prefs(api, local);
                             } else if event_id == MPV_EVENT_LOG_MESSAGE {
                                 let data = unsafe { (*event).data };
                                 if !data.is_null() {
@@ -1010,6 +1117,9 @@ impl VideoWallpaperPlayer {
                     muted: false,
                 }),
                 rule_prefs: Mutex::new(RulePrefs {
+                    fps_limit: 30,
+                    quality: 0,
+                    power_saving: false,
                     pause_on_fullscreen: true,
                     pause_on_battery: true,
                     rule_focus: 0,
@@ -1021,6 +1131,8 @@ impl VideoWallpaperPlayer {
                     rule_screen_saver: 2,
                     rule_battery_saver: 2,
                 }),
+                source_fps: Mutex::new(0.0),
+                applied_render: Mutex::new(None),
             }),
             rule_thread: Mutex::new(None),
         }
@@ -1059,6 +1171,9 @@ impl VideoWallpaperPlayer {
             state.stopped_by_rule = false;
         }
         Shared::configure_mpv_common(api, mpv, hwnd_host, true);
+        *self.shared.source_fps.lock().unwrap_or_else(|e| e.into_inner()) = 0.0;
+        *self.shared.applied_render.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.shared.apply_render_prefs(api, mpv);
         let log_level = c_string_lossy("warn");
         let _ = unsafe { (api.mpv_request_log_messages)(mpv, log_level.as_ptr()) };
 
@@ -1161,11 +1276,15 @@ impl VideoWallpaperPlayer {
         self.shared.apply_mute_and_volume_locked(&state);
     }
 
-    /// Updates playback rules (Sucrose Performance priority state machine).
+    /// Updates playback performance options and rules (Sucrose Performance
+    /// priority state machine). Render options are pushed to the running mpv
+    /// instance immediately.
     #[allow(clippy::too_many_arguments)]
     pub fn apply_playback_prefs(
         &self,
-        _fps_limit: i32,
+        fps_limit: i32,
+        quality: i32,
+        power_saving: bool,
         pause_fullscreen: bool,
         pause_battery: bool,
         rule_focus: i32,
@@ -1178,6 +1297,9 @@ impl VideoWallpaperPlayer {
         rule_battery_saver: i32,
     ) {
         *self.shared.rule_prefs.lock().unwrap_or_else(|e| e.into_inner()) = RulePrefs {
+            fps_limit,
+            quality,
+            power_saving,
             pause_on_fullscreen: pause_fullscreen,
             pause_on_battery: pause_battery,
             rule_focus,
@@ -1189,6 +1311,12 @@ impl VideoWallpaperPlayer {
             rule_screen_saver,
             rule_battery_saver,
         };
+        let state = self.shared.mpv.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(mpv) = &state.handle {
+            if let Some(api) = ensure_mpv_loaded() {
+                self.shared.apply_render_prefs(api, mpv.0);
+            }
+        }
     }
 }
 
@@ -1268,6 +1396,8 @@ fn load_and_apply_prefs(player: &VideoWallpaperPlayer) {
     wallpaper_playback_settings_load(&playback_settings_path(), &mut ps);
     player.apply_playback_prefs(
         ps.fps_limit,
+        ps.quality,
+        ps.power_saving,
         ps.pause_on_fullscreen,
         ps.pause_on_battery,
         ps.rule_focus,
@@ -1465,6 +1595,8 @@ impl DynamicWallpaperManager {
     #[allow(clippy::too_many_arguments)]
     pub fn save_playback_prefs(
         fps_limit: i32,
+        quality: i32,
+        power_saving: bool,
         pause_fullscreen: bool,
         pause_battery: bool,
         rule_focus: i32,
@@ -1479,11 +1611,9 @@ impl DynamicWallpaperManager {
         let mut ps = WallpaperPlaybackSettings::default();
         let path = playback_settings_path();
         wallpaper_playback_settings_load(&path, &mut ps);
-        ps.fps_limit = if (15..=120).contains(&fps_limit) {
-            fps_limit
-        } else {
-            30
-        };
+        ps.fps_limit = normalize_fps_limit(fps_limit);
+        ps.quality = quality.clamp(0, 2);
+        ps.power_saving = power_saving;
         ps.pause_on_fullscreen = pause_fullscreen;
         ps.pause_on_battery = pause_battery;
         ps.rule_focus = rule_focus;
@@ -1499,6 +1629,8 @@ impl DynamicWallpaperManager {
         if let Some(player) = player.as_ref() {
             player.apply_playback_prefs(
                 ps.fps_limit,
+                ps.quality,
+                ps.power_saving,
                 pause_fullscreen,
                 pause_battery,
                 rule_focus,

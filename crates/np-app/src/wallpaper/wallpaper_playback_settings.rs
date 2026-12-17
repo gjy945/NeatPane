@@ -19,8 +19,14 @@ pub struct WallpaperPlaybackSettings {
     pub volume: f32,
     /// Muted flag; defaults to true.
     pub muted: bool,
-    /// Frame rate limit (15/24/30/60).
+    /// Frame rate limit in fps; 0 disables the cap. Defaults to 30.
     pub fps_limit: i32,
+    /// Render quality: 0 smooth (bilinear), 1 balanced (bicubic),
+    /// 2 high (lanczos).
+    pub quality: i32,
+    /// Decode fewer frames to save GPU (halves hardware decode load at the
+    /// cost of motion frame rate).
+    pub power_saving: bool,
     /// Pause when another application is fullscreen.
     pub pause_on_fullscreen: bool,
     /// Pause on battery.
@@ -52,6 +58,8 @@ impl Default for WallpaperPlaybackSettings {
             volume: 0.0,
             muted: true,
             fps_limit: 30,
+            quality: 0,
+            power_saving: false,
             pause_on_fullscreen: true,
             pause_on_battery: true,
             rule_focus: 0,
@@ -79,6 +87,15 @@ pub fn is_supported_video_extension(extension: &str) -> bool {
 /// Clamps volume to [0, 1].
 pub fn clamp_volume(volume: f32) -> f32 {
     volume.clamp(0.0, 1.0)
+}
+
+/// Normalizes a frame-rate cap to the values the settings UI offers;
+/// anything else means no cap.
+pub fn normalize_fps_limit(fps_limit: i32) -> i32 {
+    match fps_limit {
+        0 | 15 | 24 | 30 | 60 => fps_limit,
+        _ => 0,
+    }
 }
 
 fn append_json_string(out: &mut String, value: &str) {
@@ -141,7 +158,17 @@ pub fn wallpaper_playback_settings_load(
     }
     if let Some(value) = root.find("fpsLimit") {
         if value.is_number() {
-            settings.fps_limit = value.number as i32;
+            settings.fps_limit = normalize_fps_limit(value.number as i32);
+        }
+    }
+    if let Some(value) = root.find("quality") {
+        if value.is_number() {
+            settings.quality = (value.number as i32).clamp(0, 2);
+        }
+    }
+    if let Some(value) = root.find("powerSaving") {
+        if value.is_boolean() {
+            settings.power_saving = value.boolean;
         }
     }
     if let Some(value) = root.find("pauseOnFullscreen") {
@@ -200,6 +227,12 @@ pub fn wallpaper_playback_settings_save(
         ",\n  \"muted\": false"
     });
     json.push_str(&format!(",\n  \"fpsLimit\": {}", settings.fps_limit));
+    json.push_str(&format!(",\n  \"quality\": {}", settings.quality));
+    json.push_str(if settings.power_saving {
+        ",\n  \"powerSaving\": true"
+    } else {
+        ",\n  \"powerSaving\": false"
+    });
     json.push_str(if settings.pause_on_fullscreen {
         ",\n  \"pauseOnFullscreen\": true"
     } else {

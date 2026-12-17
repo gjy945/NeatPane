@@ -8,7 +8,8 @@ use super::super::ui::{MainWindow, UiContext};
 use super::super::{CategoryRule, SettingCard, SettingItem};
 use super::{
     bool_str, jnum, jstr, push_setting_card, request, strings, update_item_view, CardModels,
-    Registry, ROTATION_INTERVALS, ROTATION_INTERVAL_LABELS, RULE_KEYS, TASKBAR_DYNAMIC_RULES,
+    Registry, FPS_LIMIT_LABELS, FPS_LIMIT_VALUES, ROTATION_INTERVALS, ROTATION_INTERVAL_LABELS,
+    RULE_KEYS, TASKBAR_DYNAMIC_RULES,
     UiState,
 };
 use crate::json_value::JsonValue;
@@ -830,6 +831,13 @@ fn build_wallpaper(state: &UiState, registry: &mut Registry) -> Vec<SettingCard>
     let wall = &state.wall_state;
     let volume = wall.find("volume").map(|v| v.number).unwrap_or(0.5);
     let muted = wall.find("muted").is_some_and(|v| v.boolean);
+    let fps_limit = wall.find("fpsLimit").map(|v| v.number).unwrap_or(30.0) as i32;
+    let fps_index = FPS_LIMIT_VALUES
+        .iter()
+        .position(|value| *value == fps_limit)
+        .unwrap_or(0) as f32;
+    let quality = wall.find("quality").map(|v| v.number).unwrap_or(0.0) as i32;
+    let power_saving = wall.find("powerSaving").is_some_and(|v| v.boolean);
     let active = wall.find("active").is_some_and(|v| v.boolean);
     let playing = wall.find("playing").is_some_and(|v| v.boolean);
     let rules = wall.find("rules");
@@ -909,6 +917,27 @@ fn build_wallpaper(state: &UiState, registry: &mut Registry) -> Vec<SettingCard>
                 switch("wp.muted", "静音", muted),
                 note(&format!("当前壁纸: {current}")),
                 button("wp.stop", "停止动态壁纸", "停止", true),
+            ],
+        ),
+        push_setting_card(
+            registry,
+            "播放性能",
+            "4K 视频的 GPU 占用主要来自硬件解码",
+            vec![
+                select(
+                    "wp.fps",
+                    "帧率上限",
+                    fps_index,
+                    &FPS_LIMIT_LABELS,
+                ),
+                select(
+                    "wp.quality",
+                    "画质",
+                    quality as f32,
+                    &["流畅", "均衡", "高清"],
+                ),
+                switch("wp.powersave", "省电模式", power_saving),
+                note("省电模式跳过低参考帧解码，GPU 解码占用约减半，动态画面帧率也随之降低；帧率上限只限制渲染刷新，不影响解码功耗。"),
             ],
         ),
         push_setting_card(
@@ -1231,6 +1260,22 @@ pub(crate) fn handle_item_action(
             crate::utils::json_escape_utf8(rest),
             value.round() as i32
         );
+        request(ui, ctx, "wallpaper.rules", &args, |_ui, _ctx, _| {});
+        return;
+    }
+    if id == "wp.fps" {
+        let index = (value.round().max(0.0) as usize).min(FPS_LIMIT_VALUES.len() - 1);
+        let args = format!("{{\"fpsLimit\":{}}}", FPS_LIMIT_VALUES[index]);
+        request(ui, ctx, "wallpaper.rules", &args, |_ui, _ctx, _| {});
+        return;
+    }
+    if id == "wp.quality" {
+        let args = format!("{{\"quality\":{}}}", value.round() as i32);
+        request(ui, ctx, "wallpaper.rules", &args, |_ui, _ctx, _| {});
+        return;
+    }
+    if id == "wp.powersave" {
+        let args = format!("{{\"powerSaving\":{}}}", value > 0.5);
         request(ui, ctx, "wallpaper.rules", &args, |_ui, _ctx, _| {});
         return;
     }

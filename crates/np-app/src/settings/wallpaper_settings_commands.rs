@@ -58,8 +58,9 @@ use crate::wallpaper::wallpaper_folder_settings::{
     wallpaper_folder_settings_save, WallpaperFolderConfig,
 };
 use crate::wallpaper::wallpaper_playback_settings::{
-    wallpaper_playback_settings_default_file_name, wallpaper_playback_settings_load,
-    wallpaper_playback_settings_save, WallpaperPlaybackSettings,
+    normalize_fps_limit, wallpaper_playback_settings_default_file_name,
+    wallpaper_playback_settings_load, wallpaper_playback_settings_save,
+    WallpaperPlaybackSettings,
 };
 use crate::wallpaper::wallpaper_rotator::{
     RotationCandidate, RotationDeliverFn, WallpaperRotationSettings, WallpaperRotator,
@@ -965,7 +966,7 @@ impl SettingsWindow {
                     (path, kind)
                 };
                 format!(
-                    "{{\"playing\":{},\"active\":{},\"currentPath\":{},\"currentKind\":\"{}\",\"volume\":{},\"muted\":{},\"fpsLimit\":{},\"pauseOnFullscreen\":{},\"pauseOnBattery\":{},\"rules\":{{\"focus\":{},\"maximize\":{},\"fullscreen\":{},\"audio\":{},\"sleep\":{},\"battery\":{},\"screensaver\":{},\"batterySaver\":{}}}}}",
+                    "{{\"playing\":{},\"active\":{},\"currentPath\":{},\"currentKind\":\"{}\",\"volume\":{},\"muted\":{},\"fpsLimit\":{},\"quality\":{},\"powerSaving\":{},\"pauseOnFullscreen\":{},\"pauseOnBattery\":{},\"rules\":{{\"focus\":{},\"maximize\":{},\"fullscreen\":{},\"audio\":{},\"sleep\":{},\"battery\":{},\"screensaver\":{},\"batterySaver\":{}}}}}",
                     bool_str(DynamicWallpaperManager::is_playing()),
                     bool_str(playback.active),
                     json_str(&current_path),
@@ -973,6 +974,8 @@ impl SettingsWindow {
                     format_g6(f64::from(settings.wallpaper_volume_)),
                     bool_str(settings.wallpaper_muted_),
                     playback.fps_limit,
+                    playback.quality,
+                    bool_str(playback.power_saving),
                     bool_str(playback.pause_on_fullscreen),
                     bool_str(playback.pause_on_battery),
                     playback.rule_focus,
@@ -1183,9 +1186,26 @@ impl SettingsWindow {
                         playback.pause_on_battery = value.boolean;
                     }
                 }
+                if let Some(value) = args.find("fpsLimit") {
+                    if value.is_number() {
+                        playback.fps_limit = normalize_fps_limit(value.number as i32);
+                    }
+                }
+                if let Some(value) = args.find("quality") {
+                    if value.is_number() {
+                        playback.quality = (value.number as i32).clamp(0, 2);
+                    }
+                }
+                if let Some(value) = args.find("powerSaving") {
+                    if value.is_boolean() {
+                        playback.power_saving = value.boolean;
+                    }
+                }
                 let _ = wallpaper_playback_settings_save(&path.to_string_lossy(), &playback);
                 DynamicWallpaperManager::save_playback_prefs(
                     playback.fps_limit,
+                    playback.quality,
+                    playback.power_saving,
                     playback.pause_on_fullscreen,
                     playback.pause_on_battery,
                     playback.rule_focus,

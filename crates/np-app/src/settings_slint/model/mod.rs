@@ -46,6 +46,12 @@ pub(super) const TASKBAR_DYNAMIC_RULES: [(&str, &str); 3] = [
     ("dynamicShellUi", "显示 Shell UI 时"),
 ];
 
+/// 壁纸帧率上限选项（0 = 不限制）。
+pub(super) const FPS_LIMIT_VALUES: [i32; 5] = [0, 60, 30, 24, 15];
+
+/// 壁纸帧率上限文案。
+pub(super) const FPS_LIMIT_LABELS: [&str; 5] = ["不限制", "60 fps", "30 fps", "24 fps", "15 fps"];
+
 /// 定时轮换间隔（分钟）。
 pub(super) const ROTATION_INTERVALS: [i64; 9] = [1, 5, 10, 30, 60, 180, 360, 720, 1440];
 
