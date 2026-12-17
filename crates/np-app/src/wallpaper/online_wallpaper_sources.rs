@@ -649,12 +649,17 @@ fn query_unsplash(query: &OnlineQuery, config: &OnlineConfig) -> OnlinePage {
         let width = json_number(entry, "width") as i32;
         let height = json_number(entry, "height") as i32;
         let author = nested_string(entry, &["user", "name"]);
+        let sub = if author.is_empty() {
+            format!("{}×{}", width, height)
+        } else {
+            format!("{}×{} · {}", width, height, author)
+        };
         items.push(OnlineItem {
             title,
             store_id: format!("unsplash-{}", id),
             category: String::new(),
             author,
-            sub: format!("{}×{}", width, height),
+            sub,
             thumb,
             download_url: download,
             is_video: false,
@@ -746,12 +751,17 @@ fn query_pexels(query: &OnlineQuery, config: &OnlineConfig) -> OnlinePage {
         let width = json_number(entry, "width") as i32;
         let height = json_number(entry, "height") as i32;
         let author = json_string(entry, "photographer");
+        let sub = if author.is_empty() {
+            format!("{}×{}", width, height)
+        } else {
+            format!("{}×{} · {}", width, height, author)
+        };
         items.push(OnlineItem {
             title,
             store_id: format!("pexels-{}", id),
             category: String::new(),
             author,
-            sub: format!("{}×{}", width, height),
+            sub,
             thumb,
             download_url: download,
             is_video: false,
