@@ -840,7 +840,7 @@ fn refresh_library_thumbs(ui: &MainWindow, ctx: &Rc<UiContext>) {
                 };
                 if decode_now < 8 {
                     decode_now += 1;
-                    if let Some(image) = super::load_image(&path) {
+                    if let Some(image) = super::load_image_scaled(&path) {
                         set_cell_thumb(ctx, position, image);
                         refresh_card_row(ctx, position);
                     }
@@ -923,7 +923,7 @@ fn pump_cached_thumb_decode(ui: &MainWindow, ctx: &Rc<UiContext>) {
                     .unwrap_or_default()
             };
             if !path.is_empty() {
-                if let Some(image) = super::load_image(&path) {
+                if let Some(image) = super::load_image_scaled(&path) {
                     set_cell_thumb(&ctx, position, image);
                 }
             }
@@ -982,7 +982,7 @@ fn pump_thumb_queue(ui: &MainWindow, ctx: &Rc<UiContext>) {
                 thumb_url_path(&url)
             };
             if !path.is_empty() {
-                if let Some(image) = super::load_image(&path) {
+                if let Some(image) = super::load_image_scaled(&path) {
                     let mut state = ctx.state.borrow_mut();
                     if let Some(cell) = state.library.cells.get_mut(position) {
                         cell.thumb = image;

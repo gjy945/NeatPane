@@ -313,7 +313,9 @@ pub(super) fn handle_theme_toggled(ui: &MainWindow, _ctx: &Rc<UiContext>) {
 }
 
 pub(super) fn on_image_ready(_ui: &MainWindow, ctx: &Rc<UiContext>, key: &str, path: &str) {
-    let Some(image) = load_image(path) else { return };
+    let Some(image) = load_image_scaled(path) else {
+        return;
+    };
     let positions = {
         let mut state = ctx.state.borrow_mut();
         let mut positions = Vec::new();
@@ -391,8 +393,74 @@ pub(super) fn jbool(value: &JsonValue, key: &str) -> bool {
     value.find(key).is_some_and(|v| v.boolean)
 }
 
-pub(super) fn load_image(path: &str) -> Option<slint::Image> {
-    slint::Image::load_from_path(std::path::Path::new(path)).ok()
+/// 壁纸库缩略图的最大边长（与本地缩略图生成尺寸一致）。
+pub(super) const LIBRARY_THUMB_MAX: u32 = 320;
+
+/// 按比例缩小 RGBA 图像到 `max_w`×`max_h` 以内（双线性，不放大）。
+fn scale_rgba_buffer(
+    source: &slint::SharedPixelBuffer<slint::Rgba8Pixel>,
+    max_w: u32,
+    max_h: u32,
+) -> slint::SharedPixelBuffer<slint::Rgba8Pixel> {
+    let (source_w, source_h) = (source.width(), source.height());
+    if source_w == 0 || source_h == 0 {
+        return slint::SharedPixelBuffer::new(1, 1);
+    }
+    let scale = (max_w as f64 / source_w as f64)
+        .min(max_h as f64 / source_h as f64)
+        .min(1.0);
+    let target_w = ((source_w as f64 * scale).round() as u32).max(1);
+    let target_h = ((source_h as f64 * scale).round() as u32).max(1);
+    if target_w == source_w && target_h == source_h {
+        return source.clone();
+    }
+    let src = source.as_slice();
+    let mut target = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(target_w, target_h);
+    let dst = target.make_mut_slice();
+    for y in 0..target_h {
+        let fy = ((y as f64 + 0.5) * source_h as f64 / target_h as f64 - 0.5)
+            .clamp(0.0, (source_h - 1) as f64);
+        let y0 = fy.floor() as u32;
+        let y1 = (y0 + 1).min(source_h - 1);
+        let wy = (fy - y0 as f64) as f32;
+        for x in 0..target_w {
+            let fx = ((x as f64 + 0.5) * source_w as f64 / target_w as f64 - 0.5)
+                .clamp(0.0, (source_w - 1) as f64);
+            let x0 = fx.floor() as u32;
+            let x1 = (x0 + 1).min(source_w - 1);
+            let wx = (fx - x0 as f64) as f32;
+            let p00 = src[(y0 * source_w + x0) as usize];
+            let p10 = src[(y0 * source_w + x1) as usize];
+            let p01 = src[(y1 * source_w + x0) as usize];
+            let p11 = src[(y1 * source_w + x1) as usize];
+            let lerp = |a: u8, b: u8, c: u8, d: u8| -> u8 {
+                let top = a as f32 * (1.0 - wx) + b as f32 * wx;
+                let bottom = c as f32 * (1.0 - wx) + d as f32 * wx;
+                (top * (1.0 - wy) + bottom * wy) as u8
+            };
+            dst[(y * target_w + x) as usize] = slint::Rgba8Pixel {
+                r: lerp(p00.r, p10.r, p01.r, p11.r),
+                g: lerp(p00.g, p10.g, p01.g, p11.g),
+                b: lerp(p00.b, p10.b, p01.b, p11.b),
+                a: lerp(p00.a, p10.a, p01.a, p11.a),
+            };
+        }
+    }
+    target
+}
+
+/// 加载壁纸缩略图：解码后立即缩到 `LIBRARY_THUMB_MAX` 以内。
+///
+/// 商店/已下载壁纸的 thumbnail.jpg 是 1920×1080，直接以 RGBA 常驻
+/// 每张约 8MB；整页 60 张会占数百 MB。缩到 320px 后每张约 0.2MB。
+pub(super) fn load_image_scaled(path: &str) -> Option<slint::Image> {
+    let image = slint::Image::load_from_path(std::path::Path::new(path)).ok()?;
+    let source = image.to_rgba8()?;
+    Some(slint::Image::from_rgba8(scale_rgba_buffer(
+        &source,
+        LIBRARY_THUMB_MAX,
+        LIBRARY_THUMB_MAX,
+    )))
 }
 
 pub(super) fn toast(ui: &MainWindow, text: &str) {
@@ -480,4 +548,33 @@ pub(super) fn strings(values: &[&str]) -> ModelRc<SharedString> {
             .map(|value| SharedString::from(*value))
             .collect::<Vec<_>>(),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scaled_buffer_fits_limits_and_preserves_aspect() {
+        let mut source = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(1920, 1080);
+        for pixel in source.make_mut_slice() {
+            *pixel = slint::Rgba8Pixel {
+                r: 200,
+                g: 100,
+                b: 50,
+                a: 255,
+            };
+        }
+        let scaled = scale_rgba_buffer(&source, LIBRARY_THUMB_MAX, LIBRARY_THUMB_MAX);
+        assert_eq!((scaled.width(), scaled.height()), (320, 180));
+        let pixel = scaled.as_slice()[0];
+        assert_eq!((pixel.r, pixel.g, pixel.b, pixel.a), (200, 100, 50, 255));
+    }
+
+    #[test]
+    fn scaled_buffer_does_not_enlarge_small_images() {
+        let source = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(100, 50);
+        let scaled = scale_rgba_buffer(&source, LIBRARY_THUMB_MAX, LIBRARY_THUMB_MAX);
+        assert_eq!((scaled.width(), scaled.height()), (100, 50));
+    }
 }
