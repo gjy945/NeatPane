@@ -226,7 +226,8 @@ fn pick_settings_file(
             let filter_specs = build_filter_specs(&names, &specs);
             let _ = dialog.SetFileTypes(&filter_specs);
         }
-        if dialog.Show(Some(owner)).is_err() {
+        let owner = (!owner.0.is_null()).then_some(owner);
+        if dialog.Show(owner).is_err() {
             return None;
         }
         let item = dialog.GetResult().ok()?;
@@ -266,7 +267,8 @@ fn save_settings_file(
             let filter_specs = build_filter_specs(&names, &specs);
             let _ = dialog.SetFileTypes(&filter_specs);
         }
-        if dialog.Show(Some(owner)).is_err() {
+        let owner = (!owner.0.is_null()).then_some(owner);
+        if dialog.Show(owner).is_err() {
             return None;
         }
         let item = dialog.GetResult().ok()?;
@@ -287,7 +289,8 @@ fn pick_folder(owner: HWND, title: &str) -> Result<PathBuf, windows::core::Error
         }
         let title_wide = wide_z(title);
         let _ = dialog.SetTitle(PCWSTR(title_wide.as_ptr()));
-        dialog.Show(Some(owner))?;
+        let owner = (!owner.0.is_null()).then_some(owner);
+        dialog.Show(owner)?;
         let item = dialog.GetResult()?;
         shell_item_path(&item).ok_or_else(|| windows::core::Error::from(S_OK))
     }
@@ -1069,6 +1072,164 @@ impl SettingsWindow {
             &localized("app.settings.full_data_backups"),
             MB_OK | MB_ICONERROR,
         );
+    }
+
+    pub(crate) fn pick_backup_import_file(&self) -> Option<PathBuf> {
+        let filter_type = localized("app.settings.backup_archive_file_type");
+        let filters = [(filter_type.as_str(), "*.npbackup;*.zip")];
+        pick_settings_file(
+            HWND::default(),
+            &localized("app.settings.restore_from_backup_file"),
+            &filters,
+        )
+    }
+
+    pub(crate) fn pick_backup_export_file(&self, backup: &BackupInfo) -> Option<PathBuf> {
+        let npbackup_type = localized("app.settings.npbackup_file_type");
+        let zip_type = localized("app.settings.zip_file_type");
+        let filters = [
+            (npbackup_type.as_str(), "*.npbackup"),
+            (zip_type.as_str(), "*.zip"),
+        ];
+        let default_name = format!(
+            "NeatPane-{}.npbackup",
+            if backup.id.is_empty() {
+                "Backup"
+            } else {
+                backup.id.as_str()
+            }
+        );
+        save_settings_file(
+            HWND::default(),
+            &localized("app.settings.export_backup"),
+            &default_name,
+            "npbackup",
+            &filters,
+        )
+    }
+
+    pub(crate) fn pick_migration_folder(&self) -> Option<PathBuf> {
+        pick_folder(
+            HWND::default(),
+            &localized("app.settings.select_migration_data"),
+        )
+        .ok()
+    }
+
+    pub(crate) fn finish_data_replacement(&mut self) {
+        self.personalization_dirty_ = false;
+        self.personalization_preview_dirty_ = false;
+        self.personalization_save_requested_ = false;
+        self.dock_settings_dirty_ = false;
+        self.dock_settings_preview_dirty_ = false;
+        self.dock_settings_save_requested_ = false;
+        self.general_settings_dirty_ = false;
+        self.category_settings_dirty_ = false;
+        self.category_settings_save_requested_ = false;
+        if let Some(callback) = self.restart_callback_.as_mut() {
+            callback();
+        }
+    }
+
+    pub(crate) fn migrate_data_from_selected(&mut self, selected: &Path) -> Result<(), String> {
+        let fail_title = localized("app.settings.migrate_data_failed");
+        let mut source_data = selected.to_path_buf();
+        let mut source_legacy_widgets = PathBuf::new();
+        let nested_data = selected.join("data");
+        if looks_like_neatpane_data_directory(&nested_data) {
+            source_data = nested_data;
+            source_legacy_widgets = selected.join("widgets");
+        } else if selected
+            .file_name()
+            .and_then(OsStr::to_str)
+            .is_some_and(|name| name.eq_ignore_ascii_case("data"))
+        {
+            source_legacy_widgets = parent_path_or_empty(selected).join("widgets");
+        }
+        if !source_legacy_widgets.is_dir() {
+            source_legacy_widgets = PathBuf::new();
+        }
+
+        let target_data = get_data_directory_path();
+        if !looks_like_neatpane_data_directory(&source_data)
+            || paths_overlap(&source_data, &target_data)
+            || (!source_legacy_widgets.as_os_str().is_empty()
+                && paths_overlap(&source_legacy_widgets, &target_data))
+        {
+            return Err(localized("app.settings.migrate_data_invalid"));
+        }
+
+        let mut state_root = get_package_local_state_path();
+        if state_root.as_os_str().is_empty() {
+            state_root = parent_path_or_empty(&target_data);
+        }
+
+        let now = unsafe { GetLocalTime() };
+        let (process_id, tick) = unsafe { (GetCurrentProcessId(), GetTickCount64()) };
+        let token = format!(
+            "{:04}{:02}{:02}-{:02}{:02}{:02}-{}-{}",
+            now.wYear,
+            now.wMonth,
+            now.wDay,
+            now.wHour,
+            now.wMinute,
+            now.wSecond,
+            process_id,
+            tick
+        );
+
+        let migration_root = state_root.join("TempState").join("PortableMigration");
+        let staging_data = migration_root.join(format!("staging-{token}"));
+
+        let copy_result = copy_data_tree(&source_data, &staging_data);
+        let mut staged = copy_result.ok;
+        let mut stage_error = copy_result.error;
+        if staged && !source_legacy_widgets.as_os_str().is_empty() {
+            let legacy_import = import_legacy_loose_widget_pairs(
+                &source_legacy_widgets,
+                &staging_data.join("widgets"),
+            );
+            staged = legacy_import.ok;
+            if !staged {
+                stage_error = if legacy_import.error.is_empty() {
+                    "legacy component import failed".to_owned()
+                } else {
+                    legacy_import.error
+                };
+                output_debug_line(&format!(
+                    "NeatPane: legacy component import failed: {stage_error}\n"
+                ));
+            }
+        }
+        if !staged || !looks_like_neatpane_data_directory(&staging_data) {
+            if staged && stage_error.is_empty() {
+                stage_error = "staged data validation failed".to_owned();
+            }
+            output_debug_line(&format!(
+                "NeatPane: data migration staging failed: {stage_error}\n"
+            ));
+            let _ = std::fs::remove_dir_all(&staging_data);
+            let mut message = fail_title;
+            if !stage_error.is_empty() {
+                message.push_str("\n\n");
+                message.push_str(&stage_error);
+            }
+            return Err(message);
+        }
+
+        if let Err(queue_error) = queue(&state_root, &token) {
+            output_debug_line(&format!(
+                "NeatPane: cannot queue data migration: {queue_error}\n"
+            ));
+            let _ = std::fs::remove_dir_all(&staging_data);
+            let mut message = fail_title;
+            message.push_str("\n\n");
+            message.push_str(&queue_error);
+            return Err(message);
+        }
+
+        self.finish_data_replacement();
+        Ok(())
     }
 
     pub fn migrate_all_data(&mut self) {

@@ -353,6 +353,7 @@ fn wire_callbacks(ui: &MainWindow, ctx: &Rc<UiContext>) {
     wire1!(on_widget_filter_changed, i32, model::handle_widget_filter);
     wire0!(on_widget_migrate_all, model::handle_widget_migrate_all);
     wire1!(on_backup_create, slint::SharedString, model::handle_backup_create);
+    wire1!(on_backup_confirmed, bool, model::handle_backup_confirmed);
     wire0!(on_open_data_folder, model::handle_open_data_folder);
     wire0!(on_restart_explorer, model::handle_restart_explorer);
     wire0!(on_check_update, model::handle_check_update);

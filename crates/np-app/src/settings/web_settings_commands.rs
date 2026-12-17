@@ -1116,20 +1116,59 @@ impl SettingsWindow {
                     let restored = settings.restore_backup(&name.string);
                     if restored {
                         call_reload(settings);
+                        return "{\"ok\":true}".to_owned();
                     }
-                    return "{\"ok\":true}".to_owned();
+                    return "{\"error\":\"restore failed\"}".to_owned();
                 }
 
                 if act == "delete" {
                     let Some(name) = args.find("filename").filter(|v| v.is_string()) else {
                         return "{\"error\":\"missing filename\"}".to_owned();
                     };
-                    let _ = settings.delete_backup(&name.string);
-                    return "{\"ok\":true}".to_owned();
+                    if settings.delete_backup(&name.string) {
+                        return "{\"ok\":true}".to_owned();
+                    }
+                    return "{\"error\":\"delete failed\"}".to_owned();
                 }
 
                 if act == "full.create" {
-                    settings.create_full_data_backup();
+                    let result = local_make_full_backup_manager().create();
+                    if result.ok {
+                        return "{\"ok\":true}".to_owned();
+                    }
+                    let error = if result.error.is_empty() {
+                        "create failed".to_owned()
+                    } else {
+                        result.error
+                    };
+                    return format!("{{\"error\":{}}}", json_str(&error));
+                }
+
+                if act == "full.pickImport" {
+                    return match settings.pick_backup_import_file() {
+                        Some(path) => format!(
+                            "{{\"path\":{}}}",
+                            json_str(&path.to_string_lossy())
+                        ),
+                        None => "{\"cancelled\":true}".to_owned(),
+                    };
+                }
+
+                if act == "full.importApply" {
+                    let Some(path) = args.find("path").filter(|v| v.is_string()) else {
+                        return "{\"error\":\"missing path\"}".to_owned();
+                    };
+                    let result = local_make_full_backup_manager()
+                        .import_and_queue(std::path::Path::new(&path.string));
+                    if !result.ok {
+                        let error = if result.error.is_empty() {
+                            "import failed".to_owned()
+                        } else {
+                            result.error
+                        };
+                        return format!("{{\"error\":{}}}", json_str(&error));
+                    }
+                    settings.finish_data_replacement();
                     return "{\"ok\":true}".to_owned();
                 }
 
@@ -1163,6 +1202,27 @@ impl SettingsWindow {
                     return "{\"ok\":true}".to_owned();
                 }
 
+                if act == "migrate.pick" {
+                    return match settings.pick_migration_folder() {
+                        Some(path) => format!(
+                            "{{\"path\":{}}}",
+                            json_str(&path.to_string_lossy())
+                        ),
+                        None => "{\"cancelled\":true}".to_owned(),
+                    };
+                }
+
+                if act == "migrate.apply" {
+                    let Some(path) = args.find("path").filter(|v| v.is_string()) else {
+                        return "{\"error\":\"missing path\"}".to_owned();
+                    };
+                    return match settings.migrate_data_from_selected(std::path::Path::new(&path.string))
+                    {
+                        Ok(()) => "{\"ok\":true}".to_owned(),
+                        Err(error) => format!("{{\"error\":{}}}", json_str(&error)),
+                    };
+                }
+
                 if act == "full.restore"
                     || act == "full.export"
                     || act == "full.open"
@@ -1171,13 +1231,35 @@ impl SettingsWindow {
                     let Some(id) = args.find("id").filter(|v| v.is_string()) else {
                         return "{\"error\":\"missing id\"}".to_owned();
                     };
-                    let full_backups = local_make_full_backup_manager().list();
+                    let manager = local_make_full_backup_manager();
+                    let full_backups = manager.list();
                     for backup in full_backups {
                         if backup.id == id.string {
                             if act == "full.restore" {
-                                settings.restore_full_data_backup(&backup);
+                                let result = manager.queue_restore(&backup);
+                                if !result.ok {
+                                    let error = if result.error.is_empty() {
+                                        "restore failed".to_owned()
+                                    } else {
+                                        result.error
+                                    };
+                                    return format!("{{\"error\":{}}}", json_str(&error));
+                                }
+                                settings.finish_data_replacement();
                             } else if act == "full.export" {
-                                settings.export_full_data_backup(&backup);
+                                let Some(selected) = settings.pick_backup_export_file(&backup)
+                                else {
+                                    return "{\"cancelled\":true}".to_owned();
+                                };
+                                let result = manager.export(&backup, &selected);
+                                if !result.ok {
+                                    let error = if result.error.is_empty() {
+                                        "export failed".to_owned()
+                                    } else {
+                                        result.error
+                                    };
+                                    return format!("{{\"error\":{}}}", json_str(&error));
+                                }
                             } else if act == "full.open" {
                                 let operation = "open"
                                     .encode_utf16()
@@ -1198,7 +1280,15 @@ impl SettingsWindow {
                                     );
                                 }
                             } else {
-                                settings.delete_full_data_backup(&backup);
+                                let result = manager.delete(&backup);
+                                if !result.ok {
+                                    let error = if result.error.is_empty() {
+                                        "delete failed".to_owned()
+                                    } else {
+                                        result.error
+                                    };
+                                    return format!("{{\"error\":{}}}", json_str(&error));
+                                }
                             }
                             return "{\"ok\":true}".to_owned();
                         }

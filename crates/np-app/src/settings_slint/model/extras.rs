@@ -1,5 +1,6 @@
 //! 组件管理、备份与迁移、关于页动作。
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use slint::{ModelRc, SharedString, VecModel};
@@ -377,6 +378,71 @@ fn rebuild_backups(ui: &MainWindow, ctx: &Rc<UiContext>) {
     ui.set_backup_entries(ModelRc::new(VecModel::from(combined)));
 }
 
+#[derive(Clone)]
+enum PendingBackupAction {
+    Restore(String),
+    Delete(String),
+    Import(String),
+    Migrate(String),
+}
+
+thread_local! {
+    static PENDING_BACKUP_ACTION: RefCell<Option<PendingBackupAction>> = const { RefCell::new(None) };
+}
+
+fn show_backup_confirm(
+    ui: &MainWindow,
+    pending: PendingBackupAction,
+    title: &str,
+    text: &str,
+    ok_text: &str,
+    danger: bool,
+) {
+    PENDING_BACKUP_ACTION.with(|slot| *slot.borrow_mut() = Some(pending));
+    ui.set_backup_confirm_title(SharedString::from(title));
+    ui.set_backup_confirm_text(SharedString::from(text));
+    ui.set_backup_confirm_ok_text(SharedString::from(ok_text));
+    ui.set_backup_confirm_danger(danger);
+    ui.set_backup_confirm_visible(true);
+}
+
+fn action_result(result: Result<JsonValue, String>) -> Result<JsonValue, String> {
+    match result {
+        Ok(data) => {
+            let error = jstr(&data, "error");
+            if error.is_empty() {
+                Ok(data)
+            } else {
+                Err(error)
+            }
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn finish_backup_action(
+    ui: &MainWindow,
+    ctx: &Rc<UiContext>,
+    result: Result<JsonValue, String>,
+    success_message: &str,
+    refresh: bool,
+) {
+    match action_result(result) {
+        Ok(_) => toast(ui, success_message),
+        Err(error) => {
+            let message = if error.is_empty() {
+                "操作失败".to_owned()
+            } else {
+                error
+            };
+            toast(ui, &format!("⚠ {message}"));
+        }
+    }
+    if refresh {
+        refresh_backups(ui, ctx);
+    }
+}
+
 pub(crate) fn handle_backup_create(
     ui: &MainWindow,
     ctx: &Rc<UiContext>,
@@ -392,10 +458,7 @@ pub(crate) fn handle_backup_create(
         )
     };
     request(ui, ctx, "settings.backup", &args, |ui, ctx, result| {
-        match result {
-            Ok(_) => refresh_backups(ui, ctx),
-            Err(error) => toast(ui, &format!("⚠ {error}")),
-        }
+        finish_backup_action(ui, ctx, result, "已保存布局备份", true);
     });
     ui.set_backup_name(SharedString::default());
 }
@@ -407,35 +470,19 @@ pub(crate) fn handle_backup_action(
     id: &str,
     action: &str,
 ) {
+    let id_json = crate::utils::json_escape_utf8(id);
     match (kind, action) {
-        (0, "restore") => backup_call(
-            ui,
-            ctx,
-            "settings.backup",
-            &format!(
-                "{{\"action\":\"restore\",\"filename\":\"{}\"}}",
-                crate::utils::json_escape_utf8(id)
-            ),
-        ),
-        (0, "delete") => backup_call(
-            ui,
-            ctx,
-            "settings.backup",
-            &format!(
-                "{{\"action\":\"delete\",\"filename\":\"{}\"}}",
-                crate::utils::json_escape_utf8(id)
-            ),
-        ),
-        (1, action @ ("full.restore" | "full.export" | "full.open" | "full.delete")) => {
-            backup_call(
-                ui,
-                ctx,
-                "settings.backup",
-                &format!(
-                    "{{\"action\":\"{action}\",\"id\":\"{}\"}}",
-                    crate::utils::json_escape_utf8(id)
-                ),
-            )
+        (0, "restore") => {
+            let args = format!("{{\"action\":\"restore\",\"filename\":\"{id_json}\"}}");
+            request(ui, ctx, "settings.backup", &args, |ui, ctx, result| {
+                finish_backup_action(ui, ctx, result, "已恢复布局备份", true);
+            });
+        }
+        (0, "delete") => {
+            let args = format!("{{\"action\":\"delete\",\"filename\":\"{id_json}\"}}");
+            request(ui, ctx, "settings.backup", &args, |ui, ctx, result| {
+                finish_backup_action(ui, ctx, result, "已删除布局备份", true);
+            });
         }
         (1, "full.create") => {
             request(
@@ -444,42 +491,109 @@ pub(crate) fn handle_backup_action(
                 "settings.backup",
                 "{\"action\":\"full.create\"}",
                 |ui, ctx, result| {
-                    if result.is_ok() {
-                        toast(ui, "✅ 完整备份已创建");
-                        refresh_backups(ui, ctx);
-                    } else {
-                        toast(ui, "⚠ 完整备份创建失败");
-                    }
+                    finish_backup_action(ui, ctx, result, "✅ 完整备份已创建", true);
                 },
             );
         }
-        (1, "full.import") => backup_call(
-            ui,
-            ctx,
-            "settings.backup",
-            "{\"action\":\"full.import\"}",
-        ),
+        (1, "full.import") => {
+            request(
+                ui,
+                ctx,
+                "settings.backup",
+                "{\"action\":\"full.pickImport\"}",
+                |ui, _ctx, result| match action_result(result) {
+                    Ok(data) => {
+                        let path = jstr(&data, "path");
+                        if !path.is_empty() {
+                            show_backup_confirm(
+                                ui,
+                                PendingBackupAction::Import(path),
+                                "从备份文件导入",
+                                "导入将覆盖当前数据并重启应用，确定继续吗？",
+                                "导入并重启",
+                                true,
+                            );
+                        }
+                    }
+                    Err(error) => toast(ui, &format!("⚠ {error}")),
+                },
+            );
+        }
         (1, "full.openFolder") => {
             request(
                 ui,
                 ctx,
                 "settings.backup",
                 "{\"action\":\"full.openFolder\"}",
-                |_ui, _ctx, _| {},
+                |ui, _ctx, result| {
+                    if let Err(error) = action_result(result) {
+                        toast(ui, &format!("⚠ {error}"));
+                    }
+                },
+            );
+        }
+        (1, "full.restore") => {
+            show_backup_confirm(
+                ui,
+                PendingBackupAction::Restore(id.to_owned()),
+                "恢复完整备份",
+                "恢复将覆盖当前数据并重启应用，确定继续吗？",
+                "恢复并重启",
+                true,
+            );
+        }
+        (1, "full.export") => {
+            let args = format!("{{\"action\":\"full.export\",\"id\":\"{id_json}\"}}");
+            request(ui, ctx, "settings.backup", &args, |ui, _ctx, result| {
+                match action_result(result) {
+                    Ok(data) => {
+                        if !jbool(&data, "cancelled") {
+                            toast(ui, "已导出备份文件");
+                        }
+                    }
+                    Err(error) => toast(ui, &format!("⚠ {error}")),
+                }
+            });
+        }
+        (1, "full.open") => {
+            let args = format!("{{\"action\":\"full.open\",\"id\":\"{id_json}\"}}");
+            request(ui, ctx, "settings.backup", &args, |ui, _ctx, result| {
+                if let Err(error) = action_result(result) {
+                    toast(ui, &format!("⚠ {error}"));
+                }
+            });
+        }
+        (1, "full.delete") => {
+            show_backup_confirm(
+                ui,
+                PendingBackupAction::Delete(id.to_owned()),
+                "删除完整备份",
+                "确定删除这个完整数据备份吗？此操作不可恢复。",
+                "删除",
+                true,
             );
         }
         (2, _) => {
             request(
                 ui,
                 ctx,
-                "settings.action",
-                "{\"action\":\"migrate\"}",
-                |ui, ctx, result| {
-                    match result {
-                        Ok(_) => toast(ui, "已开始迁移"),
-                        Err(error) => toast(ui, &format!("⚠ {error}")),
+                "settings.backup",
+                "{\"action\":\"migrate.pick\"}",
+                |ui, _ctx, result| match action_result(result) {
+                    Ok(data) => {
+                        let path = jstr(&data, "path");
+                        if !path.is_empty() {
+                            show_backup_confirm(
+                                ui,
+                                PendingBackupAction::Migrate(path),
+                                "数据迁移",
+                                "将把所选目录的数据迁移到当前目录，完成后会重启应用，确定继续吗？",
+                                "迁移并重启",
+                                false,
+                            );
+                        }
                     }
-                    refresh_backups(ui, ctx);
+                    Err(error) => toast(ui, &format!("⚠ {error}")),
                 },
             );
         }
@@ -487,13 +601,51 @@ pub(crate) fn handle_backup_action(
     }
 }
 
-fn backup_call(ui: &MainWindow, ctx: &Rc<UiContext>, cmd: &str, args: &str) {
-    request(ui, ctx, cmd, args, |ui, ctx, result| {
-        if result.is_err() {
-            toast(ui, "⚠ 操作失败");
+pub(crate) fn handle_backup_confirmed(ui: &MainWindow, ctx: &Rc<UiContext>, ok: bool) {
+    ui.set_backup_confirm_visible(false);
+    let pending = PENDING_BACKUP_ACTION.with(|slot| slot.borrow_mut().take());
+    if !ok {
+        return;
+    }
+    let Some(pending) = pending else { return };
+    match pending {
+        PendingBackupAction::Restore(id) => {
+            let args = format!(
+                "{{\"action\":\"full.restore\",\"id\":\"{}\"}}",
+                crate::utils::json_escape_utf8(&id)
+            );
+            request(ui, ctx, "settings.backup", &args, |ui, ctx, result| {
+                finish_backup_action(ui, ctx, result, "已恢复完整备份，正在重启…", true);
+            });
         }
-        refresh_backups(ui, ctx);
-    });
+        PendingBackupAction::Delete(id) => {
+            let args = format!(
+                "{{\"action\":\"full.delete\",\"id\":\"{}\"}}",
+                crate::utils::json_escape_utf8(&id)
+            );
+            request(ui, ctx, "settings.backup", &args, |ui, ctx, result| {
+                finish_backup_action(ui, ctx, result, "已删除完整数据备份", true);
+            });
+        }
+        PendingBackupAction::Import(path) => {
+            let args = format!(
+                "{{\"action\":\"full.importApply\",\"path\":\"{}\"}}",
+                crate::utils::json_escape_utf8(&path)
+            );
+            request(ui, ctx, "settings.backup", &args, |ui, ctx, result| {
+                finish_backup_action(ui, ctx, result, "已导入备份，正在重启…", true);
+            });
+        }
+        PendingBackupAction::Migrate(path) => {
+            let args = format!(
+                "{{\"action\":\"migrate.apply\",\"path\":\"{}\"}}",
+                crate::utils::json_escape_utf8(&path)
+            );
+            request(ui, ctx, "settings.backup", &args, |ui, ctx, result| {
+                finish_backup_action(ui, ctx, result, "已开始迁移，正在重启…", true);
+            });
+        }
+    }
 }
 
 // ── 通用动作 ─────────────────────────────────────────────────────────────

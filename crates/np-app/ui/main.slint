@@ -207,6 +207,12 @@ export component MainWindow inherits Window {
     in property <string> delete-confirm-title: "删除壁纸";
     in property <string> delete-confirm-text: "";
 
+    in property <bool> backup-confirm-visible: false;
+    in property <string> backup-confirm-title: "确认操作";
+    in property <string> backup-confirm-text: "";
+    in property <string> backup-confirm-ok-text: "确定";
+    in property <bool> backup-confirm-danger: false;
+
     // ── 通用设置项事件 ──────────────────────────────────────────────────
     callback item-action(string, float, string);
     callback item-released(string, float);
@@ -234,6 +240,7 @@ export component MainWindow inherits Window {
     callback wp-refresh-store();
     callback wp-launch-we();
     callback delete-confirmed(bool);
+    callback backup-confirmed(bool);
 
     // ── 分类规则 ────────────────────────────────────────────────────────
     callback category-edit(int, string, string);
@@ -703,6 +710,15 @@ export component MainWindow inherits Window {
                 }
             }
         }
+    }
+
+    if root.backup-confirm-visible : ConfirmOverlay {
+        title: root.backup-confirm-title;
+        message: root.backup-confirm-text;
+        confirm-text: root.backup-confirm-ok-text;
+        cancel-text: "取消";
+        danger: root.backup-confirm-danger;
+        confirmed(ok) => { root.backup-confirmed(ok); }
     }
 
     // ── 删除确认 ────────────────────────────────────────────────────────
