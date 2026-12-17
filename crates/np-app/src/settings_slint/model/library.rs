@@ -466,6 +466,11 @@ pub(crate) fn handle_wp_card_action(
             if cell.path.is_empty() {
                 return;
             }
+            let low_res_note = if cell.is_video {
+                None
+            } else {
+                low_resolution_warning(&cell.path)
+            };
             let apply_source = match source {
                 1 => "wallpaper_engine",
                 2 | 3 => "sucrose_store",
@@ -478,7 +483,9 @@ pub(crate) fn handle_wp_card_action(
             request(ui, ctx, "wallpaper.apply", &args, move |ui, ctx, result| {
                 match result {
                     Ok(_) => {
-                        if source == 3 {
+                        if let Some(note) = low_res_note {
+                            super::toast(ui, &note);
+                        } else if source == 3 {
                             super::toast(ui, "✅ 已应用");
                         }
                         super::refresh_wallpaper_state(ui, ctx);
@@ -1422,6 +1429,87 @@ pub(crate) fn on_library_event(ui: &MainWindow, ctx: &Rc<UiContext>, name: &str,
     }
 }
 
+// ── 静态壁纸分辨率提示 ───────────────────────────────────────────────────
+
+/// 读取常见静态图片格式的像素尺寸（仅解析文件头，不整图解码）。
+fn image_file_dimensions(path: &str) -> Option<(u32, u32)> {
+    use std::io::Read;
+    let file = std::fs::File::open(path).ok()?;
+    let mut bytes = Vec::new();
+    file.take(1_048_576).read_to_end(&mut bytes).ok()?;
+    if bytes.len() >= 24 && &bytes[..8] == b"\x89PNG\r\n\x1a\n" && &bytes[12..16] == b"IHDR" {
+        let w = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+        let h = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+        return (w > 0 && h > 0).then_some((w, h));
+    }
+    if bytes.len() >= 26 && &bytes[..2] == b"BM" {
+        let w = i32::from_le_bytes([bytes[18], bytes[19], bytes[20], bytes[21]]);
+        let h = i32::from_le_bytes([bytes[22], bytes[23], bytes[24], bytes[25]]);
+        let (w, h) = (w.unsigned_abs(), h.unsigned_abs());
+        return (w > 0 && h > 0).then_some((w, h));
+    }
+    if bytes.len() >= 4 && bytes[0] == 0xFF && bytes[1] == 0xD8 {
+        let mut i = 2usize;
+        while i + 9 <= bytes.len() {
+            if bytes[i] != 0xFF {
+                i += 1;
+                continue;
+            }
+            let marker = bytes[i + 1];
+            if marker == 0xFF {
+                i += 1;
+                continue;
+            }
+            if marker == 0xD8 || marker == 0xD9 || (0xD0..=0xD7).contains(&marker) {
+                i += 2;
+                continue;
+            }
+            let length = u16::from_be_bytes([bytes[i + 2], bytes[i + 3]]) as usize;
+            if length < 2 {
+                break;
+            }
+            let is_sof = (0xC0..=0xC3).contains(&marker)
+                || (0xC5..=0xC7).contains(&marker)
+                || (0xC9..=0xCB).contains(&marker)
+                || (0xCD..=0xCF).contains(&marker);
+            if is_sof {
+                let h = u16::from_be_bytes([bytes[i + 5], bytes[i + 6]]) as u32;
+                let w = u16::from_be_bytes([bytes[i + 7], bytes[i + 8]]) as u32;
+                return (w > 0 && h > 0).then_some((w, h));
+            }
+            i += 2 + length;
+        }
+    }
+    None
+}
+
+/// 图片分辨率明显低于屏幕时，提示全屏放大后的模糊风险。
+fn low_resolution_warning(path: &str) -> Option<String> {
+    let (w, h) = image_file_dimensions(path)?;
+    let (sw, sh) = unsafe {
+        (
+            windows::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
+                windows::Win32::UI::WindowsAndMessaging::SM_CXSCREEN,
+            ),
+            windows::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
+                windows::Win32::UI::WindowsAndMessaging::SM_CYSCREEN,
+            ),
+        )
+    };
+    if sw <= 0 || sh <= 0 {
+        return None;
+    }
+    let (sw, sh) = (sw as f64, sh as f64);
+    let scale = (sw / f64::from(w)).max(sh / f64::from(h));
+    if scale >= 1.5 {
+        Some(format!(
+            "⚠ 原图 {w}×{h} 分辨率较低，全屏显示会放大 {scale:.1} 倍，可能不够清晰"
+        ))
+    } else {
+        None
+    }
+}
+
 // ── 分类中文名 ───────────────────────────────────────────────────────────
 
 fn cat_zh(category: &str) -> String {
@@ -1494,4 +1582,49 @@ fn cat_zh(category: &str) -> String {
         _ => return category.to_owned(),
     };
     value.to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::image_file_dimensions;
+
+    #[test]
+    fn reads_png_dimensions() {
+        let dir = std::env::temp_dir().join("np_test_dims");
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("a.png");
+        let mut data = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13];
+        data.extend_from_slice(b"IHDR");
+        data.extend_from_slice(&640u32.to_be_bytes());
+        data.extend_from_slice(&360u32.to_be_bytes());
+        std::fs::write(&path, &data).unwrap();
+        assert_eq!(image_file_dimensions(&path.to_string_lossy()), Some((640, 360)));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn reads_jpeg_sof_dimensions() {
+        let dir = std::env::temp_dir().join("np_test_dims");
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("a.jpg");
+        let mut data = vec![0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x04, 0x00, 0x00];
+        // SOF0: length 8, precision 8, height 371, width 562
+        data.extend_from_slice(&[0xFF, 0xC0, 0x00, 0x08, 0x08]);
+        data.extend_from_slice(&371u16.to_be_bytes());
+        data.extend_from_slice(&562u16.to_be_bytes());
+        data.extend_from_slice(&[0x03]);
+        std::fs::write(&path, &data).unwrap();
+        assert_eq!(image_file_dimensions(&path.to_string_lossy()), Some((562, 371)));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn rejects_non_image_headers() {
+        let dir = std::env::temp_dir().join("np_test_dims");
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("a.bin");
+        std::fs::write(&path, b"not an image at all........").unwrap();
+        assert_eq!(image_file_dimensions(&path.to_string_lossy()), None);
+        let _ = std::fs::remove_file(&path);
+    }
 }
