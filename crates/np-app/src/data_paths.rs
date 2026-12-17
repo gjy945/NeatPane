@@ -247,6 +247,7 @@ pub fn migrate_legacy_data_paths() {
         // SAFETY: `message` is NUL-terminated.
         unsafe { OutputDebugStringA(windows::core::PCSTR(message.as_ptr())) };
     }
+    portable_data_migration::promote_completed_backups(&state_root);
 
     // Rename legacy branded files to `NeatPane.*` so layouts, settings,
     // wallpapers, themes and logs survive the upgrade.

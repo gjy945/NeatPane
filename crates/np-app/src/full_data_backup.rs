@@ -1525,6 +1525,63 @@ fn manifest_to_info(root: &Path, manifest: &BackupManifest) -> BackupInfo {
     }
 }
 
+fn directory_stats(root: &Path) -> (usize, u64) {
+    let mut files = 0usize;
+    let mut bytes = 0u64;
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(directory) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&directory) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if is_reparse_point(&path) {
+                continue;
+            }
+            let Ok(metadata) = entry.metadata() else {
+                continue;
+            };
+            if metadata.is_dir() {
+                stack.push(path);
+            } else if metadata.is_file() {
+                files += 1;
+                bytes = bytes.saturating_add(metadata.len());
+            }
+        }
+    }
+    (files, bytes)
+}
+
+fn rollback_created_at(token: &str) -> String {
+    if token.len() < 15 || !token.is_ascii() {
+        return String::new();
+    }
+    format!(
+        "{}-{}-{} {}:{}:{}",
+        &token[0..4],
+        &token[4..6],
+        &token[6..8],
+        &token[9..11],
+        &token[11..13],
+        &token[13..15]
+    )
+}
+
+fn rollback_to_info(path: &Path, token: &str, id: &str) -> BackupInfo {
+    let (file_count, total_bytes) = directory_stats(path);
+    BackupInfo {
+        id: id.to_owned(),
+        root: path.to_path_buf(),
+        data: path.to_path_buf(),
+        created_at: rollback_created_at(token),
+        host_version: String::new(),
+        source_type: "migration".to_owned(),
+        file_count,
+        total_bytes,
+        migration_rollback: true,
+    }
+}
+
 fn queue_data_directory(state_root: &Path, source_data: &Path) -> OperationResult {
     let mut result = OperationResult::default();
     if !looks_like_data_directory(source_data) {
@@ -1592,6 +1649,13 @@ impl FullDataBackupManager {
                 if !path.is_dir() || is_reparse_point(&path) {
                     continue;
                 }
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if let Some(token) = name.strip_prefix("rollback-") {
+                    if looks_like_data_directory(&path) {
+                        result.push(rollback_to_info(&path, token, &name));
+                    }
+                    continue;
+                }
                 let mut manifest = BackupManifest::default();
                 let mut manifest_error = String::new();
                 if read_manifest(&path.join(K_MANIFEST_NAME), &mut manifest, &mut manifest_error)
@@ -1615,30 +1679,13 @@ impl FullDataBackupManager {
                 else {
                     continue;
                 };
-                if !name.starts_with("backup-") || !looks_like_data_directory(&path) {
+                let Some(token) = name.strip_prefix("backup-") else {
+                    continue;
+                };
+                if !looks_like_data_directory(&path) {
                     continue;
                 }
-                let mut info = BackupInfo {
-                    id: name.clone(),
-                    root: path.clone(),
-                    data: path,
-                    source_type: "migration".to_owned(),
-                    migration_rollback: true,
-                    ..Default::default()
-                };
-                let remainder = &name[7..];
-                if remainder.len() >= 15 {
-                    info.created_at = format!(
-                        "{}-{}-{} {}:{}:{}",
-                        &remainder[0..4],
-                        &remainder[4..6],
-                        &remainder[6..8],
-                        &remainder[9..11],
-                        &remainder[11..13],
-                        &remainder[13..15]
-                    );
-                }
-                result.push(info);
+                result.push(rollback_to_info(&path, token, &name));
             }
         }
         result.sort_by(|left, right| right.created_at.cmp(&left.created_at));
@@ -1838,17 +1885,21 @@ impl FullDataBackupManager {
 
     pub fn delete(&self, backup: &BackupInfo) -> OperationResult {
         let mut result = OperationResult::default();
-        let allowed_root = if backup.migration_rollback {
-            self.state_root
-                .join("TempState")
-                .join("PortableMigration")
+        let allowed_roots: Vec<PathBuf> = if backup.migration_rollback {
+            vec![
+                self.backup_root.clone(),
+                self.state_root
+                    .join("TempState")
+                    .join("PortableMigration"),
+            ]
         } else {
-            self.backup_root.clone()
+            vec![self.backup_root.clone()]
         };
-        if backup.root.as_os_str().is_empty()
-            || backup.root == allowed_root
-            || !is_contained_path(&backup.root, &allowed_root)
-        {
+        let allowed = backup.root.as_os_str().is_empty()
+            || allowed_roots.iter().any(|allowed_root| {
+                backup.root == *allowed_root || is_contained_path(&backup.root, allowed_root)
+            });
+        if !allowed {
             result.error = "backup path is outside the managed backup directory".to_owned();
             return result;
         }
@@ -1930,6 +1981,53 @@ mod tests {
         let deleted = manager.delete(&created.backup);
         assert!(deleted.ok, "{}", deleted.error);
         assert!(manager.list().is_empty());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn completed_rollback_snapshot_is_promoted_and_counted() {
+        use crate::portable_data_migration::{apply_pending, queue};
+
+        let root = std::env::temp_dir().join(format!("np-rollback-{}", timestamp_token()));
+        let state_root = root.join("state");
+        let data = state_root.join("data");
+        fs::create_dir_all(&data).unwrap();
+        fs::write(data.join("NeatPane.layout.json"), b"old-layout").unwrap();
+        fs::write(data.join("extra.json"), b"old").unwrap();
+
+        let token = "20261218-010203-004-1-2-0";
+        let staging = state_root
+            .join("TempState")
+            .join("PortableMigration")
+            .join(format!("staging-{token}"));
+        fs::create_dir_all(&staging).unwrap();
+        fs::write(staging.join("NeatPane.layout.json"), b"new-layout").unwrap();
+        queue(&state_root, token).unwrap();
+
+        let applied = apply_pending(&state_root);
+        assert!(applied.ok, "{}", applied.error);
+        let promoted = state_root
+            .join("FullBackups")
+            .join(format!("rollback-{token}"));
+        assert!(promoted.is_dir());
+        assert_eq!(applied.backup, promoted);
+
+        let manager = FullDataBackupManager::new(
+            state_root.clone(),
+            data,
+            "1.0.0.0".to_owned(),
+            "portable".to_owned(),
+        );
+        let listed = manager.list();
+        assert_eq!(listed.len(), 1);
+        assert!(listed[0].migration_rollback);
+        assert_eq!(listed[0].file_count, 2);
+        assert_eq!(listed[0].total_bytes, 13);
+        assert_eq!(listed[0].created_at, "2026-12-18 01:02:03");
+
+        let deleted = manager.delete(&listed[0]);
+        assert!(deleted.ok, "{}", deleted.error);
+        assert!(!promoted.exists());
         let _ = fs::remove_dir_all(&root);
     }
 

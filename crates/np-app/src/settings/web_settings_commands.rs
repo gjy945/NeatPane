@@ -1184,11 +1184,12 @@ impl SettingsWindow {
                         }
                         let _ = write!(
                             full_items,
-                            "{{\"id\":{},\"createdAt\":{},\"fileCount\":{},\"totalBytes\":{},\"root\":{}}}",
+                            "{{\"id\":{},\"createdAt\":{},\"fileCount\":{},\"totalBytes\":{},\"migrationRollback\":{},\"root\":{}}}",
                             json_str(&backup.id),
                             json_str(&backup.created_at),
                             backup.file_count,
                             backup.total_bytes,
+                            backup.migration_rollback,
                             json_str(&backup.root.to_string_lossy())
                         );
                     }

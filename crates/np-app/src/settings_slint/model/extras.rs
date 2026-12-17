@@ -359,12 +359,21 @@ fn rebuild_backups(ui: &MainWindow, ctx: &Rc<UiContext>) {
             let created = jstr(backup, "createdAt");
             let files = jnum(backup, "fileCount") as i64;
             let bytes = jnum(backup, "totalBytes");
-            BackupEntry {
-                id: SharedString::from(jstr(backup, "id")),
-                primary: SharedString::from(format!(
+            let auto = jbool(backup, "migrationRollback");
+            let label = if auto {
+                format!(
+                    "{created} (自动备份, {files} 文件, {:.1} MB)",
+                    bytes / 1_048_576.0
+                )
+            } else {
+                format!(
                     "{created} ({files} 文件, {:.1} MB)",
                     bytes / 1_048_576.0
-                )),
+                )
+            };
+            BackupEntry {
+                id: SharedString::from(jstr(backup, "id")),
+                primary: SharedString::from(label),
                 secondary: SharedString::default(),
                 kind: 1,
             }

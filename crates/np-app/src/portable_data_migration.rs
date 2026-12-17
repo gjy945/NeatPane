@@ -514,6 +514,49 @@ pub fn queue(state_root: &Path, token: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Moves a completed rollback snapshot into the managed full-backup folder so
+/// it is visible alongside normal backups. Falls back to keeping it in place.
+fn promote_backup_dir(state_root: &Path, backup: &Path, token: &str) -> PathBuf {
+    let destination = state_root
+        .join("FullBackups")
+        .join(format!("rollback-{token}"));
+    if !is_directory(backup) || is_directory(&destination) {
+        return backup.to_path_buf();
+    }
+    if fs::create_dir_all(state_root.join("FullBackups")).is_err() {
+        return backup.to_path_buf();
+    }
+    match fs::rename(backup, &destination) {
+        Ok(()) => destination,
+        Err(_) => backup.to_path_buf(),
+    }
+}
+
+/// Promotes rollback snapshots left by older builds or earlier restores into
+/// `FullBackups/rollback-<token>` once their transaction has completed.
+pub fn promote_completed_backups(state_root: &Path) {
+    let root = migration_root(state_root);
+    let Ok(entries) = fs::read_dir(&root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(remainder) = name
+            .strip_prefix("completed-")
+            .and_then(|value| value.strip_suffix(".txt"))
+        else {
+            continue;
+        };
+        if !is_safe_token(remainder) {
+            continue;
+        }
+        let backup = root.join(format!("backup-{remainder}"));
+        if is_directory(&backup) {
+            let _ = promote_backup_dir(state_root, &backup, remainder);
+        }
+    }
+}
+
 /// Applies a queued data directory before the application opens data files.
 pub fn apply_pending(state_root: &Path) -> ApplyResult {
     let mut result = ApplyResult::default();
@@ -544,6 +587,9 @@ pub fn apply_pending(state_root: &Path) -> ApplyResult {
     if !staging_exists && backup_exists && data_exists {
         result.applied = true;
         result.ok = finalize_marker(&marker, &root, &token, &mut result.error);
+        if result.ok {
+            result.backup = promote_backup_dir(state_root, &backup, &token);
+        }
         return result;
     }
     if !staging_exists || !looks_like_data_directory(&staging) {
@@ -581,6 +627,9 @@ pub fn apply_pending(state_root: &Path) -> ApplyResult {
 
     result.applied = true;
     result.ok = finalize_marker(&marker, &root, &token, &mut result.error);
+    if result.ok {
+        result.backup = promote_backup_dir(state_root, &backup, &token);
+    }
     result
 }
 
