@@ -30,7 +30,7 @@ Start-menu applications and optional Everything results. The Lua sandbox can
 run first-party widget packages (`--widget widgets/clock`), and the desktop
 shows a live clock card in the reserved bottom row of the primary monitor. Settings are saved
 to `%APPDATA%\NeatPane\settings.json` when the settings window closes. The
-desktop session adds a tray icon (Settings / Exit) and a `Ctrl+Alt+N` settings hotkey, and a named mutex prevents a
+desktop session adds a tray icon (Settings / Exit), and a named mutex prevents a
 second takeover process. A portable package with the host, hook DLL and widgets
 is produced by `scripts/package.ps1`.
 
@@ -65,9 +65,9 @@ cargo run -p td-app -- --import-legacy <portable-dir> # import TidyDesktop data
 | `td-render` | Direct2D / D3D11 / DirectComposition, desktop host attachment, DPI and monitor hot-plug. |
 | `td-media` | libmpv video wallpapers, async wallpaper store search and downloads. |
 | `td-lua` | mlua sandbox and widget package runtime. |
-| `td-search` | Quick navigation, application indexing, Everything integration. |
+| `td-search` | Application indexing and Everything integration. |
 | `td-settings-ui` | Slint settings UI, design tokens, and view models with an on-demand lifecycle. |
-| `td-app` | Process composition, tray, global hotkeys, message bus, lifecycle. |
+| `td-app` | Process composition, tray, message bus, lifecycle. |
 | `hook-dll` | Minimal taskbar hook DLL. |
 
 See [docs/architecture.md](docs/architecture.md) and

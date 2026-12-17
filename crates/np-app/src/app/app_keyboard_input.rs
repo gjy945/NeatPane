@@ -330,9 +330,6 @@ impl DesktopApp {
             return;
         }
 
-        // `quickNavigationOpen_` is handled once the quick navigation window
-        // lands (`app_quick_navigation_window.cpp` full port).
-
         // SAFETY: plain key-state queries.
         let ctrl = (unsafe { GetAsyncKeyState(VK_CONTROL.0 as i32) } as u16 & 0x8000) != 0;
         let shift = (unsafe { GetAsyncKeyState(VK_SHIFT.0 as i32) } as u16 & 0x8000) != 0;

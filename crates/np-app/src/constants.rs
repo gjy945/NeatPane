@@ -9,7 +9,6 @@ pub const WINDOW_CLASS_NAME: &str = "NeatPaneNativeProofWindow";
 pub const CONTROL_WINDOW_CLASS_NAME: &str = "NeatPaneControlWindow";
 pub const INPUT_WINDOW_CLASS_NAME: &str = "NeatPaneInputWindow";
 pub const HINT_WINDOW_CLASS_NAME: &str = "NeatPaneDragHintWindow";
-pub const QUICK_NAVIGATION_WINDOW_CLASS_NAME: &str = "NeatPaneQuickNavigationWindow";
 pub const FLOATING_DOCK_WINDOW_CLASS_NAME: &str = "NeatPaneFloatingDockWindow";
 pub const HIDDEN_BY_NEATPANE_PROP: &str = "NeatPane.HiddenExplorerIconLayer";
 
@@ -186,7 +185,6 @@ pub const CONTEXT_DOCK_KEEP_WHEN_HIDDEN_OFF: u32 = 41812;
 // ── 外壳变更通知 ──────────────────────────────
 pub const SHELL_CHANGE_MESSAGE: u32 = WM_APP + 2;
 pub const ICON_LOADED_MESSAGE: u32 = WM_APP + 3;
-pub const QUICK_NAVIGATION_APPS_INDEXED_MESSAGE: u32 = WM_APP + 4;
 pub const COMMIT_RENAME_MESSAGE: u32 = WM_APP + 5;
 pub const SHELL_FILE_OPERATION_COMPLETED_MESSAGE: u32 = WM_APP + 7;
 pub const FOREGROUND_INTERACTION_CHANGED_MESSAGE: u32 = WM_APP + 8;
@@ -237,19 +235,12 @@ pub const ICON_BEAUTIFY_CORNER_EXPONENT: f32 = 4.0;
 pub const WIDGET_REFRESH_MIN_INTERVAL_MS: u32 = 16;
 pub const WIDGET_REFRESH_MAX_INTERVAL_MS: u32 = 86_400_000;
 
-// ── 快捷导航 ──────────────────────────────────
-pub const QUICK_NAVIGATION_HOTKEY_ID: i32 = 101;
-pub const FLOATING_DOCK_HOTKEY_ID: i32 = 102;
-pub const DESKTOP_PASSTHROUGH_HOTKEY_ID: i32 = 103;
-pub const SETTINGS_HOTKEY_PROBE_ID: i32 = 104;
-pub const DESKTOP_PASSTHROUGH_HOLD_TIMER_ID: usize = 20;
-pub const DESKTOP_PASSTHROUGH_HOLD_INTERVAL_MS: u32 = 16;
+// ── 浮动 Dock ─────────────────────────────────
 pub const OLE_DRAG_UI_PUMP_TIMER_ID: usize = 21;
 pub const USER_TIMER_MINIMUM: u32 = 0x0000_000A;
 pub const OLE_DRAG_UI_PUMP_INTERVAL_MS: u32 = USER_TIMER_MINIMUM;
 pub const FLOATING_DOCK_EDGE_SWIPE_TIMER_ID: usize = 16;
 pub const FLOATING_DOCK_EDGE_SWIPE_INTERVAL_MS: u32 = 20;
-pub const QUICK_NAVIGATION_EVERYTHING_RESULT_BATCH_SIZE: u32 = 200;
 
 // ── 集合弹出面板布局 ──────────────────────────
 pub const COLLECTION_POPUP_PADDING_X: i32 = 18;
@@ -257,9 +248,3 @@ pub const COLLECTION_POPUP_HEADER_HEIGHT: i32 = 54;
 pub const COLLECTION_POPUP_BOTTOM_PADDING: i32 = 18;
 pub const COLLECTION_POPUP_GAP_X: i32 = 10;
 pub const COLLECTION_POPUP_GAP_Y: i32 = 8;
-
-// ── 快捷导航单元格尺寸 ────────────────────────
-pub const QUICK_NAVIGATION_CELL_WIDTH: i32 = 72;
-pub const QUICK_NAVIGATION_CELL_HEIGHT: i32 = 88;
-pub const QUICK_NAVIGATION_ITEM_ROW_GAP: i32 = 6;
-pub const QUICK_NAVIGATION_TEXT_HEIGHT: i32 = 36;

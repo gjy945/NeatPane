@@ -1218,7 +1218,6 @@ impl CollectionGroup {
                         },
                         light,
                         true,
-                        false,
                     )
                 };
             }

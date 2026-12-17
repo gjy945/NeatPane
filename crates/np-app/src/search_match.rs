@@ -1,6 +1,6 @@
 //! Port of the legacy `src/search_match.h/.cpp`.
 //!
-//! Name search ranking shared by quick navigation and component search.
+//! Name search ranking shared by application and component search.
 
 use crate::name_pinyin::{build_name_pinyin_full_key, build_name_pinyin_initial_key};
 use crate::utils::to_upper_invariant;

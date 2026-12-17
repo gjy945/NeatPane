@@ -24,12 +24,9 @@ use crate::dock_settings::{
 use crate::full_data_backup::FullDataBackupManager;
 use crate::json_value::{parse_json, JsonValue};
 use crate::l10n;
-use crate::personalization::{
-    make_appearance_preset, normalize_appearance_preset_id, APPEARANCE_PRESET_ACRYLIC_DARK,
-    APPEARANCE_PRESET_ACRYLIC_LIGHT, APPEARANCE_PRESET_CUSTOM, APPEARANCE_PRESET_LIGHT,
-};
+use crate::personalization::{make_appearance_preset, APPEARANCE_PRESET_CUSTOM};
 use crate::portable_data_migration::copy_data_tree;
-use crate::settings_window::{HotkeySettingTarget, SettingsWindow};
+use crate::settings_window::SettingsWindow;
 use crate::utils::{json_escape_utf8, write_diagnostic_log_entry, DiagnosticLogLevel};
 use crate::widget_engine::WidgetEngine;
 use crate::widget_spacing_rules;
@@ -213,12 +210,6 @@ fn call_dock_changed(settings: &mut SettingsWindow) {
     }
 }
 
-fn call_navigation_changed(settings: &mut SettingsWindow) {
-    if let Some(callback) = settings.navigation_settings_changed_callback_.as_mut() {
-        callback();
-    }
-}
-
 fn call_category_changed(settings: &mut SettingsWindow) {
     if let Some(callback) = settings.category_settings_changed_callback_.as_mut() {
         callback();
@@ -296,17 +287,10 @@ impl SettingsWindow {
                 let mut os = String::new();
                 let _ = write!(
                     os,
-                    "{{\"general\":{{\"autoStart\":{},\"softwareDesktopEnabled\":{},\"language\":{},\"quickNavEnabled\":{},\"quickNavModifiers\":{},\"quickNavVirtualKey\":{},\"quickNavTheme\":{},\"desktopPassthroughEnabled\":{},\"desktopPassthroughModifiers\":{},\"desktopPassthroughVirtualKey\":{},\"doubleClickHide\":{}}},",
+                    "{{\"general\":{{\"autoStart\":{},\"softwareDesktopEnabled\":{},\"language\":{},\"doubleClickHide\":{}}},",
                     bool_str(settings.is_auto_start_enabled()),
                     bool_str(settings.general_settings_.software_desktop_enabled),
                     json_str(&settings.general_settings_.language),
-                    bool_str(settings.navigation_settings_.enabled),
-                    settings.navigation_settings_.modifiers,
-                    settings.navigation_settings_.virtual_key,
-                    settings.general_settings_.quick_nav_theme,
-                    bool_str(settings.general_settings_.desktop_passthrough_hotkey_enabled),
-                    settings.general_settings_.desktop_passthrough_hotkey_modifiers,
-                    settings.general_settings_.desktop_passthrough_hotkey_virtual_key,
                     bool_str(settings.general_settings_.double_click_hide_desktop),
                 );
                 let p = &settings.personalization_;
@@ -342,13 +326,10 @@ impl SettingsWindow {
                 let d = &settings.dock_settings_;
                 let _ = write!(
                     os,
-                    "\"dock\":{{\"enabled\":{},\"position\":{},\"edgeAttached\":{},\"floatingShortcutMode\":{},\"floatingModifiers\":{},\"floatingVirtualKey\":{},\"floatingEdgeSwipe\":{},\"monitorScope\":{},\"showWindowsButton\":{},\"showFrequentItems\":{},\"frequentItemCount\":{},\"thicknessScale\":{},\"autoHideTaskbar\":{},\"taskbarPolicy\":{},\"taskbarAlignment\":{}}},",
+                    "\"dock\":{{\"enabled\":{},\"position\":{},\"edgeAttached\":{},\"floatingEdgeSwipe\":{},\"monitorScope\":{},\"showWindowsButton\":{},\"showFrequentItems\":{},\"frequentItemCount\":{},\"thicknessScale\":{},\"autoHideTaskbar\":{},\"taskbarPolicy\":{},\"taskbarAlignment\":{}}},",
                     bool_str(settings.dock_enabled_),
                     dock_position_index(d.position),
                     bool_str(d.edge_attached),
-                    bool_str(d.floating_shortcut_mode),
-                    d.floating_hotkey_modifiers,
-                    d.floating_hotkey_virtual_key,
                     bool_str(d.floating_edge_swipe_enabled),
                     monitor_scope_index(d.monitor_scope),
                     bool_str(d.show_windows_button),
@@ -474,25 +455,6 @@ impl SettingsWindow {
                             settings.general_settings_dirty_ = true;
                         }
                     }
-                    if let Some(v) = data.find("desktopPassthroughEnabled") {
-                        if v.is_boolean() {
-                            settings.general_settings_.desktop_passthrough_hotkey_enabled =
-                                v.boolean;
-                            settings.general_settings_dirty_ = true;
-                        }
-                    }
-                    if let Some(v) = data.find("quickNavEnabled") {
-                        if v.is_boolean() {
-                            settings.navigation_settings_.enabled = v.boolean;
-                            settings.navigation_settings_dirty_ = true;
-                        }
-                    }
-                    if let Some(v) = data.find("quickNavTheme") {
-                        if v.is_number() {
-                            settings.general_settings_.quick_nav_theme = v.number as i32;
-                            settings.general_settings_dirty_ = true;
-                        }
-                    }
                     if let Some(v) = data.find("language") {
                         if v.is_string() {
                             let language = truncate_bytes_utf8(&v.string, 84);
@@ -510,20 +472,7 @@ impl SettingsWindow {
                     if let Some(v) = data.find("backgroundPreset") {
                         if v.is_number() {
                             let preset = v.number as i32;
-                            if preset == APPEARANCE_PRESET_CUSTOM {
-                                let current = normalize_appearance_preset_id(
-                                    settings.personalization_.background_preset,
-                                );
-                                settings.general_settings_.quick_nav_theme = match current {
-                                    APPEARANCE_PRESET_LIGHT => 1,
-                                    APPEARANCE_PRESET_ACRYLIC_DARK => 2,
-                                    APPEARANCE_PRESET_ACRYLIC_LIGHT => 3,
-                                    _ => 0,
-                                };
-                                settings.general_settings_dirty_ = true;
-                                settings.personalization_.background_preset =
-                                    APPEARANCE_PRESET_CUSTOM;
-                            } else {
+                            if preset != APPEARANCE_PRESET_CUSTOM {
                                 let corner_radius = settings.personalization_.corner_radius;
                                 let bar_height = settings.personalization_.bar_height;
                                 let categorized_tab_font_size =
@@ -632,16 +581,6 @@ impl SettingsWindow {
                             }
                         };
                     }
-                    macro_rules! dock_uint {
-                        ($key:literal, $field:ident) => {
-                            if let Some(v) = data.find($key) {
-                                if v.is_number() {
-                                    settings.dock_settings_.$field = v.number as u32;
-                                    mark_dock(settings);
-                                }
-                            }
-                        };
-                    }
                     macro_rules! dock_float {
                         ($key:literal, $field:ident) => {
                             if let Some(v) = data.find($key) {
@@ -678,9 +617,6 @@ impl SettingsWindow {
                         }
                     }
                     dock_bool!("edgeAttached", edge_attached);
-                    dock_bool!("floatingShortcutMode", floating_shortcut_mode);
-                    dock_uint!("floatingModifiers", floating_hotkey_modifiers);
-                    dock_uint!("floatingVirtualKey", floating_hotkey_virtual_key);
                     dock_bool!("floatingEdgeSwipe", floating_edge_swipe_enabled);
                     dock_bool!("showWindowsButton", show_windows_button);
                     dock_bool!("showFrequentItems", show_frequent_items);
@@ -1027,31 +963,6 @@ impl SettingsWindow {
                     return "{\"ok\":true}".to_owned();
                 }
 
-                if g == "navigation" {
-                    if let Some(v) = data.find("enabled") {
-                        if v.is_boolean() {
-                            settings.navigation_settings_.enabled = v.boolean;
-                            settings.navigation_settings_dirty_ = true;
-                        }
-                    }
-                    if let Some(v) = data.find("modifiers") {
-                        if v.is_number() {
-                            settings.navigation_settings_.modifiers = v.number as u32;
-                            settings.navigation_settings_dirty_ = true;
-                        }
-                    }
-                    if let Some(v) = data.find("vk") {
-                        if v.is_number() {
-                            settings.navigation_settings_.virtual_key = v.number as u32;
-                            settings.navigation_settings_dirty_ = true;
-                        }
-                    }
-                    if settings.navigation_settings_dirty_ {
-                        call_navigation_changed(settings);
-                    }
-                    return "{\"ok\":true}".to_owned();
-                }
-
                 if g == "category" {
                     if let Some(v) = data.find("tabFontSize") {
                         if v.is_number() {
@@ -1116,38 +1027,6 @@ impl SettingsWindow {
                 }
 
                 "{\"error\":\"unknown group\"}".to_owned()
-            }),
-        );
-
-        // ── settings.hotkey ────────────────────────────────────────────
-        ui.register_command(
-            "settings.hotkey",
-            Box::new(move |args| {
-                let settings = unsafe { &mut *this };
-                let target = args.find("target");
-                let mods = args.find("modifiers");
-                let vk = args.find("vk");
-                let (Some(target), Some(mods), Some(vk)) = (target, mods, vk) else {
-                    return "{\"error\":\"invalid args\"}".to_owned();
-                };
-                if !target.is_string() || !mods.is_number() || !vk.is_number() {
-                    return "{\"error\":\"invalid args\"}".to_owned();
-                }
-                let target_kind = match target.string.as_str() {
-                    "quicknav" => HotkeySettingTarget::QuickNavigation,
-                    "passthrough" => HotkeySettingTarget::DesktopPassthrough,
-                    "dock" => HotkeySettingTarget::FloatingDock,
-                    _ => return "{\"error\":\"unknown target\"}".to_owned(),
-                };
-                let ok = settings.commit_hotkey_capture(
-                    target_kind,
-                    mods.number as u32,
-                    vk.number as u32,
-                );
-                if !ok {
-                    return "{\"error\":\"hotkey_conflict\"}".to_owned();
-                }
-                "{\"ok\":true}".to_owned()
             }),
         );
 

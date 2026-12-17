@@ -1,7 +1,7 @@
 //! Control-window half of legacy `src/app/app_window_dispatch.cpp`.
 //!
 //! The main and input window procedures live in `desktop_app.rs`; this file
-//! adds the dedicated control window that owns the tray icon, hotkeys and the
+//! adds the dedicated control window that owns the tray icon and the
 //! desktop-host watchdog.
 
 use windows::core::w;
@@ -14,9 +14,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::app::desktop_app::DesktopApp;
 use crate::constants::{
-    ACTIVATE_EXISTING_INSTANCE_MESSAGE, DESKTOP_PASSTHROUGH_HOLD_TIMER_ID,
-    DESKTOP_PASSTHROUGH_HOTKEY_ID, DISPLAY_TOPOLOGY_REFRESH_TIMER_ID,
-    FLOATING_DOCK_HOTKEY_ID, QUICK_NAVIGATION_HOTKEY_ID, SHELL_FILE_OPERATION_COMPLETED_MESSAGE,
+    ACTIVATE_EXISTING_INSTANCE_MESSAGE, DISPLAY_TOPOLOGY_REFRESH_TIMER_ID,
+    SHELL_FILE_OPERATION_COMPLETED_MESSAGE,
 };
 
 impl DesktopApp {
@@ -125,27 +124,6 @@ impl DesktopApp {
                 }
                 LRESULT(1)
             }
-            0x0312 => {
-                // WM_HOTKEY
-                if let Some(window) = self.settings_window.as_mut() {
-                    if window.is_hotkey_capture_active() {
-                        window.capture_registered_hotkey(
-                            (lparam.0 as u32) & 0xFFFF,
-                            ((lparam.0 as u32) >> 16) & 0xFFFF,
-                        );
-                        return LRESULT(0);
-                    }
-                }
-                let hotkey_id = wparam.0 as i32;
-                if hotkey_id == QUICK_NAVIGATION_HOTKEY_ID {
-                    self.toggle_quick_navigation();
-                } else if hotkey_id == FLOATING_DOCK_HOTKEY_ID {
-                    unsafe { self.toggle_floating_dock() };
-                } else if hotkey_id == DESKTOP_PASSTHROUGH_HOTKEY_ID {
-                    unsafe { self.begin_desktop_passthrough_hold() };
-                }
-                LRESULT(0)
-            }
             WM_TIMER => {
                 unsafe { self.on_timer(wparam.0, hwnd) };
                 LRESULT(0)
@@ -164,18 +142,6 @@ impl DesktopApp {
                 // WM_DESTROY
                 unsafe {
                     let _ = KillTimer(Some(hwnd), DISPLAY_TOPOLOGY_REFRESH_TIMER_ID);
-                }
-                if self.floating_dock_hotkey_hwnd == hwnd {
-                    self.floating_dock_hotkey_hwnd = HWND::default();
-                    self.floating_dock_hotkey_registered = false;
-                }
-                if self.desktop_passthrough_hotkey_hwnd == hwnd {
-                    unsafe {
-                        let _ = KillTimer(Some(hwnd), DESKTOP_PASSTHROUGH_HOLD_TIMER_ID);
-                    }
-                    self.desktop_passthrough_hotkey_hwnd = HWND::default();
-                    self.desktop_passthrough_hotkey_registered = false;
-                    self.desktop_passthrough_hold_active = false;
                 }
                 self.control_hwnd = HWND::default();
                 unsafe { PostQuitMessage(0) };

@@ -29,7 +29,7 @@ use crate::app::desktop_app::DesktopApp;
 use crate::constants::{
     CONTROL_WINDOW_CLASS_NAME, DESKTOP_HOST_WATCH_INTERVAL_MS, DESKTOP_HOST_WATCH_TIMER_ID,
     FLOATING_DOCK_WINDOW_CLASS_NAME, HINT_WINDOW_CLASS_NAME, INPUT_WINDOW_CLASS_NAME,
-    QUICK_NAVIGATION_WINDOW_CLASS_NAME, RECYCLE_BIN_POLL_INTERVAL_MS, RECYCLE_BIN_POLL_TIMER_ID,
+    RECYCLE_BIN_POLL_INTERVAL_MS, RECYCLE_BIN_POLL_TIMER_ID,
     TASKBAR_REVEAL_GUARD_INTERVAL_MS, TASKBAR_REVEAL_GUARD_TIMER_ID, WIDGET_REFRESH_INTERVAL_MS,
     WIDGET_REFRESH_TIMER_ID,
 };
@@ -400,9 +400,7 @@ impl DesktopApp {
             }
         }
 
-        self.load_navigation_settings_and_apply();
-        unsafe { self.apply_floating_dock_hotkey() };
-        unsafe { self.apply_desktop_passthrough_hotkey() };
+        unsafe { self.apply_floating_dock_summon() };
 
         unsafe {
             SetTimer(
@@ -677,7 +675,6 @@ impl DesktopApp {
                     DispatchMessageW(&message);
                 }
                 let _ = self.flush_pending_composition_commit();
-                let _ = self.flush_pending_quick_navigation_composition_commit();
                 processed_messages += 1;
             }
             if animation_was_ready
@@ -688,7 +685,6 @@ impl DesktopApp {
             {
                 self.scheduler.dispatch_due();
                 let _ = self.flush_pending_composition_commit();
-                let _ = self.flush_pending_quick_navigation_composition_commit();
             }
         }
         self.scheduler.shutdown();
@@ -735,12 +731,6 @@ impl DesktopApp {
             HINT_WINDOW_CLASS_NAME,
             Default::default(),
             Some(default_wnd_proc),
-            self.instance,
-        );
-        register(
-            QUICK_NAVIGATION_WINDOW_CLASS_NAME,
-            CS_DBLCLKS,
-            Some(Self::quick_navigation_wnd_proc),
             self.instance,
         );
         register(

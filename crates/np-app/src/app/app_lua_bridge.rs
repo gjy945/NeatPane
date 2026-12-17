@@ -32,7 +32,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::app::desktop_app::{pcwstr, wide_z, DesktopApp};
 use crate::everything_search::file_name_from_path;
-use crate::search_match::{name_search_match_rank, K_NAME_SEARCH_NO_MATCH_RANK};
+use crate::search_match::name_search_match_rank;
 use crate::types::{DesktopItem, DesktopWidgetType, Pidl};
 use crate::utils::{is_rect_empty_rect, to_upper_invariant};
 use crate::widget_engine::{LuaDesktopItemInfo, LuaInlineTextEditRequest};
@@ -131,67 +131,90 @@ impl DesktopApp {
         result
     }
 
-    /// Legacy `BuildLuaApplicationSearch`.
+    /// Legacy `BuildLuaApplicationSearch` (backed by the start-menu index).
     pub(crate) fn build_lua_application_search(
         &mut self,
         query: &str,
         max_results: i32,
     ) -> Vec<LuaDesktopItemInfo> {
         let mut result = Vec::new();
-        if query.is_empty() || max_results <= 0 {
-            return result;
-        }
-
-        self.start_quick_navigation_app_indexing();
-        if !self.quick_navigation_apps_indexed {
-            return result;
-        }
-
-        let result_limit = max_results.clamp(1, 200) as usize;
-        let mut buckets: Vec<Vec<usize>> =
-            vec![Vec::new(); K_NAME_SEARCH_NO_MATCH_RANK as usize];
-        for (index, entry) in self.quick_navigation_app_entries.iter().enumerate() {
-            let rank = name_search_match_rank(&entry.name, query);
-            if (0..K_NAME_SEARCH_NO_MATCH_RANK).contains(&rank) {
-                buckets[rank as usize].push(index);
+        for (name, parsing_name) in
+            crate::app::lua_app_index::search_apps(query, max_results)
+        {
+            let mut launch_path = parsing_name.clone();
+            let lower = launch_path.to_ascii_lowercase();
+            let has_shell_prefix = lower.starts_with("shell:");
+            let has_namespace_prefix = launch_path.starts_with("::");
+            let has_drive_prefix =
+                launch_path.len() >= 2 && launch_path.as_bytes().get(1) == Some(&b':');
+            let has_unc_prefix = launch_path.starts_with("\\\\");
+            if !has_shell_prefix
+                && !has_namespace_prefix
+                && !has_drive_prefix
+                && !has_unc_prefix
+            {
+                launch_path = format!("shell:AppsFolder\\{launch_path}");
             }
-        }
-
-        result.reserve(result_limit.min(self.quick_navigation_app_entries.len()));
-        for bucket in buckets {
-            for index in bucket {
-                let entry = &self.quick_navigation_app_entries[index];
-                if entry.parsing_name.is_empty() {
-                    continue;
-                }
-                let mut launch_path = entry.parsing_name.clone();
-                let lower = launch_path.to_ascii_lowercase();
-                let has_shell_prefix = lower.starts_with("shell:");
-                let has_namespace_prefix = launch_path.starts_with("::");
-                let has_drive_prefix = launch_path.len() >= 2
-                    && launch_path.as_bytes().get(1) == Some(&b':');
-                let has_unc_prefix = launch_path.starts_with("\\\\");
-                if !has_shell_prefix
-                    && !has_namespace_prefix
-                    && !has_drive_prefix
-                    && !has_unc_prefix
-                {
-                    launch_path = format!("shell:AppsFolder\\{launch_path}");
-                }
-                result.push(LuaDesktopItemInfo {
-                    id: entry.parsing_name.clone(),
-                    title: entry.name.clone(),
-                    path: launch_path,
-                    source: "Applications".to_owned(),
-                    r#type: "application".to_owned(),
-                    selected: false,
-                });
-                if result.len() >= result_limit {
-                    return result;
-                }
-            }
+            result.push(LuaDesktopItemInfo {
+                id: parsing_name,
+                title: name,
+                path: launch_path,
+                source: "Applications".to_owned(),
+                r#type: "application".to_owned(),
+                selected: false,
+            });
         }
         result
+    }
+
+    /// Caches Everything queries for two seconds (shared by widget searches).
+    pub(crate) fn search_everything_cached(
+        &mut self,
+        query: &str,
+        max_results: u32,
+    ) -> Vec<crate::everything_search::EverythingSearchResult> {
+        if query.is_empty() || max_results == 0 {
+            return Vec::new();
+        }
+        // SAFETY: reads the system tick counter.
+        let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount() };
+        let cache_fresh = self.everything_search_cache_query == query
+            && self.everything_search_cache_max_results >= max_results
+            && now.wrapping_sub(self.everything_search_cache_tick) < 2000;
+        if cache_fresh {
+            let count = self
+                .everything_search_cache_results
+                .len()
+                .min(max_results as usize);
+            return self.everything_search_cache_results[..count].to_vec();
+        }
+
+        self.everything_search_cache_query = query.to_owned();
+        self.everything_search_cache_max_results = max_results;
+        self.everything_search_cache_tick = now;
+        self.everything_search_cache_results = self.everything_search.search(query, max_results);
+        self.everything_search_available = self.everything_search.last_error() != 2;
+        let normalized_query = to_upper_invariant(query);
+        let items = &mut self.everything_search_cache_results;
+        items.sort_by(|a, b| {
+            let a_name = if a.name.is_empty() {
+                file_name_from_path(&a.path)
+            } else {
+                a.name.clone()
+            };
+            let b_name = if b.name.is_empty() {
+                file_name_from_path(&b.path)
+            } else {
+                b.name.clone()
+            };
+            let a_rank = name_search_match_rank(&a_name, &normalized_query);
+            let b_rank = name_search_match_rank(&b_name, &normalized_query);
+            if a_rank != b_rank {
+                return a_rank.cmp(&b_rank);
+            }
+            a_name.to_uppercase().cmp(&b_name.to_uppercase())
+        });
+        self.everything_search_cache_results.clone()
     }
 
     /// Legacy `BuildLuaEverythingSearch`.

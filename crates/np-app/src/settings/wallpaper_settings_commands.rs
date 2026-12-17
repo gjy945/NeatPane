@@ -126,6 +126,24 @@ fn is_image_extension(extension: &str) -> bool {
     matches!(extension, "jpg" | "jpeg" | "png" | "bmp" | "webp")
 }
 
+/// Clears the persisted `active` flag without forgetting the wallpaper path.
+///
+/// `wallpaper.state` and the library's "使用中" marker both key off this flag;
+/// leaving it set after `wallpaper.stop` (or after switching to a still image)
+/// kept the stopped video reported as playing and made a restart resurrect it.
+fn deactivate_video_playback() {
+    let path = get_data_file_path(wallpaper_playback_settings_default_file_name());
+    let mut playback = WallpaperPlaybackSettings::default();
+    if !wallpaper_playback_settings_load(&path.to_string_lossy(), &mut playback) {
+        return;
+    }
+    if !playback.active {
+        return;
+    }
+    playback.active = false;
+    let _ = wallpaper_playback_settings_save(&path.to_string_lossy(), &playback);
+}
+
 fn file_modified_time(path: &str) -> i64 {
     let path_wide = wide(path);
     let mut data = WIN32_FILE_ATTRIBUTE_DATA::default();
@@ -1014,6 +1032,9 @@ impl SettingsWindow {
                     DynamicWallpaperManager::stop();
                     stop_web_wallpaper();
                     let ok = set_system_desktop_wallpaper(&wallpaper_path, "");
+                    if ok {
+                        deactivate_video_playback();
+                    }
                     write_diagnostic_log_entry(
                         &format!(
                             "[settings] web apply image: {} {}",
@@ -1094,6 +1115,11 @@ impl SettingsWindow {
             Box::new(move |_args| {
                 DynamicWallpaperManager::stop();
                 stop_web_wallpaper();
+                // Clear the persisted "active" flag as well: otherwise the
+                // state query and the wallpaper library keep reporting the
+                // stopped video as playing/in use, and a restart would bring
+                // it back.
+                deactivate_video_playback();
                 "{}".to_owned()
             }),
         );
@@ -1137,12 +1163,22 @@ impl SettingsWindow {
                     settings.wallpaper_volume_,
                     settings.wallpaper_muted_,
                 );
-                let path = get_data_file_path(wallpaper_playback_settings_default_file_name());
-                let mut playback = WallpaperPlaybackSettings::default();
-                let _ = wallpaper_playback_settings_load(&path.to_string_lossy(), &mut playback);
-                playback.volume = settings.wallpaper_volume_;
-                playback.muted = settings.wallpaper_muted_;
-                let _ = wallpaper_playback_settings_save(&path.to_string_lossy(), &playback);
+                // Dragging the slider fires every frame; only write the
+                // playback file once, when the slider is released (or mute is
+                // toggled), so the drag stays smooth.
+                let persist = args
+                    .find("persist")
+                    .is_some_and(|value| value.is_boolean() && value.boolean);
+                if persist {
+                    let path =
+                        get_data_file_path(wallpaper_playback_settings_default_file_name());
+                    let mut playback = WallpaperPlaybackSettings::default();
+                    let _ =
+                        wallpaper_playback_settings_load(&path.to_string_lossy(), &mut playback);
+                    playback.volume = settings.wallpaper_volume_;
+                    playback.muted = settings.wallpaper_muted_;
+                    let _ = wallpaper_playback_settings_save(&path.to_string_lossy(), &playback);
+                }
                 "{}".to_owned()
             }),
         );

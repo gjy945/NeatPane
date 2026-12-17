@@ -18,10 +18,6 @@ pub const EDGE_SWIPE_TRAVEL_DIP: i32 = 72;
 pub const EDGE_SWIPE_MAXIMUM_DURATION_MS: u32 = 480;
 pub const POINTER_FRAME_INTERVAL_MS: u64 = 8;
 
-pub fn has_any_summon_trigger(hotkey_enabled: bool, edge_swipe_enabled: bool) -> bool {
-    hotkey_enabled || edge_swipe_enabled
-}
-
 pub fn should_use_floating_dock_logical_foreground(
     keyboard_session_active: bool,
     actual_window_owned_by_current_process: bool,
@@ -378,7 +374,6 @@ pub fn should_dismiss_for_pointer_down(
     dock_rect: &RECT,
     popup_rect: &RECT,
     preview_rect: &RECT,
-    sibling_interaction_rect: &RECT,
 ) -> bool {
     if dragging || context_menu_active {
         return false;
@@ -388,8 +383,6 @@ pub fn should_dismiss_for_pointer_down(
         if PtInRect(dock_rect, desktop_point).as_bool()
             || (!IsRectEmpty(preview_rect).as_bool()
                 && PtInRect(preview_rect, desktop_point).as_bool())
-            || (!IsRectEmpty(sibling_interaction_rect).as_bool()
-                && PtInRect(sibling_interaction_rect, desktop_point).as_bool())
         {
             return false;
         }
@@ -427,8 +420,6 @@ mod tests {
 
     #[test]
     fn foreground_and_topmost_rules() {
-        assert!(has_any_summon_trigger(true, false));
-        assert!(!has_any_summon_trigger(false, false));
         assert!(should_use_floating_dock_logical_foreground(true, false, true, false));
         assert!(!should_use_floating_dock_logical_foreground(true, false, false, true));
         assert!(should_refocus_floating_dock_keyboard_session(true, true, 0, 0));
@@ -638,19 +629,17 @@ mod tests {
         let dock = rect(0, 1000, 500, 1040);
         let popup = rect(100, 700, 400, 990);
         let preview = rect(600, 900, 800, 990);
-        let sibling = rect(900, 900, 1000, 990);
         let inside = POINT { x: 200, y: 800 };
         let dock_point = POINT { x: 20, y: 1010 };
         let preview_point = POINT { x: 650, y: 950 };
         let sibling_point = POINT { x: 950, y: 950 };
         let outside = POINT { x: 1500, y: 500 };
-        assert!(should_dismiss_for_pointer_down(false, false, outside, &dock, &popup, &preview, &sibling));
-        assert!(!should_dismiss_for_pointer_down(false, false, inside, &dock, &popup, &preview, &sibling));
-        assert!(!should_dismiss_for_pointer_down(false, false, dock_point, &dock, &popup, &preview, &sibling));
-        assert!(!should_dismiss_for_pointer_down(false, false, preview_point, &dock, &popup, &preview, &sibling));
-        assert!(!should_dismiss_for_pointer_down(false, false, sibling_point, &dock, &popup, &preview, &sibling));
-        assert!(!should_dismiss_for_pointer_down(true, false, outside, &dock, &popup, &preview, &sibling));
-        assert!(!should_dismiss_for_pointer_down(false, true, outside, &dock, &popup, &preview, &sibling));
+        assert!(should_dismiss_for_pointer_down(false, false, outside, &dock, &popup, &preview));
+        assert!(!should_dismiss_for_pointer_down(false, false, inside, &dock, &popup, &preview));
+        assert!(!should_dismiss_for_pointer_down(false, false, dock_point, &dock, &popup, &preview));
+        assert!(!should_dismiss_for_pointer_down(false, false, preview_point, &dock, &popup, &preview));
+        assert!(!should_dismiss_for_pointer_down(true, false, outside, &dock, &popup, &preview));
+        assert!(!should_dismiss_for_pointer_down(false, true, outside, &dock, &popup, &preview));
         assert!(is_point_in_visible_layer(inside, &dock, &popup, &preview));
         assert!(is_point_in_visible_layer(dock_point, &dock, &popup, &preview));
         assert!(is_point_in_visible_layer(preview_point, &dock, &popup, &preview));

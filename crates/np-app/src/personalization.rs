@@ -219,77 +219,6 @@ pub fn make_appearance_preset(preset_id: i32) -> PersonalizationSettings {
     }
 }
 
-/// Creates an appearance theme tuned for quick-navigation readability.
-#[must_use]
-pub fn make_quick_navigation_appearance_preset(preset_id: i32) -> PersonalizationSettings {
-    let mut normalized = normalize_appearance_preset_id(preset_id);
-    if normalized == APPEARANCE_PRESET_GLASS_DARK {
-        normalized = APPEARANCE_PRESET_ACRYLIC_DARK;
-    } else if normalized == APPEARANCE_PRESET_GLASS_LIGHT {
-        normalized = APPEARANCE_PRESET_ACRYLIC_LIGHT;
-    }
-
-    match normalized {
-        APPEARANCE_PRESET_LIGHT => {
-            let mut settings = PersonalizationSettings::light_preset();
-            settings.widget_bg_r = 0.965;
-            settings.widget_bg_g = 0.973;
-            settings.widget_bg_b = 0.988;
-            settings.widget_border_r = 0.706;
-            settings.widget_border_g = 0.745;
-            settings.widget_border_b = 0.784;
-            settings.widget_alpha = 0.96;
-            settings.widget_border_alpha = 0.70;
-            settings.glass_enabled = false;
-            settings
-        }
-        APPEARANCE_PRESET_ACRYLIC_DARK => {
-            let mut settings = PersonalizationSettings::acrylic_dark_preset();
-            settings.widget_bg_r = 0.065;
-            settings.widget_bg_g = 0.080;
-            settings.widget_bg_b = 0.110;
-            settings.widget_border_r = 0.58;
-            settings.widget_border_g = 0.66;
-            settings.widget_border_b = 0.78;
-            settings.widget_alpha = 0.75;
-            settings.widget_border_alpha = 0.72;
-            settings.glass_blur_radius = 30.0;
-            settings
-        }
-        APPEARANCE_PRESET_ACRYLIC_LIGHT => {
-            let mut settings = PersonalizationSettings::acrylic_light_preset();
-            settings.widget_bg_r = 0.935;
-            settings.widget_bg_g = 0.955;
-            settings.widget_bg_b = 0.985;
-            settings.widget_border_r = 0.72;
-            settings.widget_border_g = 0.77;
-            settings.widget_border_b = 0.86;
-            settings.widget_alpha = 0.75;
-            settings.widget_border_alpha = 0.78;
-            settings.glass_blur_radius = 28.0;
-            settings
-        }
-        APPEARANCE_PRESET_CUSTOM => {
-            let mut settings = PersonalizationSettings::dark_preset();
-            settings.background_preset = APPEARANCE_PRESET_CUSTOM;
-            settings
-        }
-        _ => {
-            let mut settings = PersonalizationSettings::dark_preset();
-            settings.widget_bg_r = 0.055;
-            settings.widget_bg_g = 0.071;
-            settings.widget_bg_b = 0.102;
-            settings.widget_border_r = 0.471;
-            settings.widget_border_g = 0.510;
-            settings.widget_border_b = 0.588;
-            settings.widget_alpha = 0.96;
-            settings.widget_border_alpha = 0.62;
-            settings.glass_enabled = false;
-            settings
-        }
-    }
-}
-
 fn marker(field: &str) -> String {
     format!("\"{field}\"")
 }
@@ -549,9 +478,9 @@ pub fn save_personalization(path: &Path, settings: &PersonalizationSettings) -> 
 mod tests {
     use super::{
         get_personalization_path, load_personalization, make_appearance_preset,
-        make_quick_navigation_appearance_preset, normalize_appearance_preset_id,
+        normalize_appearance_preset_id,
         save_personalization, PersonalizationSettings, APPEARANCE_PRESET_ACRYLIC_DARK,
-        APPEARANCE_PRESET_ACRYLIC_LIGHT, APPEARANCE_PRESET_CUSTOM, APPEARANCE_PRESET_DARK,
+        APPEARANCE_PRESET_CUSTOM, APPEARANCE_PRESET_DARK,
         APPEARANCE_PRESET_GLASS_DARK, APPEARANCE_PRESET_GLASS_LIGHT, APPEARANCE_PRESET_LIGHT,
         APPEARANCE_PRESET_TASKBAR_TRANSPARENT,
     };
@@ -609,21 +538,6 @@ mod tests {
 
         let custom = make_appearance_preset(APPEARANCE_PRESET_CUSTOM);
         assert_eq!(custom.background_preset, APPEARANCE_PRESET_CUSTOM);
-    }
-
-    #[test]
-    fn quick_navigation_maps_glass_to_acrylic() {
-        let dark = make_quick_navigation_appearance_preset(APPEARANCE_PRESET_GLASS_DARK);
-        assert_eq!(dark.background_preset, APPEARANCE_PRESET_ACRYLIC_DARK);
-        assert_eq!(dark.glass_blur_radius, 30.0);
-
-        let light = make_quick_navigation_appearance_preset(APPEARANCE_PRESET_ACRYLIC_LIGHT);
-        assert_eq!(light.background_preset, APPEARANCE_PRESET_ACRYLIC_LIGHT);
-        assert_eq!(light.glass_blur_radius, 28.0);
-
-        let solid = make_quick_navigation_appearance_preset(APPEARANCE_PRESET_LIGHT);
-        assert!(!solid.glass_enabled);
-        assert_eq!(solid.background_preset, APPEARANCE_PRESET_LIGHT);
     }
 
     #[test]

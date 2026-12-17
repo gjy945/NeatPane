@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+use slint::{Model, ModelRc, SharedString, VecModel};
 
 use super::super::ui::{MainWindow, UiContext};
 use super::super::{CategoryRule, SettingCard, SettingItem};
@@ -81,7 +81,6 @@ fn build_general(
     let general = settings.find("general");
     let dock = settings.find("dock");
     let gb = |key: &str| general.and_then(|g| g.find(key)).is_some_and(|v| v.boolean);
-    let gn = |key: &str| general.and_then(|g| g.find(key)).map(|v| v.number).unwrap_or(0.0);
     let gs = |key: &str| {
         general
             .and_then(|g| g.find(key))
@@ -123,50 +122,13 @@ fn build_general(
         ),
         push_setting_card(
             registry,
-            "快捷导航",
-            "",
-            vec![
-                switch(
-                    "g.quickNavEnabled",
-                    "启用全局快捷导航",
-                    gb("quickNavEnabled"),
-                ),
-                hotkey(
-                    "g.quicknav.hotkey",
-                    "呼出快捷键",
-                    &format_hotkey(gn("quickNavModifiers") as u32, gn("quickNavVirtualKey") as u32),
-                ),
-            ],
-        ),
-        push_setting_card(
-            registry,
             "桌面交互",
             "",
-            {
-                let mut rows = vec![
-                    switch(
-                        "g.desktopPassthroughEnabled",
-                        "桌面穿透快捷键",
-                        gb("desktopPassthroughEnabled"),
-                    ),
-                ];
-                if gb("desktopPassthroughEnabled") {
-                    rows.push(hotkey(
-                        "g.passthrough.hotkey",
-                        "穿透快捷键",
-                        &format_hotkey(
-                            gn("desktopPassthroughModifiers") as u32,
-                            gn("desktopPassthroughVirtualKey") as u32,
-                        ),
-                    ));
-                }
-                rows.push(switch(
-                    "g.doubleClickHide",
-                    "双击空白处隐藏桌面",
-                    gb("doubleClickHide"),
-                ));
-                rows
-            },
+            vec![switch(
+                "g.doubleClickHide",
+                "双击空白处隐藏桌面",
+                gb("doubleClickHide"),
+            )],
         ),
     ];
 
@@ -183,19 +145,7 @@ fn build_general(
                     .map(|v| v.number)
                     .unwrap_or(1.0)
             };
-            let quick_mods = dn("floatingModifiers") as u32;
-            let quick_vk = dn("floatingVirtualKey") as u32;
             rows.extend([
-                switch(
-                    "dock.floatingShortcutMode",
-                    "快捷键唤出模式",
-                    db("floatingShortcutMode"),
-                ),
-                hotkey(
-                    "dock.floating.hotkey",
-                    "Dock 快捷键",
-                    &format_hotkey(quick_mods, quick_vk),
-                ),
                 switch(
                     "dock.floatingEdgeSwipe",
                     "屏幕边缘手势唤出",
@@ -341,16 +291,6 @@ fn build_personalization(
         let gradient_enabled = pn("gradientEndA") > 0.001;
         let glass = pb("glassEnabled");
         let mut rows = vec![
-            select(
-                "g.quickNavTheme",
-                "快捷导航主题",
-                settings
-                    .find("general")
-                    .and_then(|g| g.find("quickNavTheme"))
-                    .map(|v| v.number)
-                    .unwrap_or(0.0) as f32,
-                &["深色", "浅色", "深色亚克力", "浅色亚克力"],
-            ),
             color(
                 "p.color.widgetBg",
                 "组件背景色",
@@ -1111,12 +1051,6 @@ pub(crate) fn button(id: &str, label: &str, text: &str, danger: bool) -> Setting
     item
 }
 
-pub(crate) fn hotkey(id: &str, label: &str, text: &str) -> SettingItem {
-    let mut item = base(id, 4, label);
-    item.text = SharedString::from(text);
-    item
-}
-
 pub(crate) fn note(text: &str) -> SettingItem {
     let mut item = base("", 5, "");
     item.text = SharedString::from(text);
@@ -1132,26 +1066,6 @@ pub(crate) fn color(id: &str, label: &str, rgb: [f64; 3]) -> SettingItem {
     item
 }
 
-pub(crate) fn format_hotkey(modifiers: u32, vk: u32) -> String {
-    if vk == 0 {
-        return "?".to_owned();
-    }
-    let mut text = String::new();
-    if modifiers & 0x0002 != 0 {
-        text.push_str("Ctrl+");
-    }
-    if modifiers & 0x0001 != 0 {
-        text.push_str("Alt+");
-    }
-    if modifiers & 0x0004 != 0 {
-        text.push_str("Shift+");
-    }
-    if modifiers & 0x0008 != 0 {
-        text.push_str("Win+");
-    }
-    text.push_str(&virtual_key_name(vk));
-    text
-}
 
 fn virtual_key_name(vk: u32) -> String {
     match vk {
@@ -1253,23 +1167,25 @@ pub(crate) fn handle_item_action(
         return;
     }
     if id == "wp.muted" {
-        let volume = ctx
-            .state
-            .borrow()
-            .wall_state
-            .find("volume")
-            .map(|v| v.number)
+        let volume = current_slider_value(ctx, "wp.volume")
+            .map(|percent| percent / 100.0)
+            .or_else(|| {
+                ctx.state
+                    .borrow()
+                    .wall_state
+                    .find("volume")
+                    .map(|v| v.number as f32)
+            })
             .unwrap_or(0.5);
         let args = format!(
-            "{{\"volume\":{},\"muted\":{}}}",
+            "{{\"volume\":{},\"muted\":{},\"persist\":true}}",
             volume,
             bool_str(value > 0.5)
         );
-        request(ui, ctx, "wallpaper.volume", &args, |ui, ctx, result| {
+        request(ui, ctx, "wallpaper.volume", &args, |ui, _ctx, result| {
             if let Err(error) = result {
                 super::toast(ui, &format!("⚠ {error}"));
             }
-            refresh_wallpaper_state(ui, ctx);
         });
         return;
     }
@@ -1345,10 +1261,6 @@ pub(crate) fn handle_item_action(
 
     if let Some(rest) = id.strip_prefix("g.") {
         let (payload, reload) = match rest {
-            "quickNavTheme" => (
-                format!("{{\"quickNavTheme\":{}}}", value.round() as i32),
-                false,
-            ),
             "language" => {
                 let state = ctx.state.borrow();
                 let mut codes = vec!["system".to_owned()];
@@ -1367,7 +1279,7 @@ pub(crate) fn handle_item_action(
                     crate::utils::json_escape_utf8(other),
                     bool_str(value > 0.5)
                 ),
-                matches!(other, "softwareDesktopEnabled" | "desktopPassthroughEnabled"),
+                matches!(other, "softwareDesktopEnabled"),
             ),
         };
         write_group(ui, ctx, "general", &payload, reload);
@@ -1653,6 +1565,33 @@ fn slider_plain_text(id: &str, value: f32) -> String {
     }
 }
 
+fn current_slider_value(ctx: &Rc<UiContext>, id: &str) -> Option<f32> {
+    let state = ctx.state.borrow();
+    let cards = state.cards.as_ref()?;
+    let loc = cards.locs.get(id)?;
+    loc.items.row_data(loc.index).map(|item| item.num)
+}
+
+/// Slider release: persist the live volume once and stop rebuilding cards
+/// during the drag.
+pub(crate) fn handle_item_release(ui: &MainWindow, ctx: &Rc<UiContext>, id: &str, value: f32) {
+    if id != "wp.volume" {
+        return;
+    }
+    let muted = ctx
+        .state
+        .borrow()
+        .wall_state
+        .find("muted")
+        .is_some_and(|v| v.boolean);
+    let args = format!(
+        "{{\"volume\":{},\"muted\":{},\"persist\":true}}",
+        value / 100.0,
+        bool_str(muted)
+    );
+    request(ui, ctx, "wallpaper.volume", &args, |_ui, _ctx, _| {});
+}
+
 pub(crate) fn apply_slider_value(ui: &MainWindow, ctx: &Rc<UiContext>, id: &str, value: f32) {
     match id {
         "wp.volume" => {
@@ -1667,9 +1606,10 @@ pub(crate) fn apply_slider_value(ui: &MainWindow, ctx: &Rc<UiContext>, id: &str,
                 value / 100.0,
                 bool_str(muted)
             );
-            request(ui, ctx, "wallpaper.volume", &args, |ui, ctx, _| {
-                refresh_wallpaper_state(ui, ctx);
-            });
+            // During a drag this fires every frame; the file is written once
+            // on release by `handle_item_release`, and rebuilding all cards
+            // here is what made dragging stutter.
+            request(ui, ctx, "wallpaper.volume", &args, |_ui, _ctx, _| {});
         }
         _ if is_percent_slider(id) => {
             let fraction = value / 100.0;
@@ -1800,7 +1740,7 @@ fn write_rotation(ui: &MainWindow, ctx: &Rc<UiContext>, id: &str, value: f32) {
     });
 }
 
-// ── 按钮 / 热键 / 颜色 ───────────────────────────────────────────────────
+// ── 按钮 / 颜色 ─────────────────────────────────────────────────────────
 
 pub(crate) fn handle_item_click(ui: &MainWindow, ctx: &Rc<UiContext>, id: &str) {
     match id {
@@ -1817,9 +1757,6 @@ pub(crate) fn handle_item_click(ui: &MainWindow, ctx: &Rc<UiContext>, id: &str) 
                 }
             });
         }
-        "g.quicknav.hotkey" => start_hotkey_capture(ui, ctx, id, "quicknav"),
-        "g.passthrough.hotkey" => start_hotkey_capture(ui, ctx, id, "passthrough"),
-        "dock.floating.hotkey" => start_hotkey_capture(ui, ctx, id, "dock"),
         "p.color.widgetBg" | "p.color.widgetBorder" | "d.color.beautifyStart"
         | "d.color.beautifyEnd" | "tb.color.bg" | "tb.color.border" => {
             pick_color(ui, ctx, id);
@@ -1909,34 +1846,6 @@ fn open_url(ui: &MainWindow, ctx: &Rc<UiContext>, url: &str) {
         crate::utils::json_escape_utf8(url)
     );
     request(ui, ctx, "settings.action", &args, |_ui, _ctx, _| {});
-}
-
-fn start_hotkey_capture(ui: &MainWindow, ctx: &Rc<UiContext>, id: &str, target: &str) {
-    ui.set_recording_id(SharedString::from(id));
-    let weak = ui.as_weak();
-    let ctx = ctx.clone();
-    let target = target.to_owned();
-    let installed = super::super::hotkey::install(Box::new(move |outcome| {
-        let Some(ui) = weak.upgrade() else { return };
-        ui.set_recording_id(SharedString::default());
-        let super::super::hotkey::CaptureOutcome::Key {
-            modifiers,
-            virtual_key,
-        } = outcome;
-        let args = format!(
-            "{{\"target\":\"{target}\",\"modifiers\":{modifiers},\"vk\":{virtual_key}}}"
-        );
-        request(&ui, &ctx, "settings.hotkey", &args, |ui, ctx, result| {
-            if result.is_err() {
-                super::toast(ui, "⚠ 该快捷键组合已被占用，请换一个");
-            }
-            refresh_settings(ui, ctx);
-        });
-    }));
-    if !installed {
-        ui.set_recording_id(SharedString::default());
-        super::toast(ui, "⚠ 无法开始录制快捷键");
-    }
 }
 
 fn pick_color(ui: &MainWindow, ctx: &Rc<UiContext>, id: &str) {

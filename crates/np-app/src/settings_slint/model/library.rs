@@ -276,7 +276,9 @@ pub(crate) fn handle_wp_card_action(
         crate::utils::DiagnosticLogLevel::Info,
     );
     match kind {
-        0 => {
+        // 3 = already in use; still allow applying again so a stopped
+        // wallpaper can be re-activated without switching back and forth.
+        0 | 3 => {
             if cell.path.is_empty() {
                 return;
             }

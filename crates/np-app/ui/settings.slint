@@ -29,7 +29,7 @@ export global Theme {
 
 // ── 数据模型 ─────────────────────────────────────────────────────────────
 
-// kind: 0 开关 / 1 滑块 / 2 下拉 / 3 按钮行 / 4 热键 / 5 文本 / 6 颜色 / 7 文本输入
+// kind: 0 开关 / 1 滑块 / 2 下拉 / 3 按钮行 / 5 文本 / 6 颜色 / 7 文本输入
 export struct SettingItem {
     id: string,
     kind: int,
@@ -182,9 +182,9 @@ component RowLabel inherits Text {
 // 单条设置项：按 kind 渲染不同控件
 component SettingItemView inherits Rectangle {
     in property <SettingItem> item;
-    in property <string> recording-id;
     in property <bool> window-dark;
     callback changed(string, float, string);
+    callback released(string, float);
     callback clicked(string);
 
     height: 40px;
@@ -232,6 +232,7 @@ component SettingItemView inherits Rectangle {
             value: item.num;
             enabled: item.enabled;
             changed(v) => { root.changed(root.item.id, v, ""); }
+            released(v) => { root.released(root.item.id, v); }
         }
         if item.kind == 1 : Text {
             width: 64px;
@@ -282,20 +283,6 @@ component SettingItemView inherits Rectangle {
             clicked => { root.clicked(root.item.id); }
         }
 
-        if item.kind == 4 : RowLabel {
-            text: item.label;
-        }
-        if item.kind == 4 : AppButton {
-            min-w: 150px;
-            text: recording-id == item.id ? "按下按键组合…" : item.text;
-            primary: recording-id == item.id;
-            secondary: recording-id != item.id;
-            clicked => { root.clicked(root.item.id); }
-        }
-        if item.kind == 4 : Rectangle {
-            horizontal-stretch: 1;
-        }
-
         if item.kind == 6 : RowLabel {
             text: item.label;
         }
@@ -335,9 +322,9 @@ component SettingItemView inherits Rectangle {
 
 component SettingCardView inherits Rectangle {
     in property <SettingCard> card;
-    in property <string> recording-id;
     in property <bool> window-dark;
     callback changed(string, float, string);
+    callback released(string, float);
     callback clicked(string);
 
     border-radius: Theme.radius;
@@ -376,9 +363,9 @@ component SettingCardView inherits Rectangle {
         }
         for item in card.items : SettingItemView {
             item: item;
-            recording-id: root.recording-id;
             window-dark: root.window-dark;
             changed(id, value, text) => { root.changed(id, value, text); }
+            released(id, value) => { root.released(id, value); }
             clicked(id) => { root.clicked(id); }
         }
         Rectangle { height: 6px; }
@@ -583,7 +570,7 @@ component WallpaperCardView inherits Rectangle {
         y: 145px;
         width: item.deletable ? root.width - 70px : root.width;
         height: 55px;
-        enabled: item.kind != 2 && item.kind != 3 && !item.downloading && item.action != "";
+        enabled: item.kind != 2 && !item.downloading && item.action != "";
         mouse-cursor: pointer;
         clicked => { root.action(root.item.idx); }
     }
@@ -765,12 +752,12 @@ export component MainWindow inherits Window {
     in property <string> install-confirm-text: "";
     in property <bool> install-confirm-visible: false;
 
-    in-out property <string> recording-id: "";
 
     in-out property <string> backup-name: "";
 
     // 通用设置项事件：id, 数值, 文本
     callback item-action(string, float, string);
+    callback item-released(string, float);
     callback item-click(string);
 
     callback theme-toggled();
@@ -1064,9 +1051,9 @@ export component MainWindow inherits Window {
                             spacing: 12px;
                             for card in wallpaper-setting-cards : SettingCardView {
                                 card: card;
-                                recording-id: root.recording-id;
                                 window-dark: root.dark;
                                 changed(id, value, text) => { root.item-action(id, value, text); }
+                                released(id, value) => { root.item-released(id, value); }
                                 clicked(id) => { root.item-click(id); }
                             }
                         }
@@ -1075,9 +1062,9 @@ export component MainWindow inherits Window {
                             spacing: 12px;
                             for card in general-cards : SettingCardView {
                                 card: card;
-                                recording-id: root.recording-id;
                                 window-dark: root.dark;
                                 changed(id, value, text) => { root.item-action(id, value, text); }
+                                released(id, value) => { root.item-released(id, value); }
                                 clicked(id) => { root.item-click(id); }
                             }
                         }
@@ -1086,9 +1073,9 @@ export component MainWindow inherits Window {
                             spacing: 12px;
                             for card in personalization-cards : SettingCardView {
                                 card: card;
-                                recording-id: root.recording-id;
                                 window-dark: root.dark;
                                 changed(id, value, text) => { root.item-action(id, value, text); }
+                                released(id, value) => { root.item-released(id, value); }
                                 clicked(id) => { root.item-click(id); }
                             }
                         }
@@ -1097,9 +1084,9 @@ export component MainWindow inherits Window {
                             spacing: 12px;
                             for card in category-cards : SettingCardView {
                                 card: card;
-                                recording-id: root.recording-id;
                                 window-dark: root.dark;
                                 changed(id, value, text) => { root.item-action(id, value, text); }
+                                released(id, value) => { root.item-released(id, value); }
                                 clicked(id) => { root.item-click(id); }
                             }
                             // 分类规则编辑
@@ -1506,9 +1493,9 @@ export component MainWindow inherits Window {
                             spacing: 12px;
                             for card in about-cards : SettingCardView {
                                 card: card;
-                                recording-id: root.recording-id;
                                 window-dark: root.dark;
                                 changed(id, value, text) => { root.item-action(id, value, text); }
+                                released(id, value) => { root.item-released(id, value); }
                                 clicked(id) => { root.item-click(id); }
                             }
                             Rectangle {

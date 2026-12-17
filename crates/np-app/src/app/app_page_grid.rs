@@ -507,9 +507,6 @@ impl DesktopApp {
                 let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, true);
             }
         }
-        if self.quick_navigation_open {
-            self.invalidate_quick_navigation_window(false);
-        }
     }
 
     /// Legacy `AdjustIconSpacing`.
@@ -660,7 +657,6 @@ impl DesktopApp {
         self.icon_beautify_gradient_direction = gradient_direction;
         self.d2d_icon_cache.borrow_mut().clear();
         self.placeholder_icon_cache.borrow_mut().clear();
-        self.quick_nav_sys_icon_cache.borrow_mut().clear();
         *self.privacy_file_icon_bitmap.borrow_mut() = None;
         *self.privacy_folder_icon_bitmap.borrow_mut() = None;
         self.invalidate_drag_static_scene();
@@ -670,9 +666,6 @@ impl DesktopApp {
             unsafe {
                 let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, true);
             }
-        }
-        if self.quick_navigation_open {
-            self.invalidate_quick_navigation_window(false);
         }
     }
 

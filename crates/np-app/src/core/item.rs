@@ -20,7 +20,6 @@ use super::container::ContainerPtr;
 /// Application services used by concrete item drawing.
 pub trait ItemRenderHost {
     fn resolved_personalization(&self) -> PersonalizationSettings;
-    fn quick_nav_scale(&self, pixels: i32) -> i32;
     fn item_layout_scale(&self, bounds: RECT) -> f32;
     fn draw_d2d_rounded_rectangle(
         &self,
@@ -30,7 +29,6 @@ pub trait ItemRenderHost {
         fill: D2D1_COLOR_F,
         stroke: D2D1_COLOR_F,
     );
-    fn quick_nav_item_icon_rect(&self, bounds: RECT) -> RECT;
     fn item_icon_rect(&self, bounds: RECT) -> RECT;
     fn item_selection_rect(&self, bounds: RECT, expanded: bool) -> RECT;
     fn draw_placeholder_icon(
@@ -178,7 +176,6 @@ impl DesktopIcon {
         state: i32,
         light_theme: bool,
         draw_text: bool,
-        quick_nav_layout: bool,
     ) {
         let Some(app) = self.app else {
             return;
@@ -201,11 +198,7 @@ impl DesktopIcon {
         let title_alpha = base_alpha * personalization.title_opacity.clamp(0.0, 1.0);
 
         if hovered && !selected {
-            let radius = if quick_nav_layout {
-                app.quick_nav_scale(6) as f32
-            } else {
-                6.0 * app.item_layout_scale(rect)
-            };
+            let radius = 6.0 * app.item_layout_scale(rect);
             app.draw_d2d_rounded_rectangle(
                 context,
                 rect,
@@ -223,23 +216,11 @@ impl DesktopIcon {
             );
         }
 
-        let icon_rect = if quick_nav_layout {
-            app.quick_nav_item_icon_rect(rect)
-        } else {
-            app.item_icon_rect(rect)
-        };
+        let icon_rect = app.item_icon_rect(rect);
 
         if selected && !dragged {
-            let selection = if quick_nav_layout {
-                rect
-            } else {
-                app.item_selection_rect(rect, true)
-            };
-            let radius = if quick_nav_layout {
-                app.quick_nav_scale(6) as f32
-            } else {
-                6.0 * app.item_layout_scale(rect)
-            };
+            let selection = app.item_selection_rect(rect, true);
+            let radius = 6.0 * app.item_layout_scale(rect);
             app.draw_d2d_rounded_rectangle(
                 context,
                 selection,
@@ -359,7 +340,7 @@ impl Item for DesktopIcon {
     }
 
     fn draw(&mut self, context: &ID2D1RenderTarget, rect: RECT, state: i32) {
-        self.draw_with_options(context, rect, state, false, true, false);
+        self.draw_with_options(context, rect, state, false, true);
     }
 
     fn create_data_object(&mut self) -> Option<IDataObject> {
@@ -408,7 +389,6 @@ impl FolderEntryIcon {
         state: i32,
         light_theme: bool,
         draw_text: bool,
-        quick_nav_layout: bool,
     ) {
         let Some(app) = self.app else {
             return;
@@ -435,11 +415,7 @@ impl FolderEntryIcon {
         let title_opacity = base_opacity * personalization.title_opacity.clamp(0.0, 1.0);
 
         if hovered && !selected {
-            let radius = if quick_nav_layout {
-                app.quick_nav_scale(6) as f32
-            } else {
-                6.0 * app.item_layout_scale(rect)
-            };
+            let radius = 6.0 * app.item_layout_scale(rect);
             app.draw_d2d_rounded_rectangle(
                 context,
                 rect,
@@ -457,25 +433,13 @@ impl FolderEntryIcon {
             );
         }
 
-        let icon_rect = if quick_nav_layout {
-            app.quick_nav_item_icon_rect(rect)
-        } else {
-            app.item_icon_rect(rect)
-        };
+        let icon_rect = app.item_icon_rect(rect);
 
         if selected && !dragged {
-            let radius = if quick_nav_layout {
-                app.quick_nav_scale(6) as f32
-            } else {
-                6.0 * app.item_layout_scale(rect)
-            };
+            let radius = 6.0 * app.item_layout_scale(rect);
             app.draw_d2d_rounded_rectangle(
                 context,
-                if quick_nav_layout {
-                    rect
-                } else {
-                    app.item_selection_rect(rect, true)
-                },
+                app.item_selection_rect(rect, true),
                 radius,
                 if light_theme {
                     color(0.20, 0.40, 0.70, 0.18 * base_opacity)
@@ -591,7 +555,7 @@ impl Item for FolderEntryIcon {
     }
 
     fn draw(&mut self, context: &ID2D1RenderTarget, rect: RECT, state: i32) {
-        self.draw_with_options(context, rect, state, false, true, false);
+        self.draw_with_options(context, rect, state, false, true);
     }
 
     fn create_data_object(&mut self) -> Option<IDataObject> {

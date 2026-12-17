@@ -30,7 +30,6 @@ pub struct RenameController {
     kind: RenameTargetKind,
     index: usize,
     owner_index: usize,
-    quick_navigation_presentation: bool,
 }
 
 impl RenameController {
@@ -42,7 +41,6 @@ impl RenameController {
             kind: RenameTargetKind::None,
             index: Self::INVALID_INDEX,
             owner_index: Self::INVALID_INDEX,
-            quick_navigation_presentation: false,
         }
     }
 
@@ -62,15 +60,10 @@ impl RenameController {
         self.begin(RenameTargetKind::DockFolderEntry, entry_index, Self::INVALID_INDEX);
     }
 
-    pub fn set_quick_navigation_presentation(&mut self, value: bool) {
-        self.quick_navigation_presentation = value && self.kind != RenameTargetKind::None;
-    }
-
     pub fn reset(&mut self) {
         self.kind = RenameTargetKind::None;
         self.index = Self::INVALID_INDEX;
         self.owner_index = Self::INVALID_INDEX;
-        self.quick_navigation_presentation = false;
     }
 
     #[must_use]
@@ -117,11 +110,6 @@ impl RenameController {
     }
 
     #[must_use]
-    pub fn is_quick_navigation_presentation(&self) -> bool {
-        self.quick_navigation_presentation
-    }
-
-    #[must_use]
     pub fn blocks_scrolling(&self) -> bool {
         self.is_active()
     }
@@ -130,7 +118,6 @@ impl RenameController {
         self.kind = kind;
         self.index = index;
         self.owner_index = owner_index;
-        self.quick_navigation_presentation = false;
     }
 }
 
@@ -160,17 +147,10 @@ mod tests {
         assert_eq!(controller.owner_index(), 3);
         assert_eq!(controller.index(), 7);
         assert!(controller.blocks_scrolling());
-        controller.set_quick_navigation_presentation(true);
-        assert!(controller.is_quick_navigation_presentation());
         controller.begin_dock_folder_entry(2);
-        assert!(!controller.is_quick_navigation_presentation());
         assert!(controller.is_dock_folder_entry());
         assert_eq!(controller.owner_index(), RenameController::INVALID_INDEX);
-        controller.set_quick_navigation_presentation(true);
         controller.reset();
         assert!(!controller.is_active());
-        assert!(!controller.is_quick_navigation_presentation());
-        controller.set_quick_navigation_presentation(true);
-        assert!(!controller.is_quick_navigation_presentation());
     }
 }

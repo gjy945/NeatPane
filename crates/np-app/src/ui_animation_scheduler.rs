@@ -36,7 +36,6 @@ pub type UiScheduleToken = u64;
 pub enum UiAnimationSurface {
     Desktop,
     FloatingDock,
-    QuickNavigation,
     Popup,
     WindowTransition,
     Count,

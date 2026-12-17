@@ -193,12 +193,9 @@ impl DesktopApp {
     pub(crate) fn commit_rename(&mut self, cancel: bool) {
         self.rename_commit_pending = false;
         if self.rename_edit.is_invalid() {
-            self.rename_controller.set_quick_navigation_presentation(false);
             return;
         }
 
-        let quick_navigation_rename = self.rename_controller.is_quick_navigation_presentation();
-        self.rename_controller.set_quick_navigation_presentation(false);
         let rename_index = self.rename_controller.index();
 
         let edit = self.rename_edit;
@@ -234,7 +231,6 @@ impl DesktopApp {
 
         if self.rename_controller.is_folder_entry() {
             self.commit_folder_entry_rename(&new_name, cancel);
-            let _ = quick_navigation_rename;
             return;
         }
 

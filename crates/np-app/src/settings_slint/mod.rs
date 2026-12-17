@@ -13,7 +13,6 @@
 //! - UI 窗口关闭：UI 线程向宿主发送 `SLINT_CLOSED_MESSAGE`，主线程执行
 //!   `SettingsWindow::request_close`。
 
-pub(crate) mod hotkey;
 pub(crate) mod images;
 mod model;
 mod ui;

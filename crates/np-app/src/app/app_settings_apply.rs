@@ -1,48 +1,29 @@
 //! Port of the legacy `src/app/app_settings_apply.cpp`.
 //!
-//! Loads global/navigation/dock/category settings, applies the software
-//! desktop visibility, the desktop passthrough hold and quick navigation
-//! appearance.
+//! Loads global/dock/category settings and applies the software desktop
+//! visibility.
 
-use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, WPARAM};
-use windows::Win32::UI::Controls::EM_SETCUEBANNER;
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_NOREPEAT,
-    VK_CONTROL, VK_LBUTTON, VK_LWIN, VK_MBUTTON, VK_MENU, VK_RBUTTON, VK_RWIN, VK_SHIFT,
-    VK_XBUTTON1, VK_XBUTTON2,
-};
+use windows::Win32::Foundation::{HINSTANCE, HWND};
 use windows::Win32::UI::WindowsAndMessaging::{
-    IsWindow, KillTimer, SendMessageW, SetTimer, SetWindowTextW, ShowWindow, SW_HIDE, SW_SHOW,
-    SW_SHOWNA, SW_SHOWNOACTIVATE,
+    IsWindow, SetTimer, ShowWindow, SW_HIDE, SW_SHOW, SW_SHOWNA,
 };
 
 use crate::app::desktop_app::DesktopApp;
 use crate::category_settings::{
     get_category_settings_path, load_category_settings, CategorySettings,
 };
-use crate::constants::{DESKTOP_PASSTHROUGH_HOLD_INTERVAL_MS, DESKTOP_PASSTHROUGH_HOLD_TIMER_ID};
 use crate::dock_settings::{
     get_dock_settings_path, load_dock_settings, normalize_dock_settings, DockSettings,
     SystemTaskbarThemeMode,
 };
 use crate::general_settings::{get_general_settings_path, load_general_settings, GeneralSettings};
 use crate::l10n;
-use crate::navigation_settings::{
-    get_navigation_settings_path, load_navigation_settings, NavigationSettings,
-};
 use crate::personalization::{
-    get_personalization_path, load_personalization, make_quick_navigation_appearance_preset,
-    PersonalizationSettings, APPEARANCE_PRESET_ACRYLIC_DARK, APPEARANCE_PRESET_ACRYLIC_LIGHT,
-    APPEARANCE_PRESET_CUSTOM, APPEARANCE_PRESET_DARK, APPEARANCE_PRESET_LIGHT,
+    get_personalization_path, load_personalization, PersonalizationSettings,
 };
-use crate::settings_window::{HotkeySettingTarget, SettingsWindow};
+use crate::settings_window::SettingsWindow;
 use crate::types::DesktopWidgetType;
 use crate::utils::{write_diagnostic_log_entry, DiagnosticLogLevel};
-
-const MOD_ALT: u32 = 0x0001;
-const MOD_CONTROL: u32 = 0x0002;
-const MOD_SHIFT: u32 = 0x0004;
-const MOD_WIN: u32 = 0x0008;
 
 impl DesktopApp {
     /// Legacy `ShowSettingsWindow`.
@@ -134,26 +115,10 @@ impl DesktopApp {
                 metrics.commit_p99_ms,
             )
         }));
-        window.set_hotkey_availability_callback(Box::new(
-            move |target, modifiers, virtual_key| {
-                if app_ptr.is_null() {
-                    return false;
-                }
-                unsafe { (*app_ptr).settings_hotkey_available(target, modifiers, virtual_key) }
-            },
-        ));
-        window.set_navigation_settings_changed_callback(Box::new(move || unsafe {
-            if !app_ptr.is_null() {
-                (*app_ptr).load_navigation_settings_and_apply();
-            }
-        }));
         window.set_general_settings_changed_callback(Box::new(move || unsafe {
             if !app_ptr.is_null() {
                 let app = &mut *app_ptr;
                 app.load_general_settings_and_apply();
-                if app.quick_navigation_open {
-                    app.invalidate_quick_navigation_window(false);
-                }
             }
         }));
         window.set_language_changed_callback(Box::new(move || unsafe {
@@ -292,10 +257,6 @@ impl DesktopApp {
     }
 
     fn on_settings_invalidate(&mut self) {
-        self.apply_quick_navigation_appearance();
-        if self.quick_navigation_open {
-            self.invalidate_quick_navigation_window(false);
-        }
         if self.dock_settings.system_taskbar_follow_personalization
             || self.dock_settings.system_taskbar_visible_window.theme_mode
                 == SystemTaskbarThemeMode::FollowGlobal
@@ -321,89 +282,12 @@ impl DesktopApp {
         }
     }
 
-    fn settings_hotkey_available(
-        &self,
-        target: HotkeySettingTarget,
-        modifiers: u32,
-        virtual_key: u32,
-    ) -> bool {
-        if virtual_key == 0 {
-            return false;
-        }
-        let normalized = modifiers & (MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_WIN);
-        let matches = |configured_modifiers: u32, configured_virtual_key: u32| {
-            normalized == (configured_modifiers & (MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_WIN))
-                && virtual_key == configured_virtual_key
-        };
-        match target {
-            HotkeySettingTarget::QuickNavigation => {
-                if self.navigation_settings.enabled
-                    && matches(
-                        self.navigation_settings.modifiers,
-                        self.navigation_settings.virtual_key,
-                    )
-                {
-                    return self.navigation_hotkey_registered;
-                }
-            }
-            HotkeySettingTarget::DesktopPassthrough => {
-                if self.general_settings.desktop_passthrough_hotkey_enabled
-                    && self.custom_desktop_visible
-                    && matches(
-                        self.general_settings.desktop_passthrough_hotkey_modifiers,
-                        self.general_settings.desktop_passthrough_hotkey_virtual_key,
-                    )
-                {
-                    return self.desktop_passthrough_hotkey_registered;
-                }
-            }
-            HotkeySettingTarget::FloatingDock => {
-                if self.general_settings.dock_enabled
-                    && self.dock_settings.floating_shortcut_mode
-                    && matches(
-                        self.dock_settings.floating_hotkey_modifiers,
-                        self.dock_settings.floating_hotkey_virtual_key,
-                    )
-                {
-                    return self.floating_dock_hotkey_registered;
-                }
-            }
-            HotkeySettingTarget::None => return false,
-        }
-
-        let probe = if window_valid(self.control_hwnd) {
-            self.control_hwnd
-        } else if window_valid(self.input_hwnd) {
-            self.input_hwnd
-        } else {
-            self.hwnd
-        };
-        if !window_valid(probe) {
-            return false;
-        }
-        let registered = unsafe {
-            RegisterHotKey(
-                Some(probe),
-                crate::constants::SETTINGS_HOTKEY_PROBE_ID,
-                HOT_KEY_MODIFIERS(normalized | MOD_NOREPEAT.0),
-                virtual_key,
-            )
-        }
-        .is_ok();
-        if registered {
-            let _ = unsafe {
-                UnregisterHotKey(Some(probe), crate::constants::SETTINGS_HOTKEY_PROBE_ID)
-            };
-        }
-        registered
-    }
-
     fn on_settings_dock_enabled_changed(&mut self, enabled: bool) {
         if self.general_settings.dock_enabled == enabled {
             return;
         }
         self.general_settings.dock_enabled = enabled;
-        unsafe { self.apply_floating_dock_hotkey() };
+        unsafe { self.apply_floating_dock_summon() };
         self.update_layout_work_area(false);
         if !enabled {
             self.restore_dock_entries_to_desktop();
@@ -438,7 +322,6 @@ impl DesktopApp {
 
         let layout_changed = normalized.position != self.dock_settings.position
             || normalized.edge_attached != self.dock_settings.edge_attached
-            || normalized.floating_shortcut_mode != self.dock_settings.floating_shortcut_mode
             || normalized.monitor_scope != self.dock_settings.monitor_scope
             || normalized.show_windows_button != self.dock_settings.show_windows_button
             || normalized.show_frequent_items != self.dock_settings.show_frequent_items
@@ -446,7 +329,7 @@ impl DesktopApp {
             || (normalized.thickness_scale - self.dock_settings.thickness_scale).abs() > 0.0001;
 
         self.dock_settings = normalized;
-        unsafe { self.apply_floating_dock_hotkey() };
+        unsafe { self.apply_floating_dock_summon() };
         self.dock_settings_layout_commit_pending |= layout_changed;
         if layout_changed {
             self.update_layout_work_area(false);
@@ -473,7 +356,6 @@ impl DesktopApp {
         if self.dock_settings_layout_commit_pending
             || self.dock_settings.position != previous.position
             || self.dock_settings.edge_attached != previous.edge_attached
-            || self.dock_settings.floating_shortcut_mode != previous.floating_shortcut_mode
             || self.dock_settings.monitor_scope != previous.monitor_scope
             || self.dock_settings.show_windows_button != previous.show_windows_button
             || self.dock_settings.show_frequent_items != previous.show_frequent_items
@@ -501,24 +383,6 @@ impl DesktopApp {
         if let Some(window) = self.settings_window.as_mut() {
             window.apply_language_change();
         }
-        if window_valid(self.quick_navigation_hwnd) {
-            let title = l10n::tr_w("app.interact.quick_nav_title");
-            unsafe {
-                let _ = SetWindowTextW(self.quick_navigation_hwnd, windows::core::PCWSTR(title.as_ptr()));
-            }
-        }
-        if window_valid(self.quick_navigation_search_edit) {
-            let hint = l10n::tr_w("app.nav.search_hint");
-            unsafe {
-                let _ = SendMessageW(
-                    self.quick_navigation_search_edit,
-                    EM_SETCUEBANNER,
-                    Some(WPARAM(1)),
-                    Some(LPARAM(hint.as_ptr() as isize)),
-                );
-            }
-        }
-
         // Reload every Lua runtime so localized manifests and the
         // `onLanguageChanged` callback observe the new language (legacy
         // `ReloadWidget` + `NotifyLanguageChanged`).
@@ -581,209 +445,10 @@ impl DesktopApp {
         if title_changed {
             self.save_layout_slots();
         }
-        if self.quick_navigation_open {
-            self.invalidate_quick_navigation_window(false);
-        }
         if !self.hwnd.0.is_null() {
             unsafe {
                 let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, true);
             }
-        }
-    }
-
-    /// Legacy `LoadNavigationSettingsAndApply`.
-    pub(crate) fn load_navigation_settings_and_apply(&mut self) {
-        let mut settings = NavigationSettings::default();
-        load_navigation_settings(&get_navigation_settings_path(), &mut settings);
-        self.navigation_settings = settings;
-        unsafe { self.apply_navigation_hotkey() };
-    }
-
-    /// Legacy `IsDesktopPassthroughHotkeyDown`.
-    #[must_use]
-    pub(crate) fn is_desktop_passthrough_hotkey_down(&self) -> bool {
-        let key_down =
-            |virtual_key: i32| unsafe { GetAsyncKeyState(virtual_key) } as u16 & 0x8000 != 0;
-        if !key_down(self.general_settings.desktop_passthrough_hotkey_virtual_key as i32) {
-            return false;
-        }
-        let modifiers = self.general_settings.desktop_passthrough_hotkey_modifiers;
-        if modifiers & MOD_CONTROL != 0 && !key_down(VK_CONTROL.0 as i32) {
-            return false;
-        }
-        if modifiers & MOD_ALT != 0 && !key_down(VK_MENU.0 as i32) {
-            return false;
-        }
-        if modifiers & MOD_SHIFT != 0 && !key_down(VK_SHIFT.0 as i32) {
-            return false;
-        }
-        if modifiers & MOD_WIN != 0 && !key_down(VK_LWIN.0 as i32) && !key_down(VK_RWIN.0 as i32) {
-            return false;
-        }
-        true
-    }
-
-    /// Legacy `IsDesktopPassthroughPointerDown`.
-    #[must_use]
-    pub(crate) fn is_desktop_passthrough_pointer_down(&self) -> bool {
-        [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2]
-            .into_iter()
-            .any(|key| unsafe { GetAsyncKeyState(key.0 as i32) } as u16 & 0x8000 != 0)
-    }
-
-    /// Legacy `EndDesktopPassthroughHold`.
-    pub(crate) unsafe fn end_desktop_passthrough_hold(&mut self, restore_desktop: bool) {
-        if !self.desktop_passthrough_hotkey_hwnd.0.is_null()
-            && unsafe { IsWindow(Some(self.desktop_passthrough_hotkey_hwnd)).as_bool() }
-        {
-            let _ = unsafe {
-                KillTimer(
-                    Some(self.desktop_passthrough_hotkey_hwnd),
-                    DESKTOP_PASSTHROUGH_HOLD_TIMER_ID,
-                )
-            };
-        }
-
-        if !self.desktop_passthrough_hold_active {
-            return;
-        }
-        self.desktop_passthrough_hold_active = false;
-
-        if !restore_desktop
-            || !self.custom_desktop_visible
-            || self.hwnd.0.is_null()
-            || !unsafe { IsWindow(Some(self.hwnd)).as_bool() }
-        {
-            return;
-        }
-
-        unsafe {
-            let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
-        }
-        self.desktop_backdrop_compositor.borrow_mut().set_visible(true);
-        unsafe {
-            let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);
-            let _ = windows::Win32::Graphics::Gdi::UpdateWindow(self.hwnd);
-        }
-    }
-
-    /// Legacy `BeginDesktopPassthroughHold`.
-    pub(crate) unsafe fn begin_desktop_passthrough_hold(&mut self) {
-        if self.desktop_passthrough_hold_active
-            || !self.desktop_passthrough_hotkey_registered
-            || !self.general_settings.desktop_passthrough_hotkey_enabled
-            || !self.custom_desktop_visible
-            || self.hwnd.0.is_null()
-            || !unsafe { IsWindow(Some(self.hwnd)).as_bool() }
-            || self.desktop_passthrough_hotkey_hwnd.0.is_null()
-            || !unsafe { IsWindow(Some(self.desktop_passthrough_hotkey_hwnd)).as_bool() }
-        {
-            return;
-        }
-
-        if self.is_desktop_passthrough_pointer_down()
-            || self.mouse_down
-            || self.marquee_active
-            || self.drag_session.is_active()
-            || self.drag_drop_controller.is_transport_active()
-            || unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetCapture() }
-                != HWND::default()
-        {
-            return;
-        }
-
-        let timer = unsafe {
-            SetTimer(
-                Some(self.desktop_passthrough_hotkey_hwnd),
-                DESKTOP_PASSTHROUGH_HOLD_TIMER_ID,
-                DESKTOP_PASSTHROUGH_HOLD_INTERVAL_MS,
-                None,
-            )
-        };
-        if timer == 0 {
-            return;
-        }
-
-        self.hide_drag_hint_window();
-        self.desktop_passthrough_hold_active = true;
-        if !self.desktop_passthrough_hold_active
-            || self.hwnd.0.is_null()
-            || !unsafe { IsWindow(Some(self.hwnd)).as_bool() }
-        {
-            return;
-        }
-        self.desktop_backdrop_compositor.borrow_mut().set_visible(false);
-        unsafe {
-            let _ = ShowWindow(self.hwnd, SW_HIDE);
-        }
-    }
-
-    /// Legacy `UnregisterDesktopPassthroughHotkey`.
-    pub(crate) unsafe fn unregister_desktop_passthrough_hotkey(&mut self) {
-        unsafe { self.end_desktop_passthrough_hold(true) };
-        if self.desktop_passthrough_hotkey_registered
-            && !self.desktop_passthrough_hotkey_hwnd.0.is_null()
-        {
-            let _ = unsafe {
-                UnregisterHotKey(
-                    Some(self.desktop_passthrough_hotkey_hwnd),
-                    crate::constants::DESKTOP_PASSTHROUGH_HOTKEY_ID,
-                )
-            };
-        }
-        self.desktop_passthrough_hotkey_registered = false;
-        self.desktop_passthrough_hotkey_hwnd = HWND::default();
-    }
-
-    /// Legacy `ApplyDesktopPassthroughHotkey`.
-    pub(crate) unsafe fn apply_desktop_passthrough_hotkey(&mut self) {
-        unsafe { self.unregister_desktop_passthrough_hotkey() };
-        if !self.general_settings.desktop_passthrough_hotkey_enabled
-            || !self.custom_desktop_visible
-            || self.general_settings.desktop_passthrough_hotkey_virtual_key == 0
-        {
-            return;
-        }
-
-        let target = if !self.control_hwnd.0.is_null()
-            && unsafe { IsWindow(Some(self.control_hwnd)).as_bool() }
-        {
-            self.control_hwnd
-        } else if !self.input_hwnd.0.is_null()
-            && unsafe { IsWindow(Some(self.input_hwnd)).as_bool() }
-        {
-            self.input_hwnd
-        } else {
-            self.hwnd
-        };
-        if target.0.is_null() {
-            return;
-        }
-
-        let modifiers = HOT_KEY_MODIFIERS(
-            self.general_settings.desktop_passthrough_hotkey_modifiers | MOD_NOREPEAT.0,
-        );
-        let registered = unsafe {
-            RegisterHotKey(
-                Some(target),
-                crate::constants::DESKTOP_PASSTHROUGH_HOTKEY_ID,
-                modifiers,
-                self.general_settings.desktop_passthrough_hotkey_virtual_key,
-            )
-        }
-        .is_ok();
-        self.desktop_passthrough_hotkey_registered = registered;
-        if registered {
-            self.desktop_passthrough_hotkey_hwnd = target;
-            write_diagnostic_log_entry(
-                "Desktop passthrough hold hotkey registered",
-                DiagnosticLogLevel::Info,
-            );
-        } else {
-            write_diagnostic_log_entry(
-                "Desktop passthrough hold hotkey registration failed",
-                DiagnosticLogLevel::Error,
-            );
         }
     }
 
@@ -795,38 +460,9 @@ impl DesktopApp {
         self.general_settings = settings;
         l10n::set_language(&self.general_settings.language);
         self.general_settings.dock_enabled = dock_enabled;
-        self.general_settings.quick_nav_theme = self.general_settings.quick_nav_theme.clamp(0, 3);
         unsafe {
             self.set_software_desktop_enabled(self.general_settings.software_desktop_enabled, false)
         };
-        self.apply_quick_navigation_appearance();
-    }
-
-    /// Legacy `ApplyQuickNavigationAppearance`.
-    pub(crate) fn apply_quick_navigation_appearance(&mut self) {
-        let global_appearance = self.get_resolved_personalization();
-        let quick_nav_preset_ids = [
-            APPEARANCE_PRESET_DARK,
-            APPEARANCE_PRESET_LIGHT,
-            APPEARANCE_PRESET_ACRYLIC_DARK,
-            APPEARANCE_PRESET_ACRYLIC_LIGHT,
-        ];
-        let preset_id = if global_appearance.background_preset == APPEARANCE_PRESET_CUSTOM {
-            quick_nav_preset_ids[self.general_settings.quick_nav_theme.clamp(0, 3) as usize]
-        } else {
-            global_appearance.background_preset
-        };
-        let appearance = make_quick_navigation_appearance_preset(preset_id);
-
-        let luminance = appearance.widget_bg_r * 0.2126
-            + appearance.widget_bg_g * 0.7152
-            + appearance.widget_bg_b * 0.0722;
-        self.quick_nav_light_theme = (preset_id == APPEARANCE_PRESET_LIGHT
-            || preset_id == APPEARANCE_PRESET_ACRYLIC_LIGHT)
-            || luminance >= 0.55;
-        self.quick_nav_glass_theme = appearance.glass_enabled;
-        self.quick_nav_blur_radius = appearance.glass_blur_radius.clamp(4.0, 48.0);
-        self.quick_nav_appearance = appearance;
     }
 
     /// Legacy `LoadDockSettingsAndApply`.
@@ -857,7 +493,7 @@ impl DesktopApp {
                 0
             };
         self.dock_settings = settings;
-        unsafe { self.apply_floating_dock_hotkey() };
+        unsafe { self.apply_floating_dock_summon() };
         crate::app::app_taskbar_integration::SYSTEM_TASKBAR_WINDOW_STATE_CHANGED_TICK
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.refresh_system_taskbar_appearance(true, false);
@@ -905,9 +541,6 @@ impl DesktopApp {
     /// Legacy `SetSoftwareDesktopEnabled`.
     pub(crate) unsafe fn set_software_desktop_enabled(&mut self, enabled: bool, persist: bool) {
         let was_enabled = self.custom_desktop_visible;
-        if !enabled {
-            unsafe { self.end_desktop_passthrough_hold(false) };
-        }
         self.custom_desktop_visible = enabled;
         self.general_settings.software_desktop_enabled = enabled;
         if persist {
@@ -918,7 +551,6 @@ impl DesktopApp {
         }
 
         if self.hwnd.0.is_null() || !unsafe { IsWindow(Some(self.hwnd)).as_bool() } {
-            unsafe { self.apply_desktop_passthrough_hotkey() };
             return;
         }
 
@@ -938,7 +570,6 @@ impl DesktopApp {
                 }
             }
             unsafe { self.restore_explorer_icons() };
-            unsafe { self.apply_desktop_passthrough_hotkey() };
             return;
         }
 
@@ -997,7 +628,6 @@ impl DesktopApp {
         if !was_enabled {
             self.reload_items();
         }
-        unsafe { self.apply_desktop_passthrough_hotkey() };
     }
 }
 

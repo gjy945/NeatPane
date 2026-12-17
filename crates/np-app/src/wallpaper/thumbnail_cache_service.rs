@@ -200,7 +200,7 @@ fn wide_path(path: &str) -> HSTRING {
     HSTRING::from(path)
 }
 
-fn build_thumbnail_png(source_path: &str, thumb_size: u32) -> Option<Vec<u8>> {
+pub(crate) fn build_thumbnail_png(source_path: &str, thumb_size: u32) -> Option<Vec<u8>> {
     unsafe {
         let factory: IWICImagingFactory =
             CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;

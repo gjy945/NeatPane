@@ -17,6 +17,7 @@ use windows::Win32::Networking::WinHttp::{
 };
 
 use crate::data_paths::get_data_directory_path;
+use crate::wallpaper::thumbnail_cache_service::build_thumbnail_png;
 
 const MAX_THUMB_BYTES: usize = 8 * 1024 * 1024;
 
@@ -53,13 +54,21 @@ fn url_extension(url: &str) -> &'static str {
     }
 }
 
-/// 已缓存的远程缩略图路径。
+/// 预缩放缩略图（320px PNG）的缓存路径。
+fn small_thumb_path(url: &str) -> PathBuf {
+    cache_root().join(format!("{:016x}.320.png", url_hash(url)))
+}
+
+/// 已缓存的 320px 缩略图路径。
+///
+/// 只返回预缩放的小图：原始的商店封面是 1920×1080 JPEG，在 UI 线程解码
+/// 会卡住切换页签。旧版本缓存只有大图时返回 `None`，由后台线程补生成小图。
 pub(super) fn cached_remote_thumb(url: &str) -> Option<String> {
     if url.is_empty() {
         return None;
     }
-    let path = cache_root().join(format!("{:016x}.{}", url_hash(url), url_extension(url)));
-    path.is_file().then(|| path.to_string_lossy().into_owned())
+    let small = small_thumb_path(url);
+    small.is_file().then(|| small.to_string_lossy().into_owned())
 }
 
 static IN_FLIGHT: Mutex<Option<HashSet<String>>> = Mutex::new(None);
@@ -101,6 +110,13 @@ fn spawn_thumb_workers() {
             continue;
         }
         std::thread::spawn(|| {
+            // WIC decoding/encoding needs COM initialized on this worker.
+            let com = unsafe {
+                windows::Win32::System::Com::CoInitializeEx(
+                    None,
+                    windows::Win32::System::Com::COINIT_APARTMENTTHREADED,
+                )
+            };
             loop {
                 // FIFO：首屏卡片优先。
                 let next = {
@@ -121,6 +137,9 @@ fn spawn_thumb_workers() {
                     set.remove(&url);
                 }
             }
+            if com.is_ok() {
+                unsafe { windows::Win32::System::Com::CoUninitialize() };
+            }
             THUMB_WORKERS.fetch_sub(1, Ordering::SeqCst);
             // 队列可能在本线程退出瞬间被重新填充。
             spawn_thumb_workers();
@@ -130,17 +149,28 @@ fn spawn_thumb_workers() {
 
 fn download(url: &str) -> Option<PathBuf> {
     let dest = cache_root().join(format!("{:016x}.{}", url_hash(url), url_extension(url)));
-    if dest.is_file() {
-        return Some(dest);
+    let small = small_thumb_path(url);
+    if small.is_file() {
+        return Some(small);
     }
-    let bytes = http_get(url)?;
-    if bytes.is_empty() || bytes.len() > MAX_THUMB_BYTES {
-        return None;
+    if !dest.is_file() {
+        let bytes = http_get(url)?;
+        if bytes.is_empty() || bytes.len() > MAX_THUMB_BYTES {
+            return None;
+        }
+        let _ = std::fs::create_dir_all(cache_root());
+        let temp = dest.with_extension(format!("{}.tmp", url_extension(url)));
+        std::fs::write(&temp, &bytes).ok()?;
+        std::fs::rename(&temp, &dest).ok()?;
     }
-    let _ = std::fs::create_dir_all(cache_root());
-    let temp = dest.with_extension(format!("{}.tmp", url_extension(url)));
-    std::fs::write(&temp, &bytes).ok()?;
-    std::fs::rename(&temp, &dest).ok()?;
+    // 在后台线程把 1920×1080 封面缩成 320px PNG，UI 线程只解码小图。
+    let source = dest.to_string_lossy();
+    if let Some(png) = build_thumbnail_png(&source, 320) {
+        let temp = cache_root().join(format!("{:016x}.320.png.tmp", url_hash(url)));
+        if std::fs::write(&temp, &png).is_ok() && std::fs::rename(&temp, &small).is_ok() {
+            return Some(small);
+        }
+    }
     Some(dest)
 }
 

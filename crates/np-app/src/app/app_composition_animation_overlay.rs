@@ -2,8 +2,8 @@
 //!
 //! Independent DComp layers for static popup snapshots. The desktop surface is
 //! cleared once at animation start; subsequent frames change only visual
-//! properties and never invoke the popup/Lua renderers. The Lua panel and the
-//! isolated Quick Navigation device land with their own suites.
+//! properties and never invoke the popup/Lua renderers. The Lua panel and its
+//! isolated device land with their own suite.
 
 use windows::Win32::Foundation::{POINT, RECT};
 use windows::Win32::Graphics::Direct2D::{
@@ -316,7 +316,7 @@ impl DesktopApp {
             return true;
         }
         // This device contains the desktop and floating-Dock trees. Recover
-        // those surfaces without touching Quick Navigation's separate device.
+        // those surfaces without touching the Lua panel's separate device.
         self.composition_commit_pending = false;
         if let Err(error) = &result {
             // SAFETY: resets the composition surface after a failed commit.
@@ -379,41 +379,11 @@ impl DesktopApp {
         if !crate::app::native_menu_presentation_rules::should_flush_after_owner_message(
             self.shell_popup_menu_layer_depth > 0,
             self.composition_paint_in_progress,
-            self.quick_nav_composition_paint_in_progress,
             self.floating_dock_composition_paint_in_progress,
         ) {
             return;
         }
         let _ = self.flush_pending_composition_commit();
-        let _ = self.flush_pending_quick_navigation_composition_commit();
-    }
-
-    /// Legacy `CommitQuickNavigationCompositionFrame`.
-    pub(crate) fn commit_quick_navigation_composition_frame(&mut self) -> bool {
-        if self.quick_nav_dcomp_device.is_none() {
-            return false;
-        }
-        self.quick_nav_composition_commit_pending = true;
-        true
-    }
-
-    /// Legacy `FlushPendingQuickNavigationCompositionCommit`.
-    pub(crate) fn flush_pending_quick_navigation_composition_commit(&mut self) -> bool {
-        if !self.quick_nav_composition_commit_pending {
-            return true;
-        }
-        let Some(device) = self.quick_nav_dcomp_device.as_ref() else {
-            self.quick_nav_composition_commit_pending = false;
-            return false;
-        };
-
-        let commit_start = UiAnimationScheduler::monotonic_milliseconds();
-        // SAFETY: the isolated composition device is live.
-        let result = unsafe { device.Commit() };
-        self.quick_nav_composition_commit_pending = false;
-        self.scheduler
-            .record_commit_duration(UiAnimationScheduler::monotonic_milliseconds() - commit_start);
-        result.is_ok()
     }
 
     /// Legacy `ClearDesktopBehindCompositionAnimation`.

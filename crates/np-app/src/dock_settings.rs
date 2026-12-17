@@ -179,11 +179,6 @@ impl Default for SystemTaskbarTargetAppearance {
 pub struct DockSettings {
     pub position: DockPosition,
     pub edge_attached: bool,
-    // Legacy field name retained in the persisted format. This now controls
-    // only the hotkey trigger; edge-swipe invocation is independently enabled.
-    pub floating_shortcut_mode: bool,
-    pub floating_hotkey_modifiers: u32,
-    pub floating_hotkey_virtual_key: u32,
     pub floating_edge_swipe_enabled: bool,
     pub monitor_scope: DockMonitorScope,
     pub show_windows_button: bool,
@@ -214,9 +209,6 @@ impl Default for DockSettings {
         Self {
             position: DockPosition::Bottom,
             edge_attached: false,
-            floating_shortcut_mode: true,
-            floating_hotkey_modifiers: 0x0001 | 0x0002,
-            floating_hotkey_virtual_key: u32::from(b'D'),
             floating_edge_swipe_enabled: true,
             monitor_scope: DockMonitorScope::First,
             show_windows_button: true,
@@ -1579,17 +1571,6 @@ pub fn load_dock_settings(path: &Path, settings: &mut DockSettings) -> bool {
     if let Some(value) = read_bool_field(&text, "edgeAttached") {
         settings.edge_attached = value;
     }
-    if let Some(value) = read_bool_field(&text, "floatingShortcutMode") {
-        settings.floating_shortcut_mode = value;
-    }
-    if let Some(value) = read_double_field(&text, "floatingHotkeyModifiers") {
-        settings.floating_hotkey_modifiers = (value as i32).max(0) as u32 & 0x000F;
-    }
-    if let Some(value) = read_double_field(&text, "floatingHotkeyVirtualKey") {
-        if value > 0.0 && value <= 255.0 {
-            settings.floating_hotkey_virtual_key = value as u32;
-        }
-    }
     if let Some(value) = read_bool_field(&text, "floatingEdgeSwipeEnabled") {
         settings.floating_edge_swipe_enabled = value;
     }
@@ -1743,18 +1724,6 @@ pub fn save_dock_settings(path: &Path, settings: &DockSettings) -> bool {
         settings.edge_attached
     ));
     text.push_str(&format!(
-        "  \"floatingShortcutMode\": {},\n",
-        settings.floating_shortcut_mode
-    ));
-    text.push_str(&format!(
-        "  \"floatingHotkeyModifiers\": {},\n",
-        settings.floating_hotkey_modifiers
-    ));
-    text.push_str(&format!(
-        "  \"floatingHotkeyVirtualKey\": {},\n",
-        settings.floating_hotkey_virtual_key
-    ));
-    text.push_str(&format!(
         "  \"floatingEdgeSwipeEnabled\": {},\n",
         settings.floating_edge_swipe_enabled
     ));
@@ -1890,9 +1859,6 @@ mod tests {
         let settings = DockSettings::default();
         assert_eq!(settings.position, DockPosition::Bottom);
         assert_eq!(settings.monitor_scope, DockMonitorScope::First);
-        assert!(settings.floating_shortcut_mode);
-        assert_eq!(settings.floating_hotkey_modifiers, 0x0003);
-        assert_eq!(settings.floating_hotkey_virtual_key, 0x44);
         assert_eq!(settings.system_taskbar_alignment, 1);
         assert_eq!(settings.system_taskbar_content_theme, -1);
         assert_eq!(settings.frequent_item_count, 3);
@@ -1967,9 +1933,6 @@ mod tests {
         let settings = DockSettings {
             position: DockPosition::Top,
             edge_attached: true,
-            floating_shortcut_mode: false,
-            floating_hotkey_modifiers: 0x0005,
-            floating_hotkey_virtual_key: 0x41,
             floating_edge_swipe_enabled: false,
             monitor_scope: DockMonitorScope::All,
             show_windows_button: false,
@@ -1990,9 +1953,6 @@ mod tests {
         assert!(load_dock_settings(&path, &mut loaded));
         assert_eq!(loaded.position, DockPosition::Top);
         assert!(loaded.edge_attached);
-        assert!(!loaded.floating_shortcut_mode);
-        assert_eq!(loaded.floating_hotkey_modifiers, 0x0005);
-        assert_eq!(loaded.floating_hotkey_virtual_key, 0x41);
         assert!(!loaded.floating_edge_swipe_enabled);
         assert_eq!(loaded.monitor_scope, DockMonitorScope::All);
         assert!(!loaded.show_windows_button);

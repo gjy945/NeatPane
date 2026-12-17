@@ -111,8 +111,6 @@ pub(super) fn run_ui(host: HWND, rx: Receiver<UiEvent>, tx: Sender<UiEvent>) {
     }
     let _ = slint::run_event_loop();
     drop(timer);
-    // 窗口关闭时确保键盘钩子已卸载，避免泄漏。
-    super::hotkey::uninstall();
     super::ui_finished(host);
 }
 
@@ -271,6 +269,15 @@ fn wire_callbacks(ui: &MainWindow, ctx: &Rc<UiContext>) {
         ui.on_item_action(move |id, value, text| {
             if let Some(ui) = weak.upgrade() {
                 model::handle_item_action(&ui, &ctx, &id, value, &text);
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let ctx = ctx.clone();
+        ui.on_item_released(move |id, value| {
+            if let Some(ui) = weak.upgrade() {
+                model::handle_item_release(&ui, &ctx, &id, value);
             }
         });
     }

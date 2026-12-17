@@ -76,8 +76,8 @@ impl DesktopApp {
 
     /// Legacy `IsDesktopInteractionSurfaceWindow`.
     ///
-    /// The floating dock and quick navigation windows land with their own
-    /// suites; the desktop backdrop helper window is already live.
+    /// The floating dock window lands with its own suite; the desktop backdrop
+    /// helper window is already live.
     #[must_use]
     pub(crate) fn is_desktop_interaction_surface_window(&self, window: HWND) -> bool {
         if window.0.is_null() {

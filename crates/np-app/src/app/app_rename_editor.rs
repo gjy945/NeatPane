@@ -16,8 +16,8 @@ use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindow
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, PostMessageW, SendMessageW, SetWindowPos, EC_LEFTMARGIN, EC_RIGHTMARGIN,
     ES_AUTOHSCROLL, ES_AUTOVSCROLL,
-    ES_CENTER, ES_LEFT, ES_MULTILINE, ES_WANTRETURN, HWND_TOPMOST, SWP_SHOWWINDOW, WA_INACTIVE,
-    WM_ACTIVATE, WM_KEYDOWN, WM_KILLFOCUS, WM_MOUSEWHEEL, WS_EX_CLIENTEDGE, WS_EX_TOOLWINDOW,
+    ES_CENTER, ES_LEFT, ES_MULTILINE, ES_WANTRETURN, HWND_TOPMOST, SWP_SHOWWINDOW, WM_KEYDOWN,
+    WM_KILLFOCUS, WM_MOUSEWHEEL, WS_EX_CLIENTEDGE, WS_EX_TOOLWINDOW,
     WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
 };
 
@@ -394,16 +394,6 @@ impl DesktopApp {
         match message {
             WM_MOUSEWHEEL => {
                 if app.rename_controller.blocks_scrolling() {
-                    return LRESULT(0);
-                }
-            }
-            WM_ACTIVATE => {
-                if app.rename_controller.is_quick_navigation_presentation()
-                    && (wparam.0 as u32 & 0xFFFF) == WA_INACTIVE
-                {
-                    // Quick navigation windows land with their own port; any
-                    // activation elsewhere commits and closes the presentation.
-                    app.commit_rename(false);
                     return LRESULT(0);
                 }
             }

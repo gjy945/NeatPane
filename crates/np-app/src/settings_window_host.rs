@@ -34,7 +34,6 @@ use crate::dock_settings::{
 };
 use crate::general_settings::{get_general_settings_path, load_general_settings};
 use crate::l10n;
-use crate::navigation_settings::{get_navigation_settings_path, load_navigation_settings};
 use crate::personalization::{
     get_personalization_path, load_personalization, save_personalization,
 };
@@ -43,7 +42,7 @@ use crate::settings::wallpaper_settings_commands::{
     SETTINGS_STEAM_PICKER_TIMER_ID,
 };
 use crate::settings::web_settings_bridge::WebSettingsBridge;
-use crate::settings_window::{HotkeySettingTarget, SettingsWindow};
+use crate::settings_window::SettingsWindow;
 use crate::utils::{write_diagnostic_log_entry, DiagnosticLogLevel};
 
 /// Legacy `L"NeatPaneSettingsWindow"`.
@@ -156,10 +155,6 @@ impl SettingsWindow {
             Some(&mut categorized_tab_font_size_loaded),
         );
         load_dock_settings(&get_dock_settings_path(), &mut self.dock_settings_);
-        load_navigation_settings(
-            &get_navigation_settings_path(),
-            &mut self.navigation_settings_,
-        );
         load_general_settings(
             &get_general_settings_path(),
             &mut self.general_settings_,
@@ -270,7 +265,6 @@ impl SettingsWindow {
         if let Some(handle) = self.wallpaper_scan_thread_.take() {
             let _ = handle.join();
         }
-        self.hotkey_capture_target_ = HotkeySettingTarget::None;
         if self.personalization_dirty_ {
             self.personalization_save_requested_ = true;
         }
@@ -301,7 +295,6 @@ impl SettingsWindow {
             let _ = handle.join();
         }
         self.wallpaper_rotator_.stop();
-        self.hotkey_capture_target_ = HotkeySettingTarget::None;
         if self.personalization_dirty_ {
             crate::personalization::save_personalization(
                 &get_personalization_path(),
@@ -376,17 +369,6 @@ impl SettingsWindow {
             self.dock_settings_dirty_ = false;
             self.dock_settings_save_requested_ = false;
             if let Some(callback) = self.dock_settings_changed_callback_.as_mut() {
-                callback();
-            }
-        }
-
-        if self.navigation_settings_dirty_ {
-            crate::navigation_settings::save_navigation_settings(
-                &get_navigation_settings_path(),
-                &self.navigation_settings_,
-            );
-            self.navigation_settings_dirty_ = false;
-            if let Some(callback) = self.navigation_settings_changed_callback_.as_mut() {
                 callback();
             }
         }

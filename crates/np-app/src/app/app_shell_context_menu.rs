@@ -231,7 +231,6 @@ impl DesktopApp {
         screen_point: POINT,
         widget_index: usize,
         member_index: usize,
-        keep_quick_navigation_open: bool,
     ) {
         if widget_index >= self.widgets.len()
             || self.widgets[widget_index].widget_type
@@ -388,14 +387,7 @@ impl DesktopApp {
             }
             CONTEXT_RENAME_COMMAND => {
                 if single_selection {
-                    if keep_quick_navigation_open {
-                        self.begin_quick_navigation_folder_entry_rename(
-                            widget_index,
-                            member_index,
-                        );
-                    } else {
-                        self.begin_rename_folder_entry(widget_index, member_index);
-                    }
+                    self.begin_rename_folder_entry(widget_index, member_index);
                     inline_editor_started = !self.rename_edit.is_invalid();
                 }
             }
@@ -415,7 +407,6 @@ impl DesktopApp {
         }
         self.restore_desktop_window_layer();
         if crate::right_click_contract::should_restore_interaction_focus_after_menu(
-            keep_quick_navigation_open,
             inline_editor_started,
         ) {
             // SAFETY: restores focus to the app-owned input proxy.
@@ -428,7 +419,6 @@ impl DesktopApp {
         &mut self,
         screen_point: POINT,
         item_index: i32,
-        keep_quick_navigation_open: bool,
         _dock_rename_anchor: Option<RECT>,
         _dock_mapping_entry_index: Option<usize>,
     ) {
@@ -497,9 +487,6 @@ impl DesktopApp {
         self.active_context_menu2 = context_menu.cast::<IContextMenu2>().ok();
         self.active_context_menu3 = context_menu.cast::<IContextMenu3>().ok();
 
-        // The shortcut navigation topmost toggle and popup layer guard are
-        // ported with the quick navigation suite.
-
         // SAFETY: the owner window is valid for this thread.
         let command = unsafe {
             TrackPopupMenuEx(
@@ -541,11 +528,7 @@ impl DesktopApp {
             }
 
             if rename_command {
-                if keep_quick_navigation_open {
-                    self.begin_quick_navigation_desktop_item_rename(item_index as usize);
-                } else {
-                    self.begin_rename_selected(None);
-                }
+                self.begin_rename_selected(None);
             } else if delete_command {
                 self.queue_selected_desktop_delete(item_index);
             } else {

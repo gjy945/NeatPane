@@ -1656,7 +1656,6 @@ impl FileCategories {
                                 },
                                 light,
                                 true,
-                                false,
                             )
                         };
                     }
@@ -1816,7 +1815,6 @@ impl FileCategories {
                             },
                             light,
                             true,
-                            false,
                         )
                     };
                 }

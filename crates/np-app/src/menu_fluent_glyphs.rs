@@ -22,10 +22,6 @@ pub const K_WIDGET_TITLE: &str = "\u{E16E}"; // text_title
 pub const K_SHOW_WIDGET_TITLE: &str = "\u{E7B3}"; // red_eye (show)
 pub const K_HIDE_WIDGET_TITLE: &str = "\u{ED1A}"; // hide (eye off)
 
-pub const K_QUICK_NAVIGATION_TILE_VIEW: &str = "\u{F462}"; // grid_20
-pub const K_QUICK_NAVIGATION_SOURCE_VIEW: &str = "\u{E6CA}"; // group_list_20
-pub const K_QUICK_NAVIGATION_INITIAL_VIEW: &str = "\u{F802}"; // text_sort_ascending_20
-
 pub const K_SORT: &str = "\u{F18A}";
 pub const K_SORT_NAME: &str = "\u{F802}";
 pub const K_SORT_NAME_ASCENDING: &str = "\u{F802}";

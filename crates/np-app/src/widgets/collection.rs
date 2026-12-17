@@ -533,7 +533,6 @@ impl Collection {
                                 },
                                 light,
                                 true,
-                                false,
                             )
                         };
                     }
@@ -600,7 +599,6 @@ impl Collection {
                         },
                         light,
                         true,
-                        false,
                     )
                 };
             }

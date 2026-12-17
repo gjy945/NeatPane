@@ -1,13 +1,12 @@
 //! Port of the legacy `src/app/app_floating_dock_lifecycle.cpp`.
 //!
-//! Floating-Dock hotkey, edge-swipe and outside-click lifecycle.
+//! Floating-Dock edge-swipe and outside-click lifecycle.
 
 use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MapWindowPoints, MonitorFromPoint, ScreenToClient, MONITORINFO, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL};
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_NOREPEAT, VK_LBUTTON,
-    VK_MBUTTON, VK_RBUTTON,
+    GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON,
 };
 use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -17,26 +16,16 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use crate::app::desktop_app::{
     DesktopApp, FloatingDockCloseFocusPolicy, FloatingDockPostCloseAction,
 };
-use crate::constants::{
-    FLOATING_DOCK_EDGE_SWIPE_INTERVAL_MS, FLOATING_DOCK_EDGE_SWIPE_TIMER_ID, FLOATING_DOCK_HOTKEY_ID,
-};
+use crate::constants::{FLOATING_DOCK_EDGE_SWIPE_INTERVAL_MS, FLOATING_DOCK_EDGE_SWIPE_TIMER_ID};
 use crate::floating_dock_rules::{
-    can_run_post_close_action_immediately, has_any_summon_trigger, has_new_pointer_button_press,
-    scale_edge_swipe_dip, should_dismiss_for_pointer_down, EdgeSwipeDetector, EDGE_SWIPE_BAND_DIP,
+    can_run_post_close_action_immediately, has_new_pointer_button_press, scale_edge_swipe_dip,
+    should_dismiss_for_pointer_down, EdgeSwipeDetector, EDGE_SWIPE_BAND_DIP,
     EDGE_SWIPE_MAXIMUM_DURATION_MS, EDGE_SWIPE_TRAVEL_DIP,
 };
 
 impl DesktopApp {
-    /// Legacy `UnregisterFloatingDockHotkey`.
-    pub(crate) unsafe fn unregister_floating_dock_hotkey(&mut self) {
-        if self.floating_dock_hotkey_registered && !self.floating_dock_hotkey_hwnd.0.is_null() {
-            let _ = unsafe {
-                UnregisterHotKey(
-                    Some(self.floating_dock_hotkey_hwnd),
-                    FLOATING_DOCK_HOTKEY_ID,
-                )
-            };
-        }
+    /// Stops edge-swipe summoning and dismisses the floating Dock.
+    pub(crate) unsafe fn stop_floating_dock_summon(&mut self) {
         if !self.floating_dock_edge_swipe_hwnd.0.is_null()
             && unsafe { IsWindow(Some(self.floating_dock_edge_swipe_hwnd)) }.as_bool()
         {
@@ -48,21 +37,16 @@ impl DesktopApp {
                 )
             };
         }
-        self.floating_dock_hotkey_registered = false;
-        self.floating_dock_hotkey_hwnd = HWND::default();
         self.floating_dock_edge_swipe_hwnd = HWND::default();
         self.floating_dock_edge_swipe_detector = EdgeSwipeDetector::default();
         self.floating_dock_pointer_buttons_down = 0;
     }
 
-    /// Legacy `ApplyFloatingDockHotkey`.
-    pub(crate) unsafe fn apply_floating_dock_hotkey(&mut self) {
-        unsafe { self.unregister_floating_dock_hotkey() };
+    /// Re-arms the floating Dock summon triggers (edge swipe only).
+    pub(crate) unsafe fn apply_floating_dock_summon(&mut self) {
+        unsafe { self.stop_floating_dock_summon() };
         if !self.general_settings.dock_enabled
-            || !has_any_summon_trigger(
-                self.dock_settings.floating_shortcut_mode,
-                self.dock_settings.floating_edge_swipe_enabled,
-            )
+            || !self.dock_settings.floating_edge_swipe_enabled
         {
             unsafe { self.close_floating_dock(true, FloatingDockCloseFocusPolicy::default()) };
             return;
@@ -71,7 +55,7 @@ impl DesktopApp {
         // Register on the independent top-level control window. The desktop input
         // HWND is a 1x1 child of Explorer's current desktop host and can be
         // reparented or recreated while Explorer settles, which makes it a poor
-        // long-lived WM_HOTKEY endpoint.
+        // long-lived timer owner.
         let target = if !self.control_hwnd.0.is_null()
             && unsafe { IsWindow(Some(self.control_hwnd)) }.as_bool()
         {
@@ -87,45 +71,11 @@ impl DesktopApp {
             return;
         }
 
-        if self.dock_settings.floating_shortcut_mode {
-            let modifiers =
-                HOT_KEY_MODIFIERS(self.dock_settings.floating_hotkey_modifiers | MOD_NOREPEAT.0);
-            let registered = unsafe {
-                RegisterHotKey(
-                    Some(target),
-                    FLOATING_DOCK_HOTKEY_ID,
-                    modifiers,
-                    self.dock_settings.floating_hotkey_virtual_key,
-                )
-            }
-            .is_ok();
-            self.floating_dock_hotkey_registered = registered;
-            let hotkey_text = crate::navigation_settings::format_navigation_hotkey(
-                &crate::navigation_settings::NavigationSettings {
-                    modifiers: self.dock_settings.floating_hotkey_modifiers,
-                    virtual_key: self.dock_settings.floating_hotkey_virtual_key,
-                    ..Default::default()
-                },
-            );
-            if registered {
-                self.floating_dock_hotkey_hwnd = target;
-                crate::utils::write_diagnostic_log_entry(
-                    &format!("Floating Dock hotkey {} registered", hotkey_text),
-                    crate::utils::DiagnosticLogLevel::Info,
-                );
-            } else {
-                crate::utils::write_diagnostic_log_entry(
-                    &format!("Floating Dock hotkey {} registration failed", hotkey_text),
-                    crate::utils::DiagnosticLogLevel::Error,
-                );
-            }
-        }
-
         // This lightweight control timer serves both optional edge-swipe
         // recognition and mandatory outside-click dismissal. Keeping both in one
         // sampler prevents competing GetAsyncKeyState calls from consuming the
         // same click transition.
-        // SAFETY: starts the sampler on the hotkey endpoint.
+        // SAFETY: starts the pointer sampler on the control window.
         if unsafe {
             SetTimer(
                 Some(target),
@@ -257,8 +207,6 @@ impl DesktopApp {
                     }
                 }
             }
-            // The quick-navigation interaction rect lands with its suite.
-            let quick_navigation_interaction_rect = RECT::default();
             // SAFETY: plain runtime queries.
             if should_dismiss_for_pointer_down(
                 self.drag_session.is_active()
@@ -268,7 +216,6 @@ impl DesktopApp {
                 &self.floating_dock_rect,
                 &self.floating_dock_popup_rect,
                 &preview_desktop_rect,
-                &quick_navigation_interaction_rect,
             ) {
                 unsafe { self.close_floating_dock(true, FloatingDockCloseFocusPolicy::default()) };
                 self.floating_dock_edge_swipe_detector.reset();

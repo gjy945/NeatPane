@@ -59,7 +59,6 @@ impl DesktopApp {
             self.lua_widget_panel_animation.reset_hidden();
         }
         self.desktop_backdrop_compositor.borrow_mut().reset();
-        self.desktop_passthrough_hold_active = false;
         if !self.hwnd.0.is_null() && unsafe { IsWindow(Some(self.hwnd)).as_bool() } {
             unsafe {
                 KillTimer(Some(self.hwnd), SHELL_CHANGE_TIMER_ID).ok();
@@ -72,7 +71,7 @@ impl DesktopApp {
                 KillTimer(Some(self.hwnd), TASKBAR_REVEAL_GUARD_TIMER_ID).ok();
             }
             self.revoke_ole_drop_target();
-            unsafe { self.unregister_floating_dock_hotkey() };
+            unsafe { self.stop_floating_dock_summon() };
         }
         self.stop_dock_foreground_monitor();
         self.scheduler.cancel_all();
@@ -101,7 +100,6 @@ impl DesktopApp {
         self.input_hwnd = HWND::default();
         self.destroy_drag_hint_window();
         unsafe { self.destroy_floating_dock_window() };
-        self.destroy_quick_navigation_window();
 
         self.dcomp_surface = None;
         self.dcomp_visual = None;

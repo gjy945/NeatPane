@@ -938,83 +938,6 @@ $$("#settingsNav .set-nav").forEach(b => b.addEventListener("click", () => {
     g.classList.toggle("active", g.id === "set-" + b.dataset.group));
 }));
 
-// 热键映射: 网页 key 码 → C++ VK
-const MOD_CTRL = 2, MOD_ALT = 1, MOD_SHIFT = 4, MOD_WIN = 8;
-const modNames = { [MOD_CTRL]: "Ctrl", [MOD_ALT]: "Alt", [MOD_SHIFT]: "Shift", [MOD_WIN]: "Win" };
-function keyToVk(ev) {
-  if (ev.keyCode >= 65 && ev.keyCode <= 90) return ev.keyCode; // A-Z
-  if (ev.keyCode >= 48 && ev.keyCode <= 57) return ev.keyCode; // 0-9 (top row)
-  if (ev.keyCode >= 112 && ev.keyCode <= 123) return ev.keyCode; // F1-F12
-  if (ev.keyCode === 32) return 32; // Space
-  if (ev.keyCode === 13) return 13; // Enter
-  if (ev.keyCode === 9) return 9;   // Tab
-  if (ev.keyCode === 27) return 27; // Escape
-  if (ev.keyCode === 192) return 192; // `
-  if (ev.keyCode === 189) return 189; // -
-  if (ev.keyCode === 187) return 187; // =
-  if (ev.keyCode === 219) return 219; // [
-  if (ev.keyCode === 221) return 221; // ]
-  if (ev.keyCode === 186) return 186; // ;
-  if (ev.keyCode === 222) return 222; // '
-  if (ev.keyCode === 188) return 188; // ,
-  if (ev.keyCode === 190) return 190; // .
-  if (ev.keyCode === 191) return 191; // /
-  return 0;
-}
-function keyName(vk) {
-  if (vk >= 65 && vk <= 90) return String.fromCharCode(vk);
-  if (vk >= 48 && vk <= 57) return String.fromCharCode(vk);
-  if (vk >= 112 && vk <= 123) return "F" + (vk - 111);
-  const names = { 32: "Space", 13: "Enter", 9: "Tab", 27: "Esc", 192: "`", 189: "-", 187: "=", 219: "[", 221: "]", 186: ";", 222: "'", 188: ",", 190: ".", 191: "/" };
-  return names[vk] || "?";
-}
-function formatHotkey(mods, vk) {
-  let s = "";
-  if (mods & MOD_CTRL) s += "Ctrl+";
-  if (mods & MOD_ALT) s += "Alt+";
-  if (mods & MOD_SHIFT) s += "Shift+";
-  if (mods & MOD_WIN) s += "Win+";
-  return s + keyName(vk);
-}
-
-// 热键录制
-let hotkeyActive = null; // {target, el, resolve}
-function startHotkeyCapture(target, el) {
-  if (hotkeyActive) return;
-  hotkeyActive = { target, el, resolve: null };
-  el.classList.add("hotkey-recording");
-  el.textContent = "按下按键组合…";
-  el.focus();
-}
-function cancelHotkeyCapture() {
-  if (!hotkeyActive) return;
-  hotkeyActive.el.classList.remove("hotkey-recording");
-  hotkeyActive = null;
-}
-document.addEventListener("keydown", (e) => {
-  if (!hotkeyActive) return;
-  e.preventDefault();
-  let mods = 0;
-  if (e.ctrlKey) mods |= MOD_CTRL;
-  if (e.altKey) mods |= MOD_ALT;
-  if (e.shiftKey) mods |= MOD_SHIFT;
-  if (e.metaKey) mods |= MOD_WIN;
-  const vk = keyToVk(e);
-  if (!vk) return;
-  const el = hotkeyActive.el;
-  const target = hotkeyActive.target;
-  cancelHotkeyCapture();
-  bridge.call("settings.hotkey", { target, modifiers: mods, vk }).then((r) => {
-    if (r && r.error === "hotkey_conflict") {
-      toast("⚠ 该快捷键组合已被占用，请换一个");
-      el.textContent = "按下按键组合…";
-      setTimeout(() => { if (el.textContent === "按下按键组合…") el.textContent = "点击录制"; }, 1500);
-    } else {
-      el.textContent = formatHotkey(mods, vk);
-    }
-  }, () => { el.textContent = "点击录制"; });
-});
-
 // 设置项渲染工具
 function makeSwitch(id, label, checked, onChange) {
   const row = document.createElement("div");
@@ -1049,13 +972,6 @@ function makeButton(label, cls, onClick) {
   row.className = "row";
   row.innerHTML = `<button class="btn ${cls || ""}">${label}</button>`;
   row.querySelector("button").addEventListener("click", onClick);
-  return row;
-}
-function makeHotkey(label, target, mods, vk, displayed) {
-  const row = document.createElement("div");
-  row.className = "row";
-  row.innerHTML = `<label>${label}</label><button class="btn hotkey-btn" data-target="${target}">${displayed || formatHotkey(mods, vk)}</button>`;
-  row.querySelector("button").addEventListener("click", () => startHotkeyCapture(target, row.querySelector("button")));
   return row;
 }
 function makeColorPicker(id, label, r, g, b, onChange) {
@@ -1126,19 +1042,7 @@ function renderGeneral(data) {
     langSel,
   ]));
 
-  el.append(makeSettingCard("快捷导航", [
-    makeSwitch("swQuickNav", "启用全局快捷导航", data.quickNavEnabled, (e) =>
-      writeSettings("general", { quickNavEnabled: e.target.checked })),
-    makeHotkey("呼出快捷键", "quicknav", data.quickNavModifiers, data.quickNavVirtualKey),
-  ]));
-
   el.append(makeSettingCard("桌面交互", [
-    makeSwitch("swPassthrough", "桌面穿透快捷键", data.desktopPassthroughEnabled, (e) => {
-      writeSettings("general", { desktopPassthroughEnabled: e.target.checked });
-      loadSettings();
-    }),
-    ...(data.desktopPassthroughEnabled ? [makeHotkey("穿透快捷键", "passthrough",
-      data.desktopPassthroughModifiers, data.desktopPassthroughVirtualKey)] : []),
     makeSwitch("swDblHide", "双击空白处隐藏桌面", data.doubleClickHide, (e) =>
       writeSettings("general", { doubleClickHide: e.target.checked })),
   ]));
@@ -1155,9 +1059,6 @@ function appendDockCard(el) {
       loadSettings();
     }),
     ...(data.enabled ? [
-      makeSwitch("swDockFloat", "快捷键唤出模式", data.floatingShortcutMode, (e) =>
-        writeSettings("dock", { floatingShortcutMode: e.target.checked })),
-      makeHotkey("Dock 快捷键", "dock", data.floatingModifiers, data.floatingVirtualKey),
       makeSwitch("swDockSwipe", "屏幕边缘手势唤出", data.floatingEdgeSwipe, (e) =>
         writeSettings("dock", { floatingEdgeSwipe: e.target.checked })),
       makeSelect("selDockPos", "位置", String(data.position),
@@ -1210,9 +1111,6 @@ function renderPersonalization(data) {
   const isCustom = data.backgroundPreset === 9;
   if (isCustom) {
     el.append(makeSettingCard("自定义颜色", [
-      makeSelect("selQuickNavTheme", "快捷导航主题", String(settingsData.general.quickNavTheme),
-        { "0": "深色", "1": "浅色", "2": "深色亚克力", "3": "浅色亚克力" }, (v) =>
-        writeSettings("general", { quickNavTheme: parseInt(v) })),
       makeColorPicker("cpBg", "组件背景色", data.widgetBgR, data.widgetBgG, data.widgetBgB, (r, g, b) =>
         writeSettings("personalization", { widgetBgR: r, widgetBgG: g, widgetBgB: b })),
       makeColorPicker("cpBorder", "组件边框色", data.widgetBorderR, data.widgetBorderG, data.widgetBorderB, (r, g, b) =>

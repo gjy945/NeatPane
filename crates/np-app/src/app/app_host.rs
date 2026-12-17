@@ -48,10 +48,6 @@ impl ItemRenderHost for DesktopApp {
         self.get_resolved_personalization()
     }
 
-    fn quick_nav_scale(&self, pixels: i32) -> i32 {
-        DesktopApp::quick_nav_scale(self, pixels)
-    }
-
     fn item_layout_scale(&self, bounds: RECT) -> f32 {
         self.get_item_layout_scale(bounds)
     }
@@ -65,10 +61,6 @@ impl ItemRenderHost for DesktopApp {
         stroke: D2D1_COLOR_F,
     ) {
         self.draw_d2d_rounded_rectangle_impl(context, rect, radius, fill, stroke);
-    }
-
-    fn quick_nav_item_icon_rect(&self, bounds: RECT) -> RECT {
-        self.get_quick_nav_item_icon_rect(bounds)
     }
 
     fn item_icon_rect(&self, bounds: RECT) -> RECT {

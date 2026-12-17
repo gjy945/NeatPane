@@ -328,10 +328,6 @@ input[type="range"]::-webkit-slider-thumb {
 #settingsContent { flex: 1; overflow-y: auto; }
 .set-group { display: none; }
 .set-group.active { display: block; }
-/* 热键录制按钮 */
-.hotkey-btn { min-width: 140px; font-variant-numeric: tabular-nums; }
-.hotkey-recording { background: var(--accent-weak) !important; color: var(--accent) !important; border-color: var(--accent) !important; animation: pulse .6s infinite; }
-@keyframes pulse { 50% { opacity: .6; } }
 /* 设置页 row 内的输入框 */
 #settingsContent input[type="text"] {
   flex: 1; padding: 8px 12px; font: inherit;

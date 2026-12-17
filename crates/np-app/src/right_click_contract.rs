@@ -105,10 +105,9 @@ pub const fn should_preserve_selection_on_right_click(item_already_selected: boo
 }
 
 pub const fn should_restore_interaction_focus_after_menu(
-    keep_interaction_surface_open: bool,
     inline_editor_started: bool,
 ) -> bool {
-    !keep_interaction_surface_open && !inline_editor_started
+    !inline_editor_started
 }
 
 #[cfg(test)]
@@ -167,7 +166,7 @@ mod tests {
         assert_eq!(resolve_container_menu(Surface::Guide), ContextMenuKind::Widget);
         assert_eq!(resolve_container_menu(Surface::External), ContextMenuKind::None);
         assert!(should_preserve_selection_on_right_click(true));
-        assert!(!should_restore_interaction_focus_after_menu(true, false));
-        assert!(should_restore_interaction_focus_after_menu(false, false));
+        assert!(should_restore_interaction_focus_after_menu(false));
+        assert!(!should_restore_interaction_focus_after_menu(true));
     }
 }

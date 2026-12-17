@@ -16,11 +16,11 @@ use windows::Win32::UI::HiDpi::{
     GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    RegisterHotKey, ReleaseCapture, SetCapture, UnregisterHotKey, MOD_ALT, MOD_CONTROL, VK_N,
+    ReleaseCapture, SetCapture,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, GetClassNameW, GetCursorPos, GetMessageW, GetWindowThreadProcessId,
-    KillTimer, SetTimer, TranslateMessage, WindowFromPoint, MSG, WM_HOTKEY, WM_KEYDOWN,
+    KillTimer, SetTimer, TranslateMessage, WindowFromPoint, MSG, WM_KEYDOWN,
     WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONUP,
     WM_TIMER,
 };
@@ -46,7 +46,6 @@ const TICK_TIMER_ID: usize = 1;
 const TICK_INTERVAL_MS: u32 = 500;
 /// Ask the application for a fresh scene every this many ticks (3 seconds).
 const REFRESH_TICKS: u32 = 2;
-const SETTINGS_HOTKEY_ID: i32 = 0x4E50;
 const MENU_OPEN: usize = 1;
 const MENU_REFRESH: usize = 4;
 const MENU_SHOW_IN_FOLDER: usize = 5;
@@ -431,20 +430,6 @@ impl DesktopSession {
             return Err(RenderError::Platform("SetTimer failed".into()));
         }
 
-        // SAFETY: global hotkey registration is best effort; a conflict leaves
-        // the tray and menu paths available.
-        let hotkey = unsafe {
-            RegisterHotKey(
-                None,
-                SETTINGS_HOTKEY_ID,
-                MOD_CONTROL | MOD_ALT,
-                u32::from(VK_N.0),
-            )
-        };
-        if hotkey.is_err() {
-            eprintln!("neatpane: Ctrl+Alt+N is already registered; use the tray menu");
-        }
-
         let mut message = MSG::default();
         let mut result = Ok(());
         loop {
@@ -466,9 +451,7 @@ impl DesktopSession {
             let tray_settings = self.tray.as_ref().is_some_and(|tray| {
                 message.hwnd == tray.hwnd() && message.message == TRAY_SETTINGS_MESSAGE
             });
-            if message.message == WM_HOTKEY && message.wParam.0 == SETTINGS_HOTKEY_ID as usize {
-                let _ = self.emit(DesktopAction::OpenSettings);
-            } else if tray_settings {
+            if tray_settings {
                 let _ = self.emit(DesktopAction::OpenSettings);
             // Thread timers ignore the requested id and generate their own, so
             // the value returned by `SetTimer` is the one to match and kill.
@@ -497,10 +480,6 @@ impl DesktopSession {
             }
         }
 
-        if hotkey.is_ok() {
-            // SAFETY: balances the successful `RegisterHotKey`.
-            let _ = unsafe { UnregisterHotKey(None, SETTINGS_HOTKEY_ID) };
-        }
         // SAFETY: balances `SetTimer` above.
         let _ = unsafe { KillTimer(None, timer) };
         result

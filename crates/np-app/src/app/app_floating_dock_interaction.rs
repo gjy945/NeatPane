@@ -720,7 +720,7 @@ impl DesktopApp {
     /// Legacy `ToggleFloatingDock`.
     pub(crate) unsafe fn toggle_floating_dock(&mut self) {
         if self.floating_dock_visible {
-            // A hotkey toggle changes only the Dock host. Keep an anchored popup
+            // A toggle changes only the Dock host. Keep an anchored popup
             // alive so the reverse hand-off mirrors ShowFloatingDock instead of
             // turning a surface transition into a popup-close command.
             unsafe { self.close_floating_dock(false, FloatingDockCloseFocusPolicy::default()) };

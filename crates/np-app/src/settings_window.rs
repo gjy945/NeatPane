@@ -66,9 +66,7 @@ use crate::wallpaper::thumbnail_cache_service::ThumbnailCacheService;
 use crate::wallpaper::wallpaper_folder_settings::WallpaperFolderSettings;
 use crate::wallpaper::wallpaper_rotator::WallpaperRotator;
 use crate::wallpaper::wallpaper_source::WallpaperItem;
-use crate::hotkey_utils::is_hotkey_available;
 use crate::l10n;
-use crate::navigation_settings::NavigationSettings;
 use crate::personalization::PersonalizationSettings;
 use crate::portable_data_migration::{copy_data_tree, queue};
 use crate::settings::web_settings_bridge::WebSettingsBridge;
@@ -85,16 +83,6 @@ pub struct LayoutBackup {
     pub filename: String,
     pub display_name: String,
     pub timestamp: FILETIME,
-}
-
-/// Global hotkey targets configurable from the settings UI.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum HotkeySettingTarget {
-    #[default]
-    None,
-    QuickNavigation,
-    DesktopPassthrough,
-    FloatingDock,
 }
 
 fn wide_z(value: &str) -> Vec<u16> {
@@ -503,7 +491,6 @@ pub type VoidCallback = Box<dyn FnMut()>;
 pub type BoolCallback = Box<dyn FnMut(bool)>;
 pub type StringProvider = Box<dyn FnMut() -> String>;
 pub type FloatProvider = Box<dyn FnMut() -> f32>;
-pub type HotkeyAvailabilityCallback = Box<dyn FnMut(HotkeySettingTarget, u32, u32) -> bool>;
 pub type DockPreviewCallback = Box<dyn FnMut(&DockSettings)>;
 
 /// The settings window state and services.
@@ -519,8 +506,6 @@ pub struct SettingsWindow {
     pub(crate) personalization_preview_dirty_: bool,
     pub(crate) personalization_save_requested_: bool,
 
-    pub(crate) navigation_settings_: NavigationSettings,
-    pub(crate) navigation_settings_dirty_: bool,
 
     pub(crate) general_settings_: GeneralSettings,
     pub(crate) general_settings_dirty_: bool,
@@ -563,9 +548,6 @@ pub struct SettingsWindow {
     pub(crate) packaged_auto_start_state_known_: Cell<bool>,
     pub(crate) packaged_auto_start_enabled_: Cell<bool>,
 
-    pub(crate) hotkey_capture_target_: HotkeySettingTarget,
-    pub(crate) hotkey_capture_modifiers_: u32,
-    pub(crate) hotkey_capture_virtual_key_: u32,
 
     pub(crate) reload_callback_: Option<VoidCallback>,
     pub(crate) exit_callback_: Option<VoidCallback>,
@@ -573,12 +555,10 @@ pub struct SettingsWindow {
     pub(crate) invalidate_callback_: Option<VoidCallback>,
     pub(crate) animation_diagnostics_provider_: Option<StringProvider>,
     pub(crate) animation_diagnostics_toggle_callback_: Option<BoolCallback>,
-    pub(crate) navigation_settings_changed_callback_: Option<VoidCallback>,
     pub(crate) general_settings_changed_callback_: Option<VoidCallback>,
     pub(crate) language_changed_callback_: Option<VoidCallback>,
     pub(crate) dock_enabled_changed_callback_: Option<BoolCallback>,
     pub(crate) dock_settings_changed_callback_: Option<VoidCallback>,
-    pub(crate) hotkey_availability_callback_: Option<HotkeyAvailabilityCallback>,
     pub(crate) dock_settings_preview_changed_callback_: Option<DockPreviewCallback>,
     pub(crate) personalization_changed_callback_: Option<VoidCallback>,
     pub(crate) display_settings_changed_callback_: Option<VoidCallback>,
@@ -626,8 +606,6 @@ impl SettingsWindow {
             personalization_dirty_: false,
             personalization_preview_dirty_: false,
             personalization_save_requested_: false,
-            navigation_settings_: NavigationSettings::default(),
-            navigation_settings_dirty_: false,
             general_settings_: GeneralSettings::default(),
             general_settings_dirty_: false,
             dock_enabled_: false,
@@ -663,21 +641,16 @@ impl SettingsWindow {
             render_requested_: false,
             packaged_auto_start_state_known_: Cell::new(false),
             packaged_auto_start_enabled_: Cell::new(false),
-            hotkey_capture_target_: HotkeySettingTarget::None,
-            hotkey_capture_modifiers_: 0,
-            hotkey_capture_virtual_key_: 0,
             reload_callback_: None,
             exit_callback_: None,
             restart_callback_: None,
             invalidate_callback_: None,
             animation_diagnostics_provider_: None,
             animation_diagnostics_toggle_callback_: None,
-            navigation_settings_changed_callback_: None,
             general_settings_changed_callback_: None,
             language_changed_callback_: None,
             dock_enabled_changed_callback_: None,
             dock_settings_changed_callback_: None,
-            hotkey_availability_callback_: None,
             dock_settings_preview_changed_callback_: None,
             personalization_changed_callback_: None,
             display_settings_changed_callback_: None,
@@ -721,10 +694,6 @@ impl SettingsWindow {
         self.invalidate_callback_ = Some(callback);
     }
 
-    pub fn set_navigation_settings_changed_callback(&mut self, callback: VoidCallback) {
-        self.navigation_settings_changed_callback_ = Some(callback);
-    }
-
     pub fn set_general_settings_changed_callback(&mut self, callback: VoidCallback) {
         self.general_settings_changed_callback_ = Some(callback);
     }
@@ -733,21 +702,12 @@ impl SettingsWindow {
         self.language_changed_callback_ = Some(callback);
     }
 
-    /// Legacy `SyncNavigationSettings`.
-    pub fn sync_navigation_settings(&mut self, settings: NavigationSettings) {
-        self.navigation_settings_ = settings;
-    }
-
     pub fn set_dock_enabled_changed_callback(&mut self, callback: BoolCallback) {
         self.dock_enabled_changed_callback_ = Some(callback);
     }
 
     pub fn set_dock_settings_changed_callback(&mut self, callback: VoidCallback) {
         self.dock_settings_changed_callback_ = Some(callback);
-    }
-
-    pub fn set_hotkey_availability_callback(&mut self, callback: HotkeyAvailabilityCallback) {
-        self.hotkey_availability_callback_ = Some(callback);
     }
 
     pub fn set_dock_settings_preview_changed_callback(&mut self, callback: DockPreviewCallback) {
@@ -784,59 +744,6 @@ impl SettingsWindow {
 
     pub fn set_widget_engine(&mut self, engine: *mut WidgetEngine) {
         self.widget_engine_ = Some(engine);
-    }
-
-    pub fn is_hotkey_capture_active(&self) -> bool {
-        self.hotkey_capture_target_ != HotkeySettingTarget::None
-    }
-
-    pub fn commit_hotkey_capture(
-        &mut self,
-        target: HotkeySettingTarget,
-        mut modifiers: u32,
-        virtual_key: u32,
-    ) -> bool {
-        const MOD_MASK: u32 = 0x0001 | 0x0002 | 0x0004 | 0x0008;
-        modifiers &= MOD_MASK;
-        if virtual_key == 0 {
-            modifiers = 0;
-        }
-        if virtual_key != 0 && !is_hotkey_available(self.hwnd_, modifiers, virtual_key) {
-            return false;
-        }
-        match target {
-            HotkeySettingTarget::QuickNavigation => {
-                self.navigation_settings_.modifiers = modifiers;
-                self.navigation_settings_.virtual_key = virtual_key;
-                self.navigation_settings_dirty_ = true;
-            }
-            HotkeySettingTarget::DesktopPassthrough => {
-                self.general_settings_.desktop_passthrough_hotkey_modifiers = modifiers;
-                self.general_settings_.desktop_passthrough_hotkey_virtual_key = virtual_key;
-                self.general_settings_dirty_ = true;
-            }
-            HotkeySettingTarget::FloatingDock => {
-                self.dock_settings_.floating_hotkey_modifiers = modifiers;
-                self.dock_settings_.floating_hotkey_virtual_key = virtual_key;
-                self.dock_settings_dirty_ = true;
-                self.dock_settings_save_requested_ = true;
-            }
-            HotkeySettingTarget::None => return false,
-        }
-        self.render_requested_ = true;
-        true
-    }
-
-    pub fn capture_registered_hotkey(&mut self, modifiers: u32, virtual_key: u32) {
-        if !self.is_hotkey_capture_active() || virtual_key == 0 {
-            return;
-        }
-        let target = self.hotkey_capture_target_;
-        const MOD_MASK: u32 = 0x0001 | 0x0002 | 0x0004 | 0x0008;
-        self.hotkey_capture_target_ = HotkeySettingTarget::None;
-        self.hotkey_capture_modifiers_ = 0;
-        self.hotkey_capture_virtual_key_ = 0;
-        self.commit_hotkey_capture(target, modifiers & MOD_MASK, virtual_key);
     }
 
     // ── Layout backups ──────────────────────────────────────────────────
@@ -981,7 +888,6 @@ impl SettingsWindow {
         self.dock_settings_dirty_ = false;
         self.dock_settings_preview_dirty_ = false;
         self.dock_settings_save_requested_ = false;
-        self.navigation_settings_dirty_ = false;
         self.general_settings_dirty_ = false;
         self.category_settings_dirty_ = false;
         self.category_settings_save_requested_ = false;

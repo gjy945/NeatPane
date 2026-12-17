@@ -1,6 +1,6 @@
 //! Port of the legacy `src/app/app_icon_render.cpp`.
 //!
-//! Shell-icon decoration, privacy placeholders and quick-navigation icons.
+//! Shell-icon decoration and privacy placeholders.
 
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
@@ -310,49 +310,6 @@ impl DesktopApp {
                 &bitmap,
                 Some(&destination),
                 alpha,
-                D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
-                None,
-            );
-        }
-    }
-
-    /// Legacy `DrawQuickNavSysIcon`.
-    pub(crate) fn draw_quick_nav_sys_icon(
-        &self,
-        context: &ID2D1RenderTarget,
-        system_icon_index: i32,
-        destination: RECT,
-    ) {
-        if system_icon_index < 0 {
-            return;
-        }
-        // Drop the immutable borrow before the cache insert (see
-        // `draw_placeholder_icon_allow_beautify`).
-        let cached = self
-            .quick_nav_sys_icon_cache
-            .borrow()
-            .get(&system_icon_index)
-            .cloned();
-        let bitmap = if let Some(cached) = cached {
-            cached
-        } else {
-            let Some(created) =
-                self.load_image_list_icon(system_icon_index, 48, 48, self.icon_beautify_enabled)
-            else {
-                return;
-            };
-            self.quick_nav_sys_icon_cache
-                .borrow_mut()
-                .insert(system_icon_index, created.clone());
-            created
-        };
-        let rect = Self::to_d2d_rect_impl(destination);
-        // SAFETY: drawing on the render target that owns the bitmap.
-        unsafe {
-            context.DrawBitmap(
-                &bitmap,
-                Some(&rect),
-                1.0,
                 D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
                 None,
             );

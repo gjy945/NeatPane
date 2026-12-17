@@ -5,7 +5,7 @@ use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 use windows::Win32::Graphics::Direct2D::ID2D1RenderTarget;
 
 use crate::app::desktop_app::DesktopApp;
-use crate::constants::{CELL_WIDTH, MIN_CELL_HEIGHT, QUICK_NAVIGATION_TEXT_HEIGHT, TEXT_EXPANDED_HEIGHT};
+use crate::constants::{CELL_WIDTH, MIN_CELL_HEIGHT, TEXT_EXPANDED_HEIGHT};
 use crate::item_layout_rules::{available_icon_height, collapsed_text_height, title_gap};
 use crate::types::GridPage;
 use crate::utils::{is_rect_empty_rect, make_rect};
@@ -15,12 +15,6 @@ fn point_in_rect(rect: &RECT, point: POINT) -> bool {
 }
 
 impl DesktopApp {
-    /// Legacy `QuickNavScale`.
-    #[must_use]
-    pub(crate) fn quick_nav_scale(&self, pixels: i32) -> i32 {
-        (pixels as f32 * self.quick_nav_dpi_scale) as i32
-    }
-
     /// Legacy `GetItemLayoutScale`.
     #[must_use]
     pub(crate) fn get_item_layout_scale(&self, bounds: RECT) -> f32 {
@@ -64,26 +58,6 @@ impl DesktopApp {
         let icon_size = max_icon_width.min(max_icon_height).max(1);
         let icon_x = bounds.left + (cell_width - icon_size) / 2;
         let icon_y = bounds.top + top_inset;
-        make_rect(icon_x, icon_y, icon_x + icon_size, icon_y + icon_size)
-    }
-
-    /// Legacy `GetQuickNavItemIconRect`.
-    #[must_use]
-    pub(crate) fn get_quick_nav_item_icon_rect(&self, bounds: RECT) -> RECT {
-        let cell_width = (bounds.right - bounds.left).max(1);
-        let cell_height = (bounds.bottom - bounds.top).max(1);
-        let inset = Self::quick_nav_scale(self, 2).max(1);
-        let title_band_height = Self::quick_nav_scale(self, QUICK_NAVIGATION_TEXT_HEIGHT).max(1);
-        let gap = Self::quick_nav_scale(self, 2).max(1);
-        let max_icon_width = (cell_width - inset * 2).max(1);
-        let max_icon_height = (cell_height - title_band_height - gap - inset).max(1);
-        let icon_size = self
-            .quick_nav_scale(48)
-            .min(max_icon_width)
-            .min(max_icon_height)
-            .max(1);
-        let icon_x = bounds.left + (cell_width - icon_size) / 2;
-        let icon_y = bounds.top + inset;
         make_rect(icon_x, icon_y, icon_x + icon_size, icon_y + icon_size)
     }
 

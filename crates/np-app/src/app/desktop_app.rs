@@ -23,7 +23,6 @@ use windows::Win32::Graphics::DirectComposition::{
     IDCompositionSurface, IDCompositionTarget, IDCompositionVisual2,
 };
 use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
-use windows::Win32::Graphics::Gdi::HFONT;
 use windows::Win32::Graphics::DirectWrite::{
     IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout, DWRITE_TEXT_METRICS,
 };
@@ -35,14 +34,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_SIZE, WM_TIMER,
 };
 
-use crate::app::desktop_backdrop_compositor::DesktopBackdropCompositor;
 use crate::app::tray_icon_controller::TrayIconController;
 use crate::category_settings::CategorySettings;
 use crate::dock_window_rules::DockClickAction;
 use crate::dock_settings::DockSettings;
 use crate::everything_search::{EverythingSearchClient, EverythingSearchResult};
 use crate::general_settings::GeneralSettings;
-use crate::navigation_settings::NavigationSettings;
 use crate::settings_window::SettingsWindow;
 use crate::types::{DesktopItem, DesktopWidget, GridPage, Pidl};
 use crate::ui_animation_scheduler::UiAnimationScheduler;
@@ -93,19 +90,6 @@ pub enum DockWindowVisualState {
 /// Deferred action run once the floating Dock finished closing.
 pub type FloatingDockPostCloseAction = Box<dyn FnMut(&mut DesktopApp)>;
 
-/// Deferred action run once Quick Navigation finished closing.
-pub type QuickNavigationPostCloseAction = Box<dyn FnMut(&mut DesktopApp)>;
-
-/// Result posted by the Quick Navigation application-index worker.
-pub struct QuickNavigationAppIndexPost {
-    pub serial: u64,
-    pub entries: Vec<QuickNavigationAppEntry>,
-    pub system_image_list_small: isize,
-}
-
-// SAFETY: the contained shell PIDLs are allocated by the worker and are only
-// dereferenced on the UI thread after the posted message hands them back.
-unsafe impl Send for QuickNavigationAppIndexPost {}
 
 /// Legacy `FloatingDockCloseFocusPolicy`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -115,14 +99,6 @@ pub enum FloatingDockCloseFocusPolicy {
     PreserveCurrent,
 }
 
-/// Legacy `QuickNavigationInvocationSource`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum QuickNavigationInvocationSource {
-    #[default]
-    Pointer,
-    DockSearch,
-    Hotkey,
-}
 
 /// Legacy `DockAppIdentityKind`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -266,127 +242,6 @@ pub struct UiCompositionAnimationOverlay {
     pub active: bool,
 }
 
-/// One entry of the quick navigation model (`DesktopApp::QuickNavigationEntry`).
-#[derive(Debug, Clone, Default)]
-pub struct QuickNavigationEntry {
-    pub kind: QuickNavigationEntryKind,
-    pub item_index: usize,
-    pub widget_index: usize,
-    pub folder_entry_index: usize,
-    pub name: String,
-    pub path: String,
-    pub source: String,
-}
-
-/// Legacy nested `QuickNavigationEntry::Kind`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum QuickNavigationEntryKind {
-    #[default]
-    DesktopItem,
-    FolderEntry,
-}
-
-/// Legacy `QuickNavigationSection`.
-#[derive(Debug, Clone, Default)]
-pub struct QuickNavigationSection {
-    pub label: String,
-    pub first_entry_index: usize,
-    pub entry_count: usize,
-}
-
-/// Legacy `QuickNavigationContentModel`.
-#[derive(Debug, Clone, Default)]
-pub struct QuickNavigationContentModel {
-    pub entries: Vec<QuickNavigationEntry>,
-    pub sections: Vec<QuickNavigationSection>,
-}
-
-impl QuickNavigationContentModel {
-    #[must_use]
-    pub fn is_sectioned(&self) -> bool {
-        !self.sections.is_empty()
-    }
-}
-
-/// Legacy `QuickNavigationEverythingEntry`.
-#[derive(Debug, Clone, Default)]
-pub struct QuickNavigationEverythingEntry {
-    pub name: String,
-    pub path: String,
-    pub date_modified: windows::Win32::Foundation::FILETIME,
-    pub modified_text: String,
-    pub is_directory: bool,
-    pub system_icon_index: i32,
-}
-
-/// Legacy `QuickNavigationAppEntry`.
-#[derive(Debug, Default)]
-pub struct QuickNavigationAppEntry {
-    pub name: String,
-    pub parsing_name: String,
-    pub absolute_pidl: Pidl,
-    pub system_icon_index: i32,
-}
-
-/// Legacy `QuickNavigationAppIndexResult`.
-#[derive(Debug, Default)]
-pub struct QuickNavigationAppIndexResult {
-    pub serial: u64,
-    pub entries: Vec<QuickNavigationAppEntry>,
-    pub system_image_list_small: isize,
-}
-
-/// Legacy `QuickNavigationKeyboardTargetKind`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum QuickNavigationKeyboardTargetKind {
-    #[default]
-    None,
-    Item,
-    App,
-    Everything,
-    ExpandApps,
-    LoadMoreEverything,
-}
-
-/// Legacy `QuickNavigationKeyboardTarget`.
-#[derive(Debug, Clone, Default)]
-pub struct QuickNavigationKeyboardTarget {
-    pub kind: QuickNavigationKeyboardTargetKind,
-    pub index: usize,
-    pub rect: RECT,
-}
-
-/// Legacy `QuickNavigationPointerTargetKind`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum QuickNavigationPointerTargetKind {
-    #[default]
-    None,
-    Tab,
-    ViewMode,
-    InitialBack,
-    InitialBucket,
-    SectionHeader,
-    Item,
-    App,
-    ExpandApps,
-    Everything,
-    LoadMoreEverything,
-    Scrollbar,
-}
-
-/// Legacy `QuickNavigationPointerTarget`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct QuickNavigationPointerTarget {
-    pub kind: QuickNavigationPointerTargetKind,
-    pub index: usize,
-}
-
-/// Legacy `QuickNavigationHoverRegion`.
-#[derive(Debug, Clone, Default)]
-pub struct QuickNavigationHoverRegion {
-    pub bounds: RECT,
-    pub target: QuickNavigationPointerTarget,
-}
 
 /// Legacy `DockWindowActivationObservation`.
 #[derive(Debug, Clone, Copy, Default)]
@@ -490,7 +345,6 @@ pub struct DesktopApp {
     pub(crate) composition_width: u32,
     pub(crate) composition_height: u32,
     pub(crate) composition_render_recovery_pending: bool,
-    pub(crate) quick_nav_composition_paint_in_progress: bool,
     pub(crate) floating_dock_composition_paint_in_progress: bool,
     pub(crate) composition_paint_in_progress: bool,
     pub(crate) dwrite_factory: Option<IDWriteFactory>,
@@ -507,7 +361,6 @@ pub struct DesktopApp {
 
     // ── Settings ────────────────────────────────────────────
     pub(crate) general_settings: GeneralSettings,
-    pub(crate) navigation_settings: NavigationSettings,
     pub(crate) dock_settings: DockSettings,
     pub(crate) dock_settings_layout_commit_pending: bool,
     pub(crate) category_settings: CategorySettings,
@@ -515,10 +368,6 @@ pub struct DesktopApp {
     pub(crate) system_taskbar_original_edge_top: bool,
     pub(crate) settings_window: Option<Box<SettingsWindow>>,
     pub(crate) widget_engine: Option<Box<WidgetEngine>>,
-    pub(crate) quick_nav_light_theme: bool,
-    pub(crate) quick_nav_glass_theme: bool,
-    pub(crate) quick_nav_blur_radius: f32,
-    pub(crate) quick_nav_appearance: crate::personalization::PersonalizationSettings,
 
     // ── Shell / model ───────────────────────────────────────
     pub(crate) shell_file_operation_worker:
@@ -572,12 +421,10 @@ pub struct DesktopApp {
     pub(crate) icon_loader: IconLoaderShared,
     pub(crate) icon_loader_thread: Option<std::thread::JoinHandle<()>>,
     pub(crate) icon_load_serial: u64,
-    pub(crate) quick_nav_dpi_scale: f32,
     pub(crate) d2d_icon_cache: RefCell<HashMap<usize, windows::Win32::Graphics::Direct2D::ID2D1Bitmap1>>,
     pub(crate) item_text_layout_cache:
         RefCell<HashMap<String, windows::Win32::Graphics::DirectWrite::IDWriteTextLayout>>,
     pub(crate) placeholder_icon_cache: RefCell<HashMap<u64, windows::Win32::Graphics::Direct2D::ID2D1Bitmap>>,
-    pub(crate) quick_nav_sys_icon_cache: RefCell<HashMap<i32, windows::Win32::Graphics::Direct2D::ID2D1Bitmap>>,
     pub(crate) shortcut_arrow_bitmap: RefCell<Option<windows::Win32::Graphics::Direct2D::ID2D1Bitmap>>,
     pub(crate) privacy_folder_icon_bitmap: RefCell<Option<windows::Win32::Graphics::Direct2D::ID2D1Bitmap1>>,
     pub(crate) privacy_file_icon_bitmap: RefCell<Option<windows::Win32::Graphics::Direct2D::ID2D1Bitmap1>>,
@@ -821,78 +668,13 @@ pub struct DesktopApp {
     pub(crate) dock_work_area_reservation_applied: bool,
     pub(crate) dock_work_area_reservation_position: crate::dock_settings::DockPosition,
 
-    // ── Quick Navigation ────────────────────────────────────
-    pub(crate) quick_navigation_open: bool,
-    pub(crate) quick_navigation_topmost: bool,
-    pub(crate) quick_navigation_animation: crate::quick_navigation_animation_rules::State,
-    pub(crate) quick_navigation_invocation_source: QuickNavigationInvocationSource,
-    pub(crate) quick_navigation_post_close_action: Option<QuickNavigationPostCloseAction>,
-    pub(crate) quick_navigation_rename_item_rect: RECT,
-    pub(crate) quick_navigation_active_widget_index: usize,
-    pub(crate) quick_navigation_scroll_offset: i32,
-    pub(crate) quick_navigation_tab_scroll_offset: i32,
-    pub(crate) quick_navigation_initial_jump_open: bool,
-    pub(crate) quick_navigation_initial_jump_selection: usize,
-    pub(crate) quick_navigation_open_point: POINT,
-    pub(crate) quick_navigation_animation_anchor_point: POINT,
-    pub(crate) quick_navigation_last_edit_animation_opacity: u8,
-    pub(crate) quick_navigation_has_last_edit_animation_frame: bool,
-    pub(crate) quick_navigation_rect: RECT,
-    pub(crate) quick_navigation_host_rect: RECT,
-    pub(crate) quick_navigation_window_region_expanded: bool,
-    pub(crate) quick_navigation_search_text: String,
-    pub(crate) quick_navigation_search_composition_text: String,
-    pub(crate) quick_navigation_everything_results: Vec<QuickNavigationEverythingEntry>,
-    pub(crate) quick_navigation_everything_result_limit: u32,
-    pub(crate) quick_navigation_everything_has_more: bool,
-    pub(crate) quick_navigation_app_result_indices: Vec<usize>,
-    pub(crate) quick_navigation_app_entries: Vec<QuickNavigationAppEntry>,
-    pub(crate) quick_navigation_apps_indexed: bool,
-    pub(crate) quick_navigation_app_indexing: Arc<std::sync::atomic::AtomicBool>,
-    pub(crate) quick_navigation_app_index_thread: Option<std::thread::JoinHandle<()>>,
-    pub(crate) quick_navigation_app_index_serial: u64,
-    pub(crate) quick_navigation_apps_expanded: bool,
-    pub(crate) quick_navigation_keyboard_target_kind: QuickNavigationKeyboardTargetKind,
-    pub(crate) quick_navigation_keyboard_target_index: usize,
-    pub(crate) quick_nav_tab_widths: Vec<i32>,
-    pub(crate) quick_nav_tab_drag_index: usize,
-    pub(crate) quick_nav_tab_drag_delta_x: i32,
-    pub(crate) quick_nav_tab_drag_start_point: POINT,
-    pub(crate) quick_nav_tab_dragging: bool,
-    pub(crate) quick_nav_scrollbar_dragging: bool,
-    pub(crate) quick_nav_scrollbar_drag_start_y: i32,
-    pub(crate) quick_nav_scrollbar_drag_thumb_top: i32,
-    pub(crate) quick_nav_scrollbar_drag_start_offset: i32,
-    pub(crate) quick_nav_scrollbar_hovered: bool,
-    pub(crate) quick_navigation_last_mouse_point: POINT,
-    pub(crate) quick_navigation_hover_regions: Vec<QuickNavigationHoverRegion>,
-    pub(crate) quick_navigation_pointer_target: QuickNavigationPointerTarget,
-    pub(crate) quick_navigation_system_image_list_small: isize,
-    pub(crate) quick_navigation_everything_icon_cache: HashMap<String, i32>,
+    // ── Everything 应用搜索 ─────────────────────────────────
     pub(crate) everything_search: EverythingSearchClient,
     pub(crate) everything_search_cache_query: String,
     pub(crate) everything_search_cache_max_results: u32,
     pub(crate) everything_search_cache_tick: u32,
     pub(crate) everything_search_cache_results: Vec<EverythingSearchResult>,
     pub(crate) everything_search_available: bool,
-    pub(crate) quick_navigation_hwnd: HWND,
-    pub(crate) quick_navigation_search_edit: HWND,
-    pub(crate) quick_navigation_search_font: HFONT,
-    pub(crate) quick_nav_backdrop_compositor: DesktopBackdropCompositor,
-    pub(crate) quick_nav_dcomp_device: Option<IDCompositionDesktopDevice>,
-    pub(crate) quick_nav_dcomp_target: Option<IDCompositionTarget>,
-    pub(crate) quick_nav_dcomp_visual: Option<IDCompositionVisual2>,
-    pub(crate) quick_nav_dcomp_effect: Option<IDCompositionEffectGroup>,
-    pub(crate) quick_nav_dcomp_surface: Option<IDCompositionSurface>,
-    pub(crate) quick_nav_comp_width: u32,
-    pub(crate) quick_nav_comp_height: u32,
-    pub(crate) quick_nav_composition_render_recovery_pending: bool,
-    pub(crate) quick_nav_composition_commit_pending: bool,
-    pub(crate) quick_nav_tab_text_format: Option<IDWriteTextFormat>,
-    pub(crate) quick_nav_item_text_format: Option<IDWriteTextFormat>,
-    pub(crate) quick_nav_path_text_format: Option<IDWriteTextFormat>,
-    pub(crate) quick_nav_fluent_text_format: Option<IDWriteTextFormat>,
-    pub(crate) quick_navigation_animation_frame_token: crate::ui_animation_scheduler::UiScheduleToken,
 
     // ── Interaction / UI state used by the bootstrap ────────
     pub(crate) desktop_icons_hidden: bool,
@@ -901,13 +683,6 @@ pub struct DesktopApp {
     pub(crate) hidden_hint_start_tick: u32,
     pub(crate) show_widget_added_hint: bool,
     pub(crate) widget_added_hint_start_tick: u32,
-    pub(crate) navigation_hotkey_registered: bool,
-    pub(crate) navigation_hotkey_hwnd: HWND,
-    pub(crate) floating_dock_hotkey_registered: bool,
-    pub(crate) floating_dock_hotkey_hwnd: HWND,
-    pub(crate) desktop_passthrough_hotkey_registered: bool,
-    pub(crate) desktop_passthrough_hotkey_hwnd: HWND,
-    pub(crate) desktop_passthrough_hold_active: bool,
     pub(crate) tray_icon_controller: TrayIconController,
 }
 
@@ -1082,7 +857,6 @@ impl DesktopApp {
             composition_width: 0,
             composition_height: 0,
             composition_render_recovery_pending: false,
-            quick_nav_composition_paint_in_progress: false,
             floating_dock_composition_paint_in_progress: false,
             composition_paint_in_progress: false,
             dwrite_factory: None,
@@ -1097,7 +871,6 @@ impl DesktopApp {
             item_font_size: crate::constants::ITEM_FONT_SIZE,
             item_font_weight: 600,
             general_settings: GeneralSettings::default(),
-            navigation_settings: NavigationSettings::default(),
             dock_settings: DockSettings::default(),
             dock_settings_layout_commit_pending: false,
             category_settings: CategorySettings::defaults(),
@@ -1105,12 +878,6 @@ impl DesktopApp {
             system_taskbar_original_edge_top: false,
             settings_window: None,
             widget_engine: None,
-            quick_nav_light_theme: false,
-            quick_nav_glass_theme: false,
-            quick_nav_blur_radius: 24.0,
-            quick_nav_appearance: crate::personalization::make_quick_navigation_appearance_preset(
-                crate::personalization::APPEARANCE_PRESET_LIGHT,
-            ),
             shell_file_operation_worker:
                 crate::shell_file_operation_worker::ShellFileOperationWorker::new(),
             shell_file_operation_in_flight: 0,
@@ -1163,11 +930,9 @@ impl DesktopApp {
             icon_loader: Arc::new((Mutex::new(IconLoaderInner::default()), Condvar::new())),
             icon_loader_thread: None,
             icon_load_serial: 0,
-            quick_nav_dpi_scale: 1.0,
             d2d_icon_cache: RefCell::new(HashMap::new()),
             item_text_layout_cache: RefCell::new(HashMap::new()),
             placeholder_icon_cache: RefCell::new(HashMap::new()),
-            quick_nav_sys_icon_cache: RefCell::new(HashMap::new()),
             shortcut_arrow_bitmap: RefCell::new(None),
             privacy_folder_icon_bitmap: RefCell::new(None),
             privacy_file_icon_bitmap: RefCell::new(None),
@@ -1400,91 +1165,18 @@ impl DesktopApp {
             dock_areas: Vec::new(),
             dock_work_area_reservation_applied: false,
             dock_work_area_reservation_position: crate::dock_settings::DockPosition::default(),
-            quick_navigation_open: false,
-            quick_navigation_topmost: true,
-            quick_navigation_animation: crate::quick_navigation_animation_rules::State::default(),
-            quick_navigation_invocation_source: QuickNavigationInvocationSource::Pointer,
-            quick_navigation_post_close_action: None,
-            quick_navigation_rename_item_rect: RECT::default(),
-            quick_navigation_active_widget_index: usize::MAX,
-            quick_navigation_scroll_offset: 0,
-            quick_navigation_tab_scroll_offset: 0,
-            quick_navigation_initial_jump_open: false,
-            quick_navigation_initial_jump_selection: 0,
-            quick_navigation_open_point: POINT { x: 0, y: 0 },
-            quick_navigation_animation_anchor_point: POINT { x: 0, y: 0 },
-            quick_navigation_last_edit_animation_opacity: 0,
-            quick_navigation_has_last_edit_animation_frame: false,
-            quick_navigation_rect: RECT::default(),
-            quick_navigation_host_rect: RECT::default(),
-            quick_navigation_window_region_expanded: false,
-            quick_navigation_search_text: String::new(),
-            quick_navigation_search_composition_text: String::new(),
-            quick_navigation_everything_results: Vec::new(),
-            quick_navigation_everything_result_limit:
-                crate::constants::QUICK_NAVIGATION_EVERYTHING_RESULT_BATCH_SIZE,
-            quick_navigation_everything_has_more: false,
-            quick_navigation_app_result_indices: Vec::new(),
-            quick_navigation_app_entries: Vec::new(),
-            quick_navigation_apps_indexed: false,
-            quick_navigation_app_indexing: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            quick_navigation_app_index_thread: None,
-            quick_navigation_app_index_serial: 0,
-            quick_navigation_apps_expanded: false,
-            quick_navigation_keyboard_target_kind: QuickNavigationKeyboardTargetKind::None,
-            quick_navigation_keyboard_target_index: 0,
-            quick_nav_tab_widths: Vec::new(),
-            quick_nav_tab_drag_index: usize::MAX,
-            quick_nav_tab_drag_delta_x: 0,
-            quick_nav_tab_drag_start_point: POINT { x: 0, y: 0 },
-            quick_nav_tab_dragging: false,
-            quick_nav_scrollbar_dragging: false,
-            quick_nav_scrollbar_drag_start_y: 0,
-            quick_nav_scrollbar_drag_thumb_top: 0,
-            quick_nav_scrollbar_drag_start_offset: 0,
-            quick_nav_scrollbar_hovered: false,
-            quick_navigation_last_mouse_point: POINT { x: i32::MIN, y: i32::MIN },
-            quick_navigation_hover_regions: Vec::new(),
-            quick_navigation_pointer_target: QuickNavigationPointerTarget::default(),
-            quick_navigation_system_image_list_small: 0,
-            quick_navigation_everything_icon_cache: HashMap::new(),
             everything_search: EverythingSearchClient::new(),
             everything_search_cache_query: String::new(),
             everything_search_cache_max_results: 0,
             everything_search_cache_tick: 0,
             everything_search_cache_results: Vec::new(),
             everything_search_available: true,
-            quick_navigation_hwnd: HWND::default(),
-            quick_navigation_search_edit: HWND::default(),
-            quick_navigation_search_font: HFONT::default(),
-            quick_nav_backdrop_compositor: DesktopBackdropCompositor::new(),
-            quick_nav_dcomp_device: None,
-            quick_nav_dcomp_target: None,
-            quick_nav_dcomp_visual: None,
-            quick_nav_dcomp_effect: None,
-            quick_nav_dcomp_surface: None,
-            quick_nav_comp_width: 0,
-            quick_nav_comp_height: 0,
-            quick_nav_composition_render_recovery_pending: false,
-            quick_nav_composition_commit_pending: false,
-            quick_nav_tab_text_format: None,
-            quick_nav_item_text_format: None,
-            quick_nav_path_text_format: None,
-            quick_nav_fluent_text_format: None,
-            quick_navigation_animation_frame_token: 0,
             desktop_icons_hidden: false,
             desktop_backdrop_full_collection_pending: false,
             show_hidden_hint: false,
             hidden_hint_start_tick: 0,
             show_widget_added_hint: false,
             widget_added_hint_start_tick: 0,
-            navigation_hotkey_registered: false,
-            navigation_hotkey_hwnd: HWND::default(),
-            floating_dock_hotkey_registered: false,
-            floating_dock_hotkey_hwnd: HWND::default(),
-            desktop_passthrough_hotkey_registered: false,
-            desktop_passthrough_hotkey_hwnd: HWND::default(),
-            desktop_passthrough_hold_active: false,
             tray_icon_controller: TrayIconController::new(),
         }
     }
@@ -1698,9 +1390,6 @@ impl DesktopApp {
                     self.toggle_desktop_icons_visibility();
                     return LRESULT(0);
                 }
-                if self.quick_navigation_open && self.handle_quick_navigation_click(point) {
-                    return LRESULT(0);
-                }
                 if unsafe { self.handle_lua_widget_double_click(point) } {
                     return LRESULT(0);
                 }
@@ -1878,10 +1567,6 @@ impl DesktopApp {
                 self.on_destroy();
                 LRESULT(0)
             }
-            crate::constants::QUICK_NAVIGATION_APPS_INDEXED_MESSAGE => {
-                self.on_quick_navigation_apps_indexed(wparam, lparam);
-                LRESULT(0)
-            }
             _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
         }
     }
@@ -1972,48 +1657,8 @@ impl DesktopApp {
                 unsafe { self.on_timer(wparam.0, hwnd) };
                 LRESULT(0)
             }
-            0x0312 => {
-                // WM_HOTKEY
-                if let Some(window) = self.settings_window.as_mut() {
-                    if window.is_hotkey_capture_active() {
-                        window.capture_registered_hotkey(
-                            (lparam.0 as u32) & 0xFFFF,
-                            ((lparam.0 as u32) >> 16) & 0xFFFF,
-                        );
-                        return LRESULT(0);
-                    }
-                }
-                let hotkey_id = wparam.0 as i32;
-                if hotkey_id == crate::constants::QUICK_NAVIGATION_HOTKEY_ID {
-                    self.toggle_quick_navigation();
-                } else if hotkey_id == crate::constants::FLOATING_DOCK_HOTKEY_ID {
-                    unsafe { self.toggle_floating_dock() };
-                } else if hotkey_id == crate::constants::DESKTOP_PASSTHROUGH_HOTKEY_ID {
-                    unsafe { self.begin_desktop_passthrough_hold() };
-                }
-                LRESULT(0)
-            }
             0x0002 => {
                 // WM_DESTROY
-                if self.navigation_hotkey_hwnd == hwnd {
-                    self.navigation_hotkey_hwnd = HWND::default();
-                    self.navigation_hotkey_registered = false;
-                }
-                if self.floating_dock_hotkey_hwnd == hwnd {
-                    self.floating_dock_hotkey_hwnd = HWND::default();
-                    self.floating_dock_hotkey_registered = false;
-                }
-                if self.desktop_passthrough_hotkey_hwnd == hwnd {
-                    unsafe {
-                        let _ = windows::Win32::UI::WindowsAndMessaging::KillTimer(
-                            Some(hwnd),
-                            crate::constants::DESKTOP_PASSTHROUGH_HOLD_TIMER_ID,
-                        );
-                    }
-                    self.desktop_passthrough_hotkey_hwnd = HWND::default();
-                    self.desktop_passthrough_hotkey_registered = false;
-                    self.desktop_passthrough_hold_active = false;
-                }
                 if self.input_hwnd == hwnd {
                     self.input_hwnd = HWND::default();
                 }
@@ -2044,7 +1689,6 @@ impl DesktopApp {
             return;
         }
         self.exit_requested = true;
-        self.stop_quick_navigation_app_indexing();
         self.stop_icon_loader();
         unsafe { self.restore_explorer_icons() };
         if !self.hwnd.0.is_null()

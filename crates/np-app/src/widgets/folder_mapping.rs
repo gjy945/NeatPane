@@ -1353,7 +1353,6 @@ impl FolderMapping {
                             },
                             light,
                             true,
-                            false,
                         )
                     };
                 }

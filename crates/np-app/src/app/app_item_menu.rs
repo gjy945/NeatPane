@@ -86,7 +86,6 @@ impl DesktopApp {
         screen_point: POINT,
         item_index: i32,
         dock_frequent_item: bool,
-        keep_quick_navigation_open: bool,
         dock_rename_anchor: Option<RECT>,
         _dock_mapping_entry_index: Option<usize>,
         dock_application_item: bool,
@@ -281,11 +280,7 @@ impl DesktopApp {
                 }
             }
             CONTEXT_RENAME_COMMAND => {
-                if keep_quick_navigation_open {
-                    self.begin_quick_navigation_desktop_item_rename(item_index as usize);
-                } else {
-                    self.begin_rename_selected(dock_rename_anchor);
-                }
+                self.begin_rename_selected(dock_rename_anchor);
                 inline_editor_started = !self.rename_edit.is_invalid();
             }
             CONTEXT_CUT_COMMAND | CONTEXT_COPY_COMMAND => {
@@ -298,13 +293,7 @@ impl DesktopApp {
                 self.queue_selected_desktop_delete(item_index);
             }
             CONTEXT_MORE_COMMAND => {
-                self.show_shell_context_menu(
-                    screen_point,
-                    item_index,
-                    keep_quick_navigation_open,
-                    None,
-                    None,
-                );
+                self.show_shell_context_menu(screen_point, item_index, None, None);
             }
             CONTEXT_DOCK_REMOVE_FREQUENT_ITEM => {
                 let item = &self.items[item_index as usize];
@@ -334,7 +323,6 @@ impl DesktopApp {
         }
         self.restore_desktop_window_layer();
         if crate::right_click_contract::should_restore_interaction_focus_after_menu(
-            keep_quick_navigation_open,
             inline_editor_started,
         ) {
             // SAFETY: restores focus to the app-owned input proxy.

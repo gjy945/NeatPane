@@ -7,23 +7,12 @@ use std::path::{Path, PathBuf};
 
 use crate::data_paths::get_data_file_path;
 
-// Win32 hotkey values, spelled out so this module needs no extra features.
-const MOD_ALT: u32 = 0x0001;
-const MOD_CONTROL: u32 = 0x0002;
-const MOD_SHIFT: u32 = 0x0004;
-const MOD_WIN: u32 = 0x0008;
-const MOD_MASK: u32 = MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_WIN;
-const VK_OEM_3: u32 = 0xC0;
 const LANGUAGE_CAPACITY: usize = 85;
 
 #[derive(Clone, Debug)]
 pub struct GeneralSettings {
     pub software_desktop_enabled: bool,
     pub double_click_hide_desktop: bool,
-    pub desktop_passthrough_hotkey_enabled: bool,
-    pub desktop_passthrough_hotkey_modifiers: u32,
-    pub desktop_passthrough_hotkey_virtual_key: u32,
-    pub quick_nav_theme: i32,
     pub dock_enabled: bool,
     pub language: String,
 }
@@ -33,10 +22,6 @@ impl Default for GeneralSettings {
         Self {
             software_desktop_enabled: true,
             double_click_hide_desktop: false,
-            desktop_passthrough_hotkey_enabled: false,
-            desktop_passthrough_hotkey_modifiers: MOD_CONTROL | MOD_ALT,
-            desktop_passthrough_hotkey_virtual_key: VK_OEM_3,
-            quick_nav_theme: 1,
             dock_enabled: false,
             language: "system".to_owned(),
         }
@@ -133,23 +118,6 @@ pub fn load_general_settings(path: &Path, settings: &mut GeneralSettings) -> boo
     if let Some(value) = read_bool_field(&text, "doubleClickHideDesktop") {
         settings.double_click_hide_desktop = value;
     }
-    if let Some(value) = read_bool_field(&text, "desktopPassthroughHotkeyEnabled") {
-        settings.desktop_passthrough_hotkey_enabled = value;
-    }
-    if let Some(value) = read_int_field(&text, "desktopPassthroughHotkeyModifiers") {
-        settings.desktop_passthrough_hotkey_modifiers = (value as u32) & MOD_MASK;
-    }
-    if let Some(value) = read_int_field(&text, "desktopPassthroughHotkeyVirtualKey") {
-        if value > 0 && value <= 0xFF {
-            settings.desktop_passthrough_hotkey_virtual_key = value as u32;
-        }
-    }
-    if let Some(mut theme) = read_int_field(&text, "quickNavTheme") {
-        if theme >= 4 {
-            theme -= 2;
-        }
-        settings.quick_nav_theme = theme.clamp(0, 3);
-    }
     if let Some(language) = read_string_field(&text, "language", LANGUAGE_CAPACITY) {
         settings.language = language;
     }
@@ -162,18 +130,10 @@ pub fn save_general_settings(path: &Path, settings: &GeneralSettings) -> bool {
         "{{\n\
          \x20 \"softwareDesktopEnabled\": {},\n\
          \x20 \"doubleClickHideDesktop\": {},\n\
-         \x20 \"desktopPassthroughHotkeyEnabled\": {},\n\
-         \x20 \"desktopPassthroughHotkeyModifiers\": {},\n\
-         \x20 \"desktopPassthroughHotkeyVirtualKey\": {},\n\
-         \x20 \"quickNavTheme\": {},\n\
          \x20 \"language\": \"{}\"\n\
          }}\n",
         settings.software_desktop_enabled,
         settings.double_click_hide_desktop,
-        settings.desktop_passthrough_hotkey_enabled,
-        settings.desktop_passthrough_hotkey_modifiers,
-        settings.desktop_passthrough_hotkey_virtual_key,
-        settings.quick_nav_theme,
         settings.language
     );
     std::fs::write(path, text).is_ok()
@@ -200,9 +160,6 @@ mod tests {
         let settings = GeneralSettings::default();
         assert!(settings.software_desktop_enabled);
         assert!(!settings.double_click_hide_desktop);
-        assert_eq!(settings.desktop_passthrough_hotkey_modifiers, 0x0003);
-        assert_eq!(settings.desktop_passthrough_hotkey_virtual_key, 0xC0);
-        assert_eq!(settings.quick_nav_theme, 1);
         assert_eq!(settings.language, "system");
     }
 
@@ -212,10 +169,6 @@ mod tests {
         let path = root.join("NeatPane.general.json");
         let settings = GeneralSettings {
             double_click_hide_desktop: true,
-            desktop_passthrough_hotkey_enabled: true,
-            desktop_passthrough_hotkey_modifiers: 0x0007,
-            desktop_passthrough_hotkey_virtual_key: 0x41,
-            quick_nav_theme: 3,
             language: "zh-CN".to_owned(),
             ..GeneralSettings::default()
         };
@@ -224,39 +177,7 @@ mod tests {
         let mut loaded = GeneralSettings::default();
         assert!(load_general_settings(&path, &mut loaded));
         assert!(loaded.double_click_hide_desktop);
-        assert!(loaded.desktop_passthrough_hotkey_enabled);
-        assert_eq!(loaded.desktop_passthrough_hotkey_modifiers, 0x0007);
-        assert_eq!(loaded.desktop_passthrough_hotkey_virtual_key, 0x41);
-        assert_eq!(loaded.quick_nav_theme, 3);
         assert_eq!(loaded.language, "zh-CN");
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn legacy_theme_values_are_normalized() {
-        let root = temporary_root("theme");
-        let path = root.join("NeatPane.general.json");
-        std::fs::write(&path, r#"{"quickNavTheme": 5, "language": "en-US"}"#).unwrap();
-        let mut settings = GeneralSettings::default();
-        assert!(load_general_settings(&path, &mut settings));
-        // >= 4 subtracts 2, then clamps to 0..3.
-        assert_eq!(settings.quick_nav_theme, 3);
-        assert_eq!(settings.language, "en-US");
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn hotkey_modifiers_keep_only_known_bits() {
-        let root = temporary_root("modifiers");
-        let path = root.join("NeatPane.general.json");
-        std::fs::write(
-            &path,
-            r#"{"desktopPassthroughHotkeyModifiers": 65535}"#,
-        )
-        .unwrap();
-        let mut settings = GeneralSettings::default();
-        assert!(load_general_settings(&path, &mut settings));
-        assert_eq!(settings.desktop_passthrough_hotkey_modifiers, 0x000F);
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -236,7 +236,6 @@ impl DesktopApp {
                                 self.show_shell_context_menu(
                                     screen_point,
                                     item_index as i32,
-                                    false,
                                     Some(entry_bounds),
                                     None,
                                 );
@@ -246,7 +245,6 @@ impl DesktopApp {
                                 self.show_item_context_menu(
                                     screen_point,
                                     item_index as i32,
-                                    false,
                                     false,
                                     Some(entry_bounds),
                                     if keep_on_desktop { Some(entry_index) } else { None },
@@ -303,13 +301,12 @@ impl DesktopApp {
                         }
                     }
                     if self.is_protected_desktop_icon(&self.items[item_index]) {
-                        self.show_shell_context_menu(screen_point, item_index as i32, false, Some(visual), None);
+                        self.show_shell_context_menu(screen_point, item_index as i32, Some(visual), None);
                     } else {
                         self.show_item_context_menu(
                             screen_point,
                             item_index as i32,
                             true,
-                            false,
                             Some(visual),
                             None,
                             true,
@@ -404,7 +401,6 @@ impl DesktopApp {
                             self.show_shell_context_menu(
                                 screen_point,
                                 item_index as i32,
-                                false,
                                 None,
                                 None,
                             );
@@ -412,7 +408,6 @@ impl DesktopApp {
                             self.show_item_context_menu(
                                 screen_point,
                                 item_index as i32,
-                                false,
                                 false,
                                 None,
                                 None,
@@ -688,7 +683,6 @@ impl DesktopApp {
                         screen_point,
                         source_widget_index,
                         member_index,
-                        false,
                     );
                     return;
                 }
@@ -719,7 +713,6 @@ impl DesktopApp {
                     self.show_shell_context_menu(
                         screen_point,
                         item_index as i32,
-                        false,
                         None,
                         None,
                     );
@@ -727,7 +720,6 @@ impl DesktopApp {
                     self.show_item_context_menu(
                         screen_point,
                         item_index as i32,
-                        false,
                         false,
                         None,
                         None,
@@ -863,12 +855,11 @@ impl DesktopApp {
                 protected,
             );
             if menu_kind == ContextMenuKind::ShellDesktopItem {
-                self.show_shell_context_menu(screen_point, item_index, false, None, None);
+                self.show_shell_context_menu(screen_point, item_index, None, None);
             } else if menu_kind == ContextMenuKind::DesktopItem {
                 self.show_item_context_menu(
                     screen_point,
                     item_index,
-                    false,
                     false,
                     None,
                     None,

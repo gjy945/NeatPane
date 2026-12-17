@@ -11,7 +11,7 @@ The Rust rewrite keeps the complete feature baseline:
 - multi-monitor desktop pages with hot-plug and offline-page browsing;
 - collections, collection groups, file categories, folder mappings, file groups;
 - dock and floating dock, running-window previews, magnification;
-- quick navigation, application indexing, Everything search;
+- application indexing and Everything search;
 - a Lua 5.4 widget platform with package management and a sandbox;
 - libmpv video wallpapers with eight playback rules;
 - an online wallpaper store and WebView2 HTML wallpapers;
@@ -35,9 +35,9 @@ NeatPane/
 │   ├── td-render/        windows-rs, Direct2D, D3D11, DirectComposition, host attachment
 │   ├── td-media/         libmpv, wallpaper store, async downloads
 │   ├── td-lua/           mlua sandbox and widget runtime
-│   ├── td-search/        quick navigation, app index, Everything IPC
+│   ├── td-search/        app index, Everything IPC
 │   ├── td-settings-ui/   Slint views, design tokens, view models
-│   ├── td-app/           composition root, tray, hotkeys, message bus
+│   ├── td-app/           composition root, tray, message bus
 │   └── hook-dll/         minimal taskbar hook cdylib
 ├── docs/
 └── .github/workflows/
@@ -203,7 +203,7 @@ The settings application uses Slint and is never resident.
 
 ## 8. Search (`td-search`)
 
-- Quick navigation indexes desktop items, mapped folders, dock entries, and
+- Application search indexes desktop items, mapped folders, dock entries, and
   installed applications.
 - Everything integration talks to the Everything IPC window and merges results
   into the same ranked list.
@@ -213,7 +213,7 @@ The settings application uses Slint and is never resident.
 
 - Composition root and message loop.
 - Tray icon, tray menu, and balloon notifications.
-- Global hotkeys for quick navigation, desktop passthrough, and floating dock.
+- Edge-swipe detection and outside-click dismissal for the floating dock.
 - Message bus connecting render events, settings commands, media state, and
   widget updates.
 - Lifecycle scheduling for display topology changes, Explorer restarts, and

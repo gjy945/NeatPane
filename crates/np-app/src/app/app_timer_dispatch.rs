@@ -279,8 +279,8 @@ impl DesktopApp {
             self.on_dock_window_preview_hover_timer();
         } else {
             let _ = DESKTOP_HOST_WATCH_TIMER_ID;
-            // Remaining timers (dock handoff, quick navigation animation)
-            // land with their owning subsystems.
+            // Remaining timers (dock handoff) land with their owning
+            // subsystems.
         }
     }
 }
