@@ -376,6 +376,7 @@ pub(crate) fn load_library(ui: &MainWindow, ctx: &Rc<UiContext>, reset: bool) {
             state.library.offset = 0;
             state.library.count = 0;
             state.library.thumb_queue.clear();
+            state.library.cached_decode_queue.clear();
         }
         state.library.loading = true;
         let lib = &state.library;
@@ -808,7 +809,7 @@ fn find_cell(library: &LibraryState, idx: i32) -> Option<CardCell> {
 fn refresh_library_thumbs(ui: &MainWindow, ctx: &Rc<UiContext>) {
     let source = ctx.state.borrow().library.source;
     match source {
-        2 => {
+        2 | 3 => {
             let urls: Vec<(usize, String)> = {
                 let state = ctx.state.borrow();
                 state
@@ -820,46 +821,37 @@ fn refresh_library_thumbs(ui: &MainWindow, ctx: &Rc<UiContext>) {
                     .map(|(position, cell)| (position, cell.thumb_url.clone()))
                     .collect()
             };
+            // 缓存缩略图可能很大（平均数百 KB）：首屏少量同步解码，
+            // 其余交给 16ms 定时器逐个解码，避免一次性阻塞 UI 线程。
+            let mut decode_now = 0;
+            let mut queue = Vec::new();
             for (position, url) in urls {
-                if let Some(path) = super::super::images::cached_remote_thumb(&url) {
-                    if let Some(image) = super::load_image(&path) {
-                        let mut state = ctx.state.borrow_mut();
-                        if let Some(cell) = state.library.cells.get_mut(position) {
-                            cell.thumb = image;
-                            cell.has_thumb = true;
-                        }
-                        continue;
+                let cached = if source == 2 {
+                    super::super::images::cached_remote_thumb(&url)
+                } else {
+                    let path = thumb_url_path(&url);
+                    (!path.is_empty() && std::path::Path::new(&path).is_file()).then_some(path)
+                };
+                let Some(path) = cached else {
+                    if source == 2 {
+                        super::super::images::fetch_remote_thumb(url);
                     }
-                }
-                super::super::images::fetch_remote_thumb(url);
-            }
-            refresh_cards_model(ctx);
-        }
-        3 => {
-            let urls: Vec<(usize, String)> = {
-                let state = ctx.state.borrow();
-                state
-                    .library
-                    .cells
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, cell)| !cell.thumb_url.is_empty() && !cell.has_thumb)
-                    .map(|(position, cell)| (position, cell.thumb_url.clone()))
-                    .collect()
-            };
-            for (position, url) in urls {
-                let path = thumb_url_path(&url);
-                if !path.is_empty() {
+                    continue;
+                };
+                if decode_now < 8 {
+                    decode_now += 1;
                     if let Some(image) = super::load_image(&path) {
-                        let mut state = ctx.state.borrow_mut();
-                        if let Some(cell) = state.library.cells.get_mut(position) {
-                            cell.thumb = image;
-                            cell.has_thumb = true;
-                        }
+                        set_cell_thumb(ctx, position, image);
+                        refresh_card_row(ctx, position);
                     }
+                } else {
+                    queue.push(position);
                 }
             }
-            refresh_cards_model(ctx);
+            if !queue.is_empty() {
+                ctx.state.borrow_mut().library.cached_decode_queue = queue;
+                pump_cached_thumb_decode(ui, ctx);
+            }
         }
         _ => {
             let queue: Vec<usize> = {
@@ -877,6 +869,69 @@ fn refresh_library_thumbs(ui: &MainWindow, ctx: &Rc<UiContext>) {
             pump_thumb_queue(ui, ctx);
         }
     }
+}
+
+fn set_cell_thumb(ctx: &Rc<UiContext>, position: usize, image: slint::Image) {
+    if let Some(cell) = ctx.state.borrow_mut().library.cells.get_mut(position) {
+        cell.thumb = image;
+        cell.has_thumb = true;
+    }
+}
+
+fn store_thumb_path(cell: &CardCell) -> String {
+    if cell.thumb_url.is_empty() {
+        return String::new();
+    }
+    if let Some(path) = super::super::images::cached_remote_thumb(&cell.thumb_url) {
+        return path;
+    }
+    thumb_url_path(&cell.thumb_url)
+}
+
+thread_local! {
+    static CACHED_THUMB_TIMER: std::cell::RefCell<Option<slint::Timer>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// 逐个解码已缓存的远程缩略图（每 16ms 一张），避免阻塞输入事件。
+fn pump_cached_thumb_decode(ui: &MainWindow, ctx: &Rc<UiContext>) {
+    if ctx.state.borrow().library.cached_decode_queue.is_empty() {
+        return;
+    }
+    let weak = ui.as_weak();
+    let ctx = ctx.clone();
+    let timer = slint::Timer::default();
+    timer.start(
+        slint::TimerMode::SingleShot,
+        std::time::Duration::from_millis(16),
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let position = {
+                let mut state = ctx.state.borrow_mut();
+                if state.library.cached_decode_queue.is_empty() {
+                    return;
+                }
+                state.library.cached_decode_queue.remove(0)
+            };
+            let path = {
+                let state = ctx.state.borrow();
+                state
+                    .library
+                    .cells
+                    .get(position)
+                    .map(store_thumb_path)
+                    .unwrap_or_default()
+            };
+            if !path.is_empty() {
+                if let Some(image) = super::load_image(&path) {
+                    set_cell_thumb(&ctx, position, image);
+                }
+            }
+            refresh_card_row(&ctx, position);
+            pump_cached_thumb_decode(&ui, &ctx);
+        },
+    );
+    CACHED_THUMB_TIMER.with(|slot| *slot.borrow_mut() = Some(timer));
 }
 
 fn thumb_url_path(url: &str) -> String {
@@ -936,12 +991,29 @@ fn pump_thumb_queue(ui: &MainWindow, ctx: &Rc<UiContext>) {
                 }
             }
         }
-        refresh_cards_model(ctx);
+        refresh_card_row(ctx, position);
         pump_thumb_queue(ui, ctx);
     });
 }
 
 // ── Slint 模型 ───────────────────────────────────────────────────────────
+
+/// 只刷新一张卡片，避免每张缩略图到达时重写整个网格。
+pub(crate) fn refresh_card_row(ctx: &Rc<UiContext>, position: usize) {
+    let (model, item) = {
+        let state = ctx.state.borrow();
+        let Some(model) = state.library.cards_model.clone() else {
+            return;
+        };
+        let Some(cell) = state.library.cells.get(position) else {
+            return;
+        };
+        (model, to_item(cell))
+    };
+    if position < model.row_count() {
+        model.set_row_data(position, item);
+    }
+}
 
 pub(crate) fn refresh_cards_model(ctx: &Rc<UiContext>) {
     let items = {
@@ -1080,20 +1152,29 @@ pub(crate) fn on_library_event(ui: &MainWindow, ctx: &Rc<UiContext>, name: &str,
             let key = jstr(data, "key");
             let received = jnum(data, "received");
             let total = jnum(data, "total");
-            let mut state = ctx.state.borrow_mut();
-            for cell in state.library.cells.iter_mut() {
-                if cell.key == key {
-                    cell.downloading = true;
-                    cell.progress = if total > 0.0 {
-                        ((received / total) * 100.0).clamp(0.0, 100.0) as i32
-                    } else {
-                        -2
-                    };
-                    break;
+            let progress = if total > 0.0 {
+                ((received / total) * 100.0).clamp(0.0, 100.0) as i32
+            } else {
+                -2
+            };
+            let changed_position = {
+                let mut state = ctx.state.borrow_mut();
+                let mut changed = None;
+                for (position, cell) in state.library.cells.iter_mut().enumerate() {
+                    if cell.key == key {
+                        if !cell.downloading || cell.progress != progress {
+                            cell.downloading = true;
+                            cell.progress = progress;
+                            changed = Some(position);
+                        }
+                        break;
+                    }
                 }
+                changed
+            };
+            if let Some(position) = changed_position {
+                refresh_card_row(ctx, position);
             }
-            drop(state);
-            refresh_cards_model(ctx);
         }
         "store.downloaded" => {
             let key = jstr(data, "key");
@@ -1112,22 +1193,27 @@ pub(crate) fn on_library_event(ui: &MainWindow, ctx: &Rc<UiContext>, name: &str,
                         .unwrap_or_default()
                 })
                 .unwrap_or_default();
-            {
+            let changed_positions = {
                 let mut state = ctx.state.borrow_mut();
                 if !store_id.is_empty() {
                     state.library.downloaded_store_ids.insert(store_id.clone());
                 }
-                for cell in state.library.cells.iter_mut() {
+                let mut changed = Vec::new();
+                for (position, cell) in state.library.cells.iter_mut().enumerate() {
                     if cell.key == key {
                         cell.downloading = false;
                         cell.progress = -1;
                         cell.downloaded = true;
                         cell.action = "已下载, 见\"已下载\"列表".to_owned();
                         cell.kind = 3;
+                        changed.push(position);
                     }
                 }
+                changed
+            };
+            for position in changed_positions {
+                refresh_card_row(ctx, position);
             }
-            refresh_cards_model(ctx);
             if !path.is_empty() {
                 let args = format!(
                     "{{\"path\":\"{}\",\"source\":\"sucrose_store\"}}",
@@ -1148,16 +1234,21 @@ pub(crate) fn on_library_event(ui: &MainWindow, ctx: &Rc<UiContext>, name: &str,
         }
         "store.applyFailed" => {
             let key = jstr(data, "key");
-            {
+            let changed_positions = {
                 let mut state = ctx.state.borrow_mut();
-                for cell in state.library.cells.iter_mut() {
+                let mut changed = Vec::new();
+                for (position, cell) in state.library.cells.iter_mut().enumerate() {
                     if cell.key == key {
                         cell.downloading = false;
                         cell.progress = -1;
+                        changed.push(position);
                     }
                 }
+                changed
+            };
+            for position in changed_positions {
+                refresh_card_row(ctx, position);
             }
-            refresh_cards_model(ctx);
             super::toast(ui, "⚠ 下载失败，请检查网络");
         }
         "store.applied" => {

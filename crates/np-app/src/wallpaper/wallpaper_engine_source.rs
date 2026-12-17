@@ -14,6 +14,17 @@ pub struct WallpaperEngineSource;
 const STEAM_REGISTRY_KEY: &str = "Software\\Valve\\Steam";
 const STEAM_REGISTRY_VALUE: &str = "SteamPath";
 
+/// Windows 路径比较键：忽略大小写与斜杠方向差异。
+///
+/// 注册表返回的 Steam 路径可能是 `f:/steam`，而 libraryfolders.vdf 中是
+/// `F:\steam`；字符串直接比较会当成两个库，导致同一个工坊目录被扫描两次、
+/// 列表里每张壁纸重复出现。
+fn normalize_path_key(path: &str) -> String {
+    path.replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_ascii_lowercase()
+}
+
 fn trim_nul_units(mut value: Vec<u16>) -> String {
     while value.last() == Some(&0) {
         value.pop();
@@ -132,7 +143,8 @@ impl WallpaperEngineSource {
 
     /// Collects every workshop project directory containing project.json.
     fn collect_project_directories() -> Vec<String> {
-        let mut directories = Vec::new();
+        let mut directories: Vec<String> = Vec::new();
+        let mut directory_keys: Vec<String> = Vec::new();
         let mut libraries: Vec<String> = Vec::new();
         let steam_path = read_steam_path_from_registry();
         if !steam_path.is_empty() {
@@ -154,7 +166,10 @@ impl WallpaperEngineSource {
             }
             let vdf = String::from_utf8_lossy(&bytes);
             for parsed in super::wallpaper_engine_rules::parse_steam_library_folders(&vdf) {
-                if !libraries.iter().any(|existing| existing == &parsed) {
+                if !libraries
+                    .iter()
+                    .any(|existing| normalize_path_key(existing) == normalize_path_key(&parsed))
+                {
                     libraries.push(parsed);
                 }
             }
@@ -162,7 +177,11 @@ impl WallpaperEngineSource {
 
         let mut unique_libraries: Vec<String> = Vec::new();
         for library in &libraries {
-            if !unique_libraries.iter().any(|existing| existing == library) {
+            let key = normalize_path_key(library);
+            if !unique_libraries
+                .iter()
+                .any(|existing| normalize_path_key(existing) == key)
+            {
                 unique_libraries.push(library.clone());
             }
         }
@@ -180,7 +199,13 @@ impl WallpaperEngineSource {
                 if !path.is_dir() {
                     continue;
                 }
-                directories.push(path.to_string_lossy().to_string());
+                let text = path.to_string_lossy().to_string();
+                let key = normalize_path_key(&text);
+                if directory_keys.iter().any(|existing| existing == &key) {
+                    continue;
+                }
+                directory_keys.push(key);
+                directories.push(text);
             }
         }
         directories
@@ -262,5 +287,14 @@ mod tests {
         let source = WallpaperEngineSource;
         assert_eq!(source.name(), "Wallpaper Engine");
         assert_eq!(source.id(), "wallpaper_engine");
+    }
+
+    #[test]
+    fn path_key_ignores_case_and_separators() {
+        assert_eq!(normalize_path_key("f:/steam"), normalize_path_key("F:\\steam\\"));
+        assert_ne!(
+            normalize_path_key("f:\\steam"),
+            normalize_path_key("f:\\steam2")
+        );
     }
 }

@@ -63,8 +63,12 @@ pub(super) fn cached_remote_thumb(url: &str) -> Option<String> {
 }
 
 static IN_FLIGHT: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+static THUMB_QUEUE: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static THUMB_WORKERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+const MAX_THUMB_WORKERS: usize = 4;
 
-/// 后台下载远程缩略图；同一 URL 只会下载一次。
+/// 后台下载远程缩略图；同一 URL 只会下载一次。最多 4 个并发，
+/// 避免一次打开商店时几十个下载同时完成、把 UI 线程淹没。
 pub(super) fn fetch_remote_thumb(url: String) {
     if url.is_empty() {
         return;
@@ -76,16 +80,52 @@ pub(super) fn fetch_remote_thumb(url: String) {
             return;
         }
     }
-    std::thread::spawn(move || {
-        let result = download(&url);
-        if let Some(path) = result {
-            super::notify_image_ready(url.clone(), path.to_string_lossy().into_owned());
+    THUMB_QUEUE.lock().unwrap().push(url);
+    spawn_thumb_workers();
+}
+
+fn spawn_thumb_workers() {
+    use std::sync::atomic::Ordering;
+    loop {
+        if THUMB_QUEUE.lock().unwrap().is_empty() {
+            return;
         }
-        let mut guard = IN_FLIGHT.lock().unwrap();
-        if let Some(set) = guard.as_mut() {
-            set.remove(&url);
+        let workers = THUMB_WORKERS.load(Ordering::SeqCst);
+        if workers >= MAX_THUMB_WORKERS {
+            return;
         }
-    });
+        if THUMB_WORKERS
+            .compare_exchange(workers, workers + 1, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            continue;
+        }
+        std::thread::spawn(|| {
+            loop {
+                // FIFO：首屏卡片优先。
+                let next = {
+                    let mut queue = THUMB_QUEUE.lock().unwrap();
+                    if queue.is_empty() {
+                        None
+                    } else {
+                        Some(queue.remove(0))
+                    }
+                };
+                let Some(url) = next else { break };
+                let result = download(&url);
+                if let Some(path) = result {
+                    super::notify_image_ready(url.clone(), path.to_string_lossy().into_owned());
+                }
+                let mut guard = IN_FLIGHT.lock().unwrap();
+                if let Some(set) = guard.as_mut() {
+                    set.remove(&url);
+                }
+            }
+            THUMB_WORKERS.fetch_sub(1, Ordering::SeqCst);
+            // 队列可能在本线程退出瞬间被重新填充。
+            spawn_thumb_workers();
+        });
+    }
 }
 
 fn download(url: &str) -> Option<PathBuf> {

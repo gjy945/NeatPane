@@ -102,6 +102,7 @@ pub(super) struct LibraryState {
     pub(super) downloaded_store_ids: HashSet<String>,
     pub(super) cards_model: Option<Rc<VecModel<WallpaperItem>>>,
     pub(super) thumb_queue: Vec<usize>,
+    pub(super) cached_decode_queue: Vec<usize>,
 }
 
 impl Default for LibraryState {
@@ -124,6 +125,7 @@ impl Default for LibraryState {
             downloaded_store_ids: HashSet::new(),
             cards_model: None,
             thumb_queue: Vec::new(),
+            cached_decode_queue: Vec::new(),
         }
     }
 }
@@ -306,18 +308,20 @@ pub(super) fn handle_theme_toggled(ui: &MainWindow, _ctx: &Rc<UiContext>) {
 
 pub(super) fn on_image_ready(_ui: &MainWindow, ctx: &Rc<UiContext>, key: &str, path: &str) {
     let Some(image) = load_image(path) else { return };
-    let mut state = ctx.state.borrow_mut();
-    let mut changed = false;
-    for cell in state.library.cells.iter_mut() {
-        if cell.thumb_url == key && !cell.has_thumb {
-            cell.thumb = image.clone();
-            cell.has_thumb = true;
-            changed = true;
+    let positions = {
+        let mut state = ctx.state.borrow_mut();
+        let mut positions = Vec::new();
+        for (position, cell) in state.library.cells.iter_mut().enumerate() {
+            if cell.thumb_url == key && !cell.has_thumb {
+                cell.thumb = image.clone();
+                cell.has_thumb = true;
+                positions.push(position);
+            }
         }
-    }
-    drop(state);
-    if changed {
-        refresh_cards_model(ctx);
+        positions
+    };
+    for position in positions {
+        refresh_card_row(ctx, position);
     }
 }
 

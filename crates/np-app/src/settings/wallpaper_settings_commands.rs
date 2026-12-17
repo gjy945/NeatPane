@@ -1401,10 +1401,20 @@ impl SettingsWindow {
                     let is_html = lower.len() > 5 && lower.ends_with(".html");
                     let local = if is_html {
                         let key = session_key.clone();
+                        // 进度按 1% 节流：下载回调按块触发，逐块转发会淹没 UI 线程。
+                        let last_percent = Arc::new(std::sync::atomic::AtomicI32::new(-1));
                         source.download_all(
                             &dir,
                             &media,
                             Some(&move |done: usize, total: usize| {
+                                let percent = if total > 0 {
+                                    ((done as f64 / total as f64) * 100.0) as i32
+                                } else {
+                                    -2
+                                };
+                                if last_percent.swap(percent, Ordering::Relaxed) == percent {
+                                    return;
+                                }
                                 post_settings_event(
                                     hwnd,
                                     "store.progress",
@@ -1420,10 +1430,19 @@ impl SettingsWindow {
                     } else {
                         let key = session_key.clone();
                         let media_for_download = media.clone();
+                        let last_percent = Arc::new(std::sync::atomic::AtomicI32::new(-1));
                         source.download(
                             &dir,
                             &media_for_download,
                             Some(&move |received: usize, total: usize| {
+                                let percent = if total > 0 {
+                                    ((received as f64 / total as f64) * 100.0) as i32
+                                } else {
+                                    -2
+                                };
+                                if last_percent.swap(percent, Ordering::Relaxed) == percent {
+                                    return;
+                                }
                                 post_settings_event(
                                     hwnd,
                                     "store.progress",
