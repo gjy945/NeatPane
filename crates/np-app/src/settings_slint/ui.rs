@@ -333,7 +333,7 @@ fn wire_callbacks(ui: &MainWindow, ctx: &Rc<UiContext>) {
     wire1!(on_wp_category_changed, i32, model::handle_wp_category);
     wire1!(on_wp_provider_changed, i32, model::handle_wp_provider);
     wire1!(on_wp_sort_changed, i32, model::handle_wp_sort);
-    wire0!(on_wp_load_more, model::handle_wp_load_more);
+    wire1!(on_wp_page_changed, i32, model::handle_wp_page);
     wire0!(on_wp_add_folder, model::handle_wp_add_folder);
     wire0!(on_wp_add_file, model::handle_wp_add_file);
     wire1!(on_wp_remove_file, i32, model::handle_wp_remove_file);

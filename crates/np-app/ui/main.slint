@@ -170,6 +170,9 @@ export component MainWindow inherits Window {
     in property <bool> wp-is-local: true;
     in property <int> wp-count: 0;
     in property <int> wp-loaded: 0;
+    in-out property <int> wp-page: 1;
+    in property <int> wp-page-count: 1;
+    in property <[int]> wp-page-buttons;
     in property <bool> wp-loading: false;
     in property <bool> wp-scanning: false;
     in property <string> grid-state: "";
@@ -217,7 +220,7 @@ export component MainWindow inherits Window {
     callback wp-category-changed(int);
     callback wp-provider-changed(int);
     callback wp-sort-changed(int);
-    callback wp-load-more();
+    callback wp-page-changed(int);
     callback wp-card-action(int, int);
     callback wp-delete(int);
     callback wp-open-location(int);
@@ -512,6 +515,9 @@ export component MainWindow inherits Window {
             is-local: root.wp-is-local;
             count: root.wp-count;
             loaded: root.wp-loaded;
+            page <=> root.wp-page;
+            page-count: root.wp-page-count;
+            page-buttons: root.wp-page-buttons;
             loading: root.wp-loading;
             scanning: root.wp-scanning;
             grid-state: root.grid-state;
@@ -521,7 +527,7 @@ export component MainWindow inherits Window {
             category-changed(v) => { root.wp-category-changed(v); }
             provider-changed(v) => { root.wp-provider-changed(v); }
             sort-changed(v) => { root.wp-sort-changed(v); }
-            load-more => { root.wp-load-more(); }
+            page-changed(v) => { root.wp-page-changed(v); }
             card-action(idx, kind) => { root.wp-card-action(idx, kind); }
             remove(idx) => { root.wp-delete(idx); }
             open-location(idx) => { root.wp-open-location(idx); }

@@ -18,6 +18,40 @@ thread_local! {
     static SEARCH_TIMER: RefCell<Option<Timer>> = const { RefCell::new(None) };
 }
 
+fn online_page_size(provider: &str) -> i32 {
+    match provider {
+        "wallhaven" => 24,
+        "unsplash" => 30,
+        "wikimedia" => 24,
+        _ => PAGE_SIZE,
+    }
+}
+
+fn page_count_of(library: &LibraryState) -> i32 {
+    let size = library.page_size.max(1);
+    ((library.count.max(0) + size - 1) / size).max(1)
+}
+
+fn page_buttons(page: i32, total: i32) -> Vec<i32> {
+    let total = total.max(1);
+    let page = page.clamp(1, total);
+    if total <= 7 {
+        return (1..=total).collect();
+    }
+    let mut out = vec![1];
+    if page > 3 {
+        out.push(0);
+    }
+    for p in (page - 1).max(2)..=(page + 1).min(total - 1) {
+        out.push(p);
+    }
+    if page < total - 2 {
+        out.push(0);
+    }
+    out.push(total);
+    out
+}
+
 pub(crate) fn load_initial_library(ui: &MainWindow, ctx: &Rc<UiContext>) {
     load_library(ui, ctx, true);
 }
@@ -224,6 +258,7 @@ pub(crate) fn handle_wp_provider(ui: &MainWindow, ctx: &Rc<UiContext>, index: i3
             // Still refresh filters if the meta request just completed.
         }
         state.library.online_provider = id;
+        state.library.page = 1;
         state.library.online_sort.clear();
         state.library.category.clear();
         state.library.categories.clear();
@@ -249,6 +284,9 @@ pub(crate) fn handle_wp_sort(ui: &MainWindow, ctx: &Rc<UiContext>, index: i32) {
         let changed = state.library.online_sort != id;
         state.library.online_sort = id;
         state.library.online_sort_index = index.max(0);
+        if changed {
+            state.library.page = 1;
+        }
         (changed, state.library.source)
     };
     if !changed {
@@ -283,6 +321,7 @@ pub(crate) fn handle_wp_source(ui: &MainWindow, ctx: &Rc<UiContext>, source: i32
         }
         state.library.source = source;
         state.library.category.clear();
+        state.library.page = 1;
         state.library.seq += 1;
     }
     ui.set_wp_source(source);
@@ -311,6 +350,7 @@ pub(crate) fn handle_wp_search(ui: &MainWindow, ctx: &Rc<UiContext>, text: Share
             return;
         }
         state.library.searches[source] = text;
+        state.library.page = 1;
         state.library.seq += 1;
         state.library.search_edit_at = Some(std::time::Instant::now());
     }
@@ -349,26 +389,29 @@ pub(crate) fn handle_wp_category(ui: &MainWindow, ctx: &Rc<UiContext>, index: i3
             return;
         }
         state.library.category = category;
+        state.library.page = 1;
         state.library.seq += 1;
     }
     ui.set_wp_category_index(index);
     load_library(ui, ctx, true);
 }
 
-pub(crate) fn handle_wp_load_more(ui: &MainWindow, ctx: &Rc<UiContext>) {
-    let (loading, offset, count, scanning) = {
-        let state = ctx.state.borrow();
-        (
-            state.library.loading,
-            state.library.offset,
-            state.library.count,
-            state.library.scanning,
-        )
+pub(crate) fn handle_wp_page(ui: &MainWindow, ctx: &Rc<UiContext>, page: i32) {
+    let target = {
+        let mut state = ctx.state.borrow_mut();
+        if state.library.source == 3 {
+            return;
+        }
+        let pages = page_count_of(&state.library);
+        let target = page.clamp(1, pages);
+        if target == state.library.page.max(1) {
+            return;
+        }
+        state.library.page = target;
+        target
     };
-    if loading || (!scanning && offset >= count) {
-        return;
-    }
-    load_library(ui, ctx, false);
+    let _ = target;
+    load_library(ui, ctx, true);
 }
 
 pub(crate) fn handle_wp_add_folder(ui: &MainWindow, ctx: &Rc<UiContext>) {
@@ -787,26 +830,30 @@ pub(crate) fn handle_wp_delete(ui: &MainWindow, ctx: &Rc<UiContext>, idx: i32) {
 // ── 加载 ─────────────────────────────────────────────────────────────────
 
 pub(crate) fn load_library(ui: &MainWindow, ctx: &Rc<UiContext>, reset: bool) {
-    let (source, search, category, offset, seq) = {
+    let (source, search, category, page, offset, seq) = {
         let mut state = ctx.state.borrow_mut();
         if reset {
             state.library.cells.clear();
             state.library.offset = 0;
-            state.library.count = 0;
             state.library.thumb_queue.clear();
             state.library.cached_decode_queue.clear();
-            if state.library.source == 2 {
-                state.library.seq += 1;
-                state.library.store_page = 1;
-            }
+            state.library.seq += 1;
+            state.library.page_size = if state.library.source == 2 {
+                online_page_size(&state.library.online_provider)
+            } else {
+                PAGE_SIZE
+            };
         }
         state.library.loading = true;
         let lib = &state.library;
+        let page = lib.page.max(1);
+        let offset = (page - 1) * PAGE_SIZE;
         (
             lib.source,
             lib.searches[lib.source as usize].clone(),
             lib.category.clone(),
-            lib.offset,
+            page,
+            offset,
             lib.seq,
         )
     };
@@ -832,14 +879,13 @@ pub(crate) fn load_library(ui: &MainWindow, ctx: &Rc<UiContext>, reset: bool) {
     }
     if source == 2 {
         ensure_store_preload(ui, ctx);
-        let (provider, sort, page, force) = {
+        let (provider, sort, force) = {
             let mut state = ctx.state.borrow_mut();
             let force = state.library.online_force_refresh;
             state.library.online_force_refresh = false;
             (
                 state.library.online_provider.clone(),
                 state.library.online_sort.clone(),
-                state.library.store_page.max(1),
                 force,
             )
         };
@@ -868,7 +914,12 @@ pub(crate) fn load_library(ui: &MainWindow, ctx: &Rc<UiContext>, reset: bool) {
             return;
         }
         let Ok(data) = result else {
-            ctx.state.borrow_mut().library.loading = false;
+            {
+                let mut state = ctx.state.borrow_mut();
+                state.library.loading = false;
+                state.library.count = 0;
+                state.library.page = 1;
+            }
             ui.set_grid_loading(false);
             ui.set_grid_state(SharedString::from("⚠ 加载壁纸失败"));
             push_library_model(ui, ctx);
@@ -891,6 +942,7 @@ pub(crate) fn load_library(ui: &MainWindow, ctx: &Rc<UiContext>, reset: bool) {
             state.library.loading = false;
             state.library.scanning = scanning;
             state.library.count = total;
+            state.library.page_size = PAGE_SIZE;
             state.library.offset = next_offset;
             if let Some(categories) = data.find("categories") {
                 state.library.categories = categories
@@ -1078,6 +1130,8 @@ fn load_downloads(ui: &MainWindow, ctx: &Rc<UiContext>, seq: u64) {
             state.library.loading = false;
             state.library.cells = cells;
             state.library.count = state.library.cells.len() as i32;
+            state.library.page = 1;
+            state.library.page_size = PAGE_SIZE;
             state.library.offset = state.library.count;
             if !state.library.downloaded_store_ids.is_empty() {
                 // keep
@@ -1468,14 +1522,23 @@ pub(crate) fn refresh_cards_model(ctx: &Rc<UiContext>) {
 }
 
 pub(crate) fn push_library_model(ui: &MainWindow, ctx: &Rc<UiContext>) {
-    let (items, rows, loaded, loading) = {
+    let (items, rows, loaded, loading, page, page_count, buttons) = {
         let state = ctx.state.borrow();
         let (items, rows) = build_items(&state.library);
+        let page = state.library.page.max(1);
+        let page_count = if state.library.source == 3 {
+            1
+        } else {
+            page_count_of(&state.library)
+        };
         (
             items,
             rows,
             state.library.cells.len() as i32,
             state.library.loading,
+            page.min(page_count.max(1)),
+            page_count,
+            page_buttons(page, page_count),
         )
     };
     let model = Rc::new(VecModel::from(items));
@@ -1483,6 +1546,9 @@ pub(crate) fn push_library_model(ui: &MainWindow, ctx: &Rc<UiContext>) {
     ui.set_wp_row_index(ModelRc::new(VecModel::from(rows)));
     ui.set_wp_loaded(loaded);
     ui.set_wp_loading(loading);
+    ui.set_wp_page(page);
+    ui.set_wp_page_count(page_count);
+    ui.set_wp_page_buttons(ModelRc::new(VecModel::from(buttons)));
     ctx.state.borrow_mut().library.cards_model = Some(model);
 }
 
@@ -1559,6 +1625,10 @@ fn handle_online_result(ui: &MainWindow, ctx: &Rc<UiContext>, data: &JsonValue) 
             let mut state = ctx.state.borrow_mut();
             state.library.loading = false;
             state.library.scanning = false;
+            if state.library.cells.is_empty() {
+                state.library.count = 0;
+                state.library.page = 1;
+            }
             state.library.cells.is_empty()
         };
         ui.set_grid_loading(false);
@@ -1588,10 +1658,13 @@ fn handle_online_result(ui: &MainWindow, ctx: &Rc<UiContext>, data: &JsonValue) 
                     .map(|c| {
                         let id = jstr(c, "id");
                         let label = jstr(c, "label");
-                        if label.is_empty() {
-                            cat_zh(&id)
-                        } else {
+                        let zh = cat_zh(&id);
+                        if zh != id {
+                            zh
+                        } else if !label.is_empty() {
                             label
+                        } else {
+                            id
                         }
                     })
                     .collect();
@@ -1645,9 +1718,17 @@ fn handle_online_result(ui: &MainWindow, ctx: &Rc<UiContext>, data: &JsonValue) 
         let loaded = state.library.cells.len() as i32;
         let total = jnum(data, "count") as i32;
         let has_more = jbool(data, "hasMore");
-        state.library.count = if has_more { total.max(loaded) } else { loaded };
+        let page = (jnum(data, "page") as i32).max(1);
+        let page_size = (jnum(data, "pageSize") as i32).max(1);
+        let span = (page - 1) * page_size + loaded;
+        let mut count = total.max(span).max(0);
+        if has_more {
+            count = count.max(span + 1);
+        }
+        state.library.page = page;
+        state.library.page_size = page_size;
+        state.library.count = count;
         state.library.offset = loaded;
-        state.library.store_page += 1;
         (state.library.count, state.library.cells.is_empty())
     };
     ui.set_wp_count(count);
@@ -1660,6 +1741,48 @@ fn handle_online_result(ui: &MainWindow, ctx: &Rc<UiContext>, data: &JsonValue) 
     }));
     refresh_library_thumbs(ui, ctx);
     push_library_model(ui, ctx);
+}
+
+fn handle_online_details(ui: &MainWindow, ctx: &Rc<UiContext>, data: &JsonValue) {
+    let seq = jnum(data, "seq") as u64;
+    {
+        let state = ctx.state.borrow();
+        if state.library.source != 2 || state.library.seq != seq {
+            return;
+        }
+    }
+    let mut updated = false;
+    {
+        let mut state = ctx.state.borrow_mut();
+        if let Some(list) = data.find("updates") {
+            for entry in &list.array {
+                let store_id = jstr(entry, "storeId");
+                let uploader = jstr(entry, "uploader");
+                if store_id.is_empty() || uploader.is_empty() {
+                    continue;
+                }
+                if let Some(cell) = state
+                    .library
+                    .cells
+                    .iter_mut()
+                    .find(|cell| cell.store_id == store_id)
+                {
+                    let tag = format!("@{uploader}");
+                    if !cell.sub.contains(&tag) {
+                        if !cell.sub.is_empty() {
+                            cell.sub.push_str(" · ");
+                        }
+                        cell.sub.push_str(&tag);
+                        updated = true;
+                    }
+                }
+            }
+        }
+    }
+    if updated {
+        refresh_cards_model(ctx);
+        let _ = ui;
+    }
 }
 
 pub(crate) fn on_library_event(ui: &MainWindow, ctx: &Rc<UiContext>, name: &str, data: &JsonValue) {
@@ -1692,6 +1815,9 @@ pub(crate) fn on_library_event(ui: &MainWindow, ctx: &Rc<UiContext>, name: &str,
         }
         "online.result" => {
             handle_online_result(ui, ctx, data);
+        }
+        "online.details" => {
+            handle_online_details(ui, ctx, data);
         }
         "steamPath.saved" => {
             super::toast(ui, "Steam 目录已保存，正在启动 Wallpaper Engine…");

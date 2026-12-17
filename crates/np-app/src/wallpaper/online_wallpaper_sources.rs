@@ -1,8 +1,11 @@
 //! Public online wallpaper providers (Wallhaven / Unsplash / Wikimedia
 //! Commons) plus shared settings and query plumbing.
 
+use std::collections::{HashMap, VecDeque};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use super::sucrose_store_wallpaper_source::{http_get, SucroseStoreWallpaperSource};
 use crate::json_value::{parse_json, JsonValue};
@@ -87,6 +90,7 @@ pub(crate) struct OnlineItem {
 pub(crate) struct OnlinePage {
     pub items: Vec<OnlineItem>,
     pub total: i32,
+    pub page_size: i32,
     pub has_more: bool,
     pub categories: Vec<(String, String)>,
     pub error: String,
@@ -421,6 +425,7 @@ fn query_sucrose(
     OnlinePage {
         has_more: offset + items.len() < matched.len(),
         total,
+        page_size: limit,
         items,
         categories,
         error: String::new(),
@@ -533,6 +538,7 @@ fn query_wallhaven(query: &OnlineQuery, config: &OnlineConfig) -> OnlinePage {
     OnlinePage {
         items,
         total,
+        page_size: PAGE_SIZE_WALLHAVEN,
         has_more: query.page.max(1) < last_page,
         categories: Vec::new(),
         error: String::new(),
@@ -631,6 +637,7 @@ fn query_unsplash(query: &OnlineQuery, config: &OnlineConfig) -> OnlinePage {
     OnlinePage {
         items,
         total,
+        page_size: PAGE_SIZE_UNSPLASH,
         has_more: page < total_pages,
         categories: Vec::new(),
         error: String::new(),
@@ -751,14 +758,170 @@ fn query_wikimedia(query: &OnlineQuery) -> OnlinePage {
     OnlinePage {
         items,
         total,
+        page_size: PAGE_SIZE_WIKIMEDIA,
         has_more,
         categories: Vec::new(),
         error: String::new(),
     }
 }
 
+// ── Wallhaven uploader enrichment ───────────────────────────────────────
+//
+// The Wallhaven search endpoint does not include the uploader in its list
+// items; only `/api/v1/w/{id}` exposes it. Details are fetched in the
+// background with a shared rate budget and returned to the UI as
+// `online.details` events so the page itself stays responsive.
+
+const WALLHAVEN_DETAIL_BUDGET: usize = 40;
+const WALLHAVEN_RATE_WINDOW: Duration = Duration::from_secs(60);
+
+static WALLHAVEN_UPLOADER_CACHE: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+static WALLHAVEN_RATE: OnceLock<Mutex<VecDeque<Instant>>> = OnceLock::new();
+static WALLHAVEN_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+fn uploader_cache() -> &'static Mutex<HashMap<String, String>> {
+    WALLHAVEN_UPLOADER_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn rate_slots() -> &'static Mutex<VecDeque<Instant>> {
+    WALLHAVEN_RATE.get_or_init(|| Mutex::new(VecDeque::new()))
+}
+
+/// Marks a new enrichment batch as current; older background batches stop.
+pub(crate) fn begin_wallhaven_enrichment() -> u64 {
+    WALLHAVEN_GENERATION.fetch_add(1, Ordering::SeqCst) + 1
+}
+
+fn wallhaven_enrichment_current(generation: u64) -> bool {
+    WALLHAVEN_GENERATION.load(Ordering::SeqCst) == generation
+}
+
+/// Waits until a detail request fits inside the Wallhaven rate budget.
+/// Returns false when a newer batch has superseded this one.
+fn acquire_wallhaven_slot(generation: u64) -> bool {
+    loop {
+        if !wallhaven_enrichment_current(generation) {
+            return false;
+        }
+        let mut slots = rate_slots().lock().unwrap_or_else(|e| e.into_inner());
+        let now = Instant::now();
+        while let Some(&oldest) = slots.front() {
+            if now.duration_since(oldest) >= WALLHAVEN_RATE_WINDOW {
+                slots.pop_front();
+            } else {
+                break;
+            }
+        }
+        if slots.len() < WALLHAVEN_DETAIL_BUDGET {
+            slots.push_back(now);
+            return true;
+        }
+        let wait = WALLHAVEN_RATE_WINDOW
+            .saturating_sub(now.duration_since(*slots.front().unwrap_or(&now)));
+        drop(slots);
+        std::thread::sleep(wait.min(Duration::from_millis(500)));
+    }
+}
+
+pub(crate) fn cached_wallhaven_uploader(id: &str) -> Option<String> {
+    uploader_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(id)
+        .cloned()
+}
+
+fn fetch_wallhaven_uploader(id: &str, api_key: &str) -> Result<String, String> {
+    if let Some(cached) = cached_wallhaven_uploader(id) {
+        return Ok(cached);
+    }
+    let mut url = format!("https://wallhaven.cc/api/v1/w/{}", percent_encode(id));
+    let key = api_key.trim();
+    if !key.is_empty() {
+        url.push_str(&format!("?apikey={}", percent_encode(key)));
+    }
+    let root = fetch_json(&url, &[])?;
+    let root_err = root_error(&root);
+    if !root_err.is_empty() {
+        return Err(root_err);
+    }
+    let uploader = root
+        .find("data")
+        .map(|data| nested_string(data, &["uploader", "username"]))
+        .unwrap_or_default();
+    if !uploader.is_empty() {
+        uploader_cache()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id.to_owned(), uploader.clone());
+    }
+    Ok(uploader)
+}
+
+/// Fetches uploader names for a page of Wallhaven items in the background.
+/// `emit` receives `(wallhaven-id, uploader)` pairs as they arrive.
+pub(crate) fn enrich_wallhaven_uploaders(
+    generation: u64,
+    ids: Vec<String>,
+    api_key: String,
+    emit: &(dyn Fn(&str, &str) + Sync),
+) {
+    let workers = 6usize.min(ids.len()).max(1);
+    let chunk_size = ids.len().div_ceil(workers).max(1);
+    std::thread::scope(|scope| {
+        for chunk in ids.chunks(chunk_size) {
+            let api_key = &api_key;
+            scope.spawn(move || {
+                for id in chunk {
+                    if !wallhaven_enrichment_current(generation) {
+                        break;
+                    }
+                    if let Some(uploader) = cached_wallhaven_uploader(id) {
+                        if !uploader.is_empty() {
+                            emit(id, &uploader);
+                        }
+                        continue;
+                    }
+                    if !acquire_wallhaven_slot(generation) {
+                        break;
+                    }
+                    match fetch_wallhaven_uploader(id, api_key) {
+                        Ok(uploader) if !uploader.is_empty() => emit(id, &uploader),
+                        Ok(_) => {}
+                        Err(error) => {
+                            if error.contains("429") {
+                                // Budget is exhausted for this window; back off.
+                                std::thread::sleep(Duration::from_millis(800));
+                            }
+                        }
+                    }
+                }
+            });
+        }
+    });
+}
+
+/// Builds the `online.details` event payload with a batch of uploaders.
+pub(crate) fn detail_event_json(seq: u64, updates: &[(String, String)]) -> String {
+    let mut list = String::new();
+    for (index, (store_id, uploader)) in updates.iter().enumerate() {
+        if index > 0 {
+            list.push(',');
+        }
+        list.push_str(&format!(
+            "{{\"storeId\":{},\"uploader\":{}}}",
+            json_str(store_id),
+            json_str(uploader)
+        ));
+    }
+    format!(
+        "{{\"seq\":{},\"provider\":\"wallhaven\",\"updates\":[{list}]}}",
+        seq
+    )
+}
+
 /// Formats an `online.result` event payload for the Slint UI thread.
-pub(crate) fn result_event_json(seq: u64, provider: &str, result: &OnlinePage) -> String {
+pub(crate) fn result_event_json(seq: u64, provider: &str, page: i32, result: &OnlinePage) -> String {
     let mut items = String::new();
     for (index, item) in result.items.iter().enumerate() {
         if index > 0 {
@@ -792,10 +955,12 @@ pub(crate) fn result_event_json(seq: u64, provider: &str, result: &OnlinePage) -
         ));
     }
     format!(
-        "{{\"seq\":{},\"provider\":{},\"items\":[{items}],\"count\":{},\"hasMore\":{},\"categories\":[{categories}],\"error\":{}}}",
+        "{{\"seq\":{},\"provider\":{},\"page\":{},\"items\":[{items}],\"count\":{},\"pageSize\":{},\"hasMore\":{},\"categories\":[{categories}],\"error\":{}}}",
         seq,
         json_str(provider),
+        page.max(1),
         result.total.max(0),
+        result.page_size.max(0),
         bool_str(result.has_more),
         json_str(&result.error)
     )

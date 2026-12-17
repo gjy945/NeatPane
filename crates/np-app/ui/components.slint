@@ -366,6 +366,7 @@ export component SettingRow inherits Rectangle {
         width: parent.width;
         height: parent.height;
         spacing: 8px;
+        cross-axis-alignment: center;
 
         VerticalLayout {
             horizontal-stretch: 1;
@@ -438,6 +439,7 @@ export component SettingItemView inherits Rectangle {
 
         if item.kind == 1 : HorizontalLayout {
             alignment: end;
+            cross-axis-alignment: center;
             spacing: 8px;
 
             Slider {

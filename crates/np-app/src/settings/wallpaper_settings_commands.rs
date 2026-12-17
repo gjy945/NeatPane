@@ -53,8 +53,8 @@ use crate::wallpaper::set_desktop_wallpaper::{
     get_system_desktop_wallpaper, set_system_desktop_wallpaper,
 };
 use crate::wallpaper::online_wallpaper_sources::{
-    download_direct, is_direct_store_id, meta_json, query_page, result_event_json, OnlineConfig,
-    OnlineQuery,
+    begin_wallhaven_enrichment, detail_event_json, download_direct, enrich_wallhaven_uploaders,
+    is_direct_store_id, meta_json, query_page, result_event_json, OnlineConfig, OnlineQuery,
 };
 use crate::wallpaper::sucrose_store_wallpaper_source::SucroseStoreWallpaperSource;
 use crate::wallpaper::thumbnail_cache_service::{
@@ -1728,6 +1728,11 @@ impl SettingsWindow {
                 };
                 let closing = settings.settings_closing_.clone();
                 let hwnd_raw = settings.hwnd_.0 as isize;
+                let enrich_generation = if provider == "wallhaven" {
+                    Some(begin_wallhaven_enrichment())
+                } else {
+                    None
+                };
                 thread::spawn(move || {
                     if closing.load(Ordering::SeqCst) {
                         return;
@@ -1742,9 +1747,46 @@ impl SettingsWindow {
                             DiagnosticLogLevel::Warning,
                         );
                     }
-                    let payload = result_event_json(seq, &provider, &result);
+                    let payload = result_event_json(seq, &provider, query.page, &result);
                     let hwnd = HWND(hwnd_raw as *mut c_void);
                     post_settings_event(hwnd, "online.result", payload);
+                    if let Some(generation) = enrich_generation {
+                        if result.error.is_empty() {
+                        let ids: Vec<String> = result
+                            .items
+                            .iter()
+                            .filter_map(|item| {
+                                item.store_id
+                                    .strip_prefix("wallhaven-")
+                                    .map(str::to_owned)
+                            })
+                            .collect();
+                        if !ids.is_empty() {
+                            let api_key = config.wallhaven_key.clone();
+                            let closing = closing.clone();
+                            enrich_wallhaven_uploaders(
+                                generation,
+                                ids,
+                                api_key,
+                                &|id, uploader| {
+                                    if closing.load(Ordering::SeqCst) {
+                                        return;
+                                    }
+                                    let store_id = format!("wallhaven-{id}");
+                                    let payload = detail_event_json(
+                                        seq,
+                                        &[(store_id, uploader.to_owned())],
+                                    );
+                                    post_settings_event(
+                                        HWND(hwnd_raw as *mut c_void),
+                                        "online.details",
+                                        payload,
+                                    );
+                                },
+                            );
+                        }
+                        }
+                    }
                 });
                 "{}".to_owned()
             }),
