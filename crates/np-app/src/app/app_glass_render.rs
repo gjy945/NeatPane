@@ -1,7 +1,7 @@
 //! Port of legacy `src/app/app_glass_render.cpp`.
 //!
-//! Native glass border rendering. The backend status text needs the desktop
-//! backdrop compositor and lands with that suite.
+//! Native glass border rendering and backend status text backed by the
+//! desktop backdrop compositor.
 
 use windows::core::Interface;
 use windows::Win32::Foundation::RECT;

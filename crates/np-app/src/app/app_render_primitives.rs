@@ -333,8 +333,8 @@ impl DesktopApp {
         }
     }
 
-    /// Legacy `DrawGlassBorder` fallback: until the native glass compositor
-    /// is ported, the themed stroke is the faithful visual fallback.
+    /// Legacy `DrawGlassBorder` themed fallback stroke used when the native
+    /// glass compositor is unavailable.
     pub(crate) fn draw_glass_border_fallback(
         &self,
         context: &ID2D1DeviceContext,
@@ -360,7 +360,7 @@ impl DesktopApp {
     }
 }
 
-/// Keeps the brush key function referenced by future render modules.
+/// Compatibility helper for render modules that key brushes by color.
 #[allow(dead_code)]
 fn _keys(colors: &[D2D1_COLOR_F]) -> Vec<u64> {
     colors.iter().copied().map(d2d_color_brush_key).collect()

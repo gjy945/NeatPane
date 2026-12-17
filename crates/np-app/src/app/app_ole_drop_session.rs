@@ -1,7 +1,7 @@
 //! Port of legacy `src/app/app_ole_drop_session.cpp`.
 //!
-//! OLE drag-enter/over/leave/drop session handling. The Dock folder popup and
-//! dock mapping branches land with the Dock suite.
+//! OLE drag-enter/over/leave/drop session handling, including Dock folder
+//! popup targets and Dock mapping drops.
 
 use windows::core::{BOOL, HRESULT, PCWSTR};
 use windows::Win32::Foundation::{
@@ -274,7 +274,8 @@ impl DesktopApp {
             .update_target(target_container, target_slot, target_region);
 
         let mods = ole_key_mods(key_state);
-        // External Dock mapping happens with the Dock suite; plain files copy.
+        // External drops default to copy; folder mappings and Dock folder
+        // popup targets decide their own materialize/shell action below.
         self.drag_session
             .update_action_from_mods(mods, DropAction::Copy);
 
@@ -504,6 +505,16 @@ impl DesktopApp {
         let client_point = self.screen_point_to_client(point);
 
         if self.drag_drop_controller.is_self_drag_active() {
+            let dock_folder_popup_source = self.dock_folder_popup_open
+                && self
+                    .drag_session
+                    .source()
+                    .is_some_and(|origin| self.is_dock_folder_popup_container(origin));
+            let dock_folder_popup_target = self.dock_folder_popup_open
+                && self
+                    .drag_session
+                    .target_container()
+                    .is_some_and(|target| self.is_dock_folder_popup_container(target));
             self.drag_drop_controller.mark_self_drag_returned();
             self.drag_drop_controller.end_self_drag();
             self.mouse_down = false;
@@ -601,7 +612,11 @@ impl DesktopApp {
                     if executed {
                         self.rebuild_containers_and_items();
                         self.layout_items();
-                        // `RefreshDockFolderPopup` lands with the folder popup suite.
+                        if (dock_folder_popup_source || dock_folder_popup_target)
+                            && self.dock_folder_popup_open
+                        {
+                            self.refresh_dock_folder_popup();
+                        }
                         if !self.hwnd.0.is_null() {
                             // SAFETY: plain invalidation of the overlay window.
                             unsafe {
@@ -645,9 +660,14 @@ impl DesktopApp {
                     }];
                     self.queue_shell_file_operation(
                         steps,
-                        Some(Box::new(|app, succeeded| {
+                        Some(Box::new(move |app, succeeded| {
                             if succeeded {
                                 app.reload_items_with_layout(false);
+                                if (dock_folder_popup_source || dock_folder_popup_target)
+                                    && app.dock_folder_popup_open
+                                {
+                                    app.refresh_dock_folder_popup();
+                                }
                             }
                         })),
                     );
@@ -677,15 +697,25 @@ impl DesktopApp {
                         );
                         if succeeded {
                             self.reload_items_with_layout(false);
+                            if (dock_folder_popup_source || dock_folder_popup_target)
+                                && self.dock_folder_popup_open
+                            {
+                                self.refresh_dock_folder_popup();
+                            }
                         }
                     } else {
                         self.materialize_files_to_folder(
                             &file_sources,
                             &target_path,
                             action,
-                            Some(Box::new(|app, succeeded| {
+                            Some(Box::new(move |app, succeeded| {
                                 if succeeded {
                                     app.reload_items_with_layout(false);
+                                    if (dock_folder_popup_source || dock_folder_popup_target)
+                                        && app.dock_folder_popup_open
+                                    {
+                                        app.refresh_dock_folder_popup();
+                                    }
                                 }
                             })),
                         );
@@ -737,6 +767,11 @@ impl DesktopApp {
                 }
                 self.clear_selection();
                 self.end_drag_session();
+                if (dock_folder_popup_source || dock_folder_popup_target)
+                    && self.dock_folder_popup_open
+                {
+                    self.refresh_dock_folder_popup();
+                }
                 self.reload_items_with_layout(false);
                 // SAFETY: `effect` was checked above.
                 unsafe { *effect = DROPEFFECT_MOVE };
@@ -771,6 +806,11 @@ impl DesktopApp {
                 self.save_layout_slots();
                 self.clear_selection();
                 self.end_drag_session();
+                if (dock_folder_popup_source || dock_folder_popup_target)
+                    && self.dock_folder_popup_open
+                {
+                    self.refresh_dock_folder_popup();
+                }
                 if needs_reload {
                     self.rebuild_containers_and_items();
                     self.reload_items_with_layout(false);
@@ -823,6 +863,12 @@ impl DesktopApp {
                 }
                 _ => std::ptr::null_mut(),
             };
+            let external_dock_folder_popup_target = self.dock_folder_popup_open
+                && target_item.is_some_and(|item| {
+                    // SAFETY: the target item lives during the drop.
+                    unsafe { (*item).container() }
+                        .is_some_and(|container| self.is_dock_folder_popup_container(container))
+                });
             let recycle_bin_target = !target_desktop_item.is_null()
                 && unsafe { (*target_desktop_item).desktop_icon_clsid.clone() }
                     .eq_ignore_ascii_case(crate::constants::DESKTOP_ICON_CLSID_RECYCLE_BIN);
@@ -847,9 +893,14 @@ impl DesktopApp {
                 }];
                 self.queue_shell_file_operation(
                     steps,
-                    Some(Box::new(|app, succeeded| {
+                    Some(Box::new(move |app, succeeded| {
                         if succeeded {
                             app.reload_items_with_layout(false);
+                            if external_dock_folder_popup_target
+                                && app.dock_folder_popup_open
+                            {
+                                app.refresh_dock_folder_popup();
+                            }
                         }
                     })),
                 );
@@ -875,15 +926,23 @@ impl DesktopApp {
                     );
                     if succeeded {
                         self.reload_items_with_layout(false);
+                        if external_dock_folder_popup_target && self.dock_folder_popup_open {
+                            self.refresh_dock_folder_popup();
+                        }
                     }
                 } else {
                     self.materialize_files_to_folder(
                         &file_sources,
                         &target_path,
                         action,
-                        Some(Box::new(|app, succeeded| {
+                        Some(Box::new(move |app, succeeded| {
                             if succeeded {
                                 app.reload_items_with_layout(false);
+                                if external_dock_folder_popup_target
+                                    && app.dock_folder_popup_open
+                                {
+                                    app.refresh_dock_folder_popup();
+                                }
                             }
                         })),
                     );
@@ -926,12 +985,121 @@ impl DesktopApp {
                 // SAFETY: `effect` was checked above.
                 unsafe { *effect = shell_effect };
                 self.end_drag_session();
+                if external_dock_folder_popup_target && self.dock_folder_popup_open {
+                    self.refresh_dock_folder_popup();
+                }
                 self.reload_items_with_layout(false);
                 return HRESULT(0);
             }
         }
 
-        // The Dock folder popup branch lands with the Dock suite.
+        if data_object.is_some()
+            && self.dock_folder_popup_open
+            && target_container
+                .is_some_and(|container| self.is_dock_folder_popup_container(container))
+            && self.drag_session.target_region() != HitRegion::Blocked
+        {
+            if !drop_paths.is_empty()
+                && !self.dock_folder_popup_widget.source_folder_path.is_empty()
+            {
+                // SAFETY: `effect` was checked above.
+                let selected_effect = self.choose_drop_effect(key_state, unsafe { *effect });
+                let action = drop_action_from_effect(selected_effect);
+                let folder_path = self.dock_folder_popup_widget.source_folder_path.clone();
+                let file_sources = Self::external_file_source_list(&drop_paths);
+                if action == DropAction::Link {
+                    let succeeded = self.materialize_files_to_folder(
+                        &file_sources,
+                        &folder_path,
+                        action,
+                        None,
+                    );
+                    if succeeded {
+                        self.reload_items_with_layout(false);
+                        if self.dock_folder_popup_open {
+                            self.refresh_dock_folder_popup();
+                        }
+                    }
+                } else {
+                    self.materialize_files_to_folder(
+                        &file_sources,
+                        &folder_path,
+                        action,
+                        Some(Box::new(|app, succeeded| {
+                            if succeeded {
+                                app.reload_items_with_layout(false);
+                                if app.dock_folder_popup_open {
+                                    app.refresh_dock_folder_popup();
+                                }
+                            }
+                        })),
+                    );
+                }
+                // SAFETY: `effect` was checked above.
+                unsafe { *effect = selected_effect };
+                self.end_drag_session();
+                return HRESULT(0);
+            }
+            if self.dock_folder_popup_available {
+                let folder_path = self.dock_folder_popup_widget.source_folder_path.clone();
+                let wide = wide_z(&folder_path);
+                let folder_item = unsafe {
+                    SHCreateItemFromParsingName::<_, _, IShellItem>(PCWSTR(wide.as_ptr()), None)
+                };
+                if let Ok(folder_item) = folder_item {
+                    let folder_drop_target = unsafe {
+                        folder_item.BindToHandler::<_, IDropTarget>(None, &BHID_SFUIObject)
+                    };
+                    if let (Ok(folder_drop_target), Some(data_object)) =
+                        (folder_drop_target, data_object)
+                    {
+                        // SAFETY: `effect` was checked above.
+                        let mut shell_effect = unsafe { *effect };
+                        let screen_point_l = point;
+                        let mut dropped = false;
+                        // SAFETY: COM calls on the live folder drop target.
+                        unsafe {
+                            if folder_drop_target
+                                .DragEnter(
+                                    data_object,
+                                    windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS(
+                                        key_state,
+                                    ),
+                                    screen_point_l,
+                                    &mut shell_effect,
+                                )
+                                .is_ok()
+                            {
+                                let _ = folder_drop_target.DragOver(
+                                    windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS(
+                                        key_state,
+                                    ),
+                                    screen_point_l,
+                                    &mut shell_effect,
+                                );
+                                let _ = folder_drop_target.Drop(
+                                    data_object,
+                                    windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS(
+                                        key_state,
+                                    ),
+                                    screen_point_l,
+                                    &mut shell_effect,
+                                );
+                                *effect = shell_effect;
+                                dropped = true;
+                            }
+                        }
+                        if dropped {
+                            self.end_drag_session();
+                            if self.dock_folder_popup_open {
+                                self.refresh_dock_folder_popup();
+                            }
+                            return HRESULT(0);
+                        }
+                    }
+                }
+            }
+        }
 
         if data_object.is_some() && !drop_paths.is_empty() {
             let external_items: Vec<ExternalFileItem> = drop_paths
@@ -1044,7 +1212,7 @@ impl DesktopApp {
                 }
             }
 
-            let preview = self.build_drop_preview_list_full(
+            let mut preview = self.build_drop_preview_list_full(
                 &source_list,
                 target,
                 target_slot,
@@ -1052,8 +1220,24 @@ impl DesktopApp {
                 mods,
                 client_point,
             );
+            let external_popup_target = self.dock_folder_popup_open
+                && self.is_dock_folder_popup_container(target);
+            if external_popup_target {
+                // SAFETY: `effect` was checked above.
+                let current_effect = unsafe { *effect };
+                preview.action = if (current_effect.0 & DROPEFFECT_MOVE.0) != 0 {
+                    DropAction::Move
+                } else if (current_effect.0 & DROPEFFECT_LINK.0) != 0 {
+                    DropAction::Link
+                } else {
+                    DropAction::Copy
+                };
+            }
             let executed = self.execute_drop_pipeline_full(&source_list, &preview, None);
             if executed {
+                if external_popup_target && self.dock_folder_popup_open {
+                    self.refresh_dock_folder_popup();
+                }
                 self.save_layout_slots();
                 self.end_drag_session();
                 self.rebuild_containers_and_items();

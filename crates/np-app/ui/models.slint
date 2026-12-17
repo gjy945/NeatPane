@@ -57,6 +57,27 @@ export struct WidgetTab {
     filter: int,
 }
 
+// 组件编辑器行：脚本设置、预设与 imguiRender 回放控件统一映射。
+// kind: 0 文本 / 1 自动换行文本 / 2 分隔线 / 3 按钮 / 4 单行输入 /
+//       5 多行输入 / 6 开关 / 7 颜色 / 8 浮点滑块 / 9 整数滑块 /
+//       10 下拉 / 11 可选择项 / 12 单选项 / 13 折叠标题 / 14 空白间距
+export struct WidgetEditorRow {
+    index: int,
+    kind: int,
+    key: string,
+    source: string,
+    label: string,
+    text: string,
+    value: float,
+    min: float,
+    max: float,
+    options: [string],
+    selected: int,
+    active: bool,
+    disabled: bool,
+    color: color,
+}
+
 export struct BackupEntry {
     id: string,
     primary: string,

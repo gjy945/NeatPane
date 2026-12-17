@@ -2,8 +2,8 @@
 //!
 //! Independent DComp layers for static popup snapshots. The desktop surface is
 //! cleared once at animation start; subsequent frames change only visual
-//! properties and never invoke the popup/Lua renderers. The Lua panel and its
-//! isolated device land with their own suite.
+//! properties and never invoke the popup/Lua renderers. The Lua panel has its
+//! own isolated composition device in this module.
 
 use windows::Win32::Foundation::{POINT, RECT};
 use windows::Win32::Graphics::Direct2D::{

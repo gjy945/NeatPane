@@ -22,6 +22,7 @@ use windows::Win32::System::Com::IDataObject;
 
 use crate::constants::MIN_CELL_HEIGHT;
 use crate::core::container::{BarStyle, Container, ContainerPtr, SlotCache};
+use crate::core::dock::DockEntryItem;
 use crate::core::item::{
     DesktopIcon, FolderEntryIcon, Item, ItemKind, ItemPtr, ItemRenderHost,
 };
@@ -30,7 +31,7 @@ use crate::core::slot_contract::{self, SlotSurfaceKind};
 use crate::l10n;
 use crate::menu_fluent_glyphs::K_DATE_HEADER;
 use crate::types::{
-    DesktopWidget, DesktopWidgetType, GridPage, GridSpan,
+    DesktopWidget, DesktopWidgetType, DockEntryType, GridPage, GridSpan,
 };
 use crate::utils::{is_rect_empty_rect, make_rect, to_upper_invariant};
 use crate::widget_preview_scene::{WidgetPreviewScene, WidgetRenderOptions};
@@ -457,7 +458,7 @@ struct HostedSaved {
 
 /// Legacy `HostedFileSourceScope`: projects the group's data onto the hosted
 /// child while it is alive and restores the child state on drop.
-struct HostedFileSourceScope {
+pub(crate) struct HostedFileSourceScope {
     group_data: *mut DesktopWidget,
     source_data: *mut DesktopWidget,
     source: *mut ScrollingItemWidget,
@@ -744,6 +745,22 @@ impl FileGroup {
             search_text_changed: changed,
             active: true,
         })
+    }
+
+    /// Projects the active hosted source and returns its drop target.
+    ///
+    /// The scope stays alive in the caller until the drop preview has been
+    /// built, mirroring the legacy `HostedFileSourceScope` lifetime.
+    pub(crate) fn create_hosted_scope_with_target(
+        &self,
+    ) -> Option<(HostedFileSourceScope, ContainerPtr)> {
+        let source = self.get_active_source_container()?;
+        // SAFETY: the hosted source lives in the cache until the scope ends.
+        let scrolling = unsafe { (*source).scrolling_mut() as *mut ScrollingItemWidget };
+        let scope = self.create_hosted_scope(scrolling)?;
+        // SAFETY: the hosted source lives in the cache until the scope ends.
+        let target = unsafe { (*source).container_ptr() };
+        Some((scope, target))
     }
 
     /// Legacy `GetVisibleSourceIds`.
@@ -1688,17 +1705,31 @@ impl FileGroup {
             return;
         }
         let all_folder_mappings = source_items.iter().all(|item| {
-            (unsafe { (*(*item)).kind() }) == ItemKind::FileGroupEntry
-                && {
-                    // SAFETY: the item comes from the drag pipeline.
-                    let entry = unsafe { &*(*item as *mut FileGroupEntryItem) };
-                    self.find_source_widget(&entry.child_widget_id())
-                        .is_some_and(|child| {
-                            // SAFETY: the desktop model owns the widget data.
-                            (unsafe { (*child).widget_type })
-                                == DesktopWidgetType::FolderMapping
-                        })
+            if item.is_null() {
+                return false;
+            }
+            // SAFETY: the item comes from the drag pipeline.
+            let kind = unsafe { (*(*item)).kind() };
+            let child_id = match kind {
+                ItemKind::DockEntry => {
+                    // SAFETY: kind check guarantees the dock adapter item.
+                    let dock_item = unsafe { &*(*item as *const DockEntryItem) };
+                    if dock_item.entry_type() != DockEntryType::FolderMapping {
+                        return false;
+                    }
+                    dock_item.reference()
                 }
+                ItemKind::FileGroupEntry => {
+                    // SAFETY: kind check guarantees the group adapter item.
+                    let entry = unsafe { &*(*item as *mut FileGroupEntryItem) };
+                    entry.child_widget_id()
+                }
+                _ => return false,
+            };
+            self.find_source_widget(&child_id).is_some_and(|child| {
+                // SAFETY: the desktop model owns the widget data.
+                (unsafe { (*child).widget_type }) == DesktopWidgetType::FolderMapping
+            })
         });
         if all_folder_mappings {
             let Some(data) = self.data() else {
@@ -1739,26 +1770,18 @@ impl FileGroup {
             }
             return;
         }
-        let Some(source) = self.get_active_source_container() else {
-            return;
-        };
-        // SAFETY: the boxed hosted source lives in the cache.
-        let source_scrolling = unsafe { (*source).scrolling_mut() as *mut ScrollingItemWidget };
-        let scope = self.create_hosted_scope(source_scrolling);
-        if scope.is_none() {
+        if self.get_active_source_container().is_none() {
             return;
         }
-        // SAFETY: the hosted source is alive until the scope is dropped.
-        let hosted_target = unsafe { (*source).container_ptr() };
-        drop(scope);
         let search_active = self.is_group_search_active();
+        let group = self.self_ptr();
         let Some(app) = self.app() else {
             return;
         };
         app.execute_file_group_hosted_drop(
             source_items,
             origin,
-            hosted_target,
+            group,
             if search_active {
                 std::ptr::null_mut()
             } else {

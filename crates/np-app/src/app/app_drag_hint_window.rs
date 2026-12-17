@@ -76,8 +76,8 @@ impl DesktopApp {
         !self.hint_hwnd.0.is_null()
     }
 
-    /// Legacy `SyncDragHintWindowOwner`. The owner only becomes the floating
-    /// dock window, which lands with the floating-dock suite.
+    /// Legacy `SyncDragHintWindowOwner`: uses the floating dock window as
+    /// owner when it is visible.
     pub(crate) fn sync_drag_hint_window_owner(&self) {
         if self.hint_hwnd.0.is_null() || !unsafe { IsWindow(Some(self.hint_hwnd)) }.as_bool() {
             return;

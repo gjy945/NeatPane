@@ -93,6 +93,7 @@ pub mod native_menu_presentation_rules;
 pub mod app_popup_dwell_interaction;
 pub mod app_popup_geometry;
 pub mod app_popup_lifecycle;
+pub mod app_dock_folder_popup;
 pub mod app_popup_render;
 pub mod app_popup_transition;
 pub mod popup_dwell_controller;

@@ -361,6 +361,18 @@ fn wire_callbacks(ui: &MainWindow, ctx: &Rc<UiContext>) {
     wire1!(on_exit_confirmed, bool, model::handle_exit_confirmed);
     wire1!(on_install_confirmed, bool, model::handle_install_confirmed);
     wire1!(on_wp_cols_changed, i32, model::handle_cols_changed);
+    wire0!(on_widget_editor_back, model::handle_widget_editor_back);
+    wire0!(on_widget_editor_reset_defaults, model::handle_widget_editor_reset_defaults);
+
+    {
+        let weak = ui.as_weak();
+        let ctx = ctx.clone();
+        ui.on_widget_editor_row_action(move |key, index, action, value, text| {
+            if let Some(ui) = weak.upgrade() {
+                model::handle_widget_editor_row_action(&ui, &ctx, &key, index, &action, value, &text);
+            }
+        });
+    }
 
     // 双参数 / 三参数回调
     {

@@ -1,5 +1,5 @@
-//! Port of the legacy `app_popup_geometry.cpp` module: collection-popup model
-//! lookup, geometry and animation-cache preparation.
+//! Port of the legacy `app_popup_geometry.cpp` module: collection-popup and
+//! Dock folder popup model lookup, geometry and animation-cache preparation.
 
 use windows::Win32::Foundation::{POINT, RECT};
 
@@ -31,11 +31,17 @@ impl DesktopApp {
     /// Legacy `GetOpenPopupWidget`.
     #[must_use]
     pub(crate) fn get_open_popup_widget(&self) -> Option<&DesktopWidget> {
+        if self.dock_folder_popup_open {
+            return Some(&self.dock_folder_popup_widget);
+        }
         self.widgets.get(self.popup_widget_index)
     }
 
     /// Mutable open popup widget.
     pub(crate) fn get_open_popup_widget_mut(&mut self) -> Option<&mut DesktopWidget> {
+        if self.dock_folder_popup_open {
+            return Some(&mut self.dock_folder_popup_widget);
+        }
         self.widgets.get_mut(self.popup_widget_index)
     }
 
@@ -244,10 +250,18 @@ impl DesktopApp {
         self.get_open_popup_widget().is_some() && self.popup_animation.is_interactive()
     }
 
-    /// Legacy dock folder popup check; the dock popup suite lands separately.
+    /// Legacy `DockFolderPopupSourceId` over the open popup source.
     #[must_use]
+    pub(crate) fn dock_folder_popup_source_id(&self) -> Option<String> {
+        if self.dock_folder_popup_open && !self.dock_folder_popup_source_id.is_empty() {
+            Some(self.dock_folder_popup_source_id.clone())
+        } else {
+            None
+        }
+    }
+
     pub(crate) fn is_dock_folder_popup_open(&self) -> bool {
-        false
+        self.dock_folder_popup_open && self.popup_animation.is_interactive()
     }
 
     /// Legacy `IsPointInsideOpenPopup`.
@@ -291,14 +305,17 @@ impl DesktopApp {
     /// Legacy `PrepareCollectionPopupAnimationCache`.
     pub(crate) fn prepare_collection_popup_animation_cache(&mut self) {
         self.reset_collection_popup_animation_cache();
-        let Some(open_widget) = self.get_open_popup_widget().cloned() else {
+        let Some(popup_rect) = self
+            .get_open_popup_widget()
+            .map(|open_widget| self.get_collection_popup_rect(open_widget))
+        else {
             return;
         };
         let Some(device) = self.d2d_device.clone() else {
             return;
         };
 
-        self.popup_rect = self.get_collection_popup_rect(&open_widget);
+        self.popup_rect = popup_rect;
         let mut cache_rect = self.popup_rect;
         crate::app::app_rename_editor::inflate_rect(&mut cache_rect, 4, 4);
         let width = (cache_rect.right - cache_rect.left).max(1) as u32;

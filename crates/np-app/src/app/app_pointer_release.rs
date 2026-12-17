@@ -69,6 +69,9 @@ impl DesktopApp {
         self.collection_group_tab_dwell_widget_index = usize::MAX;
         self.collection_group_tab_dwell_id.clear();
         self.collection_group_tab_dwell_tick = 0;
+        self.dock_handoff_dwell_index = usize::MAX;
+        self.dock_handoff_dwell_start_tick = 0;
+        self.dock_handoff_dwell_ready = false;
         if !self.hwnd.0.is_null() {
             // SAFETY: kills the dwell timers owned by the overlay window.
             unsafe {
@@ -459,7 +462,19 @@ impl DesktopApp {
                 }
             }
         } else if folder_entry {
-            // Dock folder popups land with the Dock folder popup suite.
+            let source_id = format!(
+                "{}:{}",
+                entry_type as i32,
+                crate::utils::to_upper_invariant(&reference)
+            );
+            if self.is_collection_popup_interactive()
+                && self.dock_folder_popup_open
+                && self.dock_folder_popup_source_id == source_id
+            {
+                self.close_collection_popup(true);
+            } else {
+                self.open_dock_folder_popup_at(pressed_entry_index, point);
+            }
             self.dock_pending_double_click_entry = pressed_entry_index;
             // SAFETY: plain tick query.
             self.dock_pending_double_click_tick = unsafe { GetTickCount() };
@@ -839,7 +854,42 @@ impl DesktopApp {
                 && self.widgets[self.mouse_down_widget_index].widget_type
                     == crate::types::DesktopWidgetType::LuaScript
             {
-                // Lua host-input release lands with the widget-engine suite.
+                let widget_index = self.mouse_down_widget_index;
+                let widget = self.widgets[widget_index].clone();
+                let frame = self.get_standalone_widget_frame_rect(&widget);
+                let local_x = up_point.x - frame.left;
+                let local_y = up_point.y - frame.top;
+                if let Some(engine) = self.widget_engine.as_mut() {
+                    engine.ensure_widget_loaded(&widget.id, &widget.package_id);
+                }
+                let host_input_handled = self.widget_engine.as_mut().is_some_and(|engine| {
+                    engine.handle_host_input_pointer_up(&widget.id, local_x, local_y)
+                });
+                if host_input_handled {
+                    // SAFETY: parks the IME at the host input position.
+                    unsafe { self.update_host_input_ime_position() };
+                } else if self.hit_test_standalone_widget(widget_index, up_point)
+                    == crate::widgets::widget_base::WidgetHit::Content
+                {
+                    if let Some(engine) = self.widget_engine.as_mut() {
+                        engine.invoke_mouse_event(
+                            &widget.id,
+                            "onMouseUp",
+                            local_x,
+                            local_y,
+                            1,
+                            0,
+                        );
+                        engine.invoke_mouse_event(
+                            &widget.id,
+                            "onClick",
+                            local_x,
+                            local_y,
+                            1,
+                            0,
+                        );
+                    }
+                }
             }
             if self.pending_ctrl_toggle_desktop_index < self.items.len() {
                 self.items[self.pending_ctrl_toggle_desktop_index].selected = false;
@@ -951,6 +1001,12 @@ impl DesktopApp {
         let current_point = self.drag_session.current_point();
         let target_region = self.drag_session.target_region();
         let target_slot = self.drag_session.target_slot();
+        let source_is_dock_folder_popup = source
+            .is_some_and(|origin| self.is_dock_folder_popup_container(origin));
+        let target_container_is_dock_folder_popup = self
+            .drag_session
+            .target_container()
+            .is_some_and(|target| self.is_dock_folder_popup_container(target));
         if let (crate::core::slot::HitRegion::Handoff, Some(slot)) = (target_region, target_slot) {
             let target_item = if slot.is_null() {
                 None
@@ -978,6 +1034,9 @@ impl DesktopApp {
                             self.save_layout_slots();
                             self.clear_selection();
                             self.end_drag_session();
+                            if self.dock_folder_popup_open {
+                                self.refresh_dock_folder_popup();
+                            }
                             if executed {
                                 self.rebuild_containers_and_items();
                                 self.layout_items();
@@ -1036,9 +1095,15 @@ impl DesktopApp {
                         }];
                         self.queue_shell_file_operation(
                             steps,
-                            Some(Box::new(|app: &mut DesktopApp, succeeded: bool| {
+                            Some(Box::new(move |app: &mut DesktopApp, succeeded: bool| {
                                 if succeeded {
                                     app.reload_items();
+                                    if (source_is_dock_folder_popup
+                                        || target_container_is_dock_folder_popup)
+                                        && app.dock_folder_popup_open
+                                    {
+                                        app.refresh_dock_folder_popup();
+                                    }
                                 }
                             })),
                         );
@@ -1084,15 +1149,27 @@ impl DesktopApp {
                                 self.materialize_files_to_folder(&file_sources, &target_path, action, None);
                             if succeeded {
                                 self.reload_items();
+                                if (source_is_dock_folder_popup
+                                    || target_container_is_dock_folder_popup)
+                                    && self.dock_folder_popup_open
+                                {
+                                    self.refresh_dock_folder_popup();
+                                }
                             }
                         } else {
                             self.materialize_files_to_folder(
                                 &file_sources,
                                 &target_path,
                                 action,
-                                Some(Box::new(|app: &mut DesktopApp, succeeded: bool| {
+                                Some(Box::new(move |app: &mut DesktopApp, succeeded: bool| {
                                     if succeeded {
                                         app.reload_items();
+                                        if (source_is_dock_folder_popup
+                                            || target_container_is_dock_folder_popup)
+                                            && app.dock_folder_popup_open
+                                        {
+                                            app.refresh_dock_folder_popup();
+                                        }
                                     }
                                 })),
                             );
@@ -1139,6 +1216,12 @@ impl DesktopApp {
                         self.clear_selection();
                         self.end_drag_session();
                         self.reload_items();
+                        if (source_is_dock_folder_popup
+                            || target_container_is_dock_folder_popup)
+                            && self.dock_folder_popup_open
+                        {
+                            self.refresh_dock_folder_popup();
+                        }
                         unsafe { self.finish_left_button_up_cleanup() };
                         return;
                     }
@@ -1165,6 +1248,14 @@ impl DesktopApp {
             self.save_layout_slots();
             self.clear_selection();
             self.end_drag_session();
+            if (source_is_dock_folder_popup || target_container_is_dock_folder_popup)
+                && self.dock_folder_popup_open
+            {
+                if target_container_is_dock_folder_popup {
+                    self.commit_dock_folder_popup_state_to_source();
+                }
+                self.refresh_dock_folder_popup();
+            }
             if needs_reload {
                 self.rebuild_containers_and_items();
                 self.reload_items();
@@ -1187,6 +1278,7 @@ impl DesktopApp {
         self.popup_mouse_down_item = None;
         self.popup_drag_target_slot = None;
         self.dock_folder_popup_marquee_initial_selection.clear();
+        self.dock_folder_popup_drag_items.clear();
         self.pending_ctrl_toggle_desktop_index = usize::MAX;
         self.pending_ctrl_toggle_widget_item = None;
         self.popup_dwell_controller.reset();

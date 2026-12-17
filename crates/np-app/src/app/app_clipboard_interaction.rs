@@ -199,8 +199,9 @@ impl DesktopApp {
     /// Legacy `GetSelectedFolderEntryPaths`.
     #[must_use]
     pub(crate) fn get_selected_folder_entry_paths(&self) -> (Vec<String>, usize) {
-        // The dock folder popup keeps its own entry list; that branch lands
-        // with the dock popup suite.
+        if self.is_collection_popup_interactive() && self.dock_folder_popup_open {
+            return (self.get_dock_folder_popup_selected_paths(), usize::MAX);
+        }
         for (index, widget) in self.widgets.iter().enumerate() {
             if widget.widget_type != DesktopWidgetType::FolderMapping {
                 continue;
@@ -360,8 +361,14 @@ impl DesktopApp {
             destination: String::new(),
             flags: flags.0 as u16,
         }];
-        let completion: ShellFileCompletion = Box::new(|app, _| {
+        let completion: ShellFileCompletion = Box::new(|app, succeeded| {
+            if !succeeded {
+                return;
+            }
             app.reload_items();
+            if app.is_collection_popup_interactive() && app.dock_folder_popup_open {
+                app.refresh_dock_folder_popup();
+            }
         });
         self.queue_shell_file_operation(steps, Some(completion));
         true
@@ -697,6 +704,9 @@ impl DesktopApp {
             }
         }
         self.reload_items();
+        if self.dock_folder_popup_open {
+            self.refresh_dock_folder_popup();
+        }
     }
 }
 

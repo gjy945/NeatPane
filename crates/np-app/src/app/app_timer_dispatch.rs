@@ -274,13 +274,99 @@ impl DesktopApp {
             if self.scheduler.has_scheduled_work() {
                 self.scheduler.dispatch_due();
             }
-            // `FlushPendingCompositionCommit` lands with the composition suite.
+            let _ = self.flush_pending_composition_commit();
         } else if timer_id == crate::constants::DOCK_WINDOW_PREVIEW_HOVER_TIMER_ID {
             self.on_dock_window_preview_hover_timer();
+        } else if timer_id == crate::constants::DOCK_HANDOFF_DWELL_TIMER_ID {
+            if !self.drag_session.is_active() || self.dock_handoff_dwell_index == usize::MAX {
+                // SAFETY: kills the dwell timer owned by the overlay window.
+                unsafe {
+                    let _ = KillTimer(Some(hwnd), crate::constants::DOCK_HANDOFF_DWELL_TIMER_ID);
+                }
+                self.dock_handoff_dwell_ready = false;
+                return;
+            }
+            if self.dock_handoff_dwell_elapsed_ms()
+                >= crate::constants::DOCK_HANDOFF_DWELL_DELAY_MS
+            {
+                let dwell_point = self.drag_session.current_point();
+                let folder_entry = self
+                    .get_dock_container_at_point(dwell_point)
+                    .and_then(|dock| {
+                        // SAFETY: dock containers live in the app-owned runtime tree.
+                        let dock = unsafe { &mut *dock };
+                        dock.entry_at_point(dwell_point)
+                    })
+                    .and_then(|entry| {
+                        // SAFETY: the entry item is cached by the dock container.
+                        let entry_index = unsafe { (*entry).entry_index() };
+                        self.dock_entries
+                            .get(entry_index)
+                            .cloned()
+                            .map(|entry| (entry_index, entry))
+                    })
+                    .filter(|(_, entry)| self.is_folder_dock_entry(entry));
+                if let Some((entry_index, _)) = folder_entry {
+                    self.reset_dock_handoff_dwell();
+                    self.open_dock_folder_popup_at(entry_index, dwell_point);
+                    if !self.drag_drop_controller.is_external_drag_active() {
+                        let packed =
+                            i64::from(dwell_point.x & 0xFFFF) | (i64::from(dwell_point.y & 0xFFFF) << 16);
+                        // SAFETY: refreshes hover/drag state against the open popup.
+                        unsafe {
+                            self.on_mouse_move(
+                                windows::Win32::Foundation::WPARAM(0),
+                                windows::Win32::Foundation::LPARAM(packed as isize),
+                            );
+                        }
+                    }
+                    if !self.hwnd.0.is_null() {
+                        // SAFETY: plain invalidation of the overlay window.
+                        let _ = unsafe {
+                            windows::Win32::Graphics::Gdi::InvalidateRect(
+                                Some(self.hwnd),
+                                None,
+                                false,
+                            )
+                        };
+                    }
+                    self.present_pointer_interaction_frame();
+                    self.present_desktop_pointer_update();
+                    self.invalidate_floating_dock_window(true);
+                    return;
+                }
+                self.dock_handoff_dwell_ready = true;
+                // SAFETY: kills the dwell timer owned by the overlay window.
+                unsafe {
+                    let _ = KillTimer(Some(hwnd), crate::constants::DOCK_HANDOFF_DWELL_TIMER_ID);
+                }
+                if !self.drag_drop_controller.is_external_drag_active() {
+                    let packed =
+                        i64::from(dwell_point.x & 0xFFFF) | (i64::from(dwell_point.y & 0xFFFF) << 16);
+                    // SAFETY: refreshes hover/drag state after the dwell fired.
+                    unsafe {
+                        self.on_mouse_move(
+                            windows::Win32::Foundation::WPARAM(0),
+                            windows::Win32::Foundation::LPARAM(packed as isize),
+                        );
+                    }
+                }
+                if !self.hwnd.0.is_null() {
+                    // SAFETY: plain invalidation of the overlay window.
+                    let _ = unsafe {
+                        windows::Win32::Graphics::Gdi::InvalidateRect(
+                            Some(self.hwnd),
+                            None,
+                            false,
+                        )
+                    };
+                }
+                self.present_pointer_interaction_frame();
+                self.present_desktop_pointer_update();
+                self.invalidate_floating_dock_window(true);
+            }
         } else {
             let _ = DESKTOP_HOST_WATCH_TIMER_ID;
-            // Remaining timers (dock handoff) land with their owning
-            // subsystems.
         }
     }
 }

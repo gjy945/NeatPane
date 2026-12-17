@@ -2,9 +2,8 @@
 //!
 //! This file hosts the package-management entry points and the engine that
 //! owns the per-widget Lua runtimes. The Lua host API and D2D replay live in
-//! [`runtime`]; the remaining host services (`ui.*`, `desktop.*`, `media.*`,
-//! `http.*`, `calendar.*`, `everything.*`, timers, panels and inline editing)
-//! are ported in follow-up batches.
+//! [`runtime`], including the host service tables, timers, panels, inline
+//! editing and the `imgui.*` editor replay.
 
 mod runtime;
 mod shell_icon_loader;
@@ -33,14 +32,26 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 
 use crate::widget_package::{
-    InstalledPackage, LegacyMigrationResult, LegacyPackage, PackageManifest, PackagePaths,
-    PackageSourceRef, WidgetPackageManager,
+    InstalledPackage, LegacyMigrationResult, LegacyPackage, ManifestSetting,
+    ManifestSettingPreset, PackageManifest, PackagePaths, PackageSourceRef,
+    WidgetPackageManager,
 };
 use crate::widgets::lua_script::{LuaCustomColors, LuaScrollControl, LuaWidgetEngine};
 
 use runtime::{EngineShared, FocusedHostInput, HostControlKind, TextShared, WidgetRuntime};
 
-pub(crate) use runtime::DesktopHost;
+pub(crate) use runtime::{DesktopHost, LuaEditorControl, LuaEditorControlKind, LuaEditorInteraction, LuaEditorInteractionKind};
+
+/// Runtime metadata consumed by the settings widget editor.
+#[derive(Clone, Debug, Default)]
+pub struct WidgetEditorDefinition {
+    pub package_id: String,
+    pub name: String,
+    pub custom_style: bool,
+    pub follow_personalization_default: bool,
+    pub settings: Vec<ManifestSetting>,
+    pub presets: Vec<ManifestSettingPreset>,
+}
 
 /// Runtime widget instance.
 pub struct LuaWidget {
@@ -494,6 +505,79 @@ impl WidgetEngine {
     /// Legacy `EnsureWidgetLoaded`.
     pub fn ensure_widget_loaded(&mut self, widget_id: &str, package_id: &str) -> bool {
         self.load_widget(widget_id, package_id, false)
+    }
+
+    /// Manifest + script metadata for the settings widget editor.
+    #[must_use]
+    pub fn editor_definition(&self, widget_id: &str) -> Option<WidgetEditorDefinition> {
+        let runtime = self.runtime(widget_id)?;
+        let mut settings = runtime.manifest.settings.clone();
+        settings.extend(runtime.script_settings.iter().cloned());
+        let mut presets = runtime.manifest.presets.clone();
+        presets.extend(runtime.script_presets.iter().cloned());
+        Some(WidgetEditorDefinition {
+            package_id: runtime.package_id.clone(),
+            name: runtime.name.clone(),
+            custom_style: runtime.custom_style,
+            follow_personalization_default: runtime.follow_personalization_default,
+            settings,
+            presets,
+        })
+    }
+
+    /// Reads an instance storage value including declared defaults.
+    #[must_use]
+    pub fn editor_storage_value(&self, widget_id: &str, key: &str) -> String {
+        self.runtime(widget_id)
+            .map(|runtime| runtime.storage_value(&self.shared, key))
+            .unwrap_or_default()
+    }
+
+    /// Writes one editor storage value using legacy `RenderWidgetEditor`'s
+    /// host-key guards, then invalidates the widget host.
+    pub fn editor_set_storage_value(&mut self, widget_id: &str, key: &str, value: &str) -> bool {
+        if key.is_empty()
+            || self.runtime(widget_id).is_none()
+            || crate::widget_package::is_host_structure_setting_key(key)
+            || key == "glassBlurRadius"
+            || runtime::is_removed_panel_effect_setting_key(key)
+        {
+            return false;
+        }
+        let preview = self.is_preview(widget_id);
+        let written = {
+            let mut shared = self.shared.borrow_mut();
+            let written = shared.write_storage(widget_id, preview, key, value);
+            if written && !preview {
+                shared.save();
+            }
+            written
+        };
+        if !written {
+            self.record_load_error(widget_id, "Widget storage quota exceeded");
+            return false;
+        }
+        self.invalidate_widget_host(widget_id);
+        true
+    }
+
+    /// Replays `imguiRender` for the widget editor, optionally applying one
+    /// control interaction first.
+    pub fn render_widget_editor(
+        &mut self,
+        widget_id: &str,
+        interaction: Option<LuaEditorInteraction>,
+    ) -> Result<Option<Vec<LuaEditorControl>>, String> {
+        let shared = self.shared.clone();
+        let result = match self.runtime_mut(widget_id) {
+            Some(runtime) => runtime.render_editor_ui(&shared, interaction),
+            None => return Err("Widget is not loaded".to_owned()),
+        };
+        match &result {
+            Ok(_) => self.invalidate_widget_host(widget_id),
+            Err(error) => self.record_load_error(widget_id, error),
+        }
+        result
     }
 
     /// Legacy `EnsureWidgetPreviewLoaded`: loads a settings-preview instance.

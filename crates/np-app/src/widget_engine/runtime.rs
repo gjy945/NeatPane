@@ -2,10 +2,10 @@
 //!
 //! This module owns the isolated Lua state of one widget instance, installs
 //! the legacy host API (`draw.*`, `layout.*`, `storage.*`, `widget.*`,
-//! `sys.*`, `l10n.tr`), records draw commands and replays them through
-//! Direct2D in [`render_commands`]. The remaining host services (`ui.*`,
-//! `desktop.*`, `media.*`, `http.*`, `calendar.*`, `everything.*`, timers,
-//! panels and inline editing) are ported in follow-up batches.
+//! `sys.*`, `ui.*`, `desktop.*`, `media.*`, `http.*`, `calendar.*`,
+//! `everything.*`, `l10n.*`, `imgui.*`), records draw commands and replays
+//! them through Direct2D in [`render_commands`], and replays `imguiRender`
+//! for the settings widget editor.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -620,6 +620,66 @@ pub(crate) struct FocusedHostInput {
     pub composition_cursor: usize,
 }
 
+/// One control emitted while replaying a widget's `imguiRender` callback.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LuaEditorControlKind {
+    Text { text: String },
+    TextWrapped { text: String },
+    Separator,
+    Spacing,
+    Button { label: String },
+    Input { label: String, text: String, multiline: bool },
+    Checkbox { label: String, value: bool },
+    Color { label: String, color: i64 },
+    SliderFloat { label: String, value: f32, min: f32, max: f32 },
+    SliderInt { label: String, value: i64, min: i64, max: i64 },
+    Combo { label: String, selected: i64, items: Vec<String> },
+    Selectable { label: String, selected: bool },
+    Radio { label: String, active: bool },
+    CollapsingHeader { label: String, open: bool },
+    TreeNode { label: String, open: bool },
+}
+
+/// One collected editor control (legacy ImGui widget row).
+#[derive(Debug, Clone, PartialEq)]
+pub struct LuaEditorControl {
+    pub index: usize,
+    pub label: String,
+    pub disabled: bool,
+    pub same_line: bool,
+    pub kind: LuaEditorControlKind,
+}
+
+/// User interaction returned to one collected control on the next replay.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LuaEditorInteractionKind {
+    Clicked,
+    Bool(bool),
+    Text(String),
+    Integer(i64),
+    Number(f64),
+    Index(i64),
+}
+
+/// Interaction targeted at one control index of `imguiRender`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LuaEditorInteraction {
+    pub index: usize,
+    pub kind: LuaEditorInteractionKind,
+}
+
+/// Per-frame state used by the `imgui.*` host API.
+pub(crate) struct EditorUiRun {
+    pub widget_id: String,
+    pub controls: Vec<LuaEditorControl>,
+    pub next_index: usize,
+    pub pending: Option<LuaEditorInteraction>,
+    pub pending_used: bool,
+    pub pending_label: Option<String>,
+    pub disabled_depth: u32,
+    pub same_line: bool,
+}
+
 /// Per-frame runtime context handed to the Lua host API.
 pub(crate) struct EngineShared {
     pub storage: HashMap<String, String>,
@@ -677,6 +737,10 @@ pub(crate) struct EngineShared {
     pub declared_defaults: HashMap<String, HashMap<String, String>>,
     /// Host keyboard-focus bridge (legacy `hostInputFocusCallback_`).
     pub host_input_focus: Option<HostInputFocusCallback>,
+    /// Active `imguiRender` replay used by the widget editor.
+    pub editor_run: Option<EditorUiRun>,
+    /// Persistent open state of `imgui.collapsingHeader` / `treeNode`.
+    pub editor_tree_open: HashMap<String, bool>,
 }
 
 impl Default for EngineShared {
@@ -722,6 +786,8 @@ impl Default for EngineShared {
             package_roots: HashMap::new(),
             declared_defaults: HashMap::new(),
             host_input_focus: None,
+            editor_run: None,
+            editor_tree_open: HashMap::new(),
         }
     }
 }
@@ -1054,6 +1120,87 @@ pub(crate) struct WidgetRuntime {
     pub last_rows: i32,
     pub last_error: String,
     pub consecutive_errors: u32,
+}
+
+fn editor_take_interaction(
+    run: &mut EditorUiRun,
+    index: usize,
+) -> Option<LuaEditorInteractionKind> {
+    if run.pending_used {
+        return None;
+    }
+    let pending = run.pending.as_ref()?;
+    if pending.index != index {
+        return None;
+    }
+    run.pending_used = true;
+    run.pending.take().map(|value| value.kind)
+}
+
+fn editor_display_label(pending: &mut Option<String>, raw: &str) -> String {
+    if raw.starts_with("##") {
+        return pending.take().unwrap_or_default();
+    }
+    if !raw.is_empty() {
+        *pending = None;
+        return raw.to_owned();
+    }
+    pending.take().unwrap_or_default()
+}
+
+fn editor_push_control(run: &mut EditorUiRun, raw_label: &str, kind: LuaEditorControlKind) {
+    let index = run.next_index;
+    run.next_index += 1;
+    let label = editor_display_label(&mut run.pending_label, raw_label);
+    let same_line = std::mem::take(&mut run.same_line);
+    let disabled = run.disabled_depth > 0;
+    run.controls.push(LuaEditorControl {
+        index,
+        label,
+        disabled,
+        same_line,
+        kind,
+    });
+}
+
+fn editor_text_from_interaction(kind: &LuaEditorInteractionKind) -> Option<String> {
+    match kind {
+        LuaEditorInteractionKind::Text(value) => Some(value.clone()),
+        LuaEditorInteractionKind::Integer(value) => Some(value.to_string()),
+        LuaEditorInteractionKind::Number(value) => Some(value.to_string()),
+        _ => None,
+    }
+}
+
+fn editor_color_from_interaction(kind: &LuaEditorInteractionKind) -> Option<i64> {
+    match kind {
+        LuaEditorInteractionKind::Integer(value) => Some(*value & 0xFF_FFFF),
+        LuaEditorInteractionKind::Number(value) => Some((*value as i64) & 0xFF_FFFF),
+        LuaEditorInteractionKind::Text(text) => {
+            let trimmed = text.trim();
+            let trimmed = trimmed
+                .strip_prefix("0x")
+                .or_else(|| trimmed.strip_prefix("0X"))
+                .unwrap_or(trimmed);
+            i64::from_str_radix(trimmed, 16)
+                .ok()
+                .map(|value| value & 0xFF_FFFF)
+        }
+        _ => None,
+    }
+}
+
+fn editor_clamp_text(mut text: String) -> String {
+    const LIMIT: usize = 16 * 1024;
+    if text.len() <= LIMIT {
+        return text;
+    }
+    let mut end = LIMIT;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text.truncate(end);
+    text
 }
 
 impl WidgetRuntime {
@@ -1486,6 +1633,43 @@ impl WidgetRuntime {
             return Ok(true);
         }
         Ok(false)
+    }
+
+    /// Replays the optional `imguiRender` callback and collects its controls
+    /// (legacy `WidgetEngine::RenderWidgetEditor` ImGui section).
+    pub(crate) fn render_editor_ui(
+        &mut self,
+        shared: &Rc<RefCell<EngineShared>>,
+        interaction: Option<LuaEditorInteraction>,
+    ) -> Result<Option<Vec<LuaEditorControl>>, String> {
+        let table = self.globals_table().map_err(|error| error.to_string())?;
+        table
+            .set("widgetId", self.widget_id.as_str())
+            .map_err(|error| error.to_string())?;
+        let value = table
+            .get::<Value>("imguiRender")
+            .map_err(|error| error.to_string())?;
+        let Value::Function(function) = value else {
+            return Ok(None);
+        };
+        shared.borrow_mut().editor_run = Some(EditorUiRun {
+            widget_id: self.widget_id.clone(),
+            controls: Vec::new(),
+            next_index: 0,
+            pending: interaction,
+            pending_used: false,
+            pending_label: None,
+            disabled_depth: 0,
+            same_line: false,
+        });
+        let result = with_budget(&self.lua, || function.call::<()>(()))
+            .map_err(|error| error.to_string());
+        let run = shared.borrow_mut().editor_run.take();
+        match (result, run) {
+            (Ok(()), Some(run)) => Ok(Some(run.controls)),
+            (Ok(()), None) => Ok(Some(Vec::new())),
+            (Err(error), _) => Err(error),
+        }
     }
 
     /// Invokes `onTimer(name)`; reports whether the callback exists.
@@ -4657,9 +4841,570 @@ fn install_host_api(
     )?;
     globals.set("l10n", l10n)?;
 
-    // imgui.* is only exposed to widgets granted `ui.input`; the settings
-    // editor host is ported with the settings surface.
+    // imgui.* is only exposed to widgets granted `ui.input` and is used
+    // while the settings editor replays `imguiRender`.
     let imgui = lua.create_table()?;
+    {
+        let state = shared.clone();
+        let id = widget_id.to_owned();
+        imgui.set(
+            "text",
+            lua.create_function(move |_, args: MultiValue| {
+                let mut values = args.into_iter();
+                let text = arg_text(&mut values);
+                let mut state = state.borrow_mut();
+                let Some(run) = state
+                    .editor_run
+                    .as_mut()
+                    .filter(|run| run.widget_id == id)
+                else {
+                    return Ok(());
+                };
+                editor_push_control(run, "", LuaEditorControlKind::Text { text });
+                Ok(())
+            })?,
+        )?;
+    }
+    {
+        let state = shared.clone();
+        let id = widget_id.to_owned();
+        imgui.set(
+            "textWrapped",
+            lua.create_function(move |_, args: MultiValue| {
+                let mut values = args.into_iter();
+                let text = arg_text(&mut values);
+                let mut state = state.borrow_mut();
+                let Some(run) = state
+                    .editor_run
+                    .as_mut()
+                    .filter(|run| run.widget_id == id)
+                else {
+                    return Ok(());
+                };
+                editor_push_control(run, "", LuaEditorControlKind::TextWrapped { text });
+                Ok(())
+            })?,
+        )?;
+    }
+    {
+        let state = shared.clone();
+        let id = widget_id.to_owned();
+        imgui.set(
+            "separator",
+            lua.create_function(move |_, ()| {
+                let mut state = state.borrow_mut();
+                let Some(run) = state
+                    .editor_run
+                    .as_mut()
+                    .filter(|run| run.widget_id == id)
+                else {
+                    return Ok(());
+                };
+                editor_push_control(run, "", LuaEditorControlKind::Separator);
+                Ok(())
+            })?,
+        )?;
+    }
+    {
+        let state = shared.clone();
+        let id = widget_id.to_owned();
+        imgui.set(
+            "sameLine",
+            lua.create_function(move |_, args: MultiValue| {
+                let mut values = args.into_iter();
+                let _offset = arg_number(&mut values, 0.0);
+                let _spacing = arg_number(&mut values, -1.0);
+                let mut state = state.borrow_mut();
+                let Some(run) = state
+                    .editor_run
+                    .as_mut()
+                    .filter(|run| run.widget_id == id)
+                else {
+                    return Ok(());
+                };
+                run.same_line = true;
+                Ok(())
+            })?,
+        )?;
+    }
+    {
+        let state = shared.clone();
+        let id = widget_id.to_owned();
+        imgui.set(
+            "settingRow",
+            lua.create_function(move |_, args: MultiValue| {
+                let mut values = args.into_iter();
+                let label = arg_text(&mut values);
+                let _width = arg_number(&mut values, 300.0);
+                let mut state = state.borrow_mut();
+                let Some(run) = state
+                    .editor_run
+                    .as_mut()
+                    .filter(|run| run.widget_id == id)
+                else {
+                    return Ok(());
+                };
+                run.pending_label = Some(label);
+                run.same_line = false;
+                Ok(())
+            })?,
+        )?;
+    }
+    {
+        let state = shared.clone();
+        let id = widget_id.to_owned();
+        imgui.set(
+            "spacing",
+            lua.create_function(move |_, ()| {
+                let mut state = state.borrow_mut();
+                let Some(run) = state
+                    .editor_run
+                    .as_mut()
+                    .filter(|run| run.widget_id == id)
+                else {
+                    return Ok(());
+                };
+                editor_push_control(run, "", LuaEditorControlKind::Spacing);
+                Ok(())
+            })?,
+        )?;
+    }
+    for (name, tree) in [("collapsingHeader", false), ("treeNode", true)] {
+        let state = shared.clone();
+        let id = widget_id.to_owned();
+        imgui.set(
+            name,
+            lua.create_function(move |_, args: MultiValue| {
+                let mut values = args.into_iter();
+                let label = arg_text(&mut values);
+                let mut state = state.borrow_mut();
+                let EngineShared {
+                    editor_run,
+                    editor_tree_open,
+                    ..
+                } = &mut *state;
+                let Some(run) = editor_run.as_mut().filter(|run| run.widget_id == id) else {
+                    return Ok(false);
+                };
+                let index = run.next_index;
+                let interaction = editor_take_interaction(run, index);
+                let key = format!("{}\u{1f}{}{}", id, if tree { "tree:" } else { "hdr:" }, label);
+                let open_entry = editor_tree_open.entry(key).or_insert(false);
+                if matches!(interaction, Some(LuaEditorInteractionKind::Clicked)) {
+                    *open_entry = !*open_entry;
+                }
+                let open = *open_entry;
+                let kind = if tree {
+                    LuaEditorControlKind::TreeNode {
+                        label: label.clone(),
+                        open,
+                    }
+                } else {
+                    LuaEditorControlKind::CollapsingHeader {
+                        label: label.clone(),
+                        open,
+                    }
+                };
+                editor_push_control(run, &label, kind);
+                Ok(open)
+            })?,
+        )?;
+    }
+    {
+        let state = shared.clone();
+        let id = widget_id.to_owned();
+        imgui.set(
+            "treePop",
+            lua.create_function(move |_, ()| {
+                let _ = (&state, &id);
+                Ok(())
+            })?,
+        )?;
+    }
+    {
+        let state = shared.clone();
+        let id = widget_id.to_owned();
+        imgui.set(
+            "button",
+            lua.create_function(move |_, args: MultiValue| {
+                let mut values = args.into_iter();
+                let raw_label = arg_text(&mut values);
+                let mut state = state.borrow_mut();
+                let Some(run) = state
+                    .editor_run
+                    .as_mut()
+                    .filter(|run| run.widget_id == id)
+                else {
+                    return Ok(false);
+                };
+                let index = run.next_index;
+                let interaction = editor_take_interaction(run, index);
+                let clicked = matches!(interaction, Some(LuaEditorInteractionKind::Clicked));
+                editor_push_control(
+                    run,
+                    &raw_label,
+                    LuaEditorControlKind::Button {
+                        label: raw_label.clone(),
+                    },
+                );
+                Ok(clicked)
+            })?,
+        )?;
+    }
+    for (name, multiline) in [("input", true), ("inputText", false)] {
+        let state = shared.clone();
+        let id = widget_id.to_owned();
+        imgui.set(
+            name,
+            lua.create_function(move |_, args: MultiValue| {
+                let mut values = args.into_iter();
+                let raw_label = arg_text(&mut values);
+                let original = arg_text(&mut values);
+                let mut state = state.borrow_mut();
+                let Some(run) = state
+                    .editor_run
+                    .as_mut()
+                    .filter(|run| run.widget_id == id)
+                else {
+                    return Ok(original);
+                };
+                let index = run.next_index;
+                let interaction = editor_take_interaction(run, index);
+                let mut text = interaction
+                    .as_ref()
+                    .and_then(editor_text_from_interaction)
+                    .unwrap_or_else(|| original.clone());
+                text = editor_clamp_text(text);
+                editor_push_control(
+                    run,
+                    &raw_label,
+                    LuaEditorControlKind::Input {
+                        label: raw_label.clone(),
+                        text: text.clone(),
+                        multiline,
+                    },
+                );
+                Ok(text)
+            })?,
+        )?;
+    }
+    {
+        let state = shared.clone();
+        let id = widget_id.to_owned();
+        imgui.set(
+            "checkbox",
+            lua.create_function(move |_, args: MultiValue| {
+                let mut values = args.into_iter();
+                let raw_label = arg_text(&mut values);
+                let original = arg_boolean(&mut values, false);
+                let mut state = state.borrow_mut();
+                let Some(run) = state
+                    .editor_run
+                    .as_mut()
+                    .filter(|run| run.widget_id == id)
+                else {
+                    return Ok(original);
+                };
+                let index = run.next_index;
+                let interaction = editor_take_interaction(run, index);
+                let value = match interaction {
+                    Some(LuaEditorInteractionKind::Bool(value)) => value,
+                    _ => original,
+                };
+                editor_push_control(
+                    run,
+                    &raw_label,
+                    LuaEditorControlKind::Checkbox {
+                        label: raw_label.clone(),
+                        value,
+                    },
+                );
+                Ok(value)
+            })?,
+        )?;
+    }
+    {
+        let state = shared.clone();
+        let id = widget_id.to_owned();
+        imgui.set(
+            "colorEdit3",
+            lua.create_function(move |_, args: MultiValue| {
+                let mut values = args.into_iter();
+                let raw_label = arg_text(&mut values);
+                let mut original = arg_integer(&mut values, 0) & 0xFF_FFFF;
+                let mut state = state.borrow_mut();
+                let Some(run) = state
+                    .editor_run
+                    .as_mut()
+                    .filter(|run| run.widget_id == id)
+                else {
+                    return Ok(original);
+                };
+                let index = run.next_index;
+                let interaction = editor_take_interaction(run, index);
+                if let Some(color) = interaction.as_ref().and_then(editor_color_from_interaction) {
+                    original = color;
+                }
+                editor_push_control(
+                    run,
+                    &raw_label,
+                    LuaEditorControlKind::Color {
+                        label: raw_label.clone(),
+                        color: original,
+                    },
+                );
+                Ok(original)
+            })?,
+        )?;
+    }
+    {
+        let state = shared.clone();
+        let id = widget_id.to_owned();
+        imgui.set(
+            "sliderFloat",
+            lua.create_function(move |_, args: MultiValue| {
+                let mut values = args.into_iter();
+                let raw_label = arg_text(&mut values);
+                let original = arg_number(&mut values, 0.0);
+                let min = arg_number(&mut values, 0.0);
+                let max = arg_number(&mut values, 1.0);
+                let mut state = state.borrow_mut();
+                let Some(run) = state
+                    .editor_run
+                    .as_mut()
+                    .filter(|run| run.widget_id == id)
+                else {
+                    return Ok(original);
+                };
+                let index = run.next_index;
+                let interaction = editor_take_interaction(run, index);
+                let mut value = original;
+                match interaction {
+                    Some(LuaEditorInteractionKind::Number(next)) => value = next,
+                    Some(LuaEditorInteractionKind::Integer(next)) => value = next as f64,
+                    _ => {}
+                }
+                let low = min.min(max);
+                let high = min.max(max);
+                value = value.clamp(low, high);
+                editor_push_control(
+                    run,
+                    &raw_label,
+                    LuaEditorControlKind::SliderFloat {
+                        label: raw_label.clone(),
+                        value: value as f32,
+                        min: low as f32,
+                        max: high as f32,
+                    },
+                );
+                Ok(value)
+            })?,
+        )?;
+    }
+    {
+        let state = shared.clone();
+        let id = widget_id.to_owned();
+        imgui.set(
+            "sliderInt",
+            lua.create_function(move |_, args: MultiValue| {
+                let mut values = args.into_iter();
+                let raw_label = arg_text(&mut values);
+                let original = arg_integer(&mut values, 0);
+                let min = arg_integer(&mut values, 0);
+                let max = arg_integer(&mut values, 100);
+                let mut state = state.borrow_mut();
+                let Some(run) = state
+                    .editor_run
+                    .as_mut()
+                    .filter(|run| run.widget_id == id)
+                else {
+                    return Ok(original);
+                };
+                let index = run.next_index;
+                let interaction = editor_take_interaction(run, index);
+                let mut value = original;
+                match interaction {
+                    Some(LuaEditorInteractionKind::Integer(next)) => value = next,
+                    Some(LuaEditorInteractionKind::Number(next)) => value = next as i64,
+                    _ => {}
+                }
+                let low = min.min(max);
+                let high = min.max(max);
+                value = value.clamp(low, high);
+                editor_push_control(
+                    run,
+                    &raw_label,
+                    LuaEditorControlKind::SliderInt {
+                        label: raw_label.clone(),
+                        value,
+                        min: low,
+                        max: high,
+                    },
+                );
+                Ok(value)
+            })?,
+        )?;
+    }
+    {
+        let state = shared.clone();
+        let id = widget_id.to_owned();
+        imgui.set(
+            "combo",
+            lua.create_function(move |_, args: MultiValue| {
+                let mut values = args.into_iter();
+                let raw_label = arg_text(&mut values);
+                let original = arg_integer(&mut values, 0);
+                let mut items = Vec::new();
+                if let Some(Value::Table(table)) = values.next() {
+                    for index in 1..=table.raw_len() {
+                        let Ok(value) = table.raw_get::<Value>(index) else {
+                            break;
+                        };
+                        if value.is_nil() {
+                            break;
+                        }
+                        items.push(match value {
+                            Value::String(text) => text.to_string_lossy(),
+                            other => lua_string_value(&other),
+                        });
+                    }
+                }
+                let mut state = state.borrow_mut();
+                let Some(run) = state
+                    .editor_run
+                    .as_mut()
+                    .filter(|run| run.widget_id == id)
+                else {
+                    return Ok(original);
+                };
+                let index = run.next_index;
+                let interaction = editor_take_interaction(run, index);
+                let mut selected = original;
+                match interaction {
+                    Some(LuaEditorInteractionKind::Index(next)) => selected = next,
+                    Some(LuaEditorInteractionKind::Integer(next)) => selected = next,
+                    Some(LuaEditorInteractionKind::Number(next)) => selected = next as i64,
+                    _ => {}
+                }
+                editor_push_control(
+                    run,
+                    &raw_label,
+                    LuaEditorControlKind::Combo {
+                        label: raw_label.clone(),
+                        selected,
+                        items,
+                    },
+                );
+                Ok(selected)
+            })?,
+        )?;
+    }
+    {
+        let state = shared.clone();
+        let id = widget_id.to_owned();
+        imgui.set(
+            "selectable",
+            lua.create_function(move |_, args: MultiValue| {
+                let mut values = args.into_iter();
+                let raw_label = arg_text(&mut values);
+                let selected = arg_boolean(&mut values, false);
+                let mut state = state.borrow_mut();
+                let Some(run) = state
+                    .editor_run
+                    .as_mut()
+                    .filter(|run| run.widget_id == id)
+                else {
+                    return Ok(false);
+                };
+                let index = run.next_index;
+                let interaction = editor_take_interaction(run, index);
+                let clicked = matches!(interaction, Some(LuaEditorInteractionKind::Clicked));
+                editor_push_control(
+                    run,
+                    &raw_label,
+                    LuaEditorControlKind::Selectable {
+                        label: raw_label.clone(),
+                        selected,
+                    },
+                );
+                Ok(clicked)
+            })?,
+        )?;
+    }
+    {
+        let state = shared.clone();
+        let id = widget_id.to_owned();
+        imgui.set(
+            "radio",
+            lua.create_function(move |_, args: MultiValue| {
+                let mut values = args.into_iter();
+                let raw_label = arg_text(&mut values);
+                let active = arg_boolean(&mut values, false);
+                let mut state = state.borrow_mut();
+                let Some(run) = state
+                    .editor_run
+                    .as_mut()
+                    .filter(|run| run.widget_id == id)
+                else {
+                    return Ok(false);
+                };
+                let index = run.next_index;
+                let interaction = editor_take_interaction(run, index);
+                let clicked = matches!(interaction, Some(LuaEditorInteractionKind::Clicked));
+                editor_push_control(
+                    run,
+                    &raw_label,
+                    LuaEditorControlKind::Radio {
+                        label: raw_label.clone(),
+                        active,
+                    },
+                );
+                Ok(clicked)
+            })?,
+        )?;
+    }
+    {
+        let state = shared.clone();
+        let id = widget_id.to_owned();
+        imgui.set(
+            "beginDisabled",
+            lua.create_function(move |_, args: MultiValue| {
+                let mut values = args.into_iter();
+                let disabled = arg_boolean(&mut values, true);
+                let mut state = state.borrow_mut();
+                let Some(run) = state
+                    .editor_run
+                    .as_mut()
+                    .filter(|run| run.widget_id == id)
+                else {
+                    return Ok(());
+                };
+                if disabled {
+                    run.disabled_depth = run.disabled_depth.saturating_add(1);
+                }
+                Ok(())
+            })?,
+        )?;
+    }
+    {
+        let state = shared.clone();
+        let id = widget_id.to_owned();
+        imgui.set(
+            "endDisabled",
+            lua.create_function(move |_, ()| {
+                let mut state = state.borrow_mut();
+                let Some(run) = state
+                    .editor_run
+                    .as_mut()
+                    .filter(|run| run.widget_id == id)
+                else {
+                    return Ok(());
+                };
+                run.disabled_depth = run.disabled_depth.saturating_sub(1);
+                Ok(())
+            })?,
+        )?;
+    }
     globals.set("imgui", imgui)?;
 
     Ok(())
@@ -5986,6 +6731,133 @@ mod tests {
             &"x".repeat(MAX_STORAGE_VALUE_BYTES + 1)
         ));
         assert!(!storage_write_within_quota(&storage, "w", "", "v"));
+    }
+
+    #[test]
+    fn editor_display_label_uses_setting_row_label() {
+        let mut pending = Some("Search".to_owned());
+        assert_eq!(editor_display_label(&mut pending, "##query"), "Search");
+        assert!(pending.is_none());
+        let mut pending = Some("Unused".to_owned());
+        assert_eq!(editor_display_label(&mut pending, "Visible"), "Visible");
+        assert!(pending.is_none());
+    }
+
+    #[test]
+    fn imgui_api_collects_controls_and_replays_interactions() {
+        let lua = Lua::new();
+        let shared = Rc::new(RefCell::new(EngineShared::default()));
+        let text = Rc::new(RefCell::new(TextShared::new()));
+        let permissions = HashSet::from(["ui.input".to_owned()]);
+        install_host_api(
+            &lua,
+            "w",
+            false,
+            &permissions,
+            shared.clone(),
+            text,
+            HashMap::new(),
+            "en-US".to_owned(),
+        )
+        .unwrap();
+        lua.load(
+            r###"
+            function imguiRender()
+                imgui.settingRow("Search")
+                search = imgui.inputText("##q", search or "abc")
+                imgui.separator()
+                local clicked = imgui.button("Go")
+                if clicked then clickedFlag = true end
+                flag = imgui.checkbox("##flag", flag or false)
+                color = imgui.colorEdit3("Color", color or 0x112233)
+                value = imgui.sliderFloat("Amount", value or 0.5, 0.0, 1.0)
+                count = imgui.sliderInt("Count", count or 2, 0, 10)
+                choice = imgui.combo("Mode", choice or 1, {"A", "B"})
+                picked = imgui.selectable("Row", true)
+                imgui.beginDisabled(true)
+                imgui.radio("Opt", false)
+                imgui.endDisabled()
+                imgui.collapsingHeader("Section")
+            end
+            "###,
+        )
+        .exec()
+        .unwrap();
+        let function: mlua::Function = lua.globals().get("imguiRender").unwrap();
+
+        let run_once = |interaction: Option<LuaEditorInteraction>| {
+            shared.borrow_mut().editor_run = Some(EditorUiRun {
+                widget_id: "w".to_owned(),
+                controls: Vec::new(),
+                next_index: 0,
+                pending: interaction,
+                pending_used: false,
+                pending_label: None,
+                disabled_depth: 0,
+                same_line: false,
+            });
+            function.call::<()>(()).unwrap();
+            shared.borrow_mut().editor_run.take().unwrap()
+        };
+
+        let first = run_once(None);
+        assert_eq!(first.controls.len(), 11);
+        assert_eq!(first.controls[0].label, "Search");
+        assert!(matches!(
+            &first.controls[0].kind,
+            LuaEditorControlKind::Input { text, .. } if text == "abc"
+        ));
+        assert!(matches!(first.controls[1].kind, LuaEditorControlKind::Separator));
+        assert_eq!(first.controls[2].label, "Go");
+        assert!(matches!(
+            &first.controls[0].kind,
+            LuaEditorControlKind::Input { .. }
+        ));
+        assert!(matches!(
+            &first.controls[3].kind,
+            LuaEditorControlKind::Checkbox { .. }
+        ));
+        assert!(matches!(
+            &first.controls[4].kind,
+            LuaEditorControlKind::Color { color: 0x11_2233, .. }
+        ));
+        assert!(matches!(
+            &first.controls[8].kind,
+            LuaEditorControlKind::Selectable { .. }
+        ));
+        assert!(first.controls[9].disabled);
+        assert!(matches!(
+            &first.controls[10].kind,
+            LuaEditorControlKind::CollapsingHeader { open: false, .. }
+        ));
+
+        let second = run_once(Some(LuaEditorInteraction {
+            index: 0,
+            kind: LuaEditorInteractionKind::Text("xyz".to_owned()),
+        }));
+        assert!(matches!(
+            &second.controls[0].kind,
+            LuaEditorControlKind::Input { text, .. } if text == "xyz"
+        ));
+
+        let third = run_once(Some(LuaEditorInteraction {
+            index: 2,
+            kind: LuaEditorInteractionKind::Clicked,
+        }));
+        assert!(matches!(
+            &third.controls[2].kind,
+            LuaEditorControlKind::Button { .. }
+        ));
+        assert_eq!(lua.globals().get::<Value>("clickedFlag").unwrap(), Value::Boolean(true));
+
+        let fourth = run_once(Some(LuaEditorInteraction {
+            index: 10,
+            kind: LuaEditorInteractionKind::Clicked,
+        }));
+        assert!(matches!(
+            &fourth.controls[10].kind,
+            LuaEditorControlKind::CollapsingHeader { open: true, .. }
+        ));
     }
 
     #[test]

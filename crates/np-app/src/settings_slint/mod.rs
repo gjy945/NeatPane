@@ -16,6 +16,7 @@
 pub(crate) mod images;
 mod model;
 mod ui;
+mod widget_editor_commands;
 
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::mpsc::Sender;
@@ -34,7 +35,7 @@ use crate::utils::{write_diagnostic_log_entry, DiagnosticLogLevel};
 
 pub(crate) use ui::{
     BackupEntry, CategoryRule, FolderEntry, LocalFileEntry, SettingCard, SettingItem,
-    WallpaperItem, WidgetEntry, WidgetTab,
+    WallpaperItem, WidgetEditorRow, WidgetEntry, WidgetTab,
 };
 
 /// 宿主窗口消息：UI 线程发起命令请求（wparam = `Box<String>`）。
@@ -177,6 +178,22 @@ impl SettingsWindow {
             Box::new(move |args| {
                 let settings = unsafe { &*this };
                 pick_color_dialog(settings.hwnd_, args)
+            }),
+        );
+        let editor_this = this;
+        ui.register_command(
+            "widgets.editor",
+            Box::new(move |args| {
+                let settings = unsafe { &mut *editor_this };
+                widget_editor_commands::handle_editor_command(settings, args)
+            }),
+        );
+        let action_this = this;
+        ui.register_command(
+            "widgets.editorAction",
+            Box::new(move |args| {
+                let settings = unsafe { &mut *action_this };
+                widget_editor_commands::handle_editor_action(settings, args)
             }),
         );
     }

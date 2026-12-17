@@ -1,0 +1,444 @@
+// NeatPane 设置界面 — 组件编辑器页
+//
+// 由 Rust 侧把脚本设置、预设、customStyle 外观与 imguiRender 回放控件
+// 统一转换成 WidgetEditorRow 列表渲染。
+
+import { Theme } from "../theme.slint";
+import {
+    SettingRow, TextField, Toggle, SelectField, AppButton
+} from "../components.slint";
+import { WidgetEditorRow } from "../models.slint";
+import { ScrollView, Slider, TextEdit } from "std-widgets.slint";
+
+export component WidgetEditorPage inherits Rectangle {
+    in property <string> widget-name;
+    in property <string> error-text;
+    in property <[WidgetEditorRow]> rows;
+
+    callback back();
+    callback reset-defaults();
+    callback row-action(string, int, string, float, string);
+
+    background: Theme.window;
+
+    VerticalLayout {
+        spacing: 0px;
+
+        Rectangle {
+            height: 52px;
+            background: Theme.header;
+
+            Rectangle {
+                y: parent.height - 1px;
+                height: 1px;
+                background: Theme.border;
+            }
+
+            HorizontalLayout {
+                x: 0;
+                y: 0;
+                width: parent.width;
+                height: parent.height;
+                padding-left: 16px;
+                padding-right: 20px;
+                spacing: 12px;
+                cross-axis-alignment: center;
+
+                AppButton {
+                    text: "返回";
+                    variant: "secondary";
+                    clicked => { root.back(); }
+                }
+                Text {
+                    text: root.widget-name != ""
+                        ? "组件编辑 / " + root.widget-name
+                        : "组件编辑";
+                    color: Theme.text;
+                    font-size: 15px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Rectangle { horizontal-stretch: 1; }
+                AppButton {
+                    text: "恢复默认设置";
+                    variant: "secondary";
+                    clicked => { root.reset-defaults(); }
+                }
+            }
+        }
+
+        page-scroll := ScrollView {
+            vertical-stretch: 1;
+            horizontal-scrollbar-policy: always-off;
+
+            VerticalLayout {
+                alignment: start;
+                padding-top: 16px;
+                padding-bottom: 28px;
+                padding-left: 24px;
+                padding-right: 24px;
+
+                HorizontalLayout {
+                    alignment: start;
+                    Rectangle { horizontal-stretch: 1; }
+                    VerticalLayout {
+                        width: min(page-scroll.width - 48px, 980px);
+                        spacing: 8px;
+                        alignment: start;
+
+                        if root.error-text != "" : Rectangle {
+                            height: 44px;
+                            border-radius: Theme.radius-control;
+                            background: Theme.danger-bg;
+                            border-width: 1px;
+                            border-color: Theme.danger-border;
+                            Text {
+                                x: 12px;
+                                y: 8px;
+                                width: parent.width - 24px;
+                                height: parent.height - 16px;
+                                text: root.error-text;
+                                color: Theme.danger-text;
+                                font-size: 12px;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+
+                        Rectangle {
+                            background: Theme.card;
+                            border-radius: Theme.radius-card;
+                            border-width: 1px;
+                            border-color: Theme.border;
+                            height: rows-layout.preferred-height + 36px;
+
+                            rows-layout := VerticalLayout {
+                                x: 20px;
+                                y: 18px;
+                                width: parent.width - 40px;
+                                spacing: 6px;
+
+                                if root.rows.length == 0 : Text {
+                                    height: 40px;
+                                    text: "此组件没有可配置项";
+                                    color: Theme.text-2;
+                                    font-size: 13px;
+                                    vertical-alignment: center;
+                                }
+
+                                for row in root.rows : Rectangle {
+                                    width: 100%;
+                                    height: row.kind == 0 ? 24px
+                                        : row.kind == 1 ? 84px
+                                        : row.kind == 2 ? 17px
+                                        : row.kind == 14 ? 8px
+                                        : row.kind == 13 ? 32px
+                                        : row.kind == 5 ? 164px
+                                        : row.kind == 11 || row.kind == 12 ? 34px
+                                        : row.kind == 3 ? 36px
+                                        : 44px;
+
+                                    if row.kind == 0 : Text {
+                                        x: 0;
+                                        y: 2px;
+                                        width: parent.width;
+                                        text: row.text != "" ? row.text : row.label;
+                                        color: Theme.text;
+                                        font-size: 13px;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+
+                                    if row.kind == 1 : Rectangle {
+                                        width: 100%;
+                                        height: 100%;
+                                        border-radius: Theme.radius-control;
+                                        background: Theme.inset;
+                                        border-width: 1px;
+                                        border-color: Theme.border;
+                                        Text {
+                                            x: 10px;
+                                            y: 8px;
+                                            width: parent.width - 20px;
+                                            height: parent.height - 16px;
+                                            text: row.text != "" ? row.text : row.label;
+                                            color: Theme.text-2;
+                                            font-size: 12px;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+
+                                    if row.kind == 2 : Rectangle {
+                                        width: 100%;
+                                        height: 100%;
+                                        if row.label == "" : Rectangle {
+                                            y: 8px;
+                                            height: 1px;
+                                            background: Theme.border;
+                                        }
+                                        if row.label != "" : Text {
+                                            x: 0;
+                                            y: 2px;
+                                            height: 14px;
+                                            text: row.label;
+                                            color: Theme.text-2;
+                                            font-size: 12px;
+                                            font-weight: 600;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+
+                                    if row.kind == 3 : HorizontalLayout {
+                                        width: 100%;
+                                        height: 100%;
+                                        alignment: start;
+                                        AppButton {
+                                            text: row.label;
+                                            variant: "secondary";
+                                            enabled: !row.disabled;
+                                            clicked => {
+                                                root.row-action(row.key, row.index, "click", 0.0, "");
+                                            }
+                                        }
+                                    }
+
+                                    if row.kind == 4 : SettingRow {
+                                        width: 100%;
+                                        height: 100%;
+                                        title: row.label;
+                                        enabled: !row.disabled;
+                                        TextField {
+                                            width: 280px;
+                                            text: row.text;
+                                            enabled: !row.disabled;
+                                            edited(v) => {
+                                                root.row-action(row.key, row.index, "text", 0.0, v);
+                                            }
+                                        }
+                                    }
+
+                                    if row.kind == 5 : Rectangle {
+                                        width: 100%;
+                                        height: 100%;
+                                        border-radius: Theme.radius-control;
+                                        background: Theme.inset;
+                                        border-width: 1px;
+                                        border-color: Theme.border;
+                                        VerticalLayout {
+                                            x: 10px;
+                                            y: 8px;
+                                            width: parent.width - 20px;
+                                            height: parent.height - 16px;
+                                            spacing: 6px;
+                                            Text {
+                                                text: row.label;
+                                                color: Theme.text-2;
+                                                font-size: 12px;
+                                                height: 18px;
+                                            }
+                                            TextEdit {
+                                                height: 108px;
+                                                text: row.text;
+                                                font-size: 13px;
+                                                enabled: !row.disabled;
+                                                edited(v) => {
+                                                    root.row-action(row.key, row.index, "text", 0.0, v);
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    if row.kind == 6 : SettingRow {
+                                        width: 100%;
+                                        height: 100%;
+                                        title: row.label;
+                                        enabled: !row.disabled;
+                                        Toggle {
+                                            checked: row.active;
+                                            enabled: !row.disabled;
+                                            toggled(v) => {
+                                                root.row-action(row.key, row.index, "bool", v ? 1.0 : 0.0, "");
+                                            }
+                                        }
+                                    }
+
+                                    if row.kind == 7 : SettingRow {
+                                        width: 100%;
+                                        height: 100%;
+                                        title: row.label;
+                                        enabled: !row.disabled;
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            cross-axis-alignment: center;
+                                            Rectangle {
+                                                width: 44px;
+                                                height: 24px;
+                                                border-radius: 6px;
+                                                background: row.color;
+                                                border-width: 1px;
+                                                border-color: Theme.border-strong;
+                                            }
+                                            Text {
+                                                width: 70px;
+                                                text: row.text;
+                                                color: Theme.text-2;
+                                                font-size: 12px;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                            }
+                                            AppButton {
+                                                text: "选择颜色";
+                                                variant: "secondary";
+                                                compact: true;
+                                                enabled: !row.disabled;
+                                                clicked => {
+                                                    root.row-action(row.key, row.index, "colorClicked", 0.0, "");
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    if row.kind == 8 || row.kind == 9 : SettingRow {
+                                        width: 100%;
+                                        height: 100%;
+                                        title: row.label;
+                                        enabled: !row.disabled;
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            cross-axis-alignment: center;
+                                            Slider {
+                                                width: 220px;
+                                                minimum: row.min;
+                                                maximum: row.max;
+                                                step: row.kind == 9
+                                                    ? 1.0
+                                                    : max(0.0001, (row.max - row.min) / 100.0);
+                                                value: row.value;
+                                                enabled: !row.disabled;
+                                                released(v) => {
+                                                    root.row-action(row.key, row.index, "number", v, "");
+                                                }
+                                            }
+                                            Text {
+                                                width: 60px;
+                                                text: row.text;
+                                                color: Theme.text-2;
+                                                font-size: 12px;
+                                                horizontal-alignment: right;
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                            }
+                                        }
+                                    }
+
+                                    if row.kind == 10 : SettingRow {
+                                        width: 100%;
+                                        height: 100%;
+                                        title: row.label;
+                                        enabled: !row.disabled;
+                                        SelectField {
+                                            field-width: 200px;
+                                            options: row.options;
+                                            current-index: row.selected;
+                                            enabled: !row.disabled;
+                                            source: row.source;
+                                        }
+                                    }
+
+                                    if row.kind == 11 : Rectangle {
+                                        width: 100%;
+                                        height: 100%;
+                                        border-radius: Theme.radius-small;
+                                        background: row.active
+                                            ? Theme.accent-soft
+                                            : (selectable-ta.has-hover ? Theme.secondary-hover : transparent);
+                                        Text {
+                                            x: 10px;
+                                            width: parent.width - 20px;
+                                            height: parent.height;
+                                            text: row.label;
+                                            color: row.active ? Theme.accent : Theme.text;
+                                            font-size: 13px;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                        }
+                                        selectable-ta := TouchArea {
+                                            enabled: !row.disabled;
+                                            mouse-cursor: pointer;
+                                            clicked => {
+                                                root.row-action(row.key, row.index, "click", 0.0, "");
+                                            }
+                                        }
+                                    }
+
+                                    if row.kind == 12 : Rectangle {
+                                        width: 100%;
+                                        height: 100%;
+                                        border-radius: Theme.radius-small;
+                                        background: radio-ta.has-hover ? Theme.secondary-hover : transparent;
+                                        Text {
+                                            x: 10px;
+                                            width: parent.width - 20px;
+                                            height: parent.height;
+                                            text: (row.active ? "◉  " : "○  ") + row.label;
+                                            color: row.active ? Theme.accent : Theme.text;
+                                            font-size: 13px;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                        }
+                                        radio-ta := TouchArea {
+                                            enabled: !row.disabled;
+                                            mouse-cursor: pointer;
+                                            clicked => {
+                                                root.row-action(row.key, row.index, "click", 0.0, "");
+                                            }
+                                        }
+                                    }
+
+                                    if row.kind == 13 : Rectangle {
+                                        width: 100%;
+                                        height: 100%;
+                                        border-radius: Theme.radius-small;
+                                        background: header-ta.has-hover ? Theme.secondary-hover : transparent;
+                                        Text {
+                                            x: 8px;
+                                            width: parent.width - 16px;
+                                            height: parent.height;
+                                            text: (row.active ? "▾  " : "▸  ") + row.label;
+                                            color: Theme.text;
+                                            font-size: 13px;
+                                            font-weight: 600;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                        }
+                                        header-ta := TouchArea {
+                                            enabled: !row.disabled;
+                                            mouse-cursor: pointer;
+                                            clicked => {
+                                                root.row-action(row.key, row.index, "toggle", 0.0, "");
+                                            }
+                                        }
+                                    }
+
+                                    if row.kind != 0 && row.kind != 1 && row.kind != 2 &&
+                                        row.kind != 3 && row.kind != 4 && row.kind != 5 &&
+                                        row.kind != 6 && row.kind != 7 && row.kind != 8 &&
+                                        row.kind != 9 && row.kind != 10 && row.kind != 11 &&
+                                        row.kind != 12 && row.kind != 13 && row.kind != 14 : Text {
+                                        text: row.label;
+                                        color: Theme.text;
+                                        font-size: 13px;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+            }
+        }
+    }
+}

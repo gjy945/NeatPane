@@ -699,15 +699,21 @@ impl DesktopApp {
         if !self.desktop_icons_hidden {
             return true;
         }
-        if self
-            .dock_container_ptrs
-            .iter()
-            .any(|&dock| std::ptr::addr_eq(dock, container))
-        {
-            // The floating dock container lands with its suite.
+        if self.dock_container_ptrs.iter().any(|&dock| {
+            std::ptr::addr_eq(dock, container)
+                && (self.dock_settings.keep_when_desktop_hidden
+                    || (self.floating_dock_visible
+                        && !self.floating_dock_container.is_null()
+                        && std::ptr::addr_eq(
+                            dock as *const () as *const core::ffi::c_void,
+                            self.floating_dock_container as *const core::ffi::c_void,
+                        )))
+        }) {
+            return true;
+        }
+        if self.is_dock_folder_popup_container(container) {
             return self.dock_settings.keep_when_desktop_hidden;
         }
-        // The Dock folder popup container lands with the Dock suite.
         let Some(&data) = self
             .container_widget_data
             .get(&((container as *mut ()) as usize))
@@ -740,12 +746,16 @@ impl DesktopApp {
     #[must_use]
     pub(crate) fn is_open_popup_retained(&self) -> bool {
         if !self.desktop_icons_hidden {
-            return self.popup_widget_index < self.widgets.len();
+            return self.get_open_popup_widget().is_some();
         }
-        if self.popup_widget_index >= self.widgets.len() {
+        if self.get_open_popup_widget().is_none() {
             return false;
         }
-        self.widgets[self.popup_widget_index].keep_when_desktop_hidden
+        if self.is_dock_folder_popup_open() || self.popup_anchored_to_dock {
+            return self.dock_settings.keep_when_desktop_hidden || self.floating_dock_visible;
+        }
+        self.popup_widget_index < self.widgets.len()
+            && self.widgets[self.popup_widget_index].keep_when_desktop_hidden
     }
 
     /// Legacy `IsPointOnRetainedElement`.
@@ -754,13 +764,20 @@ impl DesktopApp {
         &self,
         point: windows::Win32::Foundation::POINT,
     ) -> bool {
-        // The open popup is currently never hit here because popup geometry is
-        // ported with `app_popup_geometry.cpp`.
-        if self.is_open_popup_retained() {
-            return false;
+        if self.is_open_popup_retained() && self.is_point_inside_open_popup(point) {
+            return true;
         }
         if let Some(dock) = self.get_dock_container_at_point(point) {
-            if !dock.is_null() && self.dock_settings.keep_when_desktop_hidden {
+            if !dock.is_null()
+                && (self.dock_settings.keep_when_desktop_hidden
+                    || (self.floating_dock_visible
+                        && !self.floating_dock_container.is_null()
+                        && std::ptr::addr_eq(
+                            dock as *const crate::core::dock::DockContainer
+                                as *const core::ffi::c_void,
+                            self.floating_dock_container as *const core::ffi::c_void,
+                        )))
+            {
                 return true;
             }
         }

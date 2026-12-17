@@ -382,17 +382,47 @@ impl DesktopApp {
                 }
             }
             k if k == b'V' as usize => {
-                if ctrl
-                    && !self.paste_clipboard_to_folder_mapping(
-                        self.find_folder_mapping_shortcut_target(),
-                    )
-                {
-                    self.paste_clipboard_to_desktop();
+                if ctrl {
+                    let popup_pasted = if self.dock_folder_popup_open
+                        && self.dock_folder_popup_available
+                    {
+                        let folder = self
+                            .dock_folder_popup_widget
+                            .source_folder_path
+                            .clone();
+                        self.paste_clipboard_to_folder_path(&folder)
+                    } else {
+                        false
+                    };
+                    if !popup_pasted
+                        && !self.paste_clipboard_to_folder_mapping(
+                            self.find_folder_mapping_shortcut_target(),
+                        )
+                    {
+                        self.paste_clipboard_to_desktop();
+                    }
                 }
             }
             k if k == b'A' as usize => {
                 if ctrl {
-                    self.select_all_desktop_items();
+                    if self.is_collection_popup_interactive() && self.dock_folder_popup_open {
+                        self.clear_selection();
+                        for entry in &mut self.dock_folder_popup_widget.folder_entries {
+                            entry.selected = true;
+                        }
+                        if !self.hwnd.0.is_null() {
+                            // SAFETY: plain invalidation of the overlay window.
+                            unsafe {
+                                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
+                                    Some(self.hwnd),
+                                    None,
+                                    false,
+                                );
+                            }
+                        }
+                    } else {
+                        self.select_all_desktop_items();
+                    }
                 }
             }
             k if k == VK_RETURN.0 as usize => {

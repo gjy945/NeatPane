@@ -128,7 +128,7 @@ impl DesktopApp {
             self.show_drag_hint_window_screen(screen_point, &hint);
             // SAFETY: synchronous repaint of the current frame.
             unsafe { self.on_paint(None) };
-            // The floating-dock invalidation lands with its suite.
+            self.invalidate_floating_dock_window(true);
         } else {
             self.show_drag_hint_window(current_point, &hint);
             self.invalidate_navigation_window();

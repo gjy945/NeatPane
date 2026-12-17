@@ -24,8 +24,21 @@ impl DesktopApp {
         }
         self.rename_commit_pending = false;
 
-        // The dock folder popup keeps its own entry list; that branch lands
-        // with the dock popup suite.
+        if self.is_collection_popup_interactive() && self.dock_folder_popup_open {
+            let mut selected_member = usize::MAX;
+            let mut selected_count = 0usize;
+            for (index, entry) in self.dock_folder_popup_widget.folder_entries.iter().enumerate() {
+                if !entry.selected {
+                    continue;
+                }
+                selected_member = index;
+                selected_count += 1;
+            }
+            if selected_count == 1 {
+                self.begin_rename_dock_folder_popup_entry(selected_member);
+                return;
+            }
+        }
 
         let mut selected_widget_count = 0;
         let mut selected_widget_index = usize::MAX;

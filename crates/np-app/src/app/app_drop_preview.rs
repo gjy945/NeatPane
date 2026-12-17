@@ -391,6 +391,18 @@ impl DesktopApp {
         slot: Option<*mut crate::core::slot::Slot>,
         region: HitRegion,
     ) -> usize {
+        if self.is_dock_folder_popup_container(container) {
+            let entry_count = self.dock_folder_popup_widget.folder_entries.len();
+            return match slot {
+                Some(slot) => {
+                    // SAFETY: the slot pointer is owned by the popup slot cache.
+                    let index = unsafe { (*slot).index() }
+                        + usize::from(region == HitRegion::SortAfter);
+                    index.min(entry_count)
+                }
+                None => entry_count,
+            };
+        }
         let Some(data) = self.widget_data_for_container(container) else {
             return 0;
         };

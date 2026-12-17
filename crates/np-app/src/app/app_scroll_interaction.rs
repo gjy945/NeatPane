@@ -220,19 +220,23 @@ impl DesktopApp {
         }
 
         // Open collection popup wheel scrolling.
-        if let Some(popup_widget) = self.get_open_popup_widget().cloned() {
-            if self.is_collection_popup_interactive()
-                && (!self.desktop_icons_hidden || self.is_open_popup_retained())
-            {
-                let popup = self.get_collection_popup_rect(&popup_widget);
+        if self.is_collection_popup_interactive()
+            && (!self.desktop_icons_hidden || self.is_open_popup_retained())
+        {
+            let popup_metrics = self.get_open_popup_widget().map(|popup_widget| {
+                let popup = self.get_collection_popup_rect(popup_widget);
+                let max_scroll = self.get_collection_popup_max_scroll_offset(popup_widget, popup);
+                (popup, max_scroll)
+            });
+            if let Some((popup, max_scroll)) = popup_metrics {
                 if point_inside_rect(&popup, point) {
-                    let max_scroll =
-                        self.get_collection_popup_max_scroll_offset(&popup_widget, popup);
                     self.popup_scroll_offset =
                         (self.popup_scroll_offset - delta / 2).clamp(0, max_scroll);
                     if self.marquee_active
-                        && self.popup_widget_index < self.widgets.len()
-                        && self.marquee_widget_index == self.popup_widget_index
+                        && ((self.dock_folder_popup_open && self.marquee_dock_folder_popup)
+                            || (!self.dock_folder_popup_open
+                                && self.popup_widget_index < self.widgets.len()
+                                && self.marquee_widget_index == self.popup_widget_index))
                     {
                         self.update_marquee_selection(point);
                     }

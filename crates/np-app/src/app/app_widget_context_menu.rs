@@ -71,11 +71,29 @@ fn toggle_label(title: &str, enabled: bool) -> String {
 }
 
 impl DesktopApp {
-    /// Legacy `ShowWidgetEditorHost`; the Slint settings window owns the
-    /// widget editor, so this is wired when the editor page lands.
-    pub(crate) fn show_widget_editor_host(&mut self, _widget_index: usize) {
-        // The settings-window widget editor is part of the new UI and not
-        // ported 1:1 from legacy `settings_window.cpp`.
+    /// Legacy `ShowWidgetEditorHost`: opens the settings window on the
+    /// widget editor page for a Lua component.
+    pub(crate) fn show_widget_editor_host(&mut self, widget_index: usize) {
+        let Some(widget) = self.widgets.get(widget_index) else {
+            return;
+        };
+        if widget.widget_type != DesktopWidgetType::LuaScript {
+            return;
+        }
+        let widget_id = widget.id.clone();
+        let package_id = widget.package_id.clone();
+        let name = widget.title.clone();
+        if let Some(engine) = self.widget_engine.as_mut() {
+            engine.ensure_widget_loaded(&widget_id, &package_id);
+        }
+        self.show_settings_window();
+        let payload = format!(
+            "{{\"id\":\"{}\",\"packageId\":\"{}\",\"name\":\"{}\"}}",
+            crate::utils::json_escape_utf8(&widget_id),
+            crate::utils::json_escape_utf8(&package_id),
+            crate::utils::json_escape_utf8(&name),
+        );
+        crate::settings_slint::post_event_to_ui("widgets.editorOpen", &payload);
     }
 
     /// Legacy `ShowCollectionGroupTabContextMenu`.

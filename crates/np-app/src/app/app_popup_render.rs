@@ -9,7 +9,8 @@ use windows::Win32::Graphics::Direct2D::{
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_PARAGRAPH_ALIGNMENT, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT,
-    DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+    DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TRIMMING,
+    DWRITE_TRIMMING_GRANULARITY_CHARACTER,
 };
 use windows_numerics::{Matrix3x2, Vector2};
 
@@ -123,13 +124,44 @@ impl DesktopApp {
         context: &ID2D1DeviceContext,
         apply_animation: bool,
     ) {
-        let Some(widget) = self.get_open_popup_widget().cloned() else {
-            return;
+        let dock_popup = self.dock_folder_popup_open;
+        let (widget_type, title_text, popup_keys, popup_item_count) = if dock_popup {
+            let widget = &self.dock_folder_popup_widget;
+            let popup_rect = self.get_collection_popup_rect(widget);
+            let max_scroll = self.get_collection_popup_max_scroll_offset(widget, popup_rect);
+            self.popup_scroll_offset = self.popup_scroll_offset.clamp(0, max_scroll);
+            self.popup_rect = popup_rect;
+            let title = if widget.title.is_empty() {
+                crate::l10n::tr("app.overlay.collection_default")
+            } else {
+                widget.title.clone()
+            };
+            (
+                widget.widget_type,
+                title,
+                Vec::new(),
+                widget.folder_entries.len(),
+            )
+        } else {
+            let Some(widget) = self.widgets.get(self.popup_widget_index) else {
+                return;
+            };
+            let popup_rect = self.get_collection_popup_rect(widget);
+            let max_scroll = self.get_collection_popup_max_scroll_offset(widget, popup_rect);
+            self.popup_scroll_offset = self.popup_scroll_offset.clamp(0, max_scroll);
+            self.popup_rect = popup_rect;
+            let title = if widget.title.is_empty() {
+                crate::l10n::tr("app.overlay.collection_default")
+            } else {
+                widget.title.clone()
+            };
+            (
+                widget.widget_type,
+                title,
+                Self::get_popup_item_keys(widget),
+                Self::get_popup_item_count(widget),
+            )
         };
-
-        self.popup_rect = self.get_collection_popup_rect(&widget);
-        let max_scroll = self.get_collection_popup_max_scroll_offset(&widget, self.popup_rect);
-        self.popup_scroll_offset = self.popup_scroll_offset.clamp(0, max_scroll);
 
         let animation = self.popup_animation.get_visual();
         if apply_animation && !animation.visible {
@@ -175,7 +207,6 @@ impl DesktopApp {
             }
         }
 
-        let popup_keys = Self::get_popup_item_keys(&widget);
         self.draw_d2d_rounded_rectangle_stroke_impl(
             context,
             self.popup_rect,
@@ -185,20 +216,64 @@ impl DesktopApp {
             1.4,
         );
 
-        let title_rect = make_rect(
+        let mut title_rect = make_rect(
             self.popup_rect.left + 22,
             self.popup_rect.top + 18,
             self.popup_rect.right - 22,
             self.popup_rect.top + 44,
         );
-        let title = if widget.title.is_empty() {
-            crate::l10n::tr("app.overlay.collection_default")
-        } else {
-            widget.title.clone()
-        };
+        if dock_popup {
+            let sort_rect = Self::get_dock_folder_popup_sort_button_rect(self.popup_rect);
+            title_rect.right = sort_rect.left - 10;
+            let hovered = self.popup_animation.is_interactive()
+                && point_in_rect(&sort_rect, self.last_mouse_point.x, self.last_mouse_point.y);
+            let fill = if hovered {
+                color(1.0, 1.0, 1.0, 0.16)
+            } else {
+                color(1.0, 1.0, 1.0, 0.08)
+            };
+            let stroke = if hovered {
+                color(1.0, 1.0, 1.0, 0.34)
+            } else {
+                color(1.0, 1.0, 1.0, 0.20)
+            };
+            self.draw_d2d_rounded_rectangle_stroke_impl(
+                context,
+                sort_rect,
+                8.0,
+                fill,
+                stroke,
+                1.0,
+            );
+            let mode = crate::folder_sort_rules::normalize_mode(
+                self.dock_folder_popup_widget.folder_sort_mode,
+            );
+            let mut sort_label = match mode {
+                crate::folder_sort_rules::NAME => crate::l10n::tr("app.menu.sort_name"),
+                crate::folder_sort_rules::TYPE => crate::l10n::tr("app.menu.sort_type"),
+                crate::folder_sort_rules::MODIFIED => crate::l10n::tr("app.interact.sort_date"),
+                _ => crate::l10n::tr("app.menu.sort_by"),
+            };
+            if self.dock_folder_popup_widget.folder_sort_mode != crate::folder_sort_rules::MANUAL {
+                sort_label.push_str(if self.dock_folder_popup_widget.folder_sort_ascending {
+                    " ↑"
+                } else {
+                    " ↓"
+                });
+            }
+            self.draw_popup_text_ellipsis(
+                context,
+                &sort_label,
+                sort_rect,
+                color(1.0, 1.0, 1.0, 0.88),
+                DWRITE_TEXT_ALIGNMENT_CENTER,
+                DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                true,
+            );
+        }
         self.draw_popup_text_ellipsis(
             context,
-            &title,
+            &title_text,
             title_rect,
             color(1.0, 1.0, 1.0, 1.0),
             DWRITE_TEXT_ALIGNMENT_LEADING,
@@ -214,7 +289,6 @@ impl DesktopApp {
                 D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
             );
         }
-        let popup_item_count = Self::get_popup_item_count(&widget);
         let last_mouse_point = self.last_mouse_point;
         let interactive = self.popup_animation.is_interactive();
         for linear_index in 0..popup_item_count {
@@ -223,9 +297,39 @@ impl DesktopApp {
                 continue;
             }
 
-            if widget.widget_type == DesktopWidgetType::FolderMapping {
-                // Folder-mapping popup entries belong to the Dock folder
-                // popup, which lands with the Dock suite.
+            if widget_type == DesktopWidgetType::FolderMapping {
+                if !dock_popup
+                    || linear_index >= self.dock_folder_popup_widget.folder_entries.len()
+                {
+                    continue;
+                }
+                let selected =
+                    self.dock_folder_popup_widget.folder_entries[linear_index].selected;
+                let hovered = interactive
+                    && !selected
+                    && point_in_rect(&item_rect, last_mouse_point.x, last_mouse_point.y);
+                let container_ptr = self.dock_folder_popup_container_ptr;
+                let host: *mut dyn ItemRenderHost =
+                    self as *const DesktopApp as *mut DesktopApp as *mut dyn ItemRenderHost;
+                let entry_ptr = &mut self.dock_folder_popup_widget.folder_entries[linear_index]
+                    as *mut crate::types::FolderEntry;
+                let mut icon = crate::core::item::FolderEntryIcon::new(
+                    entry_ptr,
+                    if container_ptr.is_null() {
+                        None
+                    } else {
+                        Some(container_ptr)
+                    },
+                    Some(host),
+                );
+                let state = if selected {
+                    2
+                } else if hovered {
+                    1
+                } else {
+                    0
+                };
+                icon.draw(context, item_rect, state);
                 continue;
             }
 
@@ -255,14 +359,18 @@ impl DesktopApp {
         // SAFETY: matches the push above.
         unsafe { context.PopAxisAlignedClip() };
 
-        if widget.widget_type == DesktopWidgetType::FolderMapping && popup_item_count == 0 {
-            let status = crate::l10n::tr("widget.folder_mapping.unavailable");
+        if widget_type == DesktopWidgetType::FolderMapping && popup_item_count == 0 {
+            let status = if dock_popup && self.dock_folder_popup_available {
+                crate::l10n::tr("widget.folder_mapping.empty")
+            } else {
+                crate::l10n::tr("widget.folder_mapping.unavailable")
+            };
             self.draw_popup_text_ellipsis(
                 context,
                 &status,
                 content,
                 color(1.0, 1.0, 1.0, 0.68),
-                DWRITE_TEXT_ALIGNMENT_LEADING,
+                DWRITE_TEXT_ALIGNMENT_CENTER,
                 DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
                 false,
             );

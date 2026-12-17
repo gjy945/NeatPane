@@ -145,6 +145,63 @@ impl DesktopApp {
         }
     }
 
+    /// Starts or restarts the Dock hover-handoff dwell for a slot.
+    pub(crate) fn begin_dock_handoff_dwell(&mut self, slot_index: usize) {
+        if self.dock_handoff_dwell_index == slot_index {
+            return;
+        }
+        // SAFETY: reads the system tick counter.
+        let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount() };
+        self.dock_handoff_dwell_index = slot_index;
+        self.dock_handoff_dwell_start_tick = now;
+        self.dock_handoff_dwell_ready = false;
+        if !self.hwnd.0.is_null()
+            && unsafe { IsWindow(Some(self.hwnd)) }.as_bool()
+        {
+            // SAFETY: installs the dwell timer on the overlay window.
+            let _ = unsafe {
+                windows::Win32::UI::WindowsAndMessaging::SetTimer(
+                    Some(self.hwnd),
+                    crate::constants::DOCK_HANDOFF_DWELL_TIMER_ID,
+                    crate::constants::DOCK_HANDOFF_DWELL_INTERVAL_MS,
+                    None,
+                )
+            };
+        }
+    }
+
+    /// Clears the Dock hover-handoff dwell and kills its timer.
+    pub(crate) fn reset_dock_handoff_dwell(&mut self) {
+        self.dock_handoff_dwell_index = usize::MAX;
+        self.dock_handoff_dwell_start_tick = 0;
+        self.dock_handoff_dwell_ready = false;
+        if !self.hwnd.0.is_null() {
+            // SAFETY: kills the dwell timer owned by the overlay window.
+            let _ = unsafe {
+                KillTimer(
+                    Some(self.hwnd),
+                    crate::constants::DOCK_HANDOFF_DWELL_TIMER_ID,
+                )
+            };
+        }
+    }
+
+    /// Milliseconds elapsed since the Dock dwell started.
+    #[must_use]
+    pub(crate) fn dock_handoff_dwell_elapsed_ms(&self) -> u32 {
+        if self.dock_handoff_dwell_start_tick == 0 {
+            return 0;
+        }
+        // SAFETY: reads the system tick counter.
+        let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount() };
+        now.wrapping_sub(self.dock_handoff_dwell_start_tick)
+    }
+
+    /// Marks the Dock dwell as fired for the current hover slot.
+    pub(crate) fn mark_dock_handoff_dwell_ready(&mut self) {
+        self.dock_handoff_dwell_ready = true;
+    }
+
     /// Legacy `EndDragSession`.
     pub(crate) fn end_drag_session(&mut self) {
         if !self.hwnd.0.is_null() {
@@ -164,6 +221,7 @@ impl DesktopApp {
         self.collection_group_tab_dwell_id.clear();
         self.collection_group_tab_dwell_tick = 0;
         self.drag_session.end();
+        self.clear_dock_folder_popup_drag_source_snapshot();
         *self.cached_drop_preview.borrow_mut() =
             crate::app::app_drop_render::DropPreviewCache::default();
         self.invalidate_drag_static_scene();

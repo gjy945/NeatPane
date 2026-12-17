@@ -67,9 +67,27 @@ impl DesktopApp {
         if widget_index >= self.widgets.len() {
             return;
         }
+        let widget = &mut self.widgets[widget_index] as *mut crate::types::DesktopWidget;
+        // SAFETY: the widget lives in the app-owned model.
+        let widget_id = unsafe { (*widget).id.clone() };
+        self.enumerate_folder_mapping_widget_ptr(widget, &widget_id, enqueue_icon_loads);
+    }
+
+    /// Shared enumeration for model widgets and the temporary Dock folder popup widget.
+    pub(crate) fn enumerate_folder_mapping_widget_ptr(
+        &mut self,
+        widget: *mut crate::types::DesktopWidget,
+        widget_id: &str,
+        enqueue_icon_loads: bool,
+    ) {
+        if widget.is_null() {
+            return;
+        }
         let show_hidden_items = are_explorer_hidden_items_visible();
         let mut old_icon_cache: HashMap<String, OldFolderIcon> = HashMap::new();
-        for entry in &mut self.widgets[widget_index].folder_entries {
+        // SAFETY: widget pointers live in the app-owned model for this call.
+        let widget_ref = unsafe { &mut *widget };
+        for entry in &mut widget_ref.folder_entries {
             if !entry.full_path.is_empty() {
                 if let Some(bitmap) = entry.icon_bitmap.take() {
                     old_icon_cache.insert(
@@ -89,9 +107,9 @@ impl DesktopApp {
                 entry.icon_bitmap.take();
             }
         }
-        self.widgets[widget_index].folder_entries.clear();
+        widget_ref.folder_entries.clear();
 
-        let source_folder = self.widgets[widget_index].source_folder_path.clone();
+        let source_folder = widget_ref.source_folder_path.clone();
         if source_folder.is_empty() {
             return;
         }
@@ -148,13 +166,11 @@ impl DesktopApp {
                                 match entry.icon_state {
                                     IconState::IconReady => {
                                         if let Some(pidl) = parse_pidl(&entry.full_path) {
-                                            let widget_id =
-                                                self.widgets[widget_index].id.clone();
                                             self.enqueue_icon_load(IconLoadTask {
                                                 serial: self.icon_load_serial,
                                                 request_key: String::new(),
                                                 layout_key: String::new(),
-                                                widget_id,
+                                                widget_id: widget_id.to_owned(),
                                                 absolute_pidl: SendPidl::from_pidl(pidl),
                                                 sys_icon_index: entry.sys_icon_index,
                                                 parsing_name: String::new(),
@@ -166,13 +182,11 @@ impl DesktopApp {
                                     }
                                     IconState::Loading => {
                                         if let Some(pidl) = parse_pidl(&entry.full_path) {
-                                            let widget_id =
-                                                self.widgets[widget_index].id.clone();
                                             self.enqueue_icon_load(IconLoadTask {
                                                 serial: self.icon_load_serial,
                                                 request_key: String::new(),
                                                 layout_key: String::new(),
-                                                widget_id,
+                                                widget_id: widget_id.to_owned(),
                                                 absolute_pidl: SendPidl::from_pidl(pidl),
                                                 sys_icon_index: entry.sys_icon_index,
                                                 parsing_name: entry.name.clone(),
@@ -189,17 +203,13 @@ impl DesktopApp {
                             old_icon_cache.remove(&upper_path);
                             entry.icon_state = IconState::Loading;
                             if enqueue_icon_loads {
-                                enqueue_phase1(
-                                    self,
-                                    widget_index,
-                                    &entry,
-                                );
+                                enqueue_phase1(self, widget_id, &entry);
                             }
                         }
                     } else {
                         entry.icon_state = IconState::Loading;
                         if enqueue_icon_loads {
-                            enqueue_phase1(self, widget_index, &entry);
+                            enqueue_phase1(self, widget_id, &entry);
                         }
                     }
                     entries.push(entry);
@@ -221,7 +231,7 @@ impl DesktopApp {
             folder_sort_rules::compare_insensitive(&a.name, &b.name)
                 .cmp(&0)
         });
-        let widget = &mut self.widgets[widget_index];
+        let widget = unsafe { &mut *widget };
         let mode = folder_sort_rules::normalize_mode(widget.folder_sort_mode);
         if mode != folder_sort_rules::MANUAL {
             folder_sort_rules::stable_sort(
@@ -355,16 +365,15 @@ fn parse_pidl(path: &str) -> Option<crate::types::PidlAbsolute> {
     }
 }
 
-fn enqueue_phase1(app: &mut DesktopApp, widget_index: usize, entry: &FolderEntry) {
+fn enqueue_phase1(app: &mut DesktopApp, widget_id: &str, entry: &FolderEntry) {
     let Some(pidl) = parse_pidl(&entry.full_path) else {
         return;
     };
-    let widget_id = app.widgets[widget_index].id.clone();
     app.enqueue_icon_load(IconLoadTask {
         serial: app.icon_load_serial,
         request_key: String::new(),
         layout_key: to_upper_invariant(&entry.full_path),
-        widget_id,
+        widget_id: widget_id.to_owned(),
         absolute_pidl: SendPidl::from_pidl(pidl),
         sys_icon_index: entry.sys_icon_index,
         parsing_name: entry.name.clone(),

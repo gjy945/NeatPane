@@ -3,7 +3,8 @@
 
 use windows::Win32::Foundation::{LPARAM, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::InvalidateRect;
-use windows::Win32::UI::WindowsAndMessaging::{EndMenu, IsWindow};
+use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::WindowsAndMessaging::{EndMenu, IsWindow, SW_SHOWNORMAL};
 
 use crate::app::app_rename_editor::inflate_rect;
 use crate::app::desktop_app::DesktopApp;
@@ -81,13 +82,28 @@ impl DesktopApp {
 
     /// Legacy `FinalizeCloseCollectionPopup`.
     pub(crate) fn finalize_close_collection_popup(&mut self) {
-        let dirty = self.popup_rect;
+        let mut dirty = self.popup_rect;
+        if !is_rect_empty_rect(&self.popup_animation_cache_rect) {
+            if is_rect_empty_rect(&dirty) {
+                dirty = self.popup_animation_cache_rect;
+            } else {
+                // SAFETY: unions two valid rects into the local dirty rect.
+                let _ = unsafe {
+                    windows::Win32::Graphics::Gdi::UnionRect(
+                        &mut dirty,
+                        &dirty,
+                        &self.popup_animation_cache_rect,
+                    )
+                };
+            }
+        }
         self.popup_animation.reset_hidden();
         self.reset_collection_popup_animation_cache();
-        if self.popup_widget_index == usize::MAX {
+        if self.popup_widget_index == usize::MAX && !self.dock_folder_popup_open {
             return;
         }
         self.popup_widget_index = usize::MAX;
+        self.reset_dock_folder_popup_state();
         self.popup_scroll_offset = 0;
         self.popup_has_anchor = false;
         self.popup_anchored_to_dock = false;
@@ -149,8 +165,10 @@ impl DesktopApp {
 
         let mut pointer_inside_interactive_popup = false;
         if self.is_collection_popup_interactive() {
-            if let Some(widget) = self.get_open_popup_widget().cloned() {
-                let popup = self.get_collection_popup_rect(&widget);
+            if let Some(popup) = self
+                .get_open_popup_widget()
+                .map(|widget| self.get_collection_popup_rect(widget))
+            {
                 pointer_inside_interactive_popup = point.x >= popup.left
                     && point.x < popup.right
                     && point.y >= popup.top
@@ -169,10 +187,59 @@ impl DesktopApp {
         if !self.is_point_occluded_by_open_popup(point) {
             return false;
         }
-        let Some(widget) = self.get_open_popup_widget().cloned() else {
+        if self.get_open_popup_widget().is_none() {
+            return false;
+        }
+        if self.dock_folder_popup_open {
+            let popup = self.get_collection_popup_rect(&self.dock_folder_popup_widget);
+            if point.x >= popup.left
+                && point.x < popup.right
+                && point.y >= popup.top
+                && point.y < popup.bottom
+            {
+                let content = Self::get_collection_popup_content_rect(popup);
+                let entry_count = self.dock_folder_popup_widget.folder_entries.len();
+                for index in 0..entry_count {
+                    let mut item_rect = self.get_collection_popup_item_rect(popup, index);
+                    item_rect.top = item_rect.top.max(content.top);
+                    item_rect.bottom = item_rect.bottom.min(content.bottom);
+                    if item_rect.bottom <= item_rect.top
+                        || point.x < item_rect.left
+                        || point.x >= item_rect.right
+                        || point.y < item_rect.top
+                        || point.y >= item_rect.bottom
+                    {
+                        continue;
+                    }
+                    let path = self.dock_folder_popup_widget.folder_entries[index]
+                        .full_path
+                        .clone();
+                    let wide = crate::app::desktop_app::wide_z(&path);
+                    // SAFETY: opens the entry path with the default shell verb.
+                    let _ = unsafe {
+                        ShellExecuteW(
+                            Some(self.hwnd),
+                            windows::core::w!("open"),
+                            windows::core::PCWSTR(wide.as_ptr()),
+                            windows::core::PCWSTR::null(),
+                            windows::core::PCWSTR::null(),
+                            SW_SHOWNORMAL,
+                        )
+                    };
+                    self.close_collection_popup(true);
+                    return true;
+                }
+                return true;
+            }
+            return false;
+        }
+
+        let Some(popup) = self
+            .get_open_popup_widget()
+            .map(|widget| self.get_collection_popup_rect(widget))
+        else {
             return false;
         };
-        let popup = self.get_collection_popup_rect(&widget);
         if point.x < popup.left
             || point.x >= popup.right
             || point.y < popup.top
@@ -181,7 +248,10 @@ impl DesktopApp {
             return false;
         }
 
-        let popup_keys = Self::get_popup_item_keys(&widget);
+        let popup_keys = self
+            .get_open_popup_widget()
+            .map(Self::get_popup_item_keys)
+            .unwrap_or_default();
         let content = Self::get_collection_popup_content_rect(popup);
         for (linear_index, key) in popup_keys.iter().enumerate() {
             let mut item_rect = self.get_collection_popup_item_rect(popup, linear_index);
@@ -206,16 +276,25 @@ impl DesktopApp {
 
     /// Legacy `CloseCollectionPopup`.
     pub(crate) fn close_collection_popup(&mut self, clear_selection: bool) {
-        if self.popup_widget_index == usize::MAX {
+        if self.popup_widget_index == usize::MAX && !self.dock_folder_popup_open {
             return;
         }
         if self.popup_animation.is_closing() {
             return;
         }
 
+        self.preserve_dock_folder_popup_drag_source_for_transition();
         if clear_selection {
             self.clear_selection();
+            for entry in &mut self.dock_folder_popup_widget.folder_entries {
+                entry.selected = false;
+            }
         }
+        self.popup_mouse_down_item = None;
+        self.popup_drag_target_slot = None;
+        self.marquee_active = false;
+        self.marquee_dock_folder_popup = false;
+        self.dock_folder_popup_marquee_initial_selection.clear();
 
         self.prepare_collection_popup_animation_cache();
         if !crate::dock_launch_animation::system_animations_enabled() {
@@ -238,4 +317,5 @@ impl DesktopApp {
         }
         self.invalidate_collection_popup_animation(true);
     }
+
 }

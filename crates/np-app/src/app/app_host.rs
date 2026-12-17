@@ -425,28 +425,58 @@ impl WidgetApp for DesktopApp {
 
     fn execute_file_group_drop(
         &self,
-        _source_items: &[*mut dyn Item],
-        _origin: ContainerPtr,
-        _target: ContainerPtr,
-        _target_slot: *mut Slot,
-        _region: HitRegion,
-        _mods: i32,
-        _force_append_labels: bool,
+        source_items: &[*mut dyn Item],
+        origin: ContainerPtr,
+        target: ContainerPtr,
+        target_slot: *mut Slot,
+        region: HitRegion,
+        mods: i32,
+        force_append_labels: bool,
     ) {
-        // Lands with `app_drop_execution.rs`.
+        let Some(app) = self.host_mut() else {
+            return;
+        };
+        // SAFETY: identical slice layout; only the trait-object lifetime is
+        // extended, matching the other drag-path call sites.
+        let source_items: &[crate::core::item::ItemPtr] =
+            unsafe { std::mem::transmute(source_items) };
+        app.execute_file_group_drop_impl(
+            source_items,
+            origin,
+            target,
+            target_slot,
+            region,
+            mods,
+            force_append_labels,
+        );
     }
 
     fn execute_file_group_hosted_drop(
         &self,
-        _source_items: &[*mut dyn Item],
-        _origin: ContainerPtr,
-        _hosted_target: ContainerPtr,
-        _target_slot: *mut Slot,
-        _region: HitRegion,
-        _mods: i32,
-        _search_active: bool,
+        source_items: &[*mut dyn Item],
+        origin: ContainerPtr,
+        group: ContainerPtr,
+        target_slot: *mut Slot,
+        region: HitRegion,
+        mods: i32,
+        search_active: bool,
     ) {
-        // Lands with `app_drop_execution.rs`.
+        let Some(app) = self.host_mut() else {
+            return;
+        };
+        // SAFETY: identical slice layout; only the trait-object lifetime is
+        // extended, matching the other drag-path call sites.
+        let source_items: &[crate::core::item::ItemPtr] =
+            unsafe { std::mem::transmute(source_items) };
+        app.execute_file_group_hosted_drop_impl(
+            source_items,
+            origin,
+            group,
+            target_slot,
+            region,
+            mods,
+            search_active,
+        );
     }
 
     fn move_folder_mappings_to_file_group(
@@ -482,15 +512,30 @@ impl WidgetApp for DesktopApp {
 
     fn execute_collection_group_drop(
         &self,
-        _source_items: &[*mut dyn Item],
-        _origin: ContainerPtr,
-        _target: ContainerPtr,
-        _target_slot: *mut Slot,
-        _region: HitRegion,
-        _mods: i32,
-        _force_append: bool,
+        source_items: &[*mut dyn Item],
+        origin: ContainerPtr,
+        target: ContainerPtr,
+        target_slot: *mut Slot,
+        region: HitRegion,
+        mods: i32,
+        force_append: bool,
     ) {
-        // Lands with `app_drop_execution.rs`.
+        let Some(app) = self.host_mut() else {
+            return;
+        };
+        // SAFETY: identical slice layout; only the trait-object lifetime is
+        // extended, matching the other drag-path call sites.
+        let source_items: &[crate::core::item::ItemPtr] =
+            unsafe { std::mem::transmute(source_items) };
+        app.execute_collection_group_drop_impl(
+            source_items,
+            origin,
+            target,
+            target_slot,
+            region,
+            mods,
+            force_append,
+        );
     }
 
     fn draw_d2d_rounded_rectangle_stroke(
@@ -527,8 +572,15 @@ impl DesktopHost for DesktopApp {
         DesktopApp::cell_from_point_for_drag(self, pt)
     }
 
-    fn move_dock_items_to_desktop(&self, _items: &[*mut dyn Item], _target: GridCell) {
-        // Lands with `app_dock_drop.rs`.
+    fn move_dock_items_to_desktop(&self, items: &[*mut dyn Item], target: GridCell) {
+        let Some(app) = self.host_mut() else {
+            return;
+        };
+        // SAFETY: identical slice layout; only the trait-object lifetime is
+        // extended, matching the other drag-path call sites.
+        let items: &[crate::core::item::ItemPtr] =
+            unsafe { std::mem::transmute(items) };
+        app.move_dock_items_to_desktop(items, target);
     }
 
     fn is_dock_container(&self, container: ContainerPtr) -> bool {
@@ -551,8 +603,23 @@ impl DesktopHost for DesktopApp {
             .is_some_and(|source| self.is_dock_container(source))
     }
 
-    fn dock_entry_info(&self, _item: *mut dyn Item) -> Option<DockEntryDragInfo> {
-        None
+    #[allow(clippy::not_unsafe_ptr_arg_deref)]
+    fn dock_entry_info(&self, item: *mut dyn Item) -> Option<DockEntryDragInfo> {
+        if item.is_null() {
+            return None;
+        }
+        // SAFETY: drag items are live for the duration of the session.
+        let kind = unsafe { (*item).kind() };
+        if kind != crate::core::item::ItemKind::DockEntry {
+            return None;
+        }
+        // SAFETY: kind check guarantees the dock adapter item.
+        let dock_item = unsafe { &*(item as *const crate::core::dock::DockEntryItem) };
+        Some(DockEntryDragInfo {
+            kind: dock_item.entry_type(),
+            index: dock_item.entry_index(),
+            reference: dock_item.reference(),
+        })
     }
 
     fn widget_type_by_id(&self, id: &str) -> Option<DesktopWidgetType> {
@@ -610,8 +677,14 @@ impl DesktopHost for DesktopApp {
         }
     }
 
-    fn drop_selected_items_on_target(&self, _index: usize) {
-        // Lands with `app_drop_execution.rs`.
+    fn drop_selected_items_on_target(&self, index: usize) {
+        let Some(app) = self.host_mut() else {
+            return;
+        };
+        let Ok(index) = i32::try_from(index) else {
+            return;
+        };
+        app.drop_selected_items_on_target(index);
     }
 
     fn save_layout_slots(&self) {
@@ -708,6 +781,12 @@ impl DesktopHost for DesktopApp {
     }
 
     fn widget_data_for_container(&self, container: ContainerPtr) -> Option<*mut DesktopWidget> {
+        if self.is_dock_folder_popup_container(container) {
+            return Some(
+                self.dock_folder_popup_widget.as_ref() as *const DesktopWidget
+                    as *mut DesktopWidget,
+            );
+        }
         self.container_widget_data
             .get(&((container as *mut ()) as usize))
             .copied()
@@ -1038,11 +1117,46 @@ impl DockHost for DesktopApp {
     }
 
     fn widget_action_is_move(&self) -> bool {
-        false
+        self.widget_action == crate::app::desktop_app::WidgetAction::Move
     }
 
     fn mouse_down_widget_index(&self) -> Option<usize> {
-        None
+        (self.mouse_down_widget_index < self.widgets.len())
+            .then_some(self.mouse_down_widget_index)
+    }
+
+    fn dock_folder_popup_source_id(&self) -> Option<String> {
+        self.dock_folder_popup_source_id()
+    }
+
+    fn begin_dock_handoff_dwell(&self, slot_index: usize) {
+        if let Some(app) = self.host_mut() {
+            app.begin_dock_handoff_dwell(slot_index);
+        }
+    }
+
+    fn reset_dock_handoff_dwell(&self) {
+        if let Some(app) = self.host_mut() {
+            app.reset_dock_handoff_dwell();
+        }
+    }
+
+    fn dock_handoff_dwell_index(&self) -> usize {
+        self.dock_handoff_dwell_index
+    }
+
+    fn dock_handoff_dwell_ready(&self) -> bool {
+        self.dock_handoff_dwell_ready
+    }
+
+    fn dock_handoff_dwell_elapsed_ms(&self) -> u32 {
+        DesktopApp::dock_handoff_dwell_elapsed_ms(self)
+    }
+
+    fn mark_dock_handoff_dwell_ready(&self) {
+        if let Some(app) = self.host_mut() {
+            app.mark_dock_handoff_dwell_ready();
+        }
     }
 
     fn grid_page_from_point(&self, pt: POINT) -> Option<GridPage> {
@@ -1199,7 +1313,7 @@ pub(crate) fn null_container_ptr() -> ContainerPtr {
     unsafe { std::mem::transmute::<[usize; 2], ContainerPtr>([0, 0]) }
 }
 
-/// Keeps the unused imports referenced while the dock renderer lands.
+/// Keeps trait/import compatibility references used by the Dock renderer.
 const _: Option<DragSession> = None;
 const _: Option<ID2D1Bitmap> = None;
 const _: Option<DockWindowVisualState> = None;

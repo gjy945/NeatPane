@@ -1,8 +1,8 @@
 //! Port of the legacy `src/settings_window.h/.cpp`.
 //!
-//! Incremental port: settings data model, callbacks, backup/migration
-//! services and autostart are ported here; the ImGui/D3D11 window rendering
-//! is added as the remaining file is translated.
+//! Settings data model, callbacks, backup/migration services, autostart and
+//! Web/Slint command registry live here; the native UI is rendered by
+//! `settings_slint` (Slint) or the headless WebSettingsBridge command layer.
 
 use std::cell::Cell;
 use std::ffi::{c_void, OsStr};

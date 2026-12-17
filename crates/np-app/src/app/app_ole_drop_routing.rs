@@ -75,9 +75,6 @@ impl DesktopApp {
     }
 
     /// Legacy `IsDesktopInteractionSurfaceWindow`.
-    ///
-    /// The floating dock window lands with its own suite; the desktop backdrop
-    /// helper window is already live.
     #[must_use]
     pub(crate) fn is_desktop_interaction_surface_window(&self, window: HWND) -> bool {
         if window.0.is_null() {
@@ -91,8 +88,29 @@ impl DesktopApp {
         if root.0.is_null() {
             root = window;
         }
+        let belongs_to = |candidate: HWND| {
+            !candidate.0.is_null()
+                && (window == candidate
+                    || root == candidate
+                    // SAFETY: plain window-tree query.
+                    || unsafe { IsChild(candidate, window).as_bool() })
+        };
+        if belongs_to(self.floating_dock_hwnd) {
+            return true;
+        }
+        if self
+            .dock_window_preview
+            .as_ref()
+            .is_some_and(|preview| belongs_to(preview.get_window()))
+        {
+            return true;
+        }
         let compositor = self.desktop_backdrop_compositor.borrow();
-        compositor.is_backdrop_window(window) || compositor.is_backdrop_window(root)
+        if compositor.is_backdrop_window(window) || compositor.is_backdrop_window(root) {
+            return true;
+        }
+        let floating = &self.floating_dock_backdrop_compositor;
+        floating.is_backdrop_window(window) || floating.is_backdrop_window(root)
     }
 
     /// Legacy `TryGetDesktopHoverPointFromCursor`.

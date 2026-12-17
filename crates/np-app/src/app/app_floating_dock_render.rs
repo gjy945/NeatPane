@@ -130,6 +130,9 @@ impl DesktopApp {
                     dock.draw_chrome(&context, self.last_mouse_point);
                     dock.draw_contents(&context);
                 }
+                self.draw_dynamic_preview_layers(&context, false);
+                self.draw_popup_overlay_if_on_surface(&context, false);
+                self.draw_popup_drop_preview_layer(&context, false);
                 self.draw_dynamic_overlays(&context, false);
                 self.floating_dock_backdrop_compositor.end_frame(true);
                 self.rendering_floating_dock = false;

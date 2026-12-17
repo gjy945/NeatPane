@@ -13,7 +13,8 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::UI::Shell::{
     ILClone, ILFree, IShellLinkW, SHGetNameFromIDList, SHGetPathFromIDListW,
-    SIGDN_DESKTOPABSOLUTEPARSING, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING,
+    SHParseDisplayName, SIGDN_DESKTOPABSOLUTEPARSING, SIGDN_NORMALDISPLAY,
+    SIGDN_PARENTRELATIVEPARSING,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     PeekMessageW, PostMessageW, MSG, PM_NOREMOVE,
@@ -316,6 +317,118 @@ impl DesktopApp {
         }));
     }
 
+    /// Applies a phase-1/phase-2 icon result to the Dock folder popup or to
+    /// the widget with the matching id.
+    fn apply_folder_icon_result_for_widget_index(
+        &mut self,
+        result: &mut IconLoadResult,
+        widget_index: usize,
+    ) -> bool {
+        if widget_index >= self.widgets.len()
+            || self.widgets[widget_index].widget_type
+                != crate::types::DesktopWidgetType::FolderMapping
+            || self.widgets[widget_index].id != result.widget_id
+            || self.widgets[widget_index].source_folder_path.is_empty()
+        {
+            return false;
+        }
+        let widget_ptr =
+            &mut self.widgets[widget_index] as *mut crate::types::DesktopWidget;
+        // SAFETY: the pointer targets the widget just indexed.
+        self.apply_folder_icon_result_to_ptr(result, widget_ptr, false)
+    }
+
+    fn apply_folder_icon_result(&mut self, result: &mut IconLoadResult, popup: bool) -> bool {
+        if !popup {
+            return false;
+        }
+        let widget_ptr =
+            &mut *self.dock_folder_popup_widget as *mut crate::types::DesktopWidget;
+        self.apply_folder_icon_result_to_ptr(result, widget_ptr, true)
+    }
+
+    fn apply_folder_icon_result_to_ptr(
+        &mut self,
+        result: &mut IconLoadResult,
+        widget_ptr: *mut crate::types::DesktopWidget,
+        popup: bool,
+    ) -> bool {
+        // SAFETY: the widget pointer stays valid for this UI-thread call.
+        let widget = unsafe { &mut *widget_ptr };
+        if widget.id != result.widget_id || widget.source_folder_path.is_empty() {
+            return false;
+        }
+        let widget_id = widget.id.clone();
+        let target_path = crate::utils::to_upper_invariant(&result.folder_path);
+        let mut matched = false;
+        let mut phase2_pending: Option<(String, i32, String)> = None;
+        for entry in &mut widget.folder_entries {
+            if crate::utils::to_upper_invariant(&entry.full_path) != target_path {
+                continue;
+            }
+            if let Some(bitmap) = result.bitmap.take() {
+                entry.icon_bitmap = Some(crate::types::OwnedBitmap::new(bitmap));
+                entry.icon_bitmap_size = result.bitmap_size;
+            }
+            matched = true;
+            if result.phase == IconLoadPhase::Phase1 {
+                entry.icon_state = crate::types::IconState::IconReady;
+                entry.shortcut_arrow = result.shortcut_arrow;
+                entry.is_shortcut = result.is_shortcut;
+                entry.is_application_shortcut = result.is_application_shortcut;
+                phase2_pending = Some((
+                    entry.full_path.clone(),
+                    entry.sys_icon_index,
+                    entry.name.clone(),
+                ));
+            } else {
+                entry.icon_state = crate::types::IconState::FullQuality;
+            }
+            break;
+        }
+        if !matched {
+            return false;
+        }
+        if let Some((folder_path, sys_icon_index, parsing_name)) = phase2_pending {
+            let wide = wide_z(&folder_path);
+            let mut pidl: *mut windows::Win32::UI::Shell::Common::ITEMIDLIST =
+                std::ptr::null_mut();
+            // SAFETY: valid path; the returned PIDL is owned by the task.
+            let parsed = unsafe {
+                SHParseDisplayName(PCWSTR(wide.as_ptr()), None, &mut pidl, 0, None)
+            };
+            if parsed.is_ok() && !pidl.is_null() {
+                self.enqueue_icon_load(IconLoadTask {
+                    serial: result.serial,
+                    request_key: String::new(),
+                    layout_key: String::new(),
+                    widget_id,
+                    absolute_pidl: SendPidl::from_pidl(pidl),
+                    sys_icon_index,
+                    parsing_name,
+                    is_desktop_item: false,
+                    folder_path,
+                    phase: IconLoadPhase::Phase2,
+                });
+            }
+        }
+        if !self.hwnd.0.is_null() {
+            // SAFETY: plain invalidation of the overlay window.
+            unsafe {
+                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
+                    Some(self.hwnd),
+                    None,
+                    false,
+                );
+            }
+        }
+        if popup {
+            self.invalidate_drag_static_scene();
+            self.invalidate_floating_dock_window(false);
+        }
+        true
+    }
+
     /// Legacy `StopIconLoader`.
     pub(crate) fn stop_icon_loader(&mut self) {
         {
@@ -421,7 +534,6 @@ impl DesktopApp {
             }
             return;
         }
-        let mut matched = false;
         if result.is_desktop_item {
             let target_key = crate::utils::to_upper_invariant(&result.layout_key);
             let mut phase2_pidl = None;
@@ -432,7 +544,6 @@ impl DesktopApp {
                         item.icon_bitmap = Some(crate::types::OwnedBitmap::new(bitmap));
                         item.icon_bitmap_size = result.bitmap_size;
                     }
-                    matched = true;
                     if result.phase == IconLoadPhase::Phase1 {
                         item.icon_state = crate::types::IconState::IconReady;
                         item.shortcut_arrow = result.shortcut_arrow;
@@ -468,8 +579,23 @@ impl DesktopApp {
                     phase: IconLoadPhase::Phase2,
                 });
             }
+        } else {
+            let popup_matched = self.dock_folder_popup_open
+                && result.widget_id == crate::constants::DOCK_FOLDER_POPUP_WIDGET_ID
+                && self.apply_folder_icon_result(&mut result, true);
+            if !popup_matched {
+                for widget_index in 0..self.widgets.len() {
+                    if self.widgets[widget_index].widget_type
+                        != crate::types::DesktopWidgetType::FolderMapping
+                    {
+                        continue;
+                    }
+                    if self.apply_folder_icon_result_for_widget_index(&mut result, widget_index) {
+                        break;
+                    }
+                }
+            }
         }
-        let _ = matched;
         if let Some(bitmap) = result.bitmap {
             // SAFETY: the bitmap is owned here.
             unsafe { let _ = DeleteObject(bitmap.into()); }

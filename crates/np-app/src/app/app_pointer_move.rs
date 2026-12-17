@@ -1,6 +1,5 @@
-//! Port of the legacy `src/app/app_pointer_move.cpp` (desktop, widget, drag
-//! and marquee pointer tracking; popup and OLE branches land with their
-//! subsystems).
+//! Port of the legacy `src/app/app_pointer_move.cpp`: desktop, widget, drag,
+//! marquee, popup and OLE pointer tracking.
 
 use windows::Win32::Foundation::{LPARAM, POINT, RECT};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -188,20 +187,23 @@ impl DesktopApp {
                     let source = self
                         .mouse_down_hit_container
                         .unwrap_or(crate::app::app_host::null_container_ptr());
-                    let mut source_items: Vec<crate::core::item::ItemPtr> = if source.is_null() {
-                        Vec::new()
-                    } else {
-                        // SAFETY: the source container lives in the runtime tree;
-                        // every item outlives the drag session.
-                        unsafe { (*source).selected_items() }
-                            .into_iter()
-                            .map(|item| unsafe {
-                                std::mem::transmute::<*mut dyn Item, crate::core::item::ItemPtr>(
-                                    item,
-                                )
-                            })
-                            .collect()
-                    };
+                    let mut source_items: Vec<crate::core::item::ItemPtr> =
+                        if !source.is_null() && self.is_dock_folder_popup_container(source) {
+                            self.get_dock_folder_popup_selected_items()
+                        } else if source.is_null() {
+                            Vec::new()
+                        } else {
+                            // SAFETY: the source container lives in the runtime tree;
+                            // every item outlives the drag session.
+                            unsafe { (*source).selected_items() }
+                                .into_iter()
+                                .map(|item| unsafe {
+                                    std::mem::transmute::<*mut dyn Item, crate::core::item::ItemPtr>(
+                                        item,
+                                    )
+                                })
+                                .collect()
+                        };
                     if source_items.is_empty() && pressed_dock_without_selection {
                         source_items.push(unsafe {
                             std::mem::transmute::<*mut dyn Item, crate::core::item::ItemPtr>(
@@ -571,6 +573,10 @@ impl DesktopApp {
             // Hand the drag to the system once the pointer leaves the desktop.
             if self.is_external_drop_window_at(current) {
                 let source_items = self.drag_session.items().to_vec();
+                let source_is_dock_folder_popup = self
+                    .drag_session
+                    .source()
+                    .is_some_and(|origin| self.is_dock_folder_popup_container(origin));
                 if let Some(data_object) = self.create_data_object_for_items(&source_items) {
                     let source_widget_data = self
                         .drag_session
@@ -716,8 +722,9 @@ impl DesktopApp {
                         self.clear_selection();
                         self.end_drag_session();
                         self.reload_items_with_layout(true);
-                        // The Dock folder popup refresh lands with the Dock
-                        // suite.
+                        if source_is_dock_folder_popup && self.dock_folder_popup_open {
+                            self.refresh_dock_folder_popup();
+                        }
                     } else {
                         self.save_layout_slots();
                         self.clear_selection();

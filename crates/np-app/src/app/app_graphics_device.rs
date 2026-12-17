@@ -551,22 +551,7 @@ impl DesktopApp {
         }
         unsafe { self.draw_static_background(context, update_rect, hidden_mode) };
         unsafe { self.draw_dynamic_preview_layers(context, hidden_mode) };
-        if self.get_open_popup_widget().is_some()
-            && (!hidden_mode || self.is_open_popup_retained())
-        {
-            let suppress_popup_hover = self.suppress_desktop_widget_drag_targets();
-            let saved_mouse_point = self.last_mouse_point;
-            if suppress_popup_hover {
-                self.last_mouse_point = POINT {
-                    x: i32::MIN,
-                    y: i32::MIN,
-                };
-            }
-            unsafe { self.draw_collection_popup(context, true) };
-            if suppress_popup_hover {
-                self.last_mouse_point = saved_mouse_point;
-            }
-        }
+        unsafe { self.draw_popup_overlay_if_on_surface(context, hidden_mode) };
         // A target resolved inside the open popup stays visible above it while
         // every other target remains covered by the popup.
         unsafe { self.draw_popup_drop_preview_layer(context, hidden_mode) };

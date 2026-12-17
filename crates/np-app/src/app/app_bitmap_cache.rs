@@ -1,7 +1,7 @@
 //! Port of the legacy `src/app/app_bitmap_cache.cpp` cache half.
 //!
-//! HBITMAP pixel extraction and Direct2D bitmap caching. The icon
-//! beautification pixel pipeline is ported separately.
+//! HBITMAP pixel extraction, Direct2D bitmap caching and the icon
+//! beautification pixel pipeline via `app_icon_beautify`.
 
 use windows::Win32::Foundation::{HWND, SIZE};
 use windows::Win32::Graphics::Direct2D::Common::{

@@ -16,8 +16,8 @@ libmpv 动态壁纸、在线壁纸库、完整数据备份与迁移能力。
 当前活动实现位于 `crates/np-app`，构建产物为 `neatpane-next.exe`（便携包中重命名为 `NeatPane.exe`）。
 
 > 当前版本：`1.3.12.0`（以 [`version.json`](version.json) 为准）。
-> 主体功能已经可用，但仍存在少量尚未移植完成的交互分支，详见[已知限制](#已知限制与待移植项)和
-> [`docs/placeholder-audit.md`](docs/placeholder-audit.md)。
+> 主体功能已经可用，旧版核对清单中的占位分支已基本补齐；仅剩少量非功能性差异与性能优化项，详见
+> [已知限制](#已知限制与待移植项)和 [`docs/placeholder-audit.md`](docs/placeholder-audit.md)。
 
 ## 目录
 
@@ -53,6 +53,8 @@ libmpv 动态壁纸、在线壁纸库、完整数据备份与迁移能力。
 
 - 支持贴边 Dock 栏与浮动 Dock，可配置位置、显示器范围、布局、任务栏策略、图标大小/透明度、放大倍数等。
 - Dock 可显示常用项（桌面项 / 集合 / 文件夹映射等）、运行中应用、窗口预览与悬停高亮、Windows 按钮。
+- Dock 文件夹项支持弹窗列表（复制/打开集合弹窗一致的定位与过渡动画、排序菜单、子项拖拽重排/投放、重命名、
+  剪贴板剪切/复制/粘贴、右键菜单与图标异步加载）。
 - Dock 快捷搜索弹窗：按名称搜索桌面项、Dock 条目、文件夹映射条目、开始菜单应用等并直接打开。
 - 任务栏美化：通过注入 Explorer 的 `NeatPaneTaskbarHook.dll` 实现任务栏透明/毛玻璃/亚克力背景与内容主题，
   支持系统任务栏动态隐藏/显示策略、开机自启与托盘控制。
@@ -68,7 +70,11 @@ libmpv 动态壁纸、在线壁纸库、完整数据备份与迁移能力。
   - 效率工具：`pomodoro`、`reminders`、`sticky-note`、`quick-launcher`
   - 信息与媒体：`media-controls`、`system-monitor`、`rss-reader`
 - Lua 5.4 运行时（`mlua`，vendored），每个组件实例隔离 Lua 状态；提供 `draw.*`、`layout.*`、`storage.*`、
-  `widget.*`、`sys.*`、`media.*`、`http.*`、`ui.*`、`desktop.*`、`everything.*`、`calendar.*`、`l10n.*` 等主机 API。
+  `widget.*`、`sys.*`、`media.*`、`http.*`、`ui.*`、`desktop.*`、`everything.*`、`calendar.*`、`l10n.*`、
+  `imgui.*`（权限 `ui.input`）等主机 API。
+- 组件编辑器：右键菜单“详细设置”、`widget.openSettings()` 或组件菜单打开设置窗口的编辑页；支持清单/脚本声明的
+  设置项与预设、自定义样式外观（`useCustomStyle`）以及 `imguiRender()` 回放生成的输入框、按钮、滑块、颜色、
+  下拉、选择项、折叠标题等控件，修改即时写回组件存储并刷新桌面组件。
 - 组件包管理器：本地目录/压缩包安装、启用/停用、卸载、数据迁移与旧版松散组件导入；
   已安装/开发/暂存/隔离目录与注册表位于数据目录 `widgets/` 下。
 - 面向组件作者的 Agent Skill 随包分发：[`widgets/neatpane-lua-widget/SKILL.md`](widgets/neatpane-lua-widget/SKILL.md)。
@@ -308,7 +314,8 @@ my-widget/
 - 内置组件位于可执行文件同级的 `widgets/`；同 ID 的已启用用户包可覆盖内置包。
 - 组件作者指南与 API Skill 位于 [`widgets/neatpane-lua-widget/SKILL.md`](widgets/neatpane-lua-widget/SKILL.md)。
 - Lua 主机 API 包含：`draw.*`、`layout.*`、`storage.*`、`widget.*`、`sys.*`、`media.*`、`http.*`、`ui.*`、
-  `desktop.*`、`everything.*`、`calendar.*`、`l10n.*`；`imgui.*` 目前为空表（见已知限制）。
+  `desktop.*`、`everything.*`、`calendar.*`、`l10n.*`；`imgui.*` 在授予 `ui.input` 权限的组件中可用，由设置窗口的
+  组件编辑器在回放 `imguiRender()` 时驱动。
 
 ## 打包与发布
 
@@ -353,20 +360,15 @@ my-widget/
 
 ## 已知限制与待移植项
 
-当前版本已经可以日常使用，但并非旧版 C++ 的 100% 完整移植。以下是最主要的已知缺口（完整逐项核对见
-[`docs/placeholder-audit.md`](docs/placeholder-audit.md)）：
+当前版本已经可以日常使用。`docs/placeholder-audit.md` 记录的占位分支（Dock 文件夹弹窗、分组拖放回调、
+`DesktopHost`/`DockHost` 桥接、Lua 组件编辑器与 `imgui.*`、小型行为缺口 M1–M12 及过期注释）均已补齐并通过单元测试；
+仍存在的差异为：
 
-1. **Dock 文件夹弹窗尚未完整移植**：点击 Dock 上的文件夹项不会打开旧版的文件夹弹窗；与之相关的 Dock 锚定弹窗定位、
-   拖拽命中/源快照、放置后刷新、重命名、剪贴板剪切/复制、右键菜单、保留元素判断仍缺失。
-2. **分组组件拖放回调仍为空实现**：向集合分组拖入内容、文件分组条目重排、向文件分组宿主源拖放目前不会执行旧版的放置管线。
-3. **部分宿主桥接未接线**：`DesktopHost` 的 Dock→桌面移动与桌面图标 Handoff 回调为空；`DockHost` 的拖拽悬停交接
-   （Handoff dwell）与文件夹弹窗源 ID 未实现；Dock 条目拖到桌面的落点预览信息为空。
-4. **Lua 组件编辑器入口未接入**：`show_widget_editor_host` 为空实现，Lua `imgui.*` 全局表为空表；
-   使用 `imgui.*` 的脚本组件或从右键菜单打开组件编辑器会无效果。
-5. **少量边缘行为差异**：包括拖出 Dock 时拖动过程提示文字、翻页后的拖放预览缓存清理、拖拽时玻璃背景整帧重算标记、
-   浮动 Dock 在隐藏桌面时的保留/命中判断、退出组件时关闭集合弹窗、OLE 拖拽泵内的合成提交、清除选择时清理运行中应用选中状态、
-   多版本单实例冲突选择提示、拖拽静态渲染缓存未接入（性能优化）等。
-6. **旧文档状态可能滞后**：`docs/parity-port.md`、`docs/architecture.md`、`docs/roadmap.md` 保留了早期脚手架阶段的描述，
+1. **拖拽静态渲染缓存未接入（性能优化）**：旧版在主场景拖拽期间使用 `dragRenderCache_` 缓存静态位图；当前实现拖拽时仍逐帧
+   重绘静态场景，功能正常但高负载场景下 CPU/GPU 开销略高于旧版（M13）。
+2. **组件编辑器界面实现方式不同**：旧版使用 ImGui 即时模式绘制编辑器；当前使用原生 Slint 设置窗口的组件编辑页，支持同样的
+   设置项/预设/外观与 `imgui.*` 控件语义，但视觉排版为新版 Fluent 风格，与旧版逐像素外观不同。
+3. **旧文档状态可能滞后**：`docs/parity-port.md`、`docs/architecture.md`、`docs/roadmap.md` 保留了早期脚手架阶段的描述，
    实际代码与当前状态以本 README、源码及 `docs/placeholder-audit.md` 为准。
 
 ## 多语言

@@ -263,8 +263,8 @@ impl DesktopApp {
     /// Legacy `InvalidateDragStaticScene`.
     pub(crate) fn invalidate_drag_static_scene(&mut self) {
         self.drag_session.invalidate_static_scene();
-        // The drag render cache and backdrop recollect flag land with
-        // `app_drag_lifecycle.rs`.
+        self.drag_render_cache.reset();
+        self.desktop_backdrop_full_collection_pending = true;
     }
 
     /// Legacy `InvalidateDockRects`.

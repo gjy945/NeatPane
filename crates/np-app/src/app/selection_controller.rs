@@ -14,6 +14,15 @@ pub trait WidgetSelection: Selectable {
     fn folder_entries_mut(&mut self) -> &mut [Self::Entry];
 }
 
+impl Selectable for crate::app::desktop_app::DockRunningAppInfo {
+    fn is_selected(&self) -> bool {
+        self.selected
+    }
+    fn set_selected(&mut self, selected: bool) {
+        self.selected = selected;
+    }
+}
+
 impl Selectable for DesktopItem {
     fn is_selected(&self) -> bool {
         self.selected

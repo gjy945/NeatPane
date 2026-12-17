@@ -88,23 +88,24 @@ impl DesktopApp {
         let dock_popup_entry = self.rename_controller.is_dock_folder_entry();
         self.rename_controller.reset();
 
-        // The dock folder popup keeps its own entry list; that branch lands
-        // with the dock popup suite.
-        if dock_popup_entry {
-            return;
-        }
-        if widget_index >= self.widgets.len()
-            || self.widgets[widget_index].widget_type != DesktopWidgetType::FolderMapping
-            || member_index >= self.widgets[widget_index].folder_entries.len()
-        {
-            return;
-        }
-        let old_path = self.widgets[widget_index].folder_entries[member_index]
-            .full_path
-            .clone();
-        let old_name = self.widgets[widget_index].folder_entries[member_index]
-            .name
-            .clone();
+        let (old_path, old_name) = if dock_popup_entry {
+            if !self.dock_folder_popup_open
+                || member_index >= self.dock_folder_popup_widget.folder_entries.len()
+            {
+                return;
+            }
+            let entry = &self.dock_folder_popup_widget.folder_entries[member_index];
+            (entry.full_path.clone(), entry.name.clone())
+        } else {
+            if widget_index >= self.widgets.len()
+                || self.widgets[widget_index].widget_type != DesktopWidgetType::FolderMapping
+                || member_index >= self.widgets[widget_index].folder_entries.len()
+            {
+                return;
+            }
+            let entry = &self.widgets[widget_index].folder_entries[member_index];
+            (entry.full_path.clone(), entry.name.clone())
+        };
         if cancel || new_name.is_empty() || new_name == old_name {
             return;
         }
@@ -177,6 +178,11 @@ impl DesktopApp {
                     }
                 }
             }
+            for key in &mut self.dock_folder_popup_widget.item_keys {
+                if paths_equal_insensitive(key, &old_path) {
+                    *key = renamed_path.clone();
+                }
+            }
         }
         for index in 0..self.widgets.len() {
             if self.widgets[index].widget_type == DesktopWidgetType::FolderMapping {
@@ -184,6 +190,9 @@ impl DesktopApp {
             }
         }
         self.reload_items();
+        if self.dock_folder_popup_open {
+            self.refresh_dock_folder_popup();
+        }
         self.rebuild_containers_and_items();
         self.save_layout_slots();
         self.invalidate_rename_window();

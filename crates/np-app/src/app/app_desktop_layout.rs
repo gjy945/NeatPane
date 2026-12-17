@@ -1,7 +1,7 @@
 //! Port of the legacy `src/app/app_desktop_layout.cpp` model half.
 //!
-//! Grid geometry for desktop items and widgets. The runtime container/object
-//! tree rebuild is ported with the core widget modules.
+//! Grid geometry for desktop items and widgets, plus the runtime
+//! container/object tree rebuild (`rebuild_containers_and_items`).
 
 use windows::Win32::Foundation::RECT;
 

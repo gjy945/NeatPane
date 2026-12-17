@@ -442,6 +442,7 @@ pub struct DesktopApp {
     pub(crate) dock_bounce_animation_frame_token:
         crate::ui_animation_scheduler::UiScheduleToken,
     pub(crate) cached_drop_preview: RefCell<crate::app::app_drop_render::DropPreviewCache>,
+    pub(crate) drag_render_cache: crate::app::drag_render_cache::DragRenderCache,
     pub(crate) pending_landing_cache: crate::core::drop_model::PendingLandingCache,
     pub(crate) external_drag_file_count: usize,
     pub(crate) drag_group_origin_x: i32,
@@ -565,6 +566,25 @@ pub struct DesktopApp {
     pub(crate) widget_action: WidgetAction,
     pub(crate) mouse_down_widget_index: usize,
     pub(crate) popup_widget_index: usize,
+    pub(crate) dock_folder_popup_open: bool,
+    pub(crate) dock_folder_popup_available: bool,
+    pub(crate) dock_folder_popup_source_id: String,
+    pub(crate) dock_folder_popup_mapping_widget_id: String,
+    #[allow(clippy::box_collection)]
+    pub(crate) dock_folder_popup_widget: Box<crate::types::DesktopWidget>,
+    #[allow(clippy::box_collection)]
+    pub(crate) dock_folder_popup_container:
+        Option<Box<crate::widgets::folder_mapping::FolderMapping>>,
+    pub(crate) dock_folder_popup_container_ptr: crate::core::container::ContainerPtr,
+    #[allow(clippy::box_collection)]
+    pub(crate) dock_folder_popup_drag_items: Vec<Box<crate::core::item::FolderEntryIcon>>,
+    #[allow(clippy::box_collection)]
+    pub(crate) dock_folder_popup_drag_source_widget: Box<crate::types::DesktopWidget>,
+    #[allow(clippy::box_collection)]
+    pub(crate) dock_folder_popup_drag_source_container:
+        Option<Box<crate::widgets::folder_mapping::FolderMapping>>,
+    #[allow(clippy::box_collection)]
+    pub(crate) dock_folder_popup_drag_source_items: Vec<Box<crate::core::item::FolderEntryIcon>>,
     pub(crate) popup_page_id: String,
     pub(crate) popup_category_id: String,
     pub(crate) popup_has_anchor: bool,
@@ -599,6 +619,9 @@ pub struct DesktopApp {
     pub(crate) collection_group_tab_dwell_widget_index: usize,
     pub(crate) collection_group_tab_dwell_id: String,
     pub(crate) collection_group_tab_dwell_tick: u32,
+    pub(crate) dock_handoff_dwell_index: usize,
+    pub(crate) dock_handoff_dwell_start_tick: u32,
+    pub(crate) dock_handoff_dwell_ready: bool,
     pub(crate) interaction_pinned_widget_id: String,
     pub(crate) rename_edit: HWND,
     pub(crate) rename_font: windows::Win32::Graphics::Gdi::HFONT,
@@ -623,7 +646,7 @@ pub struct DesktopApp {
     pub(crate) mouse_down_hit: Option<*mut dyn crate::core::item::Item>,
     pub(crate) mouse_down_hit_container: Option<crate::core::container::ContainerPtr>,
     /// Pressed collection-popup item wrapper (legacy `popupMouseDownItem_`).
-    pub(crate) popup_mouse_down_item: Option<Box<crate::core::item::DesktopIcon>>,
+    pub(crate) popup_mouse_down_item: Option<Box<dyn crate::core::item::Item>>,
     pub(crate) mouse_down_dock_entry_index: usize,
     pub(crate) pending_ctrl_toggle_desktop_index: usize,
     pub(crate) widget_drag_original_cell: crate::types::GridCell,
@@ -752,6 +775,41 @@ impl DesktopApp {
             let elapsed = now.wrapping_sub(self.dock_pending_double_click_tick);
             let mut special_double_click_handled = false;
             if entry_index < self.dock_entries.len()
+                && self.is_folder_dock_entry(&self.dock_entries[entry_index])
+                && self.dock_pending_double_click_entry == entry_index
+                && elapsed <= double_click_time
+            {
+                let target = self.resolve_dock_folder_target(&self.dock_entries[entry_index]);
+                self.dock_suppress_click_release_entry = entry_index;
+                self.dock_pressed_container = dock;
+                self.dock_pressed_entry = entry_index;
+                self.mouse_down_point = point;
+                self.mouse_down = true;
+                self.dock_pending_double_click_entry = usize::MAX;
+                self.dock_pending_double_click_frequent_item = usize::MAX;
+                self.dock_pending_double_click_tick = 0;
+                self.close_collection_popup(true);
+                self.clear_selection();
+                if target.available {
+                    let wide = wide_z(&target.path);
+                    // SAFETY: opens the folder path with the default shell verb.
+                    let _ = unsafe {
+                        windows::Win32::UI::Shell::ShellExecuteW(
+                            Some(self.hwnd),
+                            windows::core::w!("open"),
+                            PCWSTR(wide.as_ptr()),
+                            PCWSTR::null(),
+                            PCWSTR::null(),
+                            windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
+                        )
+                    };
+                }
+                if !self.hwnd.0.is_null() {
+                    // SAFETY: plain invalidation of the dock bounds.
+                    let _ = unsafe { InvalidateRect(Some(self.hwnd), Some(&dock_bounds), false) };
+                }
+                special_double_click_handled = true;
+            } else if entry_index < self.dock_entries.len()
                 && self.dock_entries[entry_index].entry_type
                     == crate::types::DockEntryType::DesktopItem
                 && self.dock_pending_double_click_entry == entry_index
@@ -955,6 +1013,7 @@ impl DesktopApp {
             cached_drop_preview: RefCell::new(
                 crate::app::app_drop_render::DropPreviewCache::default(),
             ),
+            drag_render_cache: crate::app::drag_render_cache::DragRenderCache::default(),
             pending_landing_cache: crate::core::drop_model::PendingLandingCache::default(),
             external_drag_file_count: 0,
             drag_group_origin_x: 0,
@@ -1067,6 +1126,17 @@ impl DesktopApp {
             widget_action: WidgetAction::None,
             mouse_down_widget_index: usize::MAX,
             popup_widget_index: usize::MAX,
+            dock_folder_popup_open: false,
+            dock_folder_popup_available: false,
+            dock_folder_popup_source_id: String::new(),
+            dock_folder_popup_mapping_widget_id: String::new(),
+            dock_folder_popup_widget: Box::new(crate::types::DesktopWidget::new()),
+            dock_folder_popup_container: None,
+            dock_folder_popup_container_ptr: crate::app::app_host::null_container_ptr(),
+            dock_folder_popup_drag_items: Vec::new(),
+            dock_folder_popup_drag_source_widget: Box::new(crate::types::DesktopWidget::new()),
+            dock_folder_popup_drag_source_container: None,
+            dock_folder_popup_drag_source_items: Vec::new(),
             popup_page_id: String::new(),
             popup_category_id: String::new(),
             popup_has_anchor: false,
@@ -1099,6 +1169,9 @@ impl DesktopApp {
             collection_group_tab_dwell_widget_index: usize::MAX,
             collection_group_tab_dwell_id: String::new(),
             collection_group_tab_dwell_tick: 0,
+            dock_handoff_dwell_index: usize::MAX,
+            dock_handoff_dwell_start_tick: 0,
+            dock_handoff_dwell_ready: false,
             interaction_pinned_widget_id: String::new(),
             rename_edit: HWND::default(),
             rename_font: windows::Win32::Graphics::Gdi::HFONT::default(),

@@ -4,7 +4,7 @@ use windows::Win32::Foundation::{POINT, RECT};
 
 use crate::app::desktop_app::DesktopApp;
 use crate::core::item::Item;
-use crate::types::{DesktopWidgetType, GridCell, GridSpan};
+use crate::types::DesktopWidgetType;
 use crate::utils::to_upper_invariant;
 use crate::widgets::widget_base::WidgetInstance;
 
@@ -24,11 +24,10 @@ fn normalize_rect(a: POINT, b: POINT) -> RECT {
 impl DesktopApp {
     /// Legacy `ClearSelection`.
     pub(crate) fn clear_selection(&mut self) {
-        let mut running: Vec<DockRunningSelection> = Vec::new();
         self.selection_controller.clear_all(
             &mut self.items,
             &mut self.dock_entries,
-            &mut running,
+            &mut self.dock_unpinned_running_apps,
             &mut self.widgets,
         );
         self.keyboard_nav_inside_widget = false;
@@ -202,6 +201,9 @@ impl DesktopApp {
     /// Legacy `GetMarqueeScrollOffset`.
     #[must_use]
     pub(crate) fn get_marquee_scroll_offset(&self) -> i32 {
+        if self.marquee_dock_folder_popup && self.dock_folder_popup_open {
+            return self.popup_scroll_offset;
+        }
         if self.marquee_widget_index >= self.widgets.len() {
             return 0;
         }
@@ -238,6 +240,10 @@ impl DesktopApp {
     /// Legacy `GetMarqueeViewportRect`.
     #[must_use]
     pub(crate) fn get_marquee_viewport_rect(&self) -> RECT {
+        if self.marquee_dock_folder_popup && self.dock_folder_popup_open {
+            let popup = self.get_collection_popup_rect(&self.dock_folder_popup_widget);
+            return Self::get_collection_popup_content_rect(popup);
+        }
         if self.marquee_widget_index >= self.widgets.len() {
             let mut client = RECT::default();
             if !self.hwnd.0.is_null() {
@@ -272,6 +278,40 @@ impl DesktopApp {
 
     /// Legacy `UpdateMarqueeSelection` (desktop and widget body layers).
     pub(crate) fn update_marquee_selection(&mut self, current: POINT) {
+        if self.marquee_dock_folder_popup && self.dock_folder_popup_open {
+            let current_scroll = self.popup_scroll_offset;
+            let popup = self.get_collection_popup_rect(&self.dock_folder_popup_widget);
+            let viewport = Self::get_collection_popup_content_rect(popup);
+            let content_anchor = POINT {
+                x: self.marquee_anchor_point.x,
+                y: self.marquee_anchor_point.y + self.marquee_initial_scroll_offset,
+            };
+            let content_current = POINT {
+                x: current.x.clamp(viewport.left, viewport.right),
+                y: current.y.clamp(viewport.top, viewport.bottom) + current_scroll,
+            };
+            let content_selection = normalize_rect(content_anchor, content_current);
+            self.marquee_rect = RECT {
+                left: content_selection.left,
+                right: content_selection.right,
+                top: content_selection.top - current_scroll,
+                bottom: content_selection.bottom - current_scroll,
+            };
+            let entry_count = self.dock_folder_popup_widget.folder_entries.len();
+            for index in 0..entry_count {
+                let mut item_rect = self.get_collection_popup_item_rect(popup, index);
+                item_rect.top += current_scroll;
+                item_rect.bottom += current_scroll;
+                let initial_selected = self
+                    .dock_folder_popup_marquee_initial_selection
+                    .get(index)
+                    .copied()
+                    .unwrap_or(false);
+                self.dock_folder_popup_widget.folder_entries[index].selected =
+                    initial_selected || rects_intersect(&item_rect, &content_selection);
+            }
+            return;
+        }
         if self.marquee_widget_index < self.widgets.len() {
             let current_scroll = self.get_marquee_scroll_offset();
             let viewport = self.get_marquee_viewport_rect();
@@ -381,24 +421,3 @@ impl DesktopApp {
         }
     }
 }
-
-/// Marker selectable used for the (not yet ported) running-app list.
-#[derive(Debug, Default)]
-struct DockRunningSelection;
-
-impl crate::app::selection_controller::Selectable for DockRunningSelection {
-    fn is_selected(&self) -> bool {
-        false
-    }
-    fn set_selected(&mut self, _selected: bool) {}
-}
-
-/// Keeps the grid type imports referenced by the marquee helper.
-const _: (GridCell, GridSpan) = (
-    GridCell {
-        page_id: String::new(),
-        column: 0,
-        row: 0,
-    },
-    GridSpan { columns: 1, rows: 1 },
-);

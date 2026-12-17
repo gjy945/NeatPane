@@ -6,10 +6,15 @@
 mod extras;
 mod library;
 mod settings_ui;
+mod widget_editor;
 
 pub(crate) use extras::*;
 pub(crate) use library::*;
 pub(crate) use settings_ui::*;
+pub(crate) use widget_editor::{
+    handle_back as handle_widget_editor_back, handle_reset_defaults as handle_widget_editor_reset_defaults,
+    handle_row_action as handle_widget_editor_row_action, handle_select as handle_widget_editor_select,
+};
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -19,7 +24,7 @@ use std::time::Duration;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 
 use super::ui::{MainWindow, UiContext};
-use super::{SettingCard, SettingItem, WallpaperItem};
+use super::{SettingCard, SettingItem, WallpaperItem, WidgetEditorRow};
 use crate::json_value::{parse_json, JsonValue};
 
 // ── 常量 ─────────────────────────────────────────────────────────────────
@@ -78,6 +83,11 @@ pub(super) struct UiState {
     pub(super) widget_items: Vec<JsonValue>,
     pub(super) legacy_widgets: Vec<String>,
     pub(super) widget_filter: i32,
+    pub(super) widget_editor_open: bool,
+    pub(super) widget_editor_id: String,
+    pub(super) widget_editor_package_id: String,
+    pub(super) widget_editor_name: String,
+    pub(super) widget_editor_rows: Vec<WidgetEditorRow>,
     pub(super) layout_backups: Vec<JsonValue>,
     pub(super) full_backups: Vec<JsonValue>,
     pub(super) backup_active_op: u64,
@@ -445,6 +455,9 @@ pub(super) fn on_event(ui: &MainWindow, ctx: &Rc<UiContext>, name: &str, data: &
         }
         "backup.progress" | "backup.done" => {
             extras::on_backup_event(ui, ctx, name, &value);
+        }
+        "widgets.editorOpen" => {
+            widget_editor::open(ui, ctx, &value);
         }
         _ => {
             library::on_library_event(ui, ctx, name, &value);

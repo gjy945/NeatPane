@@ -1,6 +1,6 @@
-//! Port of the legacy `app_animation_scheduler.cpp` module. Only the popup
-//! track exists so far; the Lua panel, Dock bounce, page notify and
-//! pointer-recovery tracks land with their own modules.
+//! Port of the legacy `app_animation_scheduler.cpp` module: popup, Lua panel,
+//! Dock bounce, page notify and pointer-recovery animation tracks share the
+//! per-frame UI animation scheduler.
 
 use windows::Win32::Graphics::Gdi::InvalidateRect;
 

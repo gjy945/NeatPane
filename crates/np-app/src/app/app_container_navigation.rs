@@ -275,8 +275,9 @@ impl DesktopApp {
         self.keyboard_nav_collection_group_tabs = false;
         self.keyboard_nav_file_group_category_tabs = false;
 
-        // The collection popup closes with `CloseCollectionPopup` once the
-        // popup suite is ported.
+        if self.popup_widget_index == widget_index {
+            self.close_collection_popup(true);
+        }
 
         if widget_index < self.widgets.len() {
             self.widgets[widget_index].selected = true;

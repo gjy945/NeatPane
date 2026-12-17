@@ -1,8 +1,8 @@
 //! Port of the legacy `src/dock_settings.h/.cpp`.
 //!
-//! Settings model for the Dock bar and the system taskbar policy. The Win32
-//! taskbar controller is ported separately below once its hook protocol is in
-//! place.
+//! Settings model for the Dock bar and the system taskbar policy, including
+//! the Win32 taskbar integration backed by `app_taskbar_integration.rs` and
+//! the taskbar hook DLL.
 
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};

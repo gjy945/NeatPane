@@ -1,8 +1,7 @@
 //! Port of legacy `src/app/app_drag_target_update.cpp`.
 //!
-//! Drag-target resolution, collection-popup hit testing and page-navigation
-//! dwell. The dock folder popup branch, the drag hint window and the cached
-//! drop preview land with their own suites.
+//! Drag-target resolution, popup hit testing, page-navigation dwell and drag
+//! source rebinding.
 
 use std::collections::HashSet;
 
@@ -96,9 +95,8 @@ impl DesktopApp {
             target_region,
         );
 
-        // The Dock drag-out removal hint lands with the Dock suite.
-        let mut hint = String::new();
-        if !target_container.is_null() && target_region != HitRegion::None {
+        let mut hint = self.get_dock_drag_out_removal_hint(client_point);
+        if hint.is_empty() && !target_container.is_null() && target_region != HitRegion::None {
             let origin = self.drag_session.source();
             // SAFETY: identical slice layout; only the trait-object lifetime is
             // shortened to this call's borrow.
@@ -178,7 +176,117 @@ impl DesktopApp {
             return None;
         }
 
-        // The Dock folder popup branch lands with the Dock suite.
+        if self.dock_folder_popup_open && !self.dock_folder_popup_container_ptr.is_null() {
+            let popup = self.get_collection_popup_rect(&self.dock_folder_popup_widget);
+            if !pt_in_rect(&popup, client) {
+                return None;
+            }
+            let popup_container = self.dock_folder_popup_container_ptr;
+            let source_paths = self.drag_session.source_list().file_paths();
+            if self.is_self_contained_folder_drop(
+                &source_paths,
+                &self.dock_folder_popup_widget.source_folder_path,
+            ) {
+                return Some((popup_container, None, HitRegion::Blocked));
+            }
+            let content = Self::get_collection_popup_content_rect(popup);
+            if !pt_in_rect(&content, client) {
+                return Some((popup_container, None, HitRegion::None));
+            }
+            let entry_count = self.dock_folder_popup_widget.folder_entries.len();
+            if entry_count == 0 {
+                let virtual_item = self.get_collection_popup_item_rect(popup, 0);
+                let visible_item = intersect_rect(&virtual_item, &content).unwrap_or(content);
+                let slot = self.store_popup_drag_target_slot(
+                    popup_container,
+                    visible_item,
+                    0,
+                    None,
+                );
+                return Some((popup_container, Some(slot), HitRegion::SortBefore));
+            }
+            for i in 0..entry_count {
+                let item_rect = self.get_collection_popup_item_rect(popup, i);
+                let Some(clipped) = intersect_rect(&item_rect, &content) else {
+                    continue;
+                };
+                if !pt_in_rect(&clipped, client) {
+                    continue;
+                }
+                let entry_selected = self.dock_folder_popup_widget.folder_entries[i].selected;
+                if can_handoff_to_item(true, entry_selected) {
+                    let icon_rect = self.get_item_icon_rect(item_rect);
+                    if pt_in_rect(&handoff_activation_bounds(icon_rect), client) {
+                        let handoff_item = self
+                            .dock_folder_popup_container
+                            .as_ref()
+                            .and_then(|container| container.member_item(i));
+                        if let Some(handoff_item) = handoff_item {
+                            let slot = self.store_popup_drag_target_slot(
+                                popup_container,
+                                handoff_indicator_bounds(item_rect),
+                                i,
+                                Some(handoff_item),
+                            );
+                            return Some((popup_container, Some(slot), HitRegion::Handoff));
+                        }
+                        continue;
+                    }
+                }
+                let region = if client.x < item_rect.left + (item_rect.right - item_rect.left) / 2
+                {
+                    HitRegion::SortBefore
+                } else {
+                    HitRegion::SortAfter
+                };
+                let slot =
+                    self.store_popup_drag_target_slot(popup_container, item_rect, i, None);
+                return Some((popup_container, Some(slot), region));
+            }
+            let mut best_distance_squared = i64::MAX;
+            let mut nearest_index = 0usize;
+            let mut nearest_bounds = RECT::default();
+            let mut nearest_region = HitRegion::SortAfter;
+            for i in 0..entry_count {
+                let item_rect = self.get_collection_popup_item_rect(popup, i);
+                let Some(clipped) = intersect_rect(&item_rect, &content) else {
+                    continue;
+                };
+                let edge_xs = [
+                    item_rect.left - crate::constants::COLLECTION_POPUP_GAP_X / 2,
+                    item_rect.right + crate::constants::COLLECTION_POPUP_GAP_X / 2,
+                ];
+                let edge_regions = [HitRegion::SortBefore, HitRegion::SortAfter];
+                for edge in 0..2 {
+                    let dx = i64::from(client.x) - i64::from(edge_xs[edge]);
+                    let dy = if client.y < clipped.top {
+                        i64::from(clipped.top) - i64::from(client.y)
+                    } else if client.y >= clipped.bottom {
+                        i64::from(client.y) - i64::from(clipped.bottom) + 1
+                    } else {
+                        0
+                    };
+                    let distance_squared = dx * dx + dy * dy;
+                    if distance_squared >= best_distance_squared {
+                        continue;
+                    }
+                    best_distance_squared = distance_squared;
+                    nearest_index = i;
+                    nearest_bounds = item_rect;
+                    nearest_region = edge_regions[edge];
+                }
+            }
+            if best_distance_squared == i64::MAX {
+                return Some((popup_container, None, HitRegion::None));
+            }
+            let slot = self.store_popup_drag_target_slot(
+                popup_container,
+                nearest_bounds,
+                nearest_index,
+                None,
+            );
+            return Some((popup_container, Some(slot), nearest_region));
+        }
 
         if self.popup_widget_index >= self.widgets.len() {
             return None;
@@ -526,7 +634,8 @@ impl DesktopApp {
                 },
             );
         }
-        // The cached drop preview reset lands with `app_drop_preview.cpp`.
+        *self.cached_drop_preview.borrow_mut() =
+            crate::app::app_drop_render::DropPreviewCache::default();
         self.save_layout_slots();
         true
     }

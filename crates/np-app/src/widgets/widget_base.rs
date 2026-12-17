@@ -262,7 +262,7 @@ pub trait WidgetApp: ItemRenderHost {
         &self,
         source_items: &[*mut dyn Item],
         origin: ContainerPtr,
-        hosted_target: ContainerPtr,
+        group: ContainerPtr,
         target_slot: *mut Slot,
         region: HitRegion,
         mods: i32,

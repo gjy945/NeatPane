@@ -1,8 +1,8 @@
 //! Port of the legacy `app_popup_dwell_interaction.cpp` module: hover-dwell
 //! activation for collection popups and collection/file-group tabs.
 //!
-//! The Dock-folder-popup context menu in the legacy file lands with the Dock
-//! suite.
+//! Dock-folder-popup context menus, sorting and grouping live in
+//! `app_dock_folder_popup.rs`.
 
 use windows::Win32::Foundation::POINT;
 use windows::Win32::System::SystemInformation::GetTickCount;

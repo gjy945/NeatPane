@@ -1,8 +1,8 @@
 //! Port of the legacy `src/app/app_scene_render.cpp`.
 //!
-//! Static desktop scene composition and the dynamic overlay pass. Popup and
-//! Lua-panel layers land together with their subsystems; the layers ported so
-//! far are desktop icons, widgets, the dock, dragged items and the marquee.
+//! Static desktop scene composition and the dynamic overlay pass: desktop
+//! icons, widgets, the Dock, popups, drag previews, dragged items, marquee
+//! and page navigation overlays.
 
 use windows::Win32::Foundation::{POINT, RECT};
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
@@ -297,14 +297,14 @@ impl DesktopApp {
             return;
         }
 
-        let open_popup_widget = self.get_open_popup_widget().cloned();
-        let popup_widget_ptr = open_popup_widget
-            .as_ref()
-            .map(|widget| widget as *const DesktopWidget as *mut DesktopWidget);
-        let popup_target = popup_widget_ptr.is_some_and(|widget_ptr| {
-            self.widget_data_for_container(target_container)
-                .is_some_and(|data| std::ptr::eq(data, widget_ptr))
-        }) && target_slot.is_some()
+        let popup_target = self
+            .get_open_popup_widget()
+            .is_some_and(|widget| {
+                let widget_ptr = widget as *const DesktopWidget as *mut DesktopWidget;
+                self.widget_data_for_container(target_container)
+                    .is_some_and(|data| std::ptr::eq(data, widget_ptr))
+            })
+            && target_slot.is_some()
             && {
                 let popup_slot = self
                     .popup_drag_target_slot
@@ -336,23 +336,23 @@ impl DesktopApp {
 
         let mut clip_viewport = RECT::default();
         let mut popup_target_rect = RECT::default();
-        if let Some(instance_index) = target_instance {
+        if popup_target {
+            if let Some(open_widget) = self.get_open_popup_widget() {
+                let popup = self.get_collection_popup_rect(open_widget);
+                popup_target_rect = popup;
+                clip_viewport = popup_drag_rules::expand_insertion_clip_horizontally(
+                    Self::get_collection_popup_content_rect(popup),
+                    popup,
+                    COLLECTION_POPUP_GAP_X / 2 + 2,
+                );
+            }
+        } else if let Some(instance_index) = target_instance {
             if !group_entry_target {
                 let body_rect = self.widget_instances[instance_index]
                     .widget_container_ref()
                     .map(crate::widgets::widget_base::WidgetContainer::body_rect)
                     .unwrap_or_default();
-                if popup_target {
-                    if let Some(open_widget) = open_popup_widget.as_ref() {
-                        let popup = self.get_collection_popup_rect(open_widget);
-                        popup_target_rect = popup;
-                        clip_viewport = popup_drag_rules::expand_insertion_clip_horizontally(
-                            Self::get_collection_popup_content_rect(popup),
-                            popup,
-                            COLLECTION_POPUP_GAP_X / 2 + 2,
-                        );
-                    }
-                } else if target_widget_type == Some(DesktopWidgetType::Collection)
+                if target_widget_type == Some(DesktopWidgetType::Collection)
                     && !target_widget_data.is_some_and(|data| {
                         // SAFETY: widget data lives in the app-owned model.
                         unsafe { (*data).scroll_container_mode }
@@ -567,6 +567,40 @@ impl DesktopApp {
         unsafe { self.draw_drop_preview_layer(context, hidden_mode, true) };
     }
 
+    /// Draws the open popup when it belongs to the surface being rendered.
+    ///
+    /// # Safety
+    /// `context` must be the frame's live D2D device context.
+    pub(crate) unsafe fn draw_popup_overlay_if_on_surface(
+        &mut self,
+        context: &ID2D1DeviceContext,
+        hidden_mode: bool,
+    ) {
+        let popup_belongs_to_current_surface = if self.rendering_floating_dock {
+            self.popup_anchored_to_dock && self.floating_dock_visible
+        } else {
+            !(self.popup_anchored_to_dock && self.floating_dock_desktop_copy_suppressed)
+        };
+        if popup_belongs_to_current_surface
+            && (!hidden_mode || self.is_open_popup_retained())
+            && self.get_open_popup_widget().is_some()
+        {
+            let suppress_popup_hover = self.suppress_desktop_widget_drag_targets();
+            let saved_mouse_point = self.last_mouse_point;
+            if suppress_popup_hover {
+                self.last_mouse_point = POINT {
+                    x: i32::MIN,
+                    y: i32::MIN,
+                };
+            }
+            // SAFETY: drawing onto the frame's live D2D context.
+            unsafe { self.draw_collection_popup(context, true) };
+            if suppress_popup_hover {
+                self.last_mouse_point = saved_mouse_point;
+            }
+        }
+    }
+
     pub(crate) unsafe fn draw_dynamic_overlays(
         &mut self,
         context: &ID2D1DeviceContext,
@@ -622,7 +656,46 @@ impl DesktopApp {
             let marquee_rect = self.marquee_rect;
             let fill = color(0.39, 0.66, 1.0, 0.20);
             let stroke = color(0.25, 0.55, 0.95, 0.75);
-            if marquee_rect.right > marquee_rect.left && marquee_rect.bottom > marquee_rect.top {
+            if self.marquee_dock_folder_popup || self.marquee_widget_index < self.widgets.len() {
+                let viewport = self.get_marquee_viewport_rect();
+                let popup_marquee = self.marquee_dock_folder_popup
+                    || (self.popup_widget_index < self.widgets.len()
+                        && self.marquee_widget_index == self.popup_widget_index);
+                let previous_transform = if popup_marquee {
+                    self.begin_popup_animation_transform(context, self.popup_rect)
+                } else {
+                    None
+                };
+                let clip = D2D_RECT_F {
+                    left: viewport.left as f32,
+                    top: viewport.top as f32,
+                    right: viewport.right as f32,
+                    bottom: viewport.bottom as f32,
+                };
+                // SAFETY: paired with `PopAxisAlignedClip` below.
+                unsafe {
+                    context.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE)
+                };
+                if marquee_rect.right > marquee_rect.left
+                    && marquee_rect.bottom > marquee_rect.top
+                {
+                    self.draw_d2d_rounded_rectangle_impl(
+                        context,
+                        marquee_rect,
+                        0.0,
+                        fill,
+                        stroke,
+                    );
+                }
+                // SAFETY: matches the push above.
+                unsafe { context.PopAxisAlignedClip() };
+                if let Some(previous) = previous_transform {
+                    // SAFETY: restores the transform captured above.
+                    unsafe { context.SetTransform(&previous) };
+                }
+            } else if marquee_rect.right > marquee_rect.left
+                && marquee_rect.bottom > marquee_rect.top
+            {
                 self.draw_d2d_rounded_rectangle_impl(
                     context,
                     marquee_rect,

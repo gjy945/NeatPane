@@ -1,7 +1,7 @@
 //! Port of the legacy `src/app/app_grid_drag.cpp` grid-geometry half.
 //!
-//! Monitor work-area rebuild, page dimensions and icon spacing. The drag
-//! planning half is ported alongside the drag session modules.
+//! Monitor work-area rebuild, page dimensions and icon spacing. Drag planning
+//! is implemented alongside the drag session modules.
 
 use windows::Win32::Foundation::{LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::EnumDisplayMonitors;

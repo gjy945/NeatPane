@@ -1,5 +1,5 @@
-//! Port of the legacy `src/app/app_pointer_context.cpp` (page navigation and
-//! shared pointer helpers; the context-menu half lands with the menu modules).
+//! Port of the legacy `src/app/app_pointer_context.cpp`: page navigation,
+//! shared pointer helpers and context-menu dispatch.
 
 use windows::Win32::Foundation::{POINT, RECT};
 
@@ -352,6 +352,42 @@ impl DesktopApp {
         // A hover-only widget stays visible while any context menu opened from
         // its frame, contents, tabs, or collection popup is active.
         let popup_occludes_point = self.is_point_occluded_by_open_popup(point);
+        if self.dock_folder_popup_open && popup_occludes_point {
+            let popup = self.get_collection_popup_rect(&self.dock_folder_popup_widget);
+            if pt_in_rect(&popup, point) {
+                let content = Self::get_collection_popup_content_rect(popup);
+                let entry_count = self.dock_folder_popup_widget.folder_entries.len();
+                for index in 0..entry_count {
+                    let mut item_rect = self.get_collection_popup_item_rect(popup, index);
+                    item_rect.top = item_rect.top.max(content.top);
+                    item_rect.bottom = item_rect.bottom.min(content.bottom);
+                    if item_rect.bottom <= item_rect.top || !pt_in_rect(&item_rect, point) {
+                        continue;
+                    }
+                    self.clear_selection();
+                    if !self.dock_folder_popup_widget.folder_entries[index].selected {
+                        for entry in &mut self.dock_folder_popup_widget.folder_entries {
+                            entry.selected = false;
+                        }
+                        self.dock_folder_popup_widget.folder_entries[index].selected = true;
+                    }
+                    if !self.hwnd.0.is_null() {
+                        // SAFETY: plain invalidation of the overlay window.
+                        unsafe {
+                            let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
+                                Some(self.hwnd),
+                                None,
+                                false,
+                            );
+                        }
+                    }
+                    self.show_dock_folder_popup_context_menu(screen_point, Some(index));
+                    return;
+                }
+                self.show_dock_folder_popup_context_menu(screen_point, None);
+                return;
+            }
+        }
         let mut context_widget_index: Option<usize> = None;
         if self.popup_widget_index < self.widgets.len() && popup_occludes_point {
             context_widget_index = Some(self.popup_widget_index);

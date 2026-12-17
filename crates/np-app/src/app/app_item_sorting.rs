@@ -359,8 +359,16 @@ impl crate::app::desktop_app::DesktopApp {
                 }
             }
         }
-        // The dock folder popup stores its own `folderEntries` copy in the
-        // legacy app; it is refreshed here once the dock popup suite lands.
+        if self.dock_folder_popup_open {
+            for entry in &mut self.dock_folder_popup_widget.folder_entries {
+                entry.is_cut = false;
+                if !entry.full_path.is_empty()
+                    && clip_cut_paths.contains(&to_upper_invariant(&entry.full_path))
+                {
+                    entry.is_cut = true;
+                }
+            }
+        }
     }
 }
 

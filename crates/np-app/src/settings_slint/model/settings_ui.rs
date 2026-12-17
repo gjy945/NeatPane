@@ -659,6 +659,10 @@ pub(crate) fn handle_item_action(
     value: f32,
     text: &SharedString,
 ) {
+    if id.starts_with("we.set.") || id.starts_with("we.combo.") {
+        super::handle_widget_editor_select(ui, ctx, id, value.round() as i32);
+        return;
+    }
     if is_switch_item(ctx, id) || is_select_item(ctx, id) {
         update_item_view(ctx, id, Some(value), "");
     }

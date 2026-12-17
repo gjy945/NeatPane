@@ -6,7 +6,7 @@
 import { Theme } from "theme.slint";
 import {
     SettingCard, CategoryRule, WidgetEntry, WidgetTab, BackupEntry, FolderEntry, LocalFileEntry,
-    WallpaperItem
+    WallpaperItem, WidgetEditorRow
 } from "models.slint";
 import { AppButton, ToastView, ConfirmOverlay, SelectOverlay, Dropdown } from "components.slint";
 
@@ -18,6 +18,7 @@ import { PluginSettingsPage } from "pages/plugin_settings.slint";
 import { BackupSettingsPage } from "pages/backup_settings.slint";
 import { AboutPage } from "pages/about_page.slint";
 import { WallpaperLibraryPage } from "pages/wallpaper_library.slint";
+import { WidgetEditorPage } from "pages/widget_editor.slint";
 
 import { Palette } from "std-widgets.slint";
 
@@ -146,6 +147,10 @@ export component MainWindow inherits Window {
     in property <[string]> legacy-widgets;
     in property <[WidgetTab]> widget-tabs;
     in-out property <int> widget-filter: 0;
+    in property <bool> widget-editor-visible: false;
+    in property <string> widget-editor-name: "";
+    in property <string> widget-editor-error: "";
+    in property <[WidgetEditorRow]> widget-editor-rows;
     in property <[BackupEntry]> backup-entries;
     in property <[BackupEntry]> layout-backups;
     in property <[BackupEntry]> full-backups;
@@ -256,6 +261,9 @@ export component MainWindow inherits Window {
     callback widget-filter-changed(int);
     callback widget-action(string, string, string);
     callback widget-migrate-all();
+    callback widget-editor-back();
+    callback widget-editor-reset-defaults();
+    callback widget-editor-row-action(string, int, string, float, string);
 
     // ── 备份与迁移 ──────────────────────────────────────────────────────
     callback backup-create(string);
@@ -612,6 +620,18 @@ export component MainWindow inherits Window {
 
                 Rectangle { horizontal-stretch: 1; }
             }
+        }
+    }
+
+    // ── 组件编辑器 ──────────────────────────────────────────────────────
+    if root.widget-editor-visible : WidgetEditorPage {
+        widget-name: root.widget-editor-name;
+        error-text: root.widget-editor-error;
+        rows: root.widget-editor-rows;
+        back => { root.widget-editor-back(); }
+        reset-defaults => { root.widget-editor-reset-defaults(); }
+        row-action(key, index, action, value, text) => {
+            root.widget-editor-row-action(key, index, action, value, text);
         }
     }
 

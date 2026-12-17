@@ -508,6 +508,147 @@ impl DesktopApp {
         }
     }
 
+    /// Selects the captured drag source list for a group drop, rebuilding it
+    /// when the session does not belong to `origin`.
+    fn select_group_drag_source_list(
+        &self,
+        source_items: &[crate::core::item::ItemPtr],
+        origin: ContainerPtr,
+    ) -> DragSourceList {
+        let session = self.drag_session.source_list();
+        if !session.is_empty() && self.drag_session.source() == Some(origin) {
+            session.clone()
+        } else {
+            self.build_drag_source_list_full(source_items, origin)
+        }
+    }
+
+    /// Appends every landing to the end of the target group's children.
+    fn force_append_group_preview(&self, preview: &mut DropPreviewList) {
+        let Some(target_widget) = preview.target_widget else {
+            return;
+        };
+        // SAFETY: widget data lives in the app-owned model.
+        let insert_index = unsafe { (*target_widget).child_widget_ids.len() };
+        preview.insert_index = insert_index;
+        for (index, landing) in preview.landings.iter_mut().enumerate() {
+            landing.insert_index = insert_index + index;
+        }
+    }
+
+    /// Legacy `CollectionGroup::OnItemsDropped`.
+    pub(crate) fn execute_collection_group_drop_impl(
+        &mut self,
+        source_items: &[crate::core::item::ItemPtr],
+        origin: ContainerPtr,
+        target: ContainerPtr,
+        target_slot: *mut crate::core::slot::Slot,
+        region: crate::core::slot::HitRegion,
+        mods: i32,
+        force_append: bool,
+    ) {
+        let source_list = self.select_group_drag_source_list(source_items, origin);
+        let point = self.drag_session.current_point();
+        let mut preview = self.build_drop_preview_list_full(
+            &source_list,
+            target,
+            if target_slot.is_null() {
+                None
+            } else {
+                Some(target_slot)
+            },
+            region,
+            mods,
+            point,
+        );
+        if force_append {
+            self.force_append_group_preview(&mut preview);
+        }
+        self.execute_drop_pipeline_full(&source_list, &preview, None);
+    }
+
+    /// Legacy `FileGroup::OnItemsDropped` label branch.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn execute_file_group_drop_impl(
+        &mut self,
+        source_items: &[crate::core::item::ItemPtr],
+        origin: ContainerPtr,
+        target: ContainerPtr,
+        target_slot: *mut crate::core::slot::Slot,
+        region: crate::core::slot::HitRegion,
+        mods: i32,
+        force_append_labels: bool,
+    ) {
+        let source_list = self.select_group_drag_source_list(source_items, origin);
+        let point = self.drag_session.current_point();
+        let mut preview = self.build_drop_preview_list_full(
+            &source_list,
+            target,
+            if target_slot.is_null() {
+                None
+            } else {
+                Some(target_slot)
+            },
+            region,
+            mods,
+            point,
+        );
+        if force_append_labels {
+            self.force_append_group_preview(&mut preview);
+        }
+        self.execute_drop_pipeline_full(&source_list, &preview, None);
+    }
+
+    /// Legacy `FileGroup::OnItemsDropped` hosted-source branch.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn execute_file_group_hosted_drop_impl(
+        &mut self,
+        source_items: &[crate::core::item::ItemPtr],
+        origin: ContainerPtr,
+        group: ContainerPtr,
+        target_slot: *mut crate::core::slot::Slot,
+        region: crate::core::slot::HitRegion,
+        mods: i32,
+        search_active: bool,
+    ) {
+        let Some(group_data) = self.widget_data_for_container(group) else {
+            return;
+        };
+        let Some(group_index) = self.widget_index_for_data_ptr(group_data) else {
+            return;
+        };
+        let Some(instance_index) = self.widget_instance_index_for_data(group_index) else {
+            return;
+        };
+        let group_ptr = match &*self.widget_instances[instance_index] {
+            WidgetInstance::FileGroup(group) => group as *const crate::widgets::file_group::FileGroup,
+            _ => return,
+        };
+        // SAFETY: the FileGroup lives in the app-owned widget instances.
+        let (scope, hosted_target) = match unsafe { &*group_ptr }.create_hosted_scope_with_target()
+        {
+            Some(value) => value,
+            None => return,
+        };
+        let source_list = self.select_group_drag_source_list(source_items, origin);
+        let point = self.drag_session.current_point();
+        let preview = self.build_drop_preview_list_full(
+            &source_list,
+            hosted_target,
+            if search_active || target_slot.is_null() {
+                None
+            } else {
+                Some(target_slot)
+            },
+            region,
+            mods,
+            point,
+        );
+        // The scope must end before execution, which may rebuild containers.
+        drop(scope);
+        self.execute_drop_pipeline_full(&source_list, &preview, None);
+    }
+
     /// Legacy `ExecuteDropPipeline`.
     pub(crate) fn execute_drop_pipeline_full(
         &mut self,
@@ -963,6 +1104,24 @@ impl DesktopApp {
             let Some(target_container) = preview.target_container else {
                 return false;
             };
+            if self.is_dock_folder_popup_container(target_container) {
+                let mut indices = source_member_indices(source_list);
+                if indices.is_empty() {
+                    indices = self
+                        .dock_folder_popup_widget
+                        .folder_entries
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, entry)| entry.selected)
+                        .map(|(index, _)| index)
+                        .collect();
+                }
+                if let Some(container) = self.dock_folder_popup_container.as_mut() {
+                    container.reorder_members(&indices, preview.insert_index);
+                }
+                self.commit_dock_folder_popup_state_to_source();
+                return true;
+            }
             let Some(target_instance) =
                 self.widget_instance_index_for_container(target_container)
             else {
@@ -1071,7 +1230,9 @@ impl DesktopApp {
                 // SAFETY: reads the system tick counter.
                 self.pending_landing_cache.tick = unsafe { GetTickCount() };
                 self.reload_items_with_layout(false);
-                // The dock folder popup refresh lands with the dock suite.
+                if self.dock_folder_popup_open {
+                    self.refresh_dock_folder_popup();
+                }
             } else {
                 self.pending_landing_cache.clear();
             }
@@ -1098,7 +1259,9 @@ impl DesktopApp {
                     app.remove_desktop_keys_from_widgets(&desktop_keys);
                 }
                 app.reload_items_with_layout(false);
-                // The dock folder popup refresh lands with the dock suite.
+                if app.dock_folder_popup_open {
+                    app.refresh_dock_folder_popup();
+                }
             }
             if let Some(completion) = completion_slot.borrow_mut().take() {
                 completion(app, succeeded);
@@ -1175,6 +1338,8 @@ impl DesktopApp {
                 self.invalidate_after_drop(false);
             }
         }
-        // The dock folder popup refresh lands with the dock suite.
+        if self.dock_folder_popup_open {
+            self.refresh_dock_folder_popup();
+        }
     }
 }

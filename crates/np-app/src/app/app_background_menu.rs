@@ -1,8 +1,8 @@
 //! Port of the legacy `app_background_menu.cpp` module: grid adjustment and
 //! desktop-background context menus.
 //!
-//! The component-preview flyout opens from the add-widget menu rows; the Lua
-//! runtime preview engine is wired once the Lua runtime port lands.
+//! The component-preview flyout opens from the add-widget menu rows through
+//! the Lua component preview scene.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};

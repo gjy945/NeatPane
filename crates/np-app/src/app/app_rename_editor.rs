@@ -223,6 +223,47 @@ impl DesktopApp {
         }
     }
 
+    /// Legacy `BeginRenameDockFolderPopupEntry`.
+    pub(crate) fn begin_rename_dock_folder_popup_entry(&mut self, member_index: usize) {
+        if !self.rename_edit.is_invalid()
+            || !self.dock_folder_popup_open
+            || member_index >= self.dock_folder_popup_widget.folder_entries.len()
+        {
+            return;
+        }
+
+        self.clear_selection();
+        for entry in &mut self.dock_folder_popup_widget.folder_entries {
+            entry.selected = false;
+        }
+        self.dock_folder_popup_widget.folder_entries[member_index].selected = true;
+        self.rename_commit_pending = false;
+        self.rename_controller.begin_dock_folder_entry(member_index);
+
+        let popup = self.get_collection_popup_rect(&self.dock_folder_popup_widget);
+        let item_rect = self.get_collection_popup_item_rect(popup, member_index);
+        let mut rect = self.get_item_text_rect(item_rect, true);
+        if is_rect_empty_rect(&rect) {
+            self.rename_controller.reset();
+            return;
+        }
+        inflate_rect(&mut rect, 2, 2);
+
+        let style = WS_POPUP.0
+            | WS_VISIBLE.0
+            | ES_AUTOVSCROLL as u32
+            | (ES_MULTILINE | ES_CENTER | ES_WANTRETURN) as u32;
+        let rename_scale = self.get_item_layout_scale(item_rect);
+        let font_px = (self.item_font_size * rename_scale).round() as i32;
+        let margin_px = (6.0 * rename_scale).round() as i32;
+        let entry = &self.dock_folder_popup_widget.folder_entries[member_index];
+        let text = entry.name.clone();
+        let selection_end = rename_initial_selection_end(&entry.name, entry.is_directory);
+        if !self.create_rename_edit(rect, &text, style, font_px, margin_px, selection_end) {
+            return;
+        }
+    }
+
     /// Legacy `BeginDockAnchoredRename`.
     pub(crate) fn begin_dock_anchored_rename(
         &mut self,

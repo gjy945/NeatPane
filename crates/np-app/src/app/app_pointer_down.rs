@@ -1,5 +1,5 @@
-//! Port of the legacy `src/app/app_pointer_down.cpp` (desktop, widget and dock
-//! press handling; popup/Lua layers land with their subsystems).
+//! Port of the legacy `src/app/app_pointer_down.cpp`: desktop, widget and dock
+//! press handling, including popup and Lua layers.
 
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{LPARAM, POINT, RECT, WPARAM};
@@ -165,6 +165,7 @@ impl DesktopApp {
         let point_dock = self.get_dock_container_at_point(pt);
         let point_in_dock = point_dock.is_some();
         let mut pressed_dock_collection_widget_index = usize::MAX;
+        let mut pressed_open_popup_folder_toggle = false;
         if let Some(dock) = point_dock {
             // SAFETY: the container lives in the runtime tree.
             let dock_ref = unsafe { &mut *dock };
@@ -179,6 +180,19 @@ impl DesktopApp {
                     pressed_dock_collection_widget_index =
                         self.find_widget_index_by_id(&self.dock_entries[entry_index].reference)
                             .unwrap_or(usize::MAX);
+                }
+                if entry_index < self.dock_entries.len()
+                    && self.is_folder_dock_entry(&self.dock_entries[entry_index])
+                {
+                    let entry = &self.dock_entries[entry_index];
+                    let source_id = format!(
+                        "{}:{}",
+                        entry.entry_type as i32,
+                        crate::utils::to_upper_invariant(&entry.reference)
+                    );
+                    pressed_open_popup_folder_toggle = self.is_collection_popup_interactive()
+                        && self.dock_folder_popup_open
+                        && self.dock_folder_popup_source_id == source_id;
                 }
             }
         }
@@ -235,6 +249,11 @@ impl DesktopApp {
                 self.close_collection_popup(true);
                 collection_popup_closed_by_pointer_down = true;
             }
+        } else if self.is_collection_popup_interactive() && self.dock_folder_popup_open {
+            let popup = self.get_collection_popup_rect(&self.dock_folder_popup_widget);
+            if !pt_in_rect(&popup, pt) && !pressed_open_popup_folder_toggle {
+                self.close_collection_popup(true);
+            }
         }
 
         if self.handle_page_nav_click(pt) {
@@ -243,6 +262,122 @@ impl DesktopApp {
 
         const MK_CONTROL: u32 = 0x0008;
         let ctrl = (wp.0 as u32 & MK_CONTROL) != 0;
+
+        // A press inside the Dock folder popup selects its entry, opens the
+        // sort menu or starts a marquee instead of reaching the widget below.
+        if self.is_collection_popup_interactive()
+            && self.dock_folder_popup_open
+            && !pressed_open_popup_folder_toggle
+        {
+            let popup = self.get_collection_popup_rect(&self.dock_folder_popup_widget);
+            if pt_in_rect(&popup, pt) {
+                let sort_button = Self::get_dock_folder_popup_sort_button_rect(popup);
+                if pt_in_rect(&sort_button, pt) {
+                    self.mouse_down = false;
+                    self.mouse_down_hit = None;
+                    self.marquee_active = false;
+                    self.marquee_dock_folder_popup = false;
+                    let mut screen_point = pt;
+                    // SAFETY: converts the press point into screen coordinates.
+                    unsafe {
+                        let _ = windows::Win32::Graphics::Gdi::ClientToScreen(
+                            self.hwnd,
+                            &mut screen_point,
+                        );
+                    }
+                    self.show_dock_folder_popup_sort_menu(screen_point);
+                    return;
+                }
+
+                let content = Self::get_collection_popup_content_rect(popup);
+                let entry_count = self.dock_folder_popup_widget.folder_entries.len();
+                let mut clicked_popup_item = false;
+                for index in 0..entry_count {
+                    let mut item_rect = self.get_collection_popup_item_rect(popup, index);
+                    item_rect.top = item_rect.top.max(content.top);
+                    item_rect.bottom = item_rect.bottom.min(content.bottom);
+                    if item_rect.bottom <= item_rect.top || !pt_in_rect(&item_rect, pt) {
+                        continue;
+                    }
+                    self.clear_selection();
+                    if ctrl {
+                        let entry = &mut self.dock_folder_popup_widget.folder_entries[index];
+                        entry.selected = !entry.selected;
+                    } else if !self.dock_folder_popup_widget.folder_entries[index].selected {
+                        for entry in &mut self.dock_folder_popup_widget.folder_entries {
+                            entry.selected = false;
+                        }
+                        self.dock_folder_popup_widget.folder_entries[index].selected = true;
+                    }
+                    let container_ptr = self.dock_folder_popup_container_ptr;
+                    let app_host = self.self_ptr.get() as *mut dyn crate::core::item::ItemRenderHost;
+                    let entry_ptr = &mut self.dock_folder_popup_widget.folder_entries[index]
+                        as *mut crate::types::FolderEntry;
+                    let mut icon = Box::new(crate::core::item::FolderEntryIcon::new(
+                        entry_ptr,
+                        if container_ptr.is_null() {
+                            None
+                        } else {
+                            Some(container_ptr)
+                        },
+                        if app_host.is_null() {
+                            None
+                        } else {
+                            Some(app_host)
+                        },
+                    ));
+                    icon.set_bounds(item_rect);
+                    self.mouse_down_hit = Some(&mut *icon as *mut crate::core::item::FolderEntryIcon
+                        as *mut dyn crate::core::item::Item);
+                    self.mouse_down_hit_container = if container_ptr.is_null() {
+                        None
+                    } else {
+                        Some(container_ptr)
+                    };
+                    self.popup_mouse_down_item = Some(icon);
+                    clicked_popup_item = true;
+                    break;
+                }
+                let start_popup_marquee = crate::collection_popup_layout::allows_marquee_start(
+                    true,
+                    clicked_popup_item,
+                    false,
+                );
+                if !clicked_popup_item && !ctrl {
+                    for entry in &mut self.dock_folder_popup_widget.folder_entries {
+                        entry.selected = false;
+                    }
+                }
+                self.dock_folder_popup_marquee_initial_selection.clear();
+                if start_popup_marquee {
+                    self.dock_folder_popup_marquee_initial_selection.reserve(entry_count);
+                    for entry in &self.dock_folder_popup_widget.folder_entries {
+                        self.dock_folder_popup_marquee_initial_selection
+                            .push(entry.selected);
+                    }
+                    self.mouse_down_hit = None;
+                }
+                self.marquee_widget_index = usize::MAX;
+                self.marquee_dock_folder_popup = start_popup_marquee;
+                self.marquee_initial_scroll_offset = self.popup_scroll_offset;
+                self.mouse_down_widget_index = usize::MAX;
+                // SAFETY: captures the pointer stream for the press.
+                unsafe {
+                    let _ = SetCapture(interaction_capture_hwnd);
+                }
+                if !self.hwnd.0.is_null() {
+                    // SAFETY: plain invalidation of the overlay window.
+                    unsafe {
+                        let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
+                            Some(self.hwnd),
+                            None,
+                            false,
+                        );
+                    }
+                }
+                return;
+            }
+        }
 
         // A press inside an interactive popup selects its item instead of the
         // widget target underneath.

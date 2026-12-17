@@ -902,8 +902,7 @@ impl DesktopApp {
 
     /// Legacy `TryActivateDockPopupFromMenuPointerPress`.
     ///
-    /// The Dock-folder popup branch lands with the Dock popup suite; collection
-    /// entries are live.
+    /// Handles both collection entries and Dock folder popup entries.
     pub(crate) unsafe fn try_activate_dock_popup_from_menu_pointer_press(
         &mut self,
         desktop_point: POINT,
@@ -943,29 +942,43 @@ impl DesktopApp {
         if !collection_entry && !folder_entry {
             return false;
         }
-        if folder_entry && !collection_entry {
-            // Dock folder popups are ported with the Dock popup suite.
-            return false;
+        if collection_entry {
+            let Some(collection_widget_index) = self.find_widget_index_by_id(&entry.reference) else {
+                return false;
+            };
+            if collection_widget_index >= self.widgets.len() {
+                return false;
+            }
+            self.dismiss_active_context_menu_for_popup_transition();
+            if suppress_pointer_release {
+                self.dock_suppress_click_release_entry = entry_index;
+            }
+            if self.is_collection_popup_interactive()
+                && self.popup_widget_index == collection_widget_index
+            {
+                self.close_collection_popup(true);
+            } else {
+                self.open_collection_popup_at(collection_widget_index, desktop_point);
+            }
+            return true;
         }
 
-        let Some(collection_widget_index) = self.find_widget_index_by_id(&entry.reference) else {
-            return false;
-        };
-        if collection_widget_index >= self.widgets.len() {
-            return false;
-        }
-
+        let source_id = format!(
+            "{}:{}",
+            entry.entry_type as i32,
+            crate::utils::to_upper_invariant(&entry.reference)
+        );
         self.dismiss_active_context_menu_for_popup_transition();
         if suppress_pointer_release {
             self.dock_suppress_click_release_entry = entry_index;
         }
-
         if self.is_collection_popup_interactive()
-            && self.popup_widget_index == collection_widget_index
+            && self.dock_folder_popup_open
+            && self.dock_folder_popup_source_id == source_id
         {
             self.close_collection_popup(true);
         } else {
-            self.open_collection_popup_at(collection_widget_index, desktop_point);
+            self.open_dock_folder_popup_at(entry_index, desktop_point);
         }
         true
     }
