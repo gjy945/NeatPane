@@ -490,6 +490,15 @@ export component SettingItemView inherits Rectangle {
             vertical-alignment: center;
             overflow: elide;
         }
+
+        if item.kind == 9 : TextField {
+            width: item.control-width > 0 ? item.control-width * 1px : 260px;
+            min-field-width: item.control-width > 0 ? item.control-width * 1px : 260px;
+            text: item.text;
+            placeholder: "未配置";
+            enabled: item.enabled;
+            edited(v) => { root.changed(root.item.id, 0.0, v); }
+        }
     }
 }
 

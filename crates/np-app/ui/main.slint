@@ -161,6 +161,10 @@ export component MainWindow inherits Window {
     in-out property <string> wp-search: "";
     in-out property <[string]> wp-categories;
     in-out property <int> wp-category-index: 0;
+    in-out property <[string]> online-providers;
+    in-out property <int> online-provider-index: 0;
+    in-out property <[string]> online-sorts;
+    in-out property <int> online-sort-index: 0;
     in property <bool> wp-store-mode: false;
     in property <bool> wp-we-mode: false;
     in property <bool> wp-is-local: true;
@@ -211,6 +215,8 @@ export component MainWindow inherits Window {
     callback wp-source-changed(int);
     callback wp-search-changed(string);
     callback wp-category-changed(int);
+    callback wp-provider-changed(int);
+    callback wp-sort-changed(int);
     callback wp-load-more();
     callback wp-card-action(int, int);
     callback wp-delete(int);
@@ -497,6 +503,10 @@ export component MainWindow inherits Window {
             search <=> root.wp-search;
             categories <=> root.wp-categories;
             category-index <=> root.wp-category-index;
+            online-providers <=> root.online-providers;
+            online-provider-index <=> root.online-provider-index;
+            online-sorts <=> root.online-sorts;
+            online-sort-index <=> root.online-sort-index;
             store-mode: root.wp-store-mode;
             we-mode: root.wp-we-mode;
             is-local: root.wp-is-local;
@@ -509,6 +519,8 @@ export component MainWindow inherits Window {
             source-changed(v) => { root.wp-source-changed(v); }
             search-changed(v) => { root.wp-search-changed(v); }
             category-changed(v) => { root.wp-category-changed(v); }
+            provider-changed(v) => { root.wp-provider-changed(v); }
+            sort-changed(v) => { root.wp-sort-changed(v); }
             load-more => { root.wp-load-more(); }
             card-action(idx, kind) => { root.wp-card-action(idx, kind); }
             remove(idx) => { root.wp-delete(idx); }
@@ -613,6 +625,10 @@ export component MainWindow inherits Window {
             Dropdown.open = false;
             if source == "library.category" {
                 root.wp-category-changed(index);
+            } else if source == "library.provider" {
+                root.wp-provider-changed(index);
+            } else if source == "library.sort" {
+                root.wp-sort-changed(index);
             } else {
                 root.item-action(source, index * 1.0, "");
             }

@@ -10,9 +10,9 @@ use std::sync::Mutex;
 
 use windows::core::PCWSTR;
 use windows::Win32::Networking::WinHttp::{
-    WinHttpCloseHandle, WinHttpConnect, WinHttpCrackUrl, WinHttpOpen, WinHttpOpenRequest,
+    WinHttpCloseHandle, WinHttpConnect, WinHttpCrackUrl, WinHttpOpenRequest,
     WinHttpQueryDataAvailable, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
-    WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_FLAG_SECURE,
+    WINHTTP_FLAG_SECURE,
     WINHTTP_INTERNET_SCHEME_HTTPS, WINHTTP_OPEN_REQUEST_FLAGS, URL_COMPONENTS,
 };
 
@@ -175,16 +175,9 @@ fn download(url: &str) -> Option<PathBuf> {
 }
 
 fn http_get(url: &str) -> Option<Vec<u8>> {
-    let agent = wide("NeatPane/1.0");
-    let session = unsafe {
-        WinHttpOpen(
-            PCWSTR(agent.as_ptr()),
-            WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-            PCWSTR::null(),
-            PCWSTR::null(),
-            0,
-        )
-    };
+    let agent = wide("NeatPane/1.0 (https://github.com/gjy945/NeatPane)");
+    let session =
+        crate::wallpaper::sucrose_store_wallpaper_source::winhttp_open_session(&agent);
     if session.is_null() {
         return None;
     }

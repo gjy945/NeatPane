@@ -331,6 +331,8 @@ fn wire_callbacks(ui: &MainWindow, ctx: &Rc<UiContext>) {
     wire1!(on_theme_mode_changed, i32, model::handle_theme_mode_changed);
     wire1!(on_wp_search_changed, slint::SharedString, model::handle_wp_search);
     wire1!(on_wp_category_changed, i32, model::handle_wp_category);
+    wire1!(on_wp_provider_changed, i32, model::handle_wp_provider);
+    wire1!(on_wp_sort_changed, i32, model::handle_wp_sort);
     wire0!(on_wp_load_more, model::handle_wp_load_more);
     wire0!(on_wp_add_folder, model::handle_wp_add_folder);
     wire0!(on_wp_add_file, model::handle_wp_add_file);

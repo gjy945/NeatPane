@@ -52,6 +52,10 @@ use crate::wallpaper::local_folder_wallpaper_source::LocalFolderWallpaperSource;
 use crate::wallpaper::set_desktop_wallpaper::{
     get_system_desktop_wallpaper, set_system_desktop_wallpaper,
 };
+use crate::wallpaper::online_wallpaper_sources::{
+    download_direct, is_direct_store_id, meta_json, query_page, result_event_json, OnlineConfig,
+    OnlineQuery,
+};
 use crate::wallpaper::sucrose_store_wallpaper_source::SucroseStoreWallpaperSource;
 use crate::wallpaper::thumbnail_cache_service::{
     compute_thumbnail_cache_key, get_default_thumbnail_cache_directory, ThumbnailCacheService,
@@ -1628,7 +1632,126 @@ impl SettingsWindow {
             }),
         );
 
-        // ── store.apply ───────────────────────────────────────────────
+        // ── online.meta / online.config / online.config.save ──────────
+        ui.register_command(
+            "online.meta",
+            Box::new(move |_args| {
+                let path = get_data_file_path("NeatPane.onlineWallpapers.json")
+                    .to_string_lossy()
+                    .into_owned();
+                meta_json(&OnlineConfig::load(&path))
+            }),
+        );
+        ui.register_command(
+            "online.config",
+            Box::new(move |_args| {
+                let path = get_data_file_path("NeatPane.onlineWallpapers.json")
+                    .to_string_lossy()
+                    .into_owned();
+                OnlineConfig::load(&path).to_json()
+            }),
+        );
+        ui.register_command(
+            "online.config.save",
+            Box::new(move |args| {
+                let key = args
+                    .find("key")
+                    .filter(|value| value.is_string())
+                    .map(|value| value.string.clone())
+                    .unwrap_or_default();
+                let value = args
+                    .find("value")
+                    .filter(|value| value.is_string())
+                    .map(|value| value.string.clone())
+                    .unwrap_or_default();
+                let path = get_data_file_path("NeatPane.onlineWallpapers.json")
+                    .to_string_lossy()
+                    .into_owned();
+                let mut config = OnlineConfig::load(&path);
+                match key.as_str() {
+                    "wallhaven" => config.wallhaven_key = value,
+                    "unsplash" => config.unsplash_key = value,
+                    "pexels" => config.pexels_key = value,
+                    _ => return json_str("unknown key"),
+                }
+                config.save(&path);
+                config.to_json()
+            }),
+        );
+
+        // ── online.query ──────────────────────────────────────────────
+        ui.register_command(
+            "online.query",
+            Box::new(move |args| {
+                let settings = unsafe { &mut *this };
+                let text = |key: &str| {
+                    args.find(key)
+                        .filter(|value| value.is_string())
+                        .map(|value| value.string.clone())
+                        .unwrap_or_default()
+                };
+                let provider = text("provider");
+                let provider = if provider.is_empty() {
+                    "sucrose".to_owned()
+                } else {
+                    provider
+                };
+                let seq = args
+                    .find("seq")
+                    .filter(|value| value.is_number())
+                    .map(|value| value.number.max(0.0) as u64)
+                    .unwrap_or(0);
+                let page = args
+                    .find("page")
+                    .filter(|value| value.is_number())
+                    .map(|value| value.number as i32)
+                    .unwrap_or(1)
+                    .max(1);
+                let force = args
+                    .find("force")
+                    .is_some_and(|value| value.is_boolean() && value.boolean);
+                let query = OnlineQuery {
+                    provider: provider.clone(),
+                    search: text("search"),
+                    category: text("category"),
+                    sort: text("sort"),
+                    page,
+                    force,
+                };
+                let path = get_data_file_path("NeatPane.onlineWallpapers.json")
+                    .to_string_lossy()
+                    .into_owned();
+                let config = OnlineConfig::load(&path);
+                let sucrose = if provider == "sucrose" {
+                    Some(settings.ensure_store_source())
+                } else {
+                    None
+                };
+                let closing = settings.settings_closing_.clone();
+                let hwnd_raw = settings.hwnd_.0 as isize;
+                thread::spawn(move || {
+                    if closing.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    let result = query_page(&provider, &query, &config, sucrose);
+                    if closing.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    if !result.error.is_empty() {
+                        write_diagnostic_log_entry(
+                            &format!("[online] query failed provider={} err={}", provider, result.error),
+                            DiagnosticLogLevel::Warning,
+                        );
+                    }
+                    let payload = result_event_json(seq, &provider, &result);
+                    let hwnd = HWND(hwnd_raw as *mut c_void);
+                    post_settings_event(hwnd, "online.result", payload);
+                });
+                "{}".to_owned()
+            }),
+        );
+
+        // ── store.apply ───────────────────────────────────────────────        // ── store.apply ───────────────────────────────────────────────
         ui.register_command(
             "store.apply",
             Box::new(move |args| {
@@ -1644,6 +1767,70 @@ impl SettingsWindow {
                 let (Some(dir), Some(media)) = (dir, media) else {
                     return json_str("missing dir/media");
                 };
+                if is_direct_store_id(&dir) {
+                    let closing = settings.settings_closing_.clone();
+                    let hwnd_raw = settings.hwnd_.0 as isize;
+                    let download_dir = get_data_directory_path()
+                        .join("Store")
+                        .join("wallpapers")
+                        .to_string_lossy()
+                        .into_owned();
+                    thread::spawn(move || {
+                        if closing.load(Ordering::SeqCst) {
+                            return;
+                        }
+                        let hwnd = HWND(hwnd_raw as *mut c_void);
+                        let session_key = format!("{dir}|{media}");
+                        let key = session_key.clone();
+                        let last_percent = Arc::new(std::sync::atomic::AtomicI32::new(-1));
+                        let local = download_direct(
+                            &dir,
+                            &media,
+                            &download_dir,
+                            Some(&move |received: usize, total: usize| {
+                                let percent = if total > 0 {
+                                    ((received as f64 / total as f64) * 100.0) as i32
+                                } else {
+                                    -2
+                                };
+                                if last_percent.swap(percent, Ordering::Relaxed) == percent {
+                                    return;
+                                }
+                                post_settings_event(
+                                    hwnd,
+                                    "store.progress",
+                                    format!(
+                                        "{{\"key\":{},\"received\":{},\"total\":{}}}",
+                                        json_str(&key),
+                                        received,
+                                        total
+                                    ),
+                                );
+                            }),
+                        );
+                        if closing.load(Ordering::SeqCst) {
+                            return;
+                        }
+                        if local.is_empty() {
+                            post_settings_event(
+                                hwnd,
+                                "store.applyFailed",
+                                format!("{{\"key\":{}}}", json_str(&session_key)),
+                            );
+                            return;
+                        }
+                        post_settings_event(
+                            hwnd,
+                            "store.downloaded",
+                            format!(
+                                "{{\"key\":{},\"path\":{}}}",
+                                json_str(&session_key),
+                                json_str(&local)
+                            ),
+                        );
+                    });
+                    return "{}".to_owned();
+                }
                 let source = settings.ensure_store_source();
                 let closing = settings.settings_closing_.clone();
                 let hwnd_raw = settings.hwnd_.0 as isize;

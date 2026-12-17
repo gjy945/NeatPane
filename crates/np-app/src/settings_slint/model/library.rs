@@ -67,6 +67,199 @@ pub(crate) fn refresh_folders(ui: &MainWindow, ctx: &Rc<UiContext>) {
     });
 }
 
+pub(crate) fn load_online_meta(ui: &MainWindow, ctx: &Rc<UiContext>) {
+    request(ui, ctx, "online.meta", "{}", |ui, ctx, result| {
+        let Ok(data) = result else { return };
+        let providers: Vec<(String, String)> = data
+            .find("providers")
+            .map(|list| {
+                list.array
+                    .iter()
+                    .map(|p| (jstr(p, "id"), jstr(p, "name")))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if providers.is_empty() {
+            return;
+        }
+        let current_id = ctx.state.borrow().library.online_provider.clone();
+        let provider_index = providers
+            .iter()
+            .position(|(id, _)| id == &current_id)
+            .unwrap_or(0) as i32;
+        let resolved_id = providers[provider_index as usize].0.clone();
+        {
+            let mut state = ctx.state.borrow_mut();
+            state.online_meta = data;
+            state.library.online_providers = providers.clone();
+            state.library.online_provider = resolved_id;
+        }
+        ui.set_online_providers(ModelRc::new(VecModel::from(
+            providers
+                .iter()
+                .map(|(_, name)| SharedString::from(name.clone()))
+                .collect::<Vec<_>>(),
+        )));
+        ui.set_online_provider_index(provider_index);
+        apply_provider_meta(ui, ctx);
+    });
+}
+
+fn provider_meta<'a>(meta: &'a JsonValue, provider: &str) -> Option<&'a JsonValue> {
+    meta.find("providers")
+        .map(|list| list.array.iter())
+        .into_iter()
+        .flatten()
+        .find(|p| jstr(p, "id") == provider)
+}
+
+fn category_ui_labels(library: &LibraryState) -> Vec<SharedString> {
+    let mut list = vec![SharedString::from("全部分类")];
+    for (index, id) in library.categories.iter().enumerate() {
+        let label = library
+            .category_labels
+            .get(index)
+            .cloned()
+            .filter(|label| !label.is_empty())
+            .unwrap_or_else(|| cat_zh(id));
+        list.push(SharedString::from(label));
+    }
+    list
+}
+
+fn category_ui_index(library: &LibraryState) -> i32 {
+    if library.category.is_empty() {
+        0
+    } else {
+        library
+            .categories
+            .iter()
+            .position(|value| value == &library.category)
+            .map(|index| index as i32 + 1)
+            .unwrap_or(0)
+    }
+}
+
+fn apply_provider_meta(ui: &MainWindow, ctx: &Rc<UiContext>) {
+    let (sorts, categories, category_labels) = {
+        let state = ctx.state.borrow();
+        let meta = &state.online_meta;
+        let provider = provider_meta(meta, &state.library.online_provider);
+        let sorts: Vec<(String, String)> = provider
+            .and_then(|p| p.find("sorts"))
+            .map(|list| {
+                list.array
+                    .iter()
+                    .map(|s| (jstr(s, "id"), jstr(s, "label")))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let meta_categories: Vec<(String, String)> = provider
+            .and_then(|p| p.find("categories"))
+            .map(|list| {
+                list.array
+                    .iter()
+                    .map(|c| (jstr(c, "id"), jstr(c, "label")))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if state.library.online_provider == "sucrose" {
+            // Sucrose categories arrive with query results.
+            (
+                sorts,
+                state.library.categories.clone(),
+                state.library.category_labels.clone(),
+            )
+        } else {
+            (
+                sorts,
+                meta_categories.iter().map(|(id, _)| id.clone()).collect(),
+                meta_categories.iter().map(|(_, label)| label.clone()).collect(),
+            )
+        }
+    };
+    let (sort_labels, sort_index, cat_labels, cat_index) = {
+        let mut state = ctx.state.borrow_mut();
+        state.library.online_sorts = sorts.clone();
+        if !sorts.iter().any(|(id, _)| id == &state.library.online_sort) {
+            state.library.online_sort =
+                sorts.first().map(|(id, _)| id.clone()).unwrap_or_default();
+        }
+        let sort_index = sorts
+            .iter()
+            .position(|(id, _)| id == &state.library.online_sort)
+            .unwrap_or(0) as i32;
+        state.library.online_sort_index = sort_index;
+        state.library.categories = categories.clone();
+        state.library.category_labels = category_labels.clone();
+        if !state.library.category.is_empty()
+            && !state.library.categories.contains(&state.library.category)
+        {
+            state.library.category.clear();
+        }
+        (
+            sorts
+                .iter()
+                .map(|(_, label)| SharedString::from(label.clone()))
+                .collect::<Vec<_>>(),
+            sort_index,
+            category_ui_labels(&state.library),
+            category_ui_index(&state.library),
+        )
+    };
+    ui.set_online_sorts(ModelRc::new(VecModel::from(sort_labels)));
+    ui.set_online_sort_index(sort_index);
+    ui.set_wp_categories(ModelRc::new(VecModel::from(cat_labels)));
+    ui.set_wp_category_index(cat_index);
+}
+
+pub(crate) fn handle_wp_provider(ui: &MainWindow, ctx: &Rc<UiContext>, index: i32) {
+    let provider = {
+        let mut state = ctx.state.borrow_mut();
+        let Some((id, _)) = state.library.online_providers.get(index.max(0) as usize).cloned()
+        else {
+            return;
+        };
+        if state.library.online_provider == id && state.library.categories.is_empty() {
+            // Still refresh filters if the meta request just completed.
+        }
+        state.library.online_provider = id;
+        state.library.online_sort.clear();
+        state.library.category.clear();
+        state.library.categories.clear();
+        state.library.category_labels.clear();
+        state.library.online_sorts.clear();
+        state.library.online_sort_index = 0;
+        state.library.source == 2
+    };
+    ui.set_online_provider_index(index);
+    apply_provider_meta(ui, ctx);
+    if provider {
+        load_library(ui, ctx, true);
+    }
+}
+
+pub(crate) fn handle_wp_sort(ui: &MainWindow, ctx: &Rc<UiContext>, index: i32) {
+    let (changed, source) = {
+        let mut state = ctx.state.borrow_mut();
+        let Some((id, _)) = state.library.online_sorts.get(index.max(0) as usize).cloned()
+        else {
+            return;
+        };
+        let changed = state.library.online_sort != id;
+        state.library.online_sort = id;
+        state.library.online_sort_index = index.max(0);
+        (changed, state.library.source)
+    };
+    if !changed {
+        return;
+    }
+    ui.set_online_sort_index(index.max(0));
+    if source == 2 {
+        load_library(ui, ctx, true);
+    }
+}
+
 pub(crate) fn handle_cols_changed(ui: &MainWindow, ctx: &Rc<UiContext>, cols: i32) {
     let cols = cols.max(1);
     {
@@ -250,11 +443,10 @@ pub(crate) fn handle_wp_refresh_store(ui: &MainWindow, ctx: &Rc<UiContext>) {
             let mut state = ctx.state.borrow_mut();
             state.library.downloaded_store_ids.clear();
             state.library.downloads_loaded = false;
+            state.library.online_force_refresh = true;
             state.library.seq += 1;
         }
-        request(ui, ctx, "store.load", "{\"force\":true}", |_ui, _ctx, _| {});
-        ui.set_grid_loading(true);
-        ui.set_grid_state(SharedString::from("正在刷新壁纸目录…"));
+        load_library(ui, ctx, true);
         return;
     }
     {
@@ -603,6 +795,10 @@ pub(crate) fn load_library(ui: &MainWindow, ctx: &Rc<UiContext>, reset: bool) {
             state.library.count = 0;
             state.library.thumb_queue.clear();
             state.library.cached_decode_queue.clear();
+            if state.library.source == 2 {
+                state.library.seq += 1;
+                state.library.store_page = 1;
+            }
         }
         state.library.loading = true;
         let lib = &state.library;
@@ -636,10 +832,30 @@ pub(crate) fn load_library(ui: &MainWindow, ctx: &Rc<UiContext>, reset: bool) {
     }
     if source == 2 {
         ensure_store_preload(ui, ctx);
+        let (provider, sort, page, force) = {
+            let mut state = ctx.state.borrow_mut();
+            let force = state.library.online_force_refresh;
+            state.library.online_force_refresh = false;
+            (
+                state.library.online_provider.clone(),
+                state.library.online_sort.clone(),
+                state.library.store_page.max(1),
+                force,
+            )
+        };
+        let args = format!(
+            "{{\"seq\":{seq},\"provider\":\"{}\",\"sort\":\"{}\",\"category\":\"{}\",\"search\":\"{}\",\"page\":{page},\"limit\":{PAGE_SIZE},\"force\":{}}}",
+            crate::utils::json_escape_utf8(&provider),
+            crate::utils::json_escape_utf8(&sort),
+            crate::utils::json_escape_utf8(&category),
+            crate::utils::json_escape_utf8(&search),
+            crate::utils::json_escape_utf8(if force { "true" } else { "false" }),
+        );
+        request(ui, ctx, "online.query", &args, |_ui, _ctx, _| {});
+        return;
     }
     let source_name = match source {
         1 => "we",
-        2 => "store",
         _ => "local",
     };
     let args = format!(
@@ -706,30 +922,12 @@ pub(crate) fn load_library(ui: &MainWindow, ctx: &Rc<UiContext>, reset: bool) {
 
         let categories = {
             let state = ctx.state.borrow();
-            let mut list = vec![SharedString::from("全部分类")];
-            list.extend(
-                state
-                    .library
-                    .categories
-                    .iter()
-                    .map(|value| SharedString::from(cat_zh(value))),
-            );
-            list
+            category_ui_labels(&state.library)
         };
         let (category_index, cell_count, category) = {
             let state = ctx.state.borrow();
             (
-                if state.library.category.is_empty() {
-                    0
-                } else {
-                    state
-                        .library
-                        .categories
-                        .iter()
-                        .position(|value| value == &state.library.category)
-                        .map(|index| index as i32 + 1)
-                        .unwrap_or(0)
-                },
+                category_ui_index(&state.library),
                 state.library.cells.len(),
                 state.library.category.clone(),
             )
@@ -763,28 +961,33 @@ pub(crate) fn load_library(ui: &MainWindow, ctx: &Rc<UiContext>, reset: bool) {
 }
 
 fn ensure_store_preload(ui: &MainWindow, ctx: &Rc<UiContext>) {
-    let (downloads_loaded, store_requested) = {
-        let state = ctx.state.borrow();
-        (
-            state.library.downloads_loaded,
-            state.library.store_requested,
-        )
-    };
+    let downloads_loaded = ctx.state.borrow().library.downloads_loaded;
     if !downloads_loaded {
-        {
-            ctx.state.borrow_mut().library.downloads_loaded = true;
-        }
+        ctx.state.borrow_mut().library.downloads_loaded = true;
         request(ui, ctx, "store.downloads", "{}", |ui, ctx, result| {
             if let Ok(data) = result {
                 let ids = parse_downloaded_ids(&data);
-                ctx.state.borrow_mut().library.downloaded_store_ids = ids;
-                load_library(ui, ctx, true);
+                let changed = {
+                    let mut state = ctx.state.borrow_mut();
+                    state.library.downloaded_store_ids = ids;
+                    let known = state.library.downloaded_store_ids.clone();
+                    let mut changed = Vec::new();
+                    for (position, cell) in state.library.cells.iter_mut().enumerate() {
+                        if known.contains(&cell.store_id) && !cell.downloaded {
+                            cell.downloaded = true;
+                            cell.action = "已下载".to_owned();
+                            cell.kind = 3;
+                            changed.push(position);
+                        }
+                    }
+                    changed
+                };
+                for position in changed {
+                    refresh_card_row(ctx, position);
+                }
+                let _ = ui;
             }
         });
-    }
-    if !store_requested {
-        ctx.state.borrow_mut().library.store_requested = true;
-        request(ui, ctx, "store.load", "{}", |_ui, _ctx, _| {});
     }
 }
 
@@ -939,11 +1142,19 @@ fn make_list_cell(state: &super::UiState, source: i32, item: &JsonValue) -> Card
         } else {
             ("下载并应用".to_owned(), 1)
         };
+        let sub = {
+            let custom = jstr(item, "sub");
+            if custom.is_empty() {
+                cat_zh(&category)
+            } else {
+                custom
+            }
+        };
         CardCell {
             idx: index,
             title,
             badge,
-            sub: cat_zh(&category),
+            sub,
             action,
             kind,
             in_use: false,
@@ -1333,6 +1544,124 @@ fn empty_item() -> WallpaperItem {
 
 // ── 事件 ─────────────────────────────────────────────────────────────────
 
+fn handle_online_result(ui: &MainWindow, ctx: &Rc<UiContext>, data: &JsonValue) {
+    let seq = jnum(data, "seq") as u64;
+    let provider = jstr(data, "provider");
+    let error = jstr(data, "error");
+    {
+        let state = ctx.state.borrow();
+        if state.library.source != 2 || state.library.seq != seq {
+            return;
+        }
+    }
+    if !error.is_empty() {
+        let empty = {
+            let mut state = ctx.state.borrow_mut();
+            state.library.loading = false;
+            state.library.scanning = false;
+            state.library.cells.is_empty()
+        };
+        ui.set_grid_loading(false);
+        if empty {
+            ui.set_wp_count(0);
+            ui.set_wp_scanning(false);
+            ui.set_grid_state(SharedString::from(format!("⚠ {error}")));
+        } else {
+            super::toast(ui, &format!("⚠ {error}"));
+        }
+        push_library_model(ui, ctx);
+        return;
+    }
+    if provider == "sucrose" {
+        let mut updated_categories = None;
+        if let Some(cats) = data.find("categories") {
+            if !cats.array.is_empty() {
+                let ids: Vec<String> = cats
+                    .array
+                    .iter()
+                    .map(|c| jstr(c, "id"))
+                    .filter(|id| !id.is_empty())
+                    .collect();
+                let labels: Vec<String> = cats
+                    .array
+                    .iter()
+                    .map(|c| {
+                        let id = jstr(c, "id");
+                        let label = jstr(c, "label");
+                        if label.is_empty() {
+                            cat_zh(&id)
+                        } else {
+                            label
+                        }
+                    })
+                    .collect();
+                let mut state = ctx.state.borrow_mut();
+                state.library.categories = ids;
+                state.library.category_labels = labels;
+                if !state.library.category.is_empty()
+                    && !state.library.categories.contains(&state.library.category)
+                {
+                    state.library.category.clear();
+                }
+                updated_categories = Some((
+                    category_ui_labels(&state.library),
+                    category_ui_index(&state.library),
+                ));
+            }
+        }
+        if let Some((labels, index)) = updated_categories {
+            ui.set_wp_categories(ModelRc::new(VecModel::from(labels)));
+            ui.set_wp_category_index(index);
+        }
+    }
+    let items = data
+        .find("items")
+        .map(|value| value.array.clone())
+        .unwrap_or_default();
+    let new_cells: Vec<CardCell> = {
+        let state = ctx.state.borrow();
+        let downloaded_ids = state.library.downloaded_store_ids.clone();
+        let mut cells = Vec::with_capacity(items.len());
+        for item in &items {
+            let mut cell = make_list_cell(&state, 2, item);
+            if downloaded_ids.contains(&cell.store_id) {
+                cell.downloaded = true;
+                cell.action = "已下载".to_owned();
+                cell.kind = 3;
+            }
+            cells.push(cell);
+        }
+        cells
+    };
+    let (count, empty) = {
+        let mut state = ctx.state.borrow_mut();
+        state.library.loading = false;
+        state.library.scanning = false;
+        let base = state.library.cells.len() as i32;
+        for (offset, mut cell) in new_cells.into_iter().enumerate() {
+            cell.idx = base + offset as i32;
+            state.library.cells.push(cell);
+        }
+        let loaded = state.library.cells.len() as i32;
+        let total = jnum(data, "count") as i32;
+        let has_more = jbool(data, "hasMore");
+        state.library.count = if has_more { total.max(loaded) } else { loaded };
+        state.library.offset = loaded;
+        state.library.store_page += 1;
+        (state.library.count, state.library.cells.is_empty())
+    };
+    ui.set_wp_count(count);
+    ui.set_wp_scanning(false);
+    ui.set_grid_loading(false);
+    ui.set_grid_state(SharedString::from(if empty {
+        "暂无匹配的在线壁纸"
+    } else {
+        ""
+    }));
+    refresh_library_thumbs(ui, ctx);
+    push_library_model(ui, ctx);
+}
+
 pub(crate) fn on_library_event(ui: &MainWindow, ctx: &Rc<UiContext>, name: &str, data: &JsonValue) {
     match name {
         "scan.done" => {
@@ -1360,6 +1689,9 @@ pub(crate) fn on_library_event(ui: &MainWindow, ctx: &Rc<UiContext>, name: &str,
                     }
                 });
             }
+        }
+        "online.result" => {
+            handle_online_result(ui, ctx, data);
         }
         "steamPath.saved" => {
             super::toast(ui, "Steam 目录已保存，正在启动 Wallpaper Engine…");

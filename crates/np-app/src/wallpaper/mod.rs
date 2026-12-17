@@ -4,6 +4,7 @@ pub mod dynamic_wallpaper_host;
 pub mod folder_scan_rules;
 pub mod local_folder_wallpaper_source;
 pub mod set_desktop_wallpaper;
+pub mod online_wallpaper_sources;
 pub mod sucrose_store_wallpaper_source;
 pub mod video_wallpaper_player;
 pub mod web_wallpaper_host;

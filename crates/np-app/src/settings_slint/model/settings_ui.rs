@@ -416,7 +416,36 @@ fn build_wallpaper(state: &UiState, registry: &mut Registry) -> Vec<SettingCard>
     );
     rule_card.hint_tone = 0;
 
-    vec![control, performance, rule_card]
+    let online_card = push_setting_card(
+        registry,
+        "在线壁纸来源",
+        "API Key 仅保存在本地",
+        vec![
+            note(
+                "在线壁纸来源：Sucrose Store（Taiizor/Store，MIT）、Wallhaven、Unsplash、Pexels、Wikimedia Commons。Wikimedia 请按卡片标注的作者与许可使用；Unsplash / Pexels 请遵守各自 API 条款。",
+            ),
+            text_input(
+                "online.key.wallhaven",
+                "Wallhaven API Key",
+                &state.online_wallhaven_key,
+                "可选，不填也可使用（仅 SFW）；免费申请 wallhaven.cc/developers",
+            ),
+            text_input(
+                "online.key.unsplash",
+                "Unsplash Access Key",
+                &state.online_unsplash_key,
+                "使用 Unsplash 来源时必填；免费申请 unsplash.com/developers",
+            ),
+            text_input(
+                "online.key.pexels",
+                "Pexels API Key",
+                &state.online_pexels_key,
+                "使用 Pexels 来源时必填；免费申请 pexels.com/api",
+            ),
+        ],
+    );
+
+    vec![control, performance, rule_card, online_card]
 }
 
 fn build_about(settings: &JsonValue, registry: &mut Registry) -> Vec<SettingCard> {
@@ -538,6 +567,13 @@ pub(crate) fn button(id: &str, label: &str, text: &str, danger: bool) -> Setting
     item
 }
 
+pub(crate) fn text_input(id: &str, label: &str, value: &str, hint: &str) -> SettingItem {
+    let mut item = base(id, 9, label);
+    item.text = SharedString::from(value);
+    item.hint = SharedString::from(hint);
+    item
+}
+
 pub(crate) fn note(text: &str) -> SettingItem {
     let mut item = base("", 5, "");
     item.text = SharedString::from(text);
@@ -571,7 +607,7 @@ pub(crate) fn refresh_wallpaper_state(ui: &MainWindow, ctx: &Rc<UiContext>) {
     });
 }
 
-fn rebuild_wallpaper_cards(ui: &MainWindow, ctx: &Rc<UiContext>) {
+pub(crate) fn rebuild_wallpaper_cards(ui: &MainWindow, ctx: &Rc<UiContext>) {
     let (cards, locs) = {
         let state = ctx.state.borrow();
         let mut registry = Registry::default();
@@ -627,7 +663,7 @@ pub(crate) fn handle_item_action(
     ctx: &Rc<UiContext>,
     id: &str,
     value: f32,
-    _text: &SharedString,
+    text: &SharedString,
 ) {
     if is_switch_item(ctx, id) || is_select_item(ctx, id) {
         update_item_view(ctx, id, Some(value), "");
@@ -726,6 +762,38 @@ pub(crate) fn handle_item_action(
             .borrow_mut()
             .pending_slider
             .replace((id.to_owned(), value));
+        return;
+    }
+
+    if let Some(key) = id.strip_prefix("online.key.") {
+        let typed = text.to_string();
+        {
+            let mut state = ctx.state.borrow_mut();
+            match key {
+                "wallhaven" => state.online_wallhaven_key = typed.clone(),
+                "unsplash" => state.online_unsplash_key = typed.clone(),
+                "pexels" => state.online_pexels_key = typed.clone(),
+                _ => {}
+            }
+        }
+        let args = format!(
+            "{{\"key\":\"{}\",\"value\":\"{}\"}}",
+            crate::utils::json_escape_utf8(key),
+            crate::utils::json_escape_utf8(&typed)
+        );
+        request(ui, ctx, "online.config.save", &args, |ui, ctx, result| {
+            match result {
+                Ok(data) => {
+                    let mut state = ctx.state.borrow_mut();
+                    state.online_wallhaven_key = jstr(&data, "wallhaven");
+                    state.online_unsplash_key = jstr(&data, "unsplash");
+                    state.online_pexels_key = jstr(&data, "pexels");
+                    drop(state);
+                    super::load_online_meta(ui, ctx);
+                }
+                Err(error) => super::toast(ui, &format!("⚠ {error}")),
+            }
+        });
         return;
     }
 

@@ -199,6 +199,10 @@ export component WallpaperLibraryPage inherits Rectangle {
     in-out property <string> search: "";
     in-out property <[string]> categories;
     in-out property <int> category-index: 0;
+    in-out property <[string]> online-providers;
+    in-out property <int> online-provider-index: 0;
+    in-out property <[string]> online-sorts;
+    in-out property <int> online-sort-index: 0;
     in property <bool> store-mode: false;
     in property <bool> we-mode: false;
     in property <bool> is-local: true;
@@ -212,6 +216,8 @@ export component WallpaperLibraryPage inherits Rectangle {
     callback source-changed(int);
     callback search-changed(string);
     callback category-changed(int);
+    callback provider-changed(int);
+    callback sort-changed(int);
     callback load-more();
     callback card-action(int, int);
     callback remove(int);
@@ -280,13 +286,6 @@ export component WallpaperLibraryPage inherits Rectangle {
                 }
             }
 
-            if root.store-mode : SelectField {
-                field-width: 150px;
-                options: root.categories;
-                current-index: root.category-index;
-                source: "library.category";
-            }
-
             TextField {
                 width: 200px;
                 min-field-width: 200px;
@@ -315,6 +314,46 @@ export component WallpaperLibraryPage inherits Rectangle {
                 font-size: 12px;
                 vertical-alignment: center;
             }
+        }
+
+        // ── 在线来源 / 排序筛选 ─────────────────────────────────────
+        if root.store-mode : HorizontalLayout {
+            spacing: 10px;
+            cross-axis-alignment: center;
+
+            Text {
+                text: "来源";
+                color: Theme.text-2;
+                font-size: 12px;
+                vertical-alignment: center;
+            }
+            SelectField {
+                field-width: 170px;
+                options: root.online-providers;
+                current-index: root.online-provider-index;
+                source: "library.provider";
+                enabled: root.online-providers.length > 0;
+            }
+            Text {
+                text: "排序";
+                color: Theme.text-2;
+                font-size: 12px;
+                vertical-alignment: center;
+            }
+            SelectField {
+                field-width: 170px;
+                options: root.online-sorts;
+                current-index: root.online-sort-index;
+                source: "library.sort";
+                enabled: root.online-sorts.length > 0;
+            }
+            if root.categories.length > 1 : SelectField {
+                field-width: 140px;
+                options: root.categories;
+                current-index: root.category-index;
+                source: "library.category";
+            }
+            Rectangle { horizontal-stretch: 1; }
         }
 
         // ── 本地壁纸目录 ────────────────────────────────────────────

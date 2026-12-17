@@ -14,6 +14,7 @@ use windows::Win32::Networking::WinHttp::{
     WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryDataAvailable,
     WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
     WinHttpSetTimeouts, INTERNET_DEFAULT_HTTPS_PORT, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+    WINHTTP_ACCESS_TYPE_NAMED_PROXY,
     WINHTTP_FLAG_SECURE, WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_QUERY_FLAG_NUMBER,
     WINHTTP_QUERY_STATUS_CODE,
 };
@@ -78,6 +79,126 @@ fn close_handle(handle: *mut core::ffi::c_void) {
     }
 }
 
+/// Reads the per-user WinINet proxy (Clash / v2rayN / system proxy) so
+/// WinHTTP follows the same route as the user's browser.
+fn system_proxy_server() -> Option<String> {
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ,
+        REG_VALUE_TYPE,
+    };
+    unsafe {
+        let mut key = HKEY::default();
+        let subkey: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\0"
+            .encode_utf16()
+            .collect();
+        if RegOpenKeyExW(HKEY_CURRENT_USER, PCWSTR(subkey.as_ptr()), Some(0), KEY_READ, &mut key)
+            .is_err()
+        {
+            return None;
+        }
+        let mut value_type = REG_VALUE_TYPE::default();
+        let mut enabled_data = [0u8; 4];
+        let mut enabled_size = 4u32;
+        let enable_name: Vec<u16> = "ProxyEnable\0".encode_utf16().collect();
+        let enabled = RegQueryValueExW(
+            key,
+            PCWSTR(enable_name.as_ptr()),
+            None,
+            Some(&mut value_type),
+            Some(enabled_data.as_mut_ptr()),
+            Some(&mut enabled_size),
+        )
+        .is_ok()
+            && u32::from_le_bytes(enabled_data) != 0;
+        let mut result = None;
+        if enabled {
+            let proxy_name: Vec<u16> = "ProxyServer\0".encode_utf16().collect();
+            let mut size = 0u32;
+            if RegQueryValueExW(
+                key,
+                PCWSTR(proxy_name.as_ptr()),
+                None,
+                Some(&mut value_type),
+                None,
+                Some(&mut size),
+            )
+            .is_ok()
+                && size > 2
+            {
+                let mut buffer = vec![0u16; (size as usize).div_ceil(2)];
+                let mut bytes = size;
+                if RegQueryValueExW(
+                    key,
+                    PCWSTR(proxy_name.as_ptr()),
+                    None,
+                    Some(&mut value_type),
+                    Some(buffer.as_mut_ptr() as *mut u8),
+                    Some(&mut bytes),
+                )
+                .is_ok()
+                {
+                    let len = (bytes as usize / 2)
+                        .saturating_sub(1)
+                        .min(buffer.len());
+                    let text = String::from_utf16_lossy(&buffer[..len]);
+                    let chosen = if text.contains('=') {
+                        text.split(';')
+                            .find_map(|part| {
+                                let (scheme, addr) = part.split_once('=')?;
+                                scheme
+                                    .trim()
+                                    .eq_ignore_ascii_case("https")
+                                    .then(|| addr.trim().to_owned())
+                            })
+                            .or_else(|| {
+                                text.split(';').next().and_then(|part| {
+                                    part.split_once('=').map(|(_, addr)| addr.trim().to_owned())
+                                })
+                            })
+                    } else {
+                        Some(text.trim().to_owned())
+                    };
+                    if let Some(addr) = chosen {
+                        let addr = addr
+                            .trim()
+                            .trim_start_matches("https://")
+                            .trim_start_matches("http://")
+                            .trim_end_matches('/')
+                            .to_owned();
+                        if !addr.is_empty() {
+                            result = Some(addr);
+                        }
+                    }
+                }
+            }
+        }
+        let _ = RegCloseKey(key);
+        result
+    }
+}
+
+/// Opens a WinHTTP session configured with the system user proxy when present.
+pub(crate) fn winhttp_open_session(agent_wide: &[u16]) -> *mut core::ffi::c_void {
+    let proxy = system_proxy_server();
+    let proxy_wide = proxy.as_ref().map(|value| wide_cstr_body(value));
+    let (access, proxy_ptr) = match proxy_wide.as_ref() {
+        Some(buffer) => (
+            WINHTTP_ACCESS_TYPE_NAMED_PROXY,
+            PCWSTR(buffer.as_ptr()),
+        ),
+        None => (WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, PCWSTR::null()),
+    };
+    unsafe {
+        WinHttpOpen(
+            PCWSTR(agent_wide.as_ptr()),
+            access,
+            proxy_ptr,
+            PCWSTR::null(),
+            0,
+        )
+    }
+}
+
 fn wide_cstr_body(value: &str) -> Vec<u16> {
     let mut buffer: Vec<u16> = value
         .encode_utf16()
@@ -97,6 +218,21 @@ fn http_download(
     accept: Option<&str>,
     progress: Option<&dyn Fn(usize, usize)>,
 ) -> bool {
+    match accept {
+        Some(value) => http_get(url, &[("Accept", value)], out, error, progress),
+        None => http_get(url, &[], out, error, progress),
+    }
+}
+
+/// Shared WinHTTP GET helper for online wallpaper providers.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn http_get(
+    url: &str,
+    headers_in: &[(&str, &str)],
+    out: &mut Vec<u8>,
+    error: Option<&mut String>,
+    progress: Option<&dyn Fn(usize, usize)>,
+) -> bool {
     // Split host/path.
     let (host, path) = {
         let prefix = if url.starts_with("https://") {
@@ -113,16 +249,8 @@ fn http_download(
             None => (rest.to_string(), "/".to_string()),
         }
     };
-    let agent = wide_cstr_body("NeatPane WallpaperStore/1.0");
-    let session = unsafe {
-        WinHttpOpen(
-            PCWSTR(agent.as_ptr()),
-            WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-            PCWSTR::null(),
-            PCWSTR::null(),
-            0,
-        )
-    };
+    let agent = wide_cstr_body("NeatPane/1.0 (https://github.com/gjy945/NeatPane)");
+    let session = winhttp_open_session(&agent);
     if session.is_null() {
         if let Some(error) = error {
             *error = "WinHttpOpen failed".to_string();
@@ -169,16 +297,23 @@ fn http_download(
         }
         return false;
     }
-    let mut headers = String::from("User-Agent: NeatPane WallpaperStore/1.0\r\n");
-    if let Some(accept) = accept {
-        headers.push_str("Accept: ");
-        headers.push_str(accept);
+    let mut headers = String::new();
+    let has_user_agent = headers_in
+        .iter()
+        .any(|(name, _)| name.eq_ignore_ascii_case("user-agent"));
+    if !has_user_agent {
+        headers.push_str("User-Agent: NeatPane/1.0 (https://github.com/gjy945/NeatPane)\r\n");
+    }
+    for (name, value) in headers_in {
+        headers.push_str(name);
+        headers.push_str(": ");
+        headers.push_str(value);
         headers.push_str("\r\n");
     }
     // 注意：WinHttpSendRequest 的 headers 是「带显式长度」的切片，
     // 不能在末尾附加 NUL（否则服务器会收到非法请求头）。
     let headers_wide: Vec<u16> = headers.encode_utf16().collect();
-    let _ = unsafe {
+    if let Err(error_code) = unsafe {
         WinHttpSendRequest(
             request,
             Some(headers_wide.as_slice()),
@@ -187,7 +322,16 @@ fn http_download(
             0,
             0,
         )
-    };
+    } {
+        let last = unsafe { GetLastError() }.0;
+        close_handle(request);
+        close_handle(connection);
+        close_handle(session);
+        if let Some(error) = error {
+            *error = format!("WinHttpSendRequest failed: {error_code} (last error {last})");
+        }
+        return false;
+    }
     if let Err(error_code) = unsafe { WinHttpReceiveResponse(request, std::ptr::null_mut()) } {
         close_handle(request);
         close_handle(connection);

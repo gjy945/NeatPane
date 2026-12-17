@@ -67,6 +67,10 @@ pub(super) struct UiState {
     pub(super) host_languages: Vec<(String, String)>,
     pub(super) host_version: String,
     pub(super) wall_state: JsonValue,
+    pub(super) online_wallhaven_key: String,
+    pub(super) online_unsplash_key: String,
+    pub(super) online_pexels_key: String,
+    pub(super) online_meta: JsonValue,
     pub(super) status_playing: bool,
     pub(super) status_paused: bool,
     pub(super) rotation: JsonValue,
@@ -90,6 +94,14 @@ pub(super) struct LibraryState {
     pub(super) searches: [String; 4],
     pub(super) category: String,
     pub(super) categories: Vec<String>,
+    pub(super) category_labels: Vec<String>,
+    pub(super) online_provider: String,
+    pub(super) online_providers: Vec<(String, String)>,
+    pub(super) online_sorts: Vec<(String, String)>,
+    pub(super) online_sort: String,
+    pub(super) online_sort_index: i32,
+    pub(super) store_page: i32,
+    pub(super) online_force_refresh: bool,
     pub(super) offset: i32,
     pub(super) count: i32,
     pub(super) scanning: bool,
@@ -113,6 +125,14 @@ impl Default for LibraryState {
             searches: Default::default(),
             category: String::new(),
             categories: Vec::new(),
+            category_labels: Vec::new(),
+            online_provider: "sucrose".to_owned(),
+            online_providers: Vec::new(),
+            online_sorts: Vec::new(),
+            online_sort: String::new(),
+            online_sort_index: 0,
+            store_page: 1,
+            online_force_refresh: false,
             offset: 0,
             count: 0,
             scanning: false,
@@ -300,6 +320,18 @@ pub(super) fn boot(ui: &MainWindow, ctx: &Rc<UiContext>) {
             rebuild_settings(ui, ctx);
         } else {
             ui.set_grid_state(SharedString::from("⚠ 加载设置失败"));
+        }
+    });
+    request(ui, ctx, "online.config", "{}", |ui, ctx, result| {
+        if let Ok(data) = result {
+            {
+                let mut state = ctx.state.borrow_mut();
+                state.online_wallhaven_key = jstr(&data, "wallhaven");
+                state.online_unsplash_key = jstr(&data, "unsplash");
+                state.online_pexels_key = jstr(&data, "pexels");
+            }
+            rebuild_wallpaper_cards(ui, ctx);
+            load_online_meta(ui, ctx);
         }
     });
     refresh_wallpaper_state(ui, ctx);
