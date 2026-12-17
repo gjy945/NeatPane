@@ -675,6 +675,7 @@ pub struct DesktopApp {
     pub(crate) everything_search_cache_tick: u32,
     pub(crate) everything_search_cache_results: Vec<EverythingSearchResult>,
     pub(crate) everything_search_available: bool,
+    pub(crate) quick_search_hwnd: HWND,
 
     // ── Interaction / UI state used by the bootstrap ────────
     pub(crate) desktop_icons_hidden: bool,
@@ -1171,6 +1172,7 @@ impl DesktopApp {
             everything_search_cache_tick: 0,
             everything_search_cache_results: Vec::new(),
             everything_search_available: true,
+            quick_search_hwnd: HWND::default(),
             desktop_icons_hidden: false,
             desktop_backdrop_full_collection_pending: false,
             show_hidden_hint: false,
@@ -1670,6 +1672,7 @@ impl DesktopApp {
 
     /// Handles `WM_DESTROY`: persist the layout, drop the tray icon and quit.
     pub(crate) fn on_destroy(&mut self) {
+        self.close_quick_search();
         self.stop_shell_file_operation_worker();
         self.save_layout_slots();
         self.remove_tray_icon();
@@ -1689,6 +1692,7 @@ impl DesktopApp {
             return;
         }
         self.exit_requested = true;
+        self.close_quick_search();
         self.stop_icon_loader();
         unsafe { self.restore_explorer_icons() };
         if !self.hwnd.0.is_null()

@@ -1450,9 +1450,13 @@ impl DockContainer {
                     } else {
                         (candidate.left + candidate.right) / 2
                     };
-                    let axis_distance = (candidate_axis_center
-                        - if this.is_vertical() { pointer.y } else { pointer.x })
-                        .abs();
+                    let axis_distance = candidate_axis_center
+                        .saturating_sub(if this.is_vertical() {
+                            pointer.y
+                        } else {
+                            pointer.x
+                        })
+                        .saturating_abs();
                     let distance = Self::center_distance_squared(candidate, pointer);
                     if distance < nearest_distance {
                         nearest = *candidate;
@@ -1572,7 +1576,11 @@ impl DockContainer {
             (base_rect.left + base_rect.right) / 2
         };
         scale_for_axis_distance(
-            (base_center - if self.is_vertical() { pointer.y } else { pointer.x }) as f32,
+            base_center.saturating_sub(if self.is_vertical() {
+                pointer.y
+            } else {
+                pointer.x
+            }) as f32,
             self.item_pitch(),
         )
     }
@@ -1612,7 +1620,7 @@ impl DockContainer {
                     (candidate.left + candidate.right) / 2
                 };
                 scales.push(scale_for_axis_distance(
-                    (candidate_center - pointer_axis) as f32,
+                    candidate_center.saturating_sub(pointer_axis) as f32,
                     self.item_pitch(),
                 ));
             }
@@ -1629,7 +1637,11 @@ impl DockContainer {
             (base_rect.left + base_rect.right) / 2
         };
         axis_shift_for_distance(
-            base_center - if self.is_vertical() { pointer.y } else { pointer.x },
+            base_center.saturating_sub(if self.is_vertical() {
+                pointer.y
+            } else {
+                pointer.x
+            }),
             self.item_pitch(),
             self.item_icon_size(),
         )

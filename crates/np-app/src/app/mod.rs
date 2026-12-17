@@ -53,6 +53,7 @@ pub mod app_lua_panel;
 pub mod app_lua_panel_render;
 pub mod app_scroll_interaction;
 pub mod app_pointer_context;
+pub mod quick_search;
 pub mod app_pointer_down;
 pub mod app_pointer_move;
 pub mod app_pointer_release;
