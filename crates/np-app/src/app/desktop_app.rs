@@ -1398,10 +1398,163 @@ impl DesktopApp {
                 if unsafe { self.handle_dock_double_click(point, wparam, lparam) } {
                     return LRESULT(0);
                 }
-                if self.handle_collection_popup_double_click(point) {
+                if self.handle_collection_popup_double_click(point, wparam, lparam) {
                     return LRESULT(0);
                 }
-                unsafe { self.on_left_button_down(wparam, lparam) };
+                // Container member items: collection group labels, desktop
+                // icons and folder entries launch on a native double-click.
+                let mut launch_item_index: Option<usize> = None;
+                let mut open_collection_index: Option<usize> = None;
+                let mut open_folder_path = String::new();
+                for instance_index in (0..self.widget_instances.len()).rev() {
+                    let body_rect = match self.widget_instances[instance_index].widget_container_ref()
+                    {
+                        Some(container) => container.body_rect(),
+                        None => continue,
+                    };
+                    if body_rect.right <= body_rect.left
+                        || body_rect.bottom <= body_rect.top
+                        || point.x < body_rect.left
+                        || point.x >= body_rect.right
+                        || point.y < body_rect.top
+                        || point.y >= body_rect.bottom
+                    {
+                        continue;
+                    }
+                    let Some(ptr) = self.widget_instances[instance_index].container_ptr() else {
+                        continue;
+                    };
+                    // SAFETY: the container lives in the app-owned runtime tree.
+                    let slots = unsafe { (&mut *ptr).slots() };
+                    for slot in slots {
+                        let bounds = slot.bounds();
+                        if point.x < bounds.left
+                            || point.x >= bounds.right
+                            || point.y < bounds.top
+                            || point.y >= bounds.bottom
+                        {
+                            continue;
+                        }
+                        let Some(slot_item) = slot.item() else {
+                            continue;
+                        };
+                        // SAFETY: slot items are owned by the desktop model.
+                        let kind = unsafe { (*slot_item).kind() };
+                        match kind {
+                            crate::core::item::ItemKind::CollectionGroupEntry => {
+                                // SAFETY: kind was checked above.
+                                let entry = unsafe {
+                                    &*(slot_item
+                                        as *mut crate::widgets::collection_group::CollectionGroupEntryItem)
+                                };
+                                let collection_id = entry.collection_id();
+                                if let Some(index) = self.find_widget_index_by_id(&collection_id) {
+                                    open_collection_index = Some(index);
+                                }
+                            }
+                            crate::core::item::ItemKind::DesktopIcon => {
+                                // SAFETY: kind was checked above.
+                                let item_ptr = unsafe {
+                                    (*(slot_item as *mut crate::core::item::DesktopIcon))
+                                        .desktop_item()
+                                };
+                                if !item_ptr.is_null() {
+                                    // SAFETY: the desktop item belongs to the model.
+                                    let key = unsafe { (*item_ptr).layout_key.clone() };
+                                    if let Some(index) = self.find_item_index_by_key(&key) {
+                                        launch_item_index = Some(index);
+                                    }
+                                }
+                            }
+                            crate::core::item::ItemKind::FolderEntryIcon => {
+                                // SAFETY: kind was checked above.
+                                let entry = unsafe {
+                                    (*(slot_item as *mut crate::core::item::FolderEntryIcon))
+                                        .folder_entry()
+                                };
+                                if !entry.is_null() {
+                                    // SAFETY: the folder entry outlives the slot.
+                                    let path = unsafe { (*entry).full_path.clone() };
+                                    if !path.is_empty() {
+                                        open_folder_path = path;
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
+                        if launch_item_index.is_some()
+                            || open_collection_index.is_some()
+                            || !open_folder_path.is_empty()
+                        {
+                            break;
+                        }
+                    }
+                    if launch_item_index.is_some()
+                        || open_collection_index.is_some()
+                        || !open_folder_path.is_empty()
+                    {
+                        break;
+                    }
+                }
+                if let Some(item_index) = launch_item_index {
+                    self.launch_desktop_item(item_index, false);
+                    return LRESULT(0);
+                }
+                if let Some(widget_index) = open_collection_index {
+                    self.open_collection_popup_at(widget_index, point);
+                    return LRESULT(0);
+                }
+                if !open_folder_path.is_empty() {
+                    let operation = wide_z("open");
+                    let path_wide = wide_z(&open_folder_path);
+                    // SAFETY: the strings are NUL-terminated; the overlay may be null.
+                    let _ = unsafe {
+                        windows::Win32::UI::Shell::ShellExecuteW(
+                            Some(self.hwnd),
+                            PCWSTR(operation.as_ptr()),
+                            PCWSTR(path_wide.as_ptr()),
+                            PCWSTR::null(),
+                            PCWSTR::null(),
+                            windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
+                        )
+                    };
+                    return LRESULT(0);
+                }
+
+                let hit = self.hit_test_item(point);
+                if hit >= 0 {
+                    self.launch_desktop_item(hit as usize, false);
+                    return LRESULT(0);
+                }
+
+                // Native double-click on empty desktop area (excluding widget
+                // areas): toggle desktop icon visibility when enabled.
+                let mut over_widget_area =
+                    self.hit_test_standalone_widget_index(point).is_some();
+                if !over_widget_area {
+                    for instance in &self.widget_instances {
+                        let Some(container) = instance.widget_container_ref() else {
+                            continue;
+                        };
+                        let body_rect = container.body_rect();
+                        if body_rect.right > body_rect.left
+                            && body_rect.bottom > body_rect.top
+                            && point.x >= body_rect.left
+                            && point.x < body_rect.right
+                            && point.y >= body_rect.top
+                            && point.y < body_rect.bottom
+                        {
+                            over_widget_area = true;
+                            break;
+                        }
+                    }
+                }
+                if !over_widget_area {
+                    over_widget_area = self.is_point_over_widget_chrome(point);
+                }
+                if !over_widget_area && self.general_settings.double_click_hide_desktop {
+                    self.toggle_desktop_icons_visibility();
+                }
                 LRESULT(0)
             }
             0x0202 => {

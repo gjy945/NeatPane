@@ -1,7 +1,7 @@
 //! Port of the legacy `app_popup_lifecycle.cpp` module: popup open/close
 //! lifecycle and animation.
 
-use windows::Win32::Foundation::POINT;
+use windows::Win32::Foundation::{LPARAM, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::InvalidateRect;
 use windows::Win32::UI::WindowsAndMessaging::{EndMenu, IsWindow};
 
@@ -116,7 +116,12 @@ impl DesktopApp {
 
     /// Legacy `WM_LBUTTONDBLCLK` collection-popup branch. Returns `true` when
     /// the click was consumed; `false` asks the caller to replay the press.
-    pub(crate) fn handle_collection_popup_double_click(&mut self, point: POINT) -> bool {
+    pub(crate) fn handle_collection_popup_double_click(
+        &mut self,
+        point: POINT,
+        wp: WPARAM,
+        lp: LPARAM,
+    ) -> bool {
         let mut collection_open_button_hit = false;
         for index in 0..self.widgets.len() {
             if self.widgets[index].widget_type != crate::types::DesktopWidgetType::Collection {
@@ -156,7 +161,9 @@ impl DesktopApp {
             collection_open_button_hit,
             pointer_inside_interactive_popup,
         ) {
-            return false;
+            // SAFETY: replays the second button-down exactly like legacy.
+            unsafe { self.on_left_button_down(wp, lp) };
+            return true;
         }
 
         if !self.is_point_occluded_by_open_popup(point) {
