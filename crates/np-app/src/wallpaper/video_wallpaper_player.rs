@@ -747,8 +747,22 @@ impl Shared {
         Self::set_mpv_string_property(api, mpv, "hwdec-codecs", "all");
         Self::set_mpv_string_property(api, mpv, "vd-lavc-threads", "1");
         Self::set_mpv_string_property(api, mpv, "cache", "no");
-        Self::set_mpv_string_property(api, mpv, "demuxer-max-bytes", "32MiB");
-        Self::set_mpv_string_property(api, mpv, "demuxer-readahead-secs", "1");
+        Self::set_mpv_string_property(api, mpv, "demuxer-max-bytes", "8MiB");
+        Self::set_mpv_string_property(api, mpv, "demuxer-max-back-bytes", "4MiB");
+        Self::set_mpv_string_property(api, mpv, "demuxer-readahead-secs", "0.3");
+        // Wallpapers do not need seek buffering or spare decoder frames; keep
+        // the software-side queues small.
+        Self::set_mpv_string_property(api, mpv, "hwdec-extra-frames", "0");
+        Self::set_mpv_string_property(api, mpv, "vd-queue-max-bytes", "96MiB");
+        Self::set_mpv_string_property(api, mpv, "vd-queue-max-secs", "0.25");
+        Self::set_mpv_string_property(api, mpv, "vd-queue-max-samples", "3");
+        // Cheap downscalers: 4K wallpapers on a 1080p screen do not benefit
+        // from lanczos here, and the simpler shaders cut GPU time.
+        Self::set_mpv_string_property(api, mpv, "scale", "bilinear");
+        Self::set_mpv_string_property(api, mpv, "dscale", "bilinear");
+        Self::set_mpv_string_property(api, mpv, "cscale", "bilinear");
+        Self::set_mpv_string_property(api, mpv, "correct-downscaling", "no");
+        Self::set_mpv_string_property(api, mpv, "linear-downscaling", "no");
     }
 
     fn loadfile(api: &MpvApi, mpv: MpvHandle, path_utf8: &CString) -> i32 {

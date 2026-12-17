@@ -16,9 +16,10 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::Shell::CommandLineToArgvW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetDesktopWindow, GetSystemMetrics,
-    LoadCursorW, MsgWaitForMultipleObjectsEx, PeekMessageW, RegisterClassExW,
-    RegisterWindowMessageW, SetTimer, TranslateMessage, CS_DBLCLKS, IDC_ARROW, MSG,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetDesktopWindow, GetForegroundWindow,
+    GetSystemMetrics, GetWindowThreadProcessId, IsWindow, IsWindowVisible, LoadCursorW,
+    MsgWaitForMultipleObjectsEx, PeekMessageW, RegisterClassExW, RegisterWindowMessageW,
+    SetForegroundWindow, SetTimer, TranslateMessage, CS_DBLCLKS, IDC_ARROW, MSG,
     MWMO_INPUTAVAILABLE, PM_REMOVE, QS_ALLINPUT, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
     SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
     WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_POPUP,
@@ -113,6 +114,12 @@ impl DesktopApp {
             },
             DiagnosticLogLevel::Info,
         );
+
+        // Remember who owned the foreground before our windows exist. A
+        // settings host that is shown and hidden during startup can otherwise
+        // keep the foreground while invisible, which makes the wallpaper rules
+        // treat every real app as "not focused" and never pause playback.
+        let startup_foreground = unsafe { GetForegroundWindow() };
 
         if !self.scheduler.initialize() {
             write_diagnostic_log_entry(
@@ -428,6 +435,32 @@ impl DesktopApp {
 
         unsafe {
             self.create_settings_window(instance);
+        }
+        // Legacy `SettingsWindow::Init` restores the persisted dynamic
+        // wallpaper on every launch; the port only did so from the tray menu.
+        crate::wallpaper::video_wallpaper_player::DynamicWallpaperManager::restore_on_startup(
+            Some(instance),
+            self.d3d_device.as_ref(),
+        );
+        unsafe {
+            let foreground = GetForegroundWindow();
+            let mut foreground_pid = 0u32;
+            if !foreground.0.is_null() {
+                GetWindowThreadProcessId(foreground, Some(&mut foreground_pid));
+            }
+            let own_pid = windows::Win32::System::Threading::GetCurrentProcessId();
+            if foreground_pid == own_pid
+                && !IsWindowVisible(foreground).as_bool()
+                && !startup_foreground.0.is_null()
+                && IsWindow(Some(startup_foreground)).as_bool()
+                && IsWindowVisible(startup_foreground).as_bool()
+            {
+                let mut startup_pid = 0u32;
+                GetWindowThreadProcessId(startup_foreground, Some(&mut startup_pid));
+                if startup_pid != own_pid {
+                    let _ = SetForegroundWindow(startup_foreground);
+                }
+            }
         }
         self.widget_engine = Some(Box::new(WidgetEngine::new()));
         if let Some(engine) = self.widget_engine.as_mut() {
