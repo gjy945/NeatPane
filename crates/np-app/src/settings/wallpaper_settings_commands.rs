@@ -1671,7 +1671,6 @@ impl SettingsWindow {
                 match key.as_str() {
                     "wallhaven" => config.wallhaven_key = value,
                     "unsplash" => config.unsplash_key = value,
-                    "pexels" => config.pexels_key = value,
                     _ => return json_str("unknown key"),
                 }
                 config.save(&path);

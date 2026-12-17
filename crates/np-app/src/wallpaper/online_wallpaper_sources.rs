@@ -1,5 +1,5 @@
-//! Public online wallpaper providers (Wallhaven / Unsplash / Pexels /
-//! Wikimedia Commons) plus shared settings and query plumbing.
+//! Public online wallpaper providers (Wallhaven / Unsplash / Wikimedia
+//! Commons) plus shared settings and query plumbing.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -11,12 +11,10 @@ use crate::utils::json_escape_utf8;
 pub(crate) const PROVIDER_SUCROSE: &str = "sucrose";
 pub(crate) const PROVIDER_WALLHAVEN: &str = "wallhaven";
 pub(crate) const PROVIDER_UNSPLASH: &str = "unsplash";
-pub(crate) const PROVIDER_PEXELS: &str = "pexels";
 pub(crate) const PROVIDER_WIKIMEDIA: &str = "wikimedia";
 
 const PAGE_SIZE_WALLHAVEN: i32 = 24;
 const PAGE_SIZE_UNSPLASH: i32 = 30;
-const PAGE_SIZE_PEXELS: i32 = 24;
 const PAGE_SIZE_WIKIMEDIA: i32 = 24;
 
 /// API keys persisted in `NeatPane.onlineWallpapers.json`.
@@ -24,7 +22,6 @@ const PAGE_SIZE_WIKIMEDIA: i32 = 24;
 pub(crate) struct OnlineConfig {
     pub wallhaven_key: String,
     pub unsplash_key: String,
-    pub pexels_key: String,
 }
 
 impl OnlineConfig {
@@ -39,16 +36,14 @@ impl OnlineConfig {
         };
         config.wallhaven_key = json_string(&value, "wallhavenApiKey");
         config.unsplash_key = json_string(&value, "unsplashAccessKey");
-        config.pexels_key = json_string(&value, "pexelsApiKey");
         config
     }
 
     pub(crate) fn save(&self, path: &str) {
         let body = format!(
-            "{{\n  \"wallhavenApiKey\": {},\n  \"unsplashAccessKey\": {},\n  \"pexelsApiKey\": {}\n}}\n",
+            "{{\n  \"wallhavenApiKey\": {},\n  \"unsplashAccessKey\": {}\n}}\n",
             json_str(&self.wallhaven_key),
-            json_str(&self.unsplash_key),
-            json_str(&self.pexels_key)
+            json_str(&self.unsplash_key)
         );
         if let Some(parent) = Path::new(path).parent() {
             let _ = std::fs::create_dir_all(parent);
@@ -58,10 +53,9 @@ impl OnlineConfig {
 
     pub(crate) fn to_json(&self) -> String {
         format!(
-            "{{\"wallhaven\":{},\"unsplash\":{},\"pexels\":{}}}",
+            "{{\"wallhaven\":{},\"unsplash\":{}}}",
             json_str(&self.wallhaven_key),
-            json_str(&self.unsplash_key),
-            json_str(&self.pexels_key)
+            json_str(&self.unsplash_key)
         )
     }
 }
@@ -247,16 +241,6 @@ pub(crate) fn meta_json(config: &OnlineConfig) -> String {
             !config.unsplash_key.trim().is_empty(),
         ),
         (
-            PROVIDER_PEXELS,
-            if config.pexels_key.trim().is_empty() {
-                "Pexels（未配置 Key）".to_owned()
-            } else {
-                "Pexels".to_owned()
-            },
-            true,
-            !config.pexels_key.trim().is_empty(),
-        ),
-        (
             PROVIDER_WIKIMEDIA,
             "Wikimedia Commons".to_owned(),
             false,
@@ -326,7 +310,6 @@ pub(crate) fn provider_sorts(provider: &str) -> Vec<(&'static str, &'static str)
             ("popular", "最热"),
             ("oldest", "最早"),
         ],
-        PROVIDER_PEXELS => vec![("curated", "精选推荐")],
         PROVIDER_WIKIMEDIA => vec![
             ("relevance", "相关度"),
             ("latest", "最新上传"),
@@ -359,7 +342,6 @@ pub(crate) fn query_page(
         PROVIDER_SUCROSE => query_sucrose(query, sucrose),
         PROVIDER_WALLHAVEN => query_wallhaven(query, config),
         PROVIDER_UNSPLASH => query_unsplash(query, config),
-        PROVIDER_PEXELS => query_pexels(query, config),
         PROVIDER_WIKIMEDIA => query_wikimedia(query),
         _ => OnlinePage {
             error: "未知的在线壁纸来源".to_owned(),
@@ -675,108 +657,6 @@ fn query_unsplash(query: &OnlineQuery, config: &OnlineConfig) -> OnlinePage {
     }
 }
 
-fn query_pexels(query: &OnlineQuery, config: &OnlineConfig) -> OnlinePage {
-    let key = config.pexels_key.trim();
-    if key.is_empty() {
-        return OnlinePage {
-            error: "使用 Pexels 前请在 设置 → 壁纸 中填写 Pexels API Key（免费申请）"
-                .to_owned(),
-            ..Default::default()
-        };
-    }
-    let page = query.page.max(1);
-    let search = query.search.trim();
-    let url = if search.is_empty() {
-        format!(
-            "https://api.pexels.com/v1/curated?page={}&per_page={}",
-            page, PAGE_SIZE_PEXELS
-        )
-    } else {
-        format!(
-            "https://api.pexels.com/v1/search?query={}&page={}&per_page={}&orientation=landscape",
-            percent_encode(search),
-            page,
-            PAGE_SIZE_PEXELS
-        )
-    };
-    let root = match fetch_json(&url, &[("Authorization", key)]) {
-        Ok(value) => value,
-        Err(error) => {
-            return OnlinePage {
-                error: network_error(&error),
-                ..Default::default()
-            };
-        }
-    };
-    let root_err = root_error(&root);
-    if !root_err.is_empty() {
-        return OnlinePage {
-            error: format!("Pexels 返回错误：{root_err}"),
-            ..Default::default()
-        };
-    }
-    let entries = root
-        .find("photos")
-        .map(|value| value.array.clone())
-        .unwrap_or_default();
-    let mut total = json_number(&root, "total_results") as i32;
-    let has_more = root
-        .find("next_page")
-        .is_some_and(|value| value.is_number());
-    if total <= 0 {
-        total = (page - 1) * PAGE_SIZE_PEXELS
-            + entries.len() as i32
-            + if has_more { PAGE_SIZE_PEXELS } else { 0 };
-    }
-    let mut items = Vec::new();
-    for entry in &entries {
-        let id = json_number(entry, "id") as i64;
-        if id <= 0 {
-            continue;
-        }
-        let mut title = json_string(entry, "alt");
-        if title.is_empty() {
-            title = format!("Pexels #{}", id);
-        }
-        let thumb = nested_string(entry, &["src", "large"]);
-        let thumb = if thumb.is_empty() {
-            nested_string(entry, &["src", "landscape"])
-        } else {
-            thumb
-        };
-        let mut download = nested_string(entry, &["src", "original"]);
-        if download.is_empty() {
-            download = nested_string(entry, &["src", "large2x"]);
-        }
-        let width = json_number(entry, "width") as i32;
-        let height = json_number(entry, "height") as i32;
-        let author = json_string(entry, "photographer");
-        let sub = if author.is_empty() {
-            format!("{}×{}", width, height)
-        } else {
-            format!("{}×{} · {}", width, height, author)
-        };
-        items.push(OnlineItem {
-            title,
-            store_id: format!("pexels-{}", id),
-            category: String::new(),
-            author,
-            sub,
-            thumb,
-            download_url: download,
-            is_video: false,
-            kind: "image".to_owned(),
-        });
-    }
-    OnlinePage {
-        items,
-        total,
-        has_more,
-        categories: Vec::new(),
-        error: String::new(),
-    }
-}
-
 fn query_wikimedia(query: &OnlineQuery) -> OnlinePage {
     let page = query.page.max(1);
     let offset = (page - 1) * PAGE_SIZE_WIKIMEDIA;
@@ -945,7 +825,6 @@ pub(crate) fn is_direct_store_id(store_id: &str) -> bool {
     [
         "wallhaven-",
         "unsplash-",
-        "pexels-",
         "wikimedia-",
     ]
     .iter()
@@ -1034,7 +913,6 @@ mod tests {
     fn direct_store_ids_are_recognized() {
         assert!(is_direct_store_id("wallhaven-abc123"));
         assert!(is_direct_store_id("unsplash-xyz"));
-        assert!(is_direct_store_id("pexels-123"));
         assert!(is_direct_store_id("wikimedia-456"));
         assert!(!is_direct_store_id("src/Anime/Nahida-1"));
     }
@@ -1064,13 +942,11 @@ mod tests {
         let config = OnlineConfig {
             wallhaven_key: "w\"key".to_owned(),
             unsplash_key: "u-key".to_owned(),
-            pexels_key: "p-key".to_owned(),
         };
         config.save(&path_text);
         let loaded = OnlineConfig::load(&path_text);
         assert_eq!(loaded.wallhaven_key, "w\"key");
         assert_eq!(loaded.unsplash_key, "u-key");
-        assert_eq!(loaded.pexels_key, "p-key");
         let _ = std::fs::remove_file(path);
     }
 }

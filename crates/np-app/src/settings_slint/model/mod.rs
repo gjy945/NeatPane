@@ -69,7 +69,6 @@ pub(super) struct UiState {
     pub(super) wall_state: JsonValue,
     pub(super) online_wallhaven_key: String,
     pub(super) online_unsplash_key: String,
-    pub(super) online_pexels_key: String,
     pub(super) online_meta: JsonValue,
     pub(super) status_playing: bool,
     pub(super) status_paused: bool,
@@ -328,7 +327,6 @@ pub(super) fn boot(ui: &MainWindow, ctx: &Rc<UiContext>) {
                 let mut state = ctx.state.borrow_mut();
                 state.online_wallhaven_key = jstr(&data, "wallhaven");
                 state.online_unsplash_key = jstr(&data, "unsplash");
-                state.online_pexels_key = jstr(&data, "pexels");
             }
             rebuild_wallpaper_cards(ui, ctx);
             load_online_meta(ui, ctx);

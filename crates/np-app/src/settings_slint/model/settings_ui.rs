@@ -422,7 +422,7 @@ fn build_wallpaper(state: &UiState, registry: &mut Registry) -> Vec<SettingCard>
         "API Key 仅保存在本地",
         vec![
             note(
-                "在线壁纸来源：Sucrose Store（Taiizor/Store，MIT）、Wallhaven、Unsplash、Pexels、Wikimedia Commons。Wikimedia 请按卡片标注的作者与许可使用；Unsplash / Pexels 请遵守各自 API 条款。",
+                "在线壁纸来源：Sucrose Store（Taiizor/Store，MIT）、Wallhaven、Unsplash、Wikimedia Commons。Wikimedia 请按卡片标注的作者与许可使用；Unsplash 请遵守其 API 条款与署名规范。",
             ),
             text_input(
                 "online.key.wallhaven",
@@ -435,12 +435,6 @@ fn build_wallpaper(state: &UiState, registry: &mut Registry) -> Vec<SettingCard>
                 "Unsplash Access Key",
                 &state.online_unsplash_key,
                 "使用 Unsplash 来源时必填；免费申请 unsplash.com/developers",
-            ),
-            text_input(
-                "online.key.pexels",
-                "Pexels API Key",
-                &state.online_pexels_key,
-                "使用 Pexels 来源时必填；免费申请 pexels.com/api",
             ),
         ],
     );
@@ -772,7 +766,6 @@ pub(crate) fn handle_item_action(
             match key {
                 "wallhaven" => state.online_wallhaven_key = typed.clone(),
                 "unsplash" => state.online_unsplash_key = typed.clone(),
-                "pexels" => state.online_pexels_key = typed.clone(),
                 _ => {}
             }
         }
@@ -787,7 +780,6 @@ pub(crate) fn handle_item_action(
                     let mut state = ctx.state.borrow_mut();
                     state.online_wallhaven_key = jstr(&data, "wallhaven");
                     state.online_unsplash_key = jstr(&data, "unsplash");
-                    state.online_pexels_key = jstr(&data, "pexels");
                     drop(state);
                     super::load_online_meta(ui, ctx);
                 }
