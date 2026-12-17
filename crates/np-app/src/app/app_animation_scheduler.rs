@@ -15,6 +15,7 @@ impl DesktopApp {
         self.ensure_pointer_recovery_frame();
         self.ensure_dock_bounce_animation_frame();
         self.ensure_page_notify_animation_frame();
+        self.ensure_widget_drop_feedback_animation_frame();
     }
 
     /// Lua widget panel track of legacy `EnsureUiAnimationFrame`.

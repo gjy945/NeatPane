@@ -689,6 +689,7 @@ impl DesktopApp {
             }
         }
 
+        self.pending_widget_drop_settle = self.build_widget_drop_settle_seed(source_list, preview);
         if preview.file_backed {
             let moved = moved_dock_entries.clone();
             let mut completion = completion;
@@ -710,6 +711,7 @@ impl DesktopApp {
         moved_dock_entries: &HashSet<String>,
         completion: Option<ShellFileCompletion>,
     ) {
+        self.finish_pending_widget_drop_settle(succeeded);
         if succeeded && !moved_dock_entries.is_empty() {
             let previous_size = self.dock_entries.len();
             self.dock_entries.retain(|entry| {

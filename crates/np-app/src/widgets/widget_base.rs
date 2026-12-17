@@ -61,6 +61,9 @@ use crate::utils::{
 use crate::widget_preview_scene::{WidgetPreviewScene, WidgetRenderOptions};
 use crate::widgets::collection_group_rules::distribute_widths_to_fill;
 use crate::widgets::widget_chrome_rules::bottom_bar_side_inset;
+use crate::widgets::widget_drop_feedback::{
+    WidgetDropVisual, ACCENT_DARK, ACCENT_LIGHT,
+};
 use crate::widget_spacing_rules::scaled_component_inset;
 
 /// Fine-grained hit result for a widget's chrome areas.
@@ -223,6 +226,10 @@ pub trait WidgetApp: ItemRenderHost {
     fn last_mouse_point(&self) -> POINT;
     /// Whether the light content theme is active.
     fn is_light_content_theme(&self) -> bool;
+    /// Drop-to-settle visual state for one widget chrome draw.
+    fn widget_drop_visual(&self, _data: *mut DesktopWidget) -> WidgetDropVisual {
+        WidgetDropVisual::default()
+    }
     /// Cached solid brush for the exact colour.
     fn solid_brush(
         &self,
@@ -1101,6 +1108,39 @@ impl WidgetContainer {
         single_column: bool,
     ) {
         let Some(slot) = slot else {
+            if matches!(region, HitRegion::None | HitRegion::Blocked | HitRegion::Handoff) {
+                return;
+            }
+            // Empty containers have no slot to draw an insertion line on.
+            // Show a restrained receive placeholder inside the body instead.
+            if region != HitRegion::Empty && !self.cached_slots().is_empty() {
+                return;
+            }
+            let (Some(app), Ok(target)) =
+                (self.widget.app_ref(), context.cast::<ID2D1RenderTarget>())
+            else {
+                return;
+            };
+            let mut placeholder = self.body_rect();
+            let inset = self.widget.cu(7.0).max(2);
+            inflate(&mut placeholder, -inset, -inset);
+            if placeholder.right <= placeholder.left || placeholder.bottom <= placeholder.top {
+                return;
+            }
+            let accent = if app.is_light_content_theme() {
+                ACCENT_LIGHT
+            } else {
+                ACCENT_DARK
+            };
+            let radius = self.widget.cu(8.0).max(4) as f32;
+            app.draw_d2d_rounded_rectangle_stroke(
+                &target,
+                placeholder,
+                radius,
+                color(accent[0], accent[1], accent[2], 0.055),
+                color(accent[0], accent[1], accent[2], 0.42),
+                1.5,
+            );
             return;
         };
         let item_pad = if single_column {
@@ -1267,6 +1307,69 @@ impl WidgetContainer {
             appearance_override,
             self.widget.should_register_backdrop(),
         );
+
+        // 1b. Drag-target tint and compact receive-area reveal sit above the
+        // panel background and below the content so icons keep full contrast.
+        let drop_visual = self
+            .widget
+            .data()
+            .map_or(WidgetDropVisual::default(), |data_ptr| {
+                app.widget_drop_visual(data_ptr)
+            });
+        let drop_accent = if light_theme {
+            ACCENT_LIGHT
+        } else {
+            ACCENT_DARK
+        };
+        if drop_visual.is_visible() {
+            let tint_alpha = drop_visual.tint_alpha(light_theme);
+            if tint_alpha > 0.001 {
+                app.draw_d2d_rounded_rectangle_stroke(
+                    &target,
+                    frame,
+                    radius,
+                    color(
+                        drop_accent[0],
+                        drop_accent[1],
+                        drop_accent[2],
+                        tint_alpha,
+                    ),
+                    color(0.0, 0.0, 0.0, 0.0),
+                    0.0,
+                );
+            }
+            let compact =
+                data.grid_span.columns <= 1 && data.grid_span.rows <= 1;
+            if compact && drop_visual.target > 0.001 {
+                // Compact widgets cannot expand their layout without jitter;
+                // reveal an inner receive mat that eases outward instead.
+                let inset = self.widget.cu(1.0).max(0) as f32
+                    + (1.0 - drop_visual.target) * self.widget.cu(4.0).max(0) as f32;
+                let inset = inset.round() as i32;
+                let mut inner = frame;
+                inflate(&mut inner, -inset, -inset);
+                if inner.right > inner.left && inner.bottom > inner.top {
+                    app.draw_d2d_rounded_rectangle_stroke(
+                        &target,
+                        inner,
+                        (radius - inset as f32).max(2.0),
+                        color(
+                            drop_accent[0],
+                            drop_accent[1],
+                            drop_accent[2],
+                            0.035 * drop_visual.target,
+                        ),
+                        color(
+                            drop_accent[0],
+                            drop_accent[1],
+                            drop_accent[2],
+                            0.16 * drop_visual.target,
+                        ),
+                        1.0,
+                    );
+                }
+            }
+        }
 
         // 2. Content, clipped to the rounded frame through the cached geometry.
         let clip_geometry = self.cached_clip_geometry(app.d2d_factory().as_ref(), frame, radius);
@@ -1493,6 +1596,50 @@ impl WidgetContainer {
             hovered,
             app.is_light_content_theme(),
         );
+
+        // 5. Drop feedback border and confirmation glow, painted last so the
+        // inset stroke stays crisp over content and the bottom bar.
+        if drop_visual.is_visible() {
+            let border_alpha = drop_visual.border_alpha();
+            if border_alpha > 0.001 {
+                app.draw_d2d_rounded_rectangle_stroke(
+                    &target,
+                    frame,
+                    radius,
+                    color(0.0, 0.0, 0.0, 0.0),
+                    color(
+                        drop_accent[0],
+                        drop_accent[1],
+                        drop_accent[2],
+                        border_alpha,
+                    ),
+                    drop_visual.border_width(),
+                );
+            }
+            let settle = drop_visual.settle_glow.clamp(0.0, 1.0);
+            if settle > 0.001 {
+                // The inner ring starts slightly inset and collapses inward as
+                // the confirmation glow fades.
+                let inset = (self.widget.cu(3.0).max(0) as f32 * settle).round() as i32;
+                let mut inner = frame;
+                inflate(&mut inner, -inset, -inset);
+                if inner.right > inner.left && inner.bottom > inner.top {
+                    app.draw_d2d_rounded_rectangle_stroke(
+                        &target,
+                        inner,
+                        (radius - inset as f32).max(2.0),
+                        color(0.0, 0.0, 0.0, 0.0),
+                        color(
+                            drop_accent[0],
+                            drop_accent[1],
+                            drop_accent[2],
+                            0.32 * settle,
+                        ),
+                        1.0,
+                    );
+                }
+            }
+        }
     }
 
     /// Legacy `WidgetContainer::DrawPreview`.

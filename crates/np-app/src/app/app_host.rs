@@ -382,6 +382,13 @@ impl WidgetApp for DesktopApp {
         DesktopApp::is_light_content_theme(self)
     }
 
+    fn widget_drop_visual(
+        &self,
+        data: *mut crate::types::DesktopWidget,
+    ) -> crate::widgets::widget_drop_feedback::WidgetDropVisual {
+        DesktopApp::widget_drop_visual_for_data(self, data)
+    }
+
     fn solid_brush(
         &self,
         context: &ID2D1RenderTarget,

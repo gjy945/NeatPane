@@ -435,6 +435,12 @@ pub struct DesktopApp {
     pub(crate) last_mouse_point: POINT,
     pub(crate) drag_session: crate::core::drag_session::DragSession,
     pub(crate) drag_drop_controller: crate::app::drag_drop_controller::DragDropController,
+    pub(crate) widget_drop_feedback:
+        RefCell<crate::widgets::widget_drop_feedback::WidgetDropFeedbackState>,
+    pub(crate) pending_widget_drop_settle:
+        Option<crate::widgets::widget_drop_feedback::WidgetDropSettleSeed>,
+    pub(crate) widget_drop_feedback_frame_token:
+        crate::ui_animation_scheduler::UiScheduleToken,
     pub(crate) ole_drop_target: Option<windows::Win32::System::Ole::IDropTarget>,
     pub(crate) drop_target_registered: bool,
     pub(crate) desktop_pointer_present_pending: bool,
@@ -1005,6 +1011,11 @@ impl DesktopApp {
             },
             drag_session: crate::core::drag_session::DragSession::new(),
             drag_drop_controller: crate::app::drag_drop_controller::DragDropController::new(),
+            widget_drop_feedback: RefCell::new(
+                crate::widgets::widget_drop_feedback::WidgetDropFeedbackState::default(),
+            ),
+            pending_widget_drop_settle: None,
+            widget_drop_feedback_frame_token: 0,
             ole_drop_target: None,
             drop_target_registered: false,
             desktop_pointer_present_pending: false,

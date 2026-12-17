@@ -58,6 +58,7 @@ impl DesktopApp {
         update_rect: Option<*const RECT>,
         hidden_mode: bool,
     ) {
+        self.sync_widget_drop_feedback_target();
         let suppress_desktop_widget_targets = self.suppress_desktop_widget_drag_targets();
         let popup_occludes_pointer = self.is_point_occluded_by_open_popup(self.last_mouse_point);
         // 集合弹窗（含开/关动画期间）遮挡指针时，被遮挡元素不得渲染 hover
@@ -708,6 +709,7 @@ impl DesktopApp {
         }
 
         if !hidden_mode && !self.rendering_floating_dock {
+            self.draw_widget_drop_settle_overlays(context, hidden_mode);
             unsafe { self.draw_page_nav_buttons(context) };
             unsafe { self.draw_page_notify(context, true) };
         }
