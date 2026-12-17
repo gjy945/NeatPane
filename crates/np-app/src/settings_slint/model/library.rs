@@ -7,7 +7,7 @@ use std::time::Duration;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 
 use super::super::ui::{MainWindow, UiContext};
-use super::super::{FolderEntry, WallpaperItem};
+use super::super::{FolderEntry, LocalFileEntry, WallpaperItem};
 use super::{
     jbool, jnum, jstr, request, CardCell, ContextMenuState, LibraryState, PendingDelete, PAGE_SIZE,
 };
@@ -40,6 +40,29 @@ pub(crate) fn refresh_folders(ui: &MainWindow, ctx: &Rc<UiContext>) {
                     })
                     .collect::<Vec<_>>(),
             )));
+            let mut files = Vec::new();
+            if let Some(list) = data.find("files") {
+                for file in &list.array {
+                    if !file.string.is_empty() {
+                        files.push(file.string.clone());
+                    }
+                }
+            }
+            ui.set_local_files(ModelRc::new(VecModel::from(
+                files
+                    .iter()
+                    .map(|path| LocalFileEntry {
+                        path: SharedString::from(path.clone()),
+                        name: SharedString::from(
+                            std::path::Path::new(path)
+                                .file_name()
+                                .map(|name| name.to_string_lossy().into_owned())
+                                .unwrap_or_else(|| path.clone()),
+                        ),
+                    })
+                    .collect::<Vec<_>>(),
+            )));
+            ctx.state.borrow_mut().local_files = files;
         }
     });
 }
@@ -161,6 +184,36 @@ pub(crate) fn handle_wp_add_folder(ui: &MainWindow, ctx: &Rc<UiContext>) {
 
 pub(crate) fn handle_wp_change_folder(ui: &MainWindow, ctx: &Rc<UiContext>) {
     request(ui, ctx, "wallpaper.folder", "{\"replace\":true}", |_ui, _ctx, _| {});
+}
+
+pub(crate) fn handle_wp_add_file(ui: &MainWindow, ctx: &Rc<UiContext>) {
+    request(ui, ctx, "wallpaper.file", "{}", |_ui, _ctx, _| {});
+}
+
+pub(crate) fn handle_wp_remove_file(ui: &MainWindow, ctx: &Rc<UiContext>, index: i32) {
+    let path = ctx
+        .state
+        .borrow()
+        .local_files
+        .get(index.max(0) as usize)
+        .cloned()
+        .unwrap_or_default();
+    if path.is_empty() {
+        return;
+    }
+    let args = format!(
+        "{{\"path\":\"{}\"}}",
+        crate::utils::json_escape_utf8(&path)
+    );
+    request(ui, ctx, "wallpaper.removeFile", &args, |ui, ctx, result| {
+        if result.is_ok() {
+            super::toast(ui, "已移除");
+            refresh_folders(ui, ctx);
+            load_library(ui, ctx, true);
+        } else if let Err(error) = result {
+            super::toast(ui, &format!("⚠ {error}"));
+        }
+    });
 }
 
 pub(crate) fn handle_wp_remove_folder(ui: &MainWindow, ctx: &Rc<UiContext>, index: i32) {

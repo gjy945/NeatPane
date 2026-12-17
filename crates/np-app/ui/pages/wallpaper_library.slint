@@ -5,7 +5,7 @@
 
 import { Theme } from "../theme.slint";
 import { AppButton, Badge, Card, SelectField, TextField, EmptyState } from "../components.slint";
-import { WallpaperItem, FolderEntry } from "../models.slint";
+import { WallpaperItem, FolderEntry, LocalFileEntry } from "../models.slint";
 import { ScrollView } from "std-widgets.slint";
 
 component SegmentButton inherits Rectangle {
@@ -192,6 +192,7 @@ export component WallpaperLibraryPage inherits Rectangle {
     in property <[int]> row-index;
     in property <[int]> slot-index;
     in property <[FolderEntry]> folders;
+    in property <[LocalFileEntry]> local-files;
     in property <string> folders-empty-text;
 
     in-out property <int> source: 0;
@@ -217,7 +218,9 @@ export component WallpaperLibraryPage inherits Rectangle {
     callback open-location(int);
     callback remove-folder(int);
     callback add-folder();
+    callback add-file();
     callback change-folder();
+    callback remove-file(int);
     callback context-menu(int, length, length);
     callback refresh();
     callback launch-we();
@@ -316,23 +319,29 @@ export component WallpaperLibraryPage inherits Rectangle {
 
         // ── 本地壁纸目录 ────────────────────────────────────────────
         if root.is-local : Card {
-            if root.folders.length == 0 && root.count == 0 : VerticalLayout {
+            if root.folders.length == 0 && root.local-files.length == 0 && root.count == 0 : VerticalLayout {
                 spacing: 10px;
                 EmptyState {
                     height: 64px;
                     icon: "▤";
-                    title: "尚未添加壁纸文件夹";
+                    title: "尚未添加壁纸文件夹或文件";
                     detail: "";
                 }
                 HorizontalLayout {
                     alignment: center;
+                    spacing: 8px;
                     AppButton {
                         text: "添加文件夹";
                         clicked => { root.add-folder(); }
                     }
+                    AppButton {
+                        text: "添加文件";
+                        variant: "secondary";
+                        clicked => { root.add-file(); }
+                    }
                 }
             }
-            if root.folders.length > 0 || root.count > 0 : VerticalLayout {
+            if root.folders.length > 0 || root.local-files.length > 0 || root.count > 0 : VerticalLayout {
                 spacing: 8px;
 
                 HorizontalLayout {
@@ -350,11 +359,20 @@ export component WallpaperLibraryPage inherits Rectangle {
                         text: root.folders.length + " 个文件夹";
                         tone: 1;
                     }
+                    if root.local-files.length > 0 : Badge {
+                        text: root.local-files.length + " 个文件";
+                        tone: 2;
+                    }
                     Rectangle { horizontal-stretch: 1; }
                     AppButton {
                         text: "添加文件夹";
                         variant: "secondary";
                         clicked => { root.add-folder(); }
+                    }
+                    AppButton {
+                        text: "添加文件";
+                        variant: "secondary";
+                        clicked => { root.add-file(); }
                     }
                     AppButton {
                         text: "更换文件夹";
@@ -402,7 +420,46 @@ export component WallpaperLibraryPage inherits Rectangle {
                     }
                 }
 
-                if root.folders.length == 0 : Text {
+                for file[index] in root.local-files : Rectangle {
+                    height: 32px;
+                    border-radius: Theme.radius-control;
+                    background: Theme.inset;
+                    border-width: 1px;
+                    border-color: Theme.border;
+
+                    HorizontalLayout {
+                        x: 10px;
+                        y: 0;
+                        width: parent.width - 20px;
+                        height: parent.height;
+                        spacing: 8px;
+                        cross-axis-alignment: center;
+
+                        Text {
+                            text: "\u{E8A5}";
+                            color: Theme.text-2;
+                            font-family: "Segoe Fluent Icons";
+                            font-size: 13px;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            horizontal-stretch: 1;
+                            text: file.path;
+                            color: Theme.text;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        AppButton {
+                            text: "移除";
+                            variant: "secondary";
+                            compact: true;
+                            clicked => { root.remove-file(index); }
+                        }
+                    }
+                }
+
+                if root.folders.length == 0 && root.local-files.length == 0 : Text {
                     text: "未读取到目录配置，当前显示已扫描到的壁纸";
                     color: Theme.text-2;
                     font-size: 12px;

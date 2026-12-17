@@ -33,8 +33,8 @@ use crate::settings_window::SettingsWindow;
 use crate::utils::{write_diagnostic_log_entry, DiagnosticLogLevel};
 
 pub(crate) use ui::{
-    BackupEntry, CategoryRule, FolderEntry, SettingCard, SettingItem, WallpaperItem, WidgetEntry,
-    WidgetTab,
+    BackupEntry, CategoryRule, FolderEntry, LocalFileEntry, SettingCard, SettingItem,
+    WallpaperItem, WidgetEntry, WidgetTab,
 };
 
 /// 宿主窗口消息：UI 线程发起命令请求（wparam = `Box<String>`）。

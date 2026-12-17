@@ -38,8 +38,8 @@ use crate::personalization::{
     get_personalization_path, load_personalization, save_personalization,
 };
 use crate::settings::wallpaper_settings_commands::{
-    SettingsEventPacket, SETTINGS_EVENT_POST_MESSAGE, SETTINGS_FOLDER_PICKER_TIMER_ID,
-    SETTINGS_STEAM_PICKER_TIMER_ID,
+    SettingsEventPacket, SETTINGS_EVENT_POST_MESSAGE, SETTINGS_FILE_PICKER_TIMER_ID,
+    SETTINGS_FOLDER_PICKER_TIMER_ID, SETTINGS_STEAM_PICKER_TIMER_ID,
 };
 use crate::settings::web_settings_bridge::WebSettingsBridge;
 use crate::settings_window::SettingsWindow;
@@ -553,6 +553,10 @@ unsafe extern "system" fn settings_window_proc(
                 }
                 if wparam.0 == SETTINGS_STEAM_PICKER_TIMER_ID {
                     window.show_steam_folder_picker_deferred();
+                    return LRESULT(0);
+                }
+                if wparam.0 == SETTINGS_FILE_PICKER_TIMER_ID {
+                    window.show_file_picker_deferred();
                     return LRESULT(0);
                 }
             }

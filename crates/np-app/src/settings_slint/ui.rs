@@ -278,6 +278,8 @@ fn wire_callbacks(ui: &MainWindow, ctx: &Rc<UiContext>) {
     wire1!(on_wp_category_changed, i32, model::handle_wp_category);
     wire0!(on_wp_load_more, model::handle_wp_load_more);
     wire0!(on_wp_add_folder, model::handle_wp_add_folder);
+    wire0!(on_wp_add_file, model::handle_wp_add_file);
+    wire1!(on_wp_remove_file, i32, model::handle_wp_remove_file);
     wire0!(on_wp_change_folder, model::handle_wp_change_folder);
     wire0!(on_ctx_menu_dismiss, model::handle_wp_context_dismiss);
     wire1!(on_ctx_menu_picked, i32, model::handle_wp_context_action);

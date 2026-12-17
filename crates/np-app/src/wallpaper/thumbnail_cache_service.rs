@@ -9,10 +9,12 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use windows::core::{HSTRING, PCWSTR};
+use windows::Win32::Foundation::SIZE as WIN_SIZE;
+use windows::Win32::Graphics::Gdi::{DeleteObject, HGDIOBJ, HPALETTE};
 use windows::Win32::Graphics::Imaging::{
     CLSID_WICImagingFactory, GUID_ContainerFormatPng, GUID_WICPixelFormat32bppBGRA,
-    IWICBitmapDecoder, IWICImagingFactory, WICBitmapEncoderNoCache,
-    WICBitmapInterpolationModeFant, WICDecodeMetadataCacheOnDemand,
+    IWICBitmapDecoder, IWICBitmapSource, IWICImagingFactory, WICBitmapEncoderNoCache,
+    WICBitmapIgnoreAlpha, WICBitmapInterpolationModeFant, WICDecodeMetadataCacheOnDemand,
 };
 use windows::Win32::Foundation::GENERIC_READ;
 use windows::Win32::System::Com::StructuredStorage::{CreateStreamOnHGlobal, GetHGlobalFromStream};
@@ -200,37 +202,38 @@ fn wide_path(path: &str) -> HSTRING {
     HSTRING::from(path)
 }
 
+/// 图片走 WIC 解码；WIC 无法解码的格式（如视频）回退到 Windows Shell 缩略图。
 pub(crate) fn build_thumbnail_png(source_path: &str, thumb_size: u32) -> Option<Vec<u8>> {
+    build_thumbnail_png_wic(source_path, thumb_size)
+        .or_else(|| build_thumbnail_png_shell(source_path, thumb_size))
+}
+
+fn encode_scaled_png(
+    factory: &IWICImagingFactory,
+    source: &IWICBitmapSource,
+    thumb_size: u32,
+) -> Option<Vec<u8>> {
+    let mut width = 0u32;
+    let mut height = 0u32;
+    unsafe { source.GetSize(&mut width, &mut height) }.ok()?;
+    if width == 0 || height == 0 {
+        return None;
+    }
+
+    // Scale into thumb_size preserving aspect ratio (only downscaling).
+    let scale = (thumb_size as f64 / width.max(height) as f64).min(1.0);
+    let target_width = ((width as f64 * scale) as u32).max(1);
+    let target_height = ((height as f64 * scale) as u32).max(1);
+
+    let scaler = unsafe { factory.CreateBitmapScaler() }.ok()?;
     unsafe {
-        let factory: IWICImagingFactory =
-            CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
-        let decoder: IWICBitmapDecoder = factory
-            .CreateDecoderFromFilename(
-                &wide_path(source_path),
-                None,
-                GENERIC_READ,
-                WICDecodeMetadataCacheOnDemand,
-            )
-            .ok()?;
-        let frame = decoder.GetFrame(0).ok()?;
-        let mut width = 0u32;
-        let mut height = 0u32;
-        frame.GetSize(&mut width, &mut height).ok()?;
-        if width == 0 || height == 0 {
-            return None;
-        }
-
-        // Scale into thumb_size preserving aspect ratio (only downscaling).
-        let scale = (thumb_size as f64 / width.max(height) as f64).min(1.0);
-        let target_width = ((width as f64 * scale) as u32).max(1);
-        let target_height = ((height as f64 * scale) as u32).max(1);
-
-        let scaler = factory.CreateBitmapScaler().ok()?;
         scaler
-            .Initialize(&frame, target_width, target_height, WICBitmapInterpolationModeFant)
+            .Initialize(source, target_width, target_height, WICBitmapInterpolationModeFant)
             .ok()?;
+    }
 
-        // Encode to a PNG memory block through an OLE memory stream.
+    // Encode to a PNG memory block through an OLE memory stream.
+    unsafe {
         let ole_stream = CreateStreamOnHGlobal(windows::Win32::Foundation::HGLOBAL::default(), true).ok()?;
         let encoder = factory
             .CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())
@@ -266,6 +269,66 @@ pub(crate) fn build_thumbnail_png(source_path: &str, thumb_size: u32) -> Option<
     }
 }
 
+fn build_thumbnail_png_wic(source_path: &str, thumb_size: u32) -> Option<Vec<u8>> {
+    unsafe {
+        let factory: IWICImagingFactory =
+            CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
+        let decoder: IWICBitmapDecoder = factory
+            .CreateDecoderFromFilename(
+                &wide_path(source_path),
+                None,
+                GENERIC_READ,
+                WICDecodeMetadataCacheOnDemand,
+            )
+            .ok()?;
+        let frame = decoder.GetFrame(0).ok()?;
+        let source: IWICBitmapSource =
+            windows::core::Interface::cast::<IWICBitmapSource>(&frame).ok()?;
+        encode_scaled_png(&factory, &source, thumb_size)
+    }
+}
+
+/// 通过 Shell（缩略图提供程序）获取视频等媒体的首帧预览。
+fn build_thumbnail_png_shell(source_path: &str, thumb_size: u32) -> Option<Vec<u8>> {
+    use windows::Win32::UI::Shell::{
+        IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK,
+        SIIGBF_THUMBNAILONLY,
+    };
+    let wide: Vec<u16> = source_path.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        let item: IShellItemImageFactory =
+            SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None).ok()?;
+        let bitmap = item
+            .GetImage(
+                WIN_SIZE {
+                    cx: thumb_size as i32,
+                    cy: thumb_size as i32,
+                },
+                SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK,
+            )
+            .ok()?;
+        if bitmap.0.is_null() {
+            return None;
+        }
+        let result = (|| -> Option<Vec<u8>> {
+            let factory: IWICImagingFactory =
+                CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
+            let wic_bitmap = factory
+                .CreateBitmapFromHBITMAP(
+                    bitmap,
+                    HPALETTE::default(),
+                    WICBitmapIgnoreAlpha,
+                )
+                .ok()?;
+            let source: IWICBitmapSource =
+                windows::core::Interface::cast::<IWICBitmapSource>(&wic_bitmap).ok()?;
+            encode_scaled_png(&factory, &source, thumb_size)
+        })();
+        let _ = DeleteObject(HGDIOBJ(bitmap.0));
+        result
+    }
+}
+
 /// Default cache directory: `%AppData%/NeatPane/Cache/WallpaperThumb`.
 pub fn get_default_thumbnail_cache_directory() -> String {
     let Ok(app_data) = (unsafe {
@@ -286,6 +349,7 @@ pub fn get_default_thumbnail_cache_directory() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
 
     #[test]
     fn sha1_matches_known_vector() {

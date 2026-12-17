@@ -5,7 +5,8 @@
 
 import { Theme } from "theme.slint";
 import {
-    SettingCard, CategoryRule, WidgetEntry, WidgetTab, BackupEntry, FolderEntry, WallpaperItem
+    SettingCard, CategoryRule, WidgetEntry, WidgetTab, BackupEntry, FolderEntry, LocalFileEntry,
+    WallpaperItem
 } from "models.slint";
 import { AppButton, ToastView, ConfirmOverlay, SelectOverlay, Dropdown } from "components.slint";
 
@@ -149,6 +150,7 @@ export component MainWindow inherits Window {
     in property <[BackupEntry]> layout-backups;
     in property <[BackupEntry]> full-backups;
     in property <[FolderEntry]> folders;
+    in property <[LocalFileEntry]> local-files;
     in property <string> folders-empty-text;
 
     // ── 壁纸库 ──────────────────────────────────────────────────────────
@@ -216,7 +218,9 @@ export component MainWindow inherits Window {
     callback wp-context-menu(int, length, length);
     callback wp-remove-folder(int);
     callback wp-add-folder();
+    callback wp-add-file();
     callback wp-change-folder();
+    callback wp-remove-file(int);
     callback wp-refresh-store();
     callback wp-launch-we();
     callback delete-confirmed(bool);
@@ -487,6 +491,7 @@ export component MainWindow inherits Window {
             row-index: root.wp-row-index;
             slot-index: root.wp-slot-index;
             folders: root.folders;
+            local-files: root.local-files;
             folders-empty-text: root.folders-empty-text;
             source <=> root.wp-source;
             search <=> root.wp-search;
@@ -510,7 +515,9 @@ export component MainWindow inherits Window {
             open-location(idx) => { root.wp-open-location(idx); }
             remove-folder(index) => { root.wp-remove-folder(index); }
             add-folder => { root.wp-add-folder(); }
+            add-file => { root.wp-add-file(); }
             change-folder => { root.wp-change-folder(); }
+            remove-file(index) => { root.wp-remove-file(index); }
             context-menu(idx, x, y) => { root.wp-context-menu(idx, x, y); }
             refresh => { root.wp-refresh-store(); }
             launch-we => { root.wp-launch-we(); }

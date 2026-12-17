@@ -31,6 +31,8 @@ impl Default for WallpaperFolderConfig {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WallpaperFolderSettings {
     pub folders: Vec<WallpaperFolderConfig>,
+    /// 单独选中的壁纸文件（绝对路径），与文件夹扫描结果合并展示。
+    pub files: Vec<String>,
 }
 
 impl WallpaperFolderSettings {
@@ -59,6 +61,7 @@ fn append_json_string(out: &mut String, value: &str) {
 /// and leave `folders` empty.
 pub fn wallpaper_folder_settings_load(path: &str, settings: &mut WallpaperFolderSettings) -> bool {
     settings.folders.clear();
+    settings.files.clear();
     let Ok(bytes) = std::fs::read(path) else {
         return false;
     };
@@ -72,36 +75,46 @@ pub fn wallpaper_folder_settings_load(path: &str, settings: &mut WallpaperFolder
     if !root.is_object() {
         return false;
     }
-    let Some(folders_value) = root.find("folders") else {
-        return true;
-    };
-    if !folders_value.is_array() {
-        return true;
+    if let Some(folders_value) = root.find("folders") {
+        if folders_value.is_array() {
+            for entry in &folders_value.array {
+                if !entry.is_object() {
+                    continue;
+                }
+                let mut config = WallpaperFolderConfig::default();
+                if let Some(value) = entry.find("path") {
+                    if value.is_string() {
+                        config.path = value.string.clone();
+                    }
+                }
+                if let Some(value) = entry.find("id") {
+                    if value.is_string() {
+                        config.id = value.string.clone();
+                    }
+                }
+                if let Some(value) = entry.find("enabled") {
+                    if value.is_boolean() {
+                        config.enabled = value.boolean;
+                    }
+                }
+                if config.path.is_empty() {
+                    continue;
+                }
+                settings.folders.push(config);
+            }
+        }
     }
-    for entry in &folders_value.array {
-        if !entry.is_object() {
-            continue;
-        }
-        let mut config = WallpaperFolderConfig::default();
-        if let Some(value) = entry.find("path") {
-            if value.is_string() {
-                config.path = value.string.clone();
+    if let Some(files_value) = root.find("files") {
+        if files_value.is_array() {
+            for entry in &files_value.array {
+                if entry.is_string()
+                    && !entry.string.is_empty()
+                    && !settings.files.contains(&entry.string)
+                {
+                    settings.files.push(entry.string.clone());
+                }
             }
         }
-        if let Some(value) = entry.find("id") {
-            if value.is_string() {
-                config.id = value.string.clone();
-            }
-        }
-        if let Some(value) = entry.find("enabled") {
-            if value.is_boolean() {
-                config.enabled = value.boolean;
-            }
-        }
-        if config.path.is_empty() {
-            continue;
-        }
-        settings.folders.push(config);
     }
     true
 }
@@ -133,7 +146,15 @@ pub fn wallpaper_folder_settings_save(
         }
         json.push('\n');
     }
-    json.push_str("  ]\n}\n");
+    json.push_str("  ],\n  \"files\": [");
+    for (index, file) in settings.files.iter().enumerate() {
+        json.push_str(if index == 0 { "\n    " } else { ",\n    " });
+        append_json_string(&mut json, file);
+    }
+    if !settings.files.is_empty() {
+        json.push_str("\n  ");
+    }
+    json.push_str("]\n}\n");
     std::fs::write(path, json.as_bytes()).is_ok()
 }
 
@@ -172,6 +193,11 @@ mod tests {
         assert_eq!(loaded.folders, settings.folders);
         assert!(loaded.find_by_path("C:\\Pics\\a\"b").is_some());
         assert!(loaded.find_by_path("nope").is_none());
+        settings.files.push("C:\\Pics\\one.mp4".into());
+        settings.files.push("C:\\Pics\\two.jpg".into());
+        assert!(wallpaper_folder_settings_save(&path, &settings));
+        assert!(wallpaper_folder_settings_load(&path, &mut loaded));
+        assert_eq!(loaded.files, settings.files);
 
         std::fs::write(&path, br#"{"folders":[{"path":"C:\\X"}]}"#).unwrap();
         assert!(wallpaper_folder_settings_load(&path, &mut loaded));
@@ -185,6 +211,7 @@ mod tests {
         let path = temp_file("missing");
         let mut settings = WallpaperFolderSettings {
             folders: vec![WallpaperFolderConfig::default()],
+            files: Vec::new(),
         };
         assert!(!wallpaper_folder_settings_load(&path, &mut settings));
         assert!(settings.folders.is_empty());

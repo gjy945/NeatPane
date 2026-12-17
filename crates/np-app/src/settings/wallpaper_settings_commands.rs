@@ -24,10 +24,11 @@ use windows::Win32::System::Registry::{
 };
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId, Sleep};
+use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::{
     FileOpenDialog, IFileOpenDialog, IShellItem, ShellExecuteW, FOF_ALLOWUNDO,
-    FOF_NOCONFIRMATION, FOF_NOERRORUI, FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS,
-    FO_DELETE, SIGDN_FILESYSPATH,
+    FOF_NOCONFIRMATION, FOF_NOERRORUI, FOS_ALLOWMULTISELECT, FOS_FILEMUSTEXIST,
+    FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, FO_DELETE, SIGDN_FILESYSPATH,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
@@ -78,6 +79,8 @@ use crate::wallpaper::web_wallpaper_host::{
 pub(crate) const SETTINGS_FOLDER_PICKER_TIMER_ID: usize = 3;
 /// Legacy `kSteamPickerTimerId`.
 pub(crate) const SETTINGS_STEAM_PICKER_TIMER_ID: usize = 4;
+/// 多选壁纸文件对话框定时器。
+pub(crate) const SETTINGS_FILE_PICKER_TIMER_ID: usize = 5;
 /// Settings-window message carrying a `(event, payload)` pair produced on a
 /// background thread; the window procedure forwards it to the WebView on the
 /// UI thread (legacy `WebSettingsBridge::PostEvent` cross-thread path).
@@ -834,7 +837,10 @@ impl SettingsWindow {
                     total,
                     from,
                     bool_str(running.load(Ordering::SeqCst)),
-                    bool_str(!settings.wallpaper_folders_.folders.is_empty()),
+                    bool_str(
+                        !settings.wallpaper_folders_.folders.is_empty()
+                            || !settings.wallpaper_folders_.files.is_empty()
+                    ),
                     bool_str(total > 0)
                 )
             }),
@@ -919,6 +925,26 @@ impl SettingsWindow {
             }),
         );
 
+        // ── wallpaper.file ────────────────────────────────────────────
+        ui.register_command(
+            "wallpaper.file",
+            Box::new(move |_args| {
+                let settings = unsafe { &mut *this };
+                settings.ensure_wallpaper_folders_loaded();
+                settings.file_picker_requested_ = true;
+                // SAFETY: plain timer on the settings window.
+                unsafe {
+                    SetTimer(
+                        Some(settings.hwnd_),
+                        SETTINGS_FILE_PICKER_TIMER_ID,
+                        1,
+                        None,
+                    );
+                }
+                "{\"ok\":true}".to_owned()
+            }),
+        );
+
         // ── wallpaper.folders ─────────────────────────────────────────
         ui.register_command(
             "wallpaper.folders",
@@ -932,7 +958,48 @@ impl SettingsWindow {
                     }
                     folders.push_str(&format!("{{\"path\":{}}}", json_str(&folder.path)));
                 }
-                format!("{{\"folders\":[{folders}]}}")
+                let mut files = String::new();
+                for file in &settings.wallpaper_folders_.files {
+                    if !files.is_empty() {
+                        files.push(',');
+                    }
+                    files.push_str(&json_str(file));
+                }
+                format!("{{\"folders\":[{folders}],\"files\":[{files}]}}")
+            }),
+        );
+
+        // ── wallpaper.removeFile ──────────────────────────────────────
+        ui.register_command(
+            "wallpaper.removeFile",
+            Box::new(move |args| {
+                let Some(path) = args.find("path") else {
+                    return json_str("missing path");
+                };
+                if !path.is_string() {
+                    return json_str("missing path");
+                }
+                let settings = unsafe { &mut *this };
+                settings.ensure_wallpaper_folders_loaded();
+                let target = path.string.clone();
+                settings
+                    .wallpaper_folders_
+                    .files
+                    .retain(|file| file != &target);
+                let path = get_data_file_path(wallpaper_folder_settings_default_file_name());
+                wallpaper_folder_settings_save(
+                    &path.to_string_lossy(),
+                    &settings.wallpaper_folders_,
+                );
+                settings
+                    .wallpaper_items_
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .clear();
+                settings
+                    .web_scan_triggered_local_
+                    .store(false, Ordering::SeqCst);
+                "{}".to_owned()
             }),
         );
 
@@ -985,11 +1052,17 @@ impl SettingsWindow {
                 let target = path.string.clone();
                 let canonical = std::fs::canonicalize(&target)
                     .unwrap_or_else(|_| std::path::PathBuf::from(&target));
-                let allowed = settings.wallpaper_folders_.folders.iter().any(|folder| {
+                let in_folder = settings.wallpaper_folders_.folders.iter().any(|folder| {
                     let root = std::fs::canonicalize(&folder.path)
                         .unwrap_or_else(|_| std::path::PathBuf::from(&folder.path));
                     canonical.starts_with(&root)
                 });
+                let listed_file = settings.wallpaper_folders_.files.iter().any(|file| {
+                    let candidate = std::fs::canonicalize(file)
+                        .unwrap_or_else(|_| std::path::PathBuf::from(file));
+                    candidate == canonical
+                });
+                let allowed = in_folder || listed_file;
                 if !allowed {
                     return json_str("该文件不在已配置的壁纸目录中");
                 }
@@ -1890,6 +1963,104 @@ impl SettingsWindow {
             self.web_scan_triggered_local_.store(false, Ordering::SeqCst);
             write_diagnostic_log_entry(
                 &format!("[webui] local folder added: {folder}"),
+                DiagnosticLogLevel::Info,
+            );
+            if let Some(web_ui) = self.web_ui_.as_ref() {
+                web_ui.post_event("scan.done", "{\"source\":\"local\"}");
+            }
+        }
+    }
+
+    /// 多选壁纸文件对话框（延迟到定时器回调中执行）。
+    pub(crate) fn show_file_picker_deferred(&mut self) {
+        if !self.file_picker_requested_ {
+            return;
+        }
+        self.file_picker_requested_ = false;
+        if !self.hwnd_.0.is_null() {
+            // SAFETY: plain timer operation.
+            unsafe {
+                let _ = windows::Win32::UI::WindowsAndMessaging::KillTimer(
+                    Some(self.hwnd_),
+                    SETTINGS_FILE_PICKER_TIMER_ID,
+                );
+            }
+        }
+        let Ok(dialog): windows::core::Result<IFileOpenDialog> = (unsafe {
+            CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)
+        }) else {
+            return;
+        };
+        // SAFETY: all COM calls use valid dialog/string pointers.
+        unsafe {
+            if let Ok(options) = dialog.GetOptions() {
+                let _ = dialog.SetOptions(
+                    options
+                        | FOS_ALLOWMULTISELECT
+                        | FOS_FORCEFILESYSTEM
+                        | FOS_FILEMUSTEXIST
+                        | FOS_PATHMUSTEXIST,
+                );
+            }
+            let title = wide("选择壁纸文件（可多选）");
+            let _ = dialog.SetTitle(PCWSTR(title.as_ptr()));
+            let filter_name = wide("壁纸文件");
+            let filter_spec =
+                wide("*.jpg;*.jpeg;*.png;*.bmp;*.webp;*.mp4;*.webm;*.mkv;*.avi");
+            let filters = [COMDLG_FILTERSPEC {
+                pszName: PCWSTR(filter_name.as_ptr()),
+                pszSpec: PCWSTR(filter_spec.as_ptr()),
+            }];
+            let _ = dialog.SetFileTypes(&filters);
+            let _ = dialog.SetFileTypeIndex(1);
+            if dialog.Show(Some(self.hwnd_)).is_err() {
+                return; // user cancelled
+            }
+            let Ok(results) = dialog.GetResults() else {
+                return;
+            };
+            let Ok(count) = results.GetCount() else {
+                return;
+            };
+            let mut added = 0usize;
+            for index in 0..count {
+                let Ok(item) = results.GetItemAt(index) else {
+                    continue;
+                };
+                let Ok(selected) = item.GetDisplayName(SIGDN_FILESYSPATH) else {
+                    continue;
+                };
+                let length = (0..)
+                    .take_while(|&offset| *selected.0.add(offset) != 0)
+                    .count();
+                let file = String::from_utf16_lossy(std::slice::from_raw_parts(
+                    selected.0, length,
+                ));
+                CoTaskMemFree(Some(selected.0 as *const c_void));
+                if file.is_empty() {
+                    continue;
+                }
+                if !self.wallpaper_folders_.files.contains(&file) {
+                    self.wallpaper_folders_.files.push(file);
+                    added += 1;
+                }
+            }
+            if added == 0 {
+                return;
+            }
+            let path = get_data_file_path(wallpaper_folder_settings_default_file_name());
+            wallpaper_folder_settings_save(
+                &path.to_string_lossy(),
+                &self.wallpaper_folders_,
+            );
+            self.wallpaper_folders_loaded_ = true;
+            self.wallpaper_items_
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .clear();
+            self.web_scan_triggered_local_.store(false, Ordering::SeqCst);
+            write_diagnostic_log_entry(
+                &format!("[webui] local files added: {added}"),
                 DiagnosticLogLevel::Info,
             );
             if let Some(web_ui) = self.web_ui_.as_ref() {

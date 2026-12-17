@@ -71,6 +71,7 @@ pub(super) struct UiState {
     pub(super) status_paused: bool,
     pub(super) rotation: JsonValue,
     pub(super) folders: Vec<String>,
+    pub(super) local_files: Vec<String>,
     pub(super) widget_items: Vec<JsonValue>,
     pub(super) legacy_widgets: Vec<String>,
     pub(super) widget_filter: i32,
