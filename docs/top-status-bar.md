@@ -766,7 +766,7 @@ crates/np-app/src/
 | --- | --- |
 | `top_bar/tasks.rs` | `EnumWindows` 枚举可见/未 cloak 的顶层窗口，按可执行文件分组；`active` 组置顶；激活/最小化（`SetForegroundWindow` + `AttachThreadInput` 兜底）、中键 `WM_CLOSE`、右键 `GetSystemMenu` + `TrackPopupMenu` 并回投 `WM_SYSCOMMAND` |
 | `top_bar/volume.rs` | 音量弹层纯布局：24×24 静音按钮、滑轨、填充、12 DIP 旋钮、数值槽；`volume_from_track_x` / `stepped_volume(±2%)` |
-| `top_bar/tray.rs` | 托盘桥接：离屏实例化 Win11 溢出岛后用 UIA `NotifyItemIcon` 枚举按钮、`IUIAutomationInvokePattern::Invoke` 调用、下拉面板尺寸/网格 `tray_panel_size_px` / `layout_tray_tiles`、进程图标匹配与名称标签 `tray_display_label`；`open_network_flyout` |
+| `top_bar/tray.rs` | 托盘桥接：离屏实例化 Win11 溢出岛后用 UIA `NotifyItemIcon` 枚举按钮、`IUIAutomationInvokePattern::Invoke` 调用、下拉面板尺寸/网格 `tray_panel_size_px` / `layout_tray_tiles`、进程图标匹配与名称标签 `tray_display_label` |
 | `top_bar/network.rs` | 原生 WLAN API 封装：`snapshot`（接口状态/当前连接/可见网络）、`request_scan`、`connect_network`、`connect_with_password`、`disconnect`；配置文件 XML（open / PSK）与纯布局 `layout_network` / `network_panel_size_px` |
 | `top_bar/ime.rs` | `GetKeyboardLayoutList` 枚举 + `WM_INPUTLANGCHANGEREQUEST` 循环切换前台线程输入法 |
 | `top_bar/pinned.rs` | 固定快捷方式发现 + `IShellLinkW` 解析目标 exe（用于去重与无角标图标） |
