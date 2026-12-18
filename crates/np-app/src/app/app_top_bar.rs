@@ -7,9 +7,10 @@ use std::time::Instant;
 
 use windows::core::{Interface, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
+use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
 use windows::Win32::Graphics::Direct2D::{
-    ID2D1RenderTarget, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_UNIT_MODE_PIXELS,
+    ID2D1Bitmap, ID2D1RenderTarget, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_UNIT_MODE_PIXELS,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
@@ -17,45 +18,60 @@ use windows::Win32::Graphics::DirectWrite::{
 };
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, EndPaint, GetMonitorInfoW, InvalidateRect, MonitorFromWindow,
-    ScreenToClient, MONITORINFO, MONITOR_DEFAULTTONEAREST, PAINTSTRUCT,
+    BeginPaint, ClientToScreen, DeleteObject, EndPaint, GetMonitorInfoW, InvalidateRect,
+    MonitorFromWindow, ScreenToClient, MONITORINFO, MONITOR_DEFAULTTONEAREST, PAINTSTRUCT,
 };
+use windows::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES;
+use windows::Win32::UI::Shell::{SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON};
+use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    RegisterHotKey, TrackMouseEvent, UnregisterHotKey, MOD_ALT, MOD_CONTROL, MOD_SHIFT, TME_LEAVE,
-    TRACKMOUSEEVENT, VK_F12,
+    GetAsyncKeyState, RegisterHotKey, TrackMouseEvent, UnregisterHotKey, MOD_ALT, MOD_CONTROL,
+    MOD_SHIFT, TME_LEAVE, TRACKMOUSEEVENT, VK_F12, VK_LBUTTON,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetClassNameW, GetClientRect, GetForegroundWindow,
-    GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsWindow, IsWindowVisible, IsZoomed,
-    KillTimer, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWLP_USERDATA, HTCLIENT,
-    HTTRANSPARENT, HWND_NOTOPMOST, HWND_TOPMOST, MA_NOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, WM_DESTROY, WM_DPICHANGED, WM_DISPLAYCHANGE,
-    WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCCREATE,
-    WM_NCHITTEST, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WS_EX_NOACTIVATE,
-    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyWindow, GetClassNameW, GetClientRect,
+    GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId,
+    IsWindow, IsWindowVisible, IsZoomed, KillTimer, SetTimer, SetWindowLongPtrW, SetWindowPos,
+    ShowWindow, GWLP_USERDATA, HTCLIENT, HTTRANSPARENT, HWND_NOTOPMOST, HWND_TOPMOST,
+    MA_NOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE,
+    SW_SHOWNOACTIVATE, WM_DESTROY, WM_DPICHANGED, WM_DISPLAYCHANGE, WM_ERASEBKGND,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCCREATE, WM_NCHITTEST,
+    WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows_numerics::Matrix3x2;
 
 use crate::app::desktop_app::DesktopApp;
 use crate::constants::{
-    TOP_BAR_APPBAR_MESSAGE, TOP_BAR_HOTKEY_ID, TOP_BAR_REFRESH_INTERVAL_MS, TOP_BAR_REFRESH_MESSAGE,
-    TOP_BAR_TIMER_ID, TOP_BAR_WINDOW_CLASS_NAME,
+    TOP_BAR_APPBAR_MESSAGE, TOP_BAR_CALENDAR_CLASS_NAME, TOP_BAR_HOTKEY_ID,
+    TOP_BAR_REFRESH_INTERVAL_MS, TOP_BAR_REFRESH_MESSAGE, TOP_BAR_TIMER_ID,
+    TOP_BAR_WINDOW_CLASS_NAME,
 };
-use crate::telemetry::format::{format_bytes_compact, format_percent, PLACEHOLDER};
+use crate::telemetry::format::{
+    format_bytes_compact, format_percent, format_rate_compact, PLACEHOLDER,
+};
 use crate::telemetry::hub::{TelemetryConfig, TelemetryHub, TelemetrySnapshot};
 use crate::top_bar::appbar::AppBarRegistration;
 use crate::top_bar::geometry::{dip_to_px, point_in_rect, query_target_monitor};
-use crate::top_bar::layout::{layout_top_bar, TopBarCellKind};
+use crate::top_bar::calendar::{
+    layout_calendar, month_cells, month_title, next_month, prev_month, CALENDAR_HEIGHT_DIP,
+    CALENDAR_WIDTH_DIP, WEEKDAY_LABELS,
+};
+use crate::top_bar::layout::{layout_top_bar_with_apps, TopBarCellKind};
+use crate::top_bar::pinned::PinnedApp;
 use crate::top_bar::backdrop::apply_material_attributes;
 use crate::top_bar::settings::{
-    TASKBAR_MODE_RESERVE, TASKBAR_MODE_RESTORE, TASKBAR_MODE_TAKEOVER, THEME_AUTO,
+    TopBarProviders, TASKBAR_MODE_RESERVE, TASKBAR_MODE_RESTORE, TASKBAR_MODE_TAKEOVER,
+    THEME_AUTO,
 };
 use crate::top_bar::theme::resolve_theme;
 use crate::top_bar::wallpaper::{light_theme_for_luminance, sample_top_wallpaper_luminance};
-use crate::top_bar::{color, notify_callback, TopBar, TopBarTextFormats};
+use crate::top_bar::{
+    color, notify_callback, TopBar, TopBarCalendarFormats, TopBarTextFormats,
+};
 use crate::ui_animation_scheduler::{UiAnimationScheduler, UiAnimationSurface};
 use crate::utils::{write_diagnostic_log_entry, DiagnosticLogLevel};
 
@@ -156,7 +172,74 @@ fn foreground_fullscreen_covers(bar_monitor: &RECT) -> bool {
     width >= mon_w.saturating_sub(2) && height >= mon_h.saturating_sub(2)
 }
 
+fn telemetry_config_from(providers: &TopBarProviders) -> TelemetryConfig {
+    TelemetryConfig {
+        cpu_enabled: providers.cpu.enabled,
+        cpu_interval_ms: providers.cpu.interval_ms,
+        memory_enabled: providers.memory.enabled,
+        memory_interval_ms: providers.memory.interval_ms,
+        network_enabled: providers.network.enabled,
+        network_interval_ms: providers.network.interval_ms,
+        volume_enabled: providers.volume.enabled,
+        volume_interval_ms: providers.volume.interval_ms,
+        clock_enabled: providers.clock.enabled,
+        clock_interval_ms: providers.clock.interval_ms,
+        active_window_enabled: providers.active_window.enabled,
+        active_window_interval_ms: providers.active_window.interval_ms,
+    }
+}
+
+const PINNED_HOVER_BASE: usize = 1000;
+
 impl DesktopApp {
+    fn top_bar_pinned_count(&self) -> usize {
+        if self.top_bar.settings.show_pinned_apps {
+            self.top_bar.pinned_apps.len()
+        } else {
+            0
+        }
+    }
+
+    fn top_bar_load_pinned_apps(&mut self) {
+        let specs = crate::top_bar::pinned::load_pinned_shortcuts();
+        let mut apps = Vec::with_capacity(specs.len());
+        for (name, path) in specs {
+            let wide = wide_z(&path);
+            let mut info = SHFILEINFOW::default();
+            // SAFETY: path is NUL-terminated and `info` is writable.
+            let _ = unsafe {
+                SHGetFileInfoW(
+                    PCWSTR(wide.as_ptr()),
+                    FILE_FLAGS_AND_ATTRIBUTES(0),
+                    Some(&mut info),
+                    std::mem::size_of::<SHFILEINFOW>() as u32,
+                    SHGFI_ICON | SHGFI_LARGEICON,
+                )
+            };
+            let mut icon = None;
+            if !info.hIcon.0.is_null() {
+                let created = crate::utils::create_alpha_bitmap_from_icon(Some(info.hIcon), 32, 32)
+                    .and_then(|(hbitmap, _)| {
+                        let bitmap = self.create_d2d_bitmap_from_hbitmap(hbitmap, false);
+                        // SAFETY: the temporary alpha bitmap is owned here.
+                        unsafe {
+                            let _ = DeleteObject(hbitmap.into());
+                        }
+                        bitmap.and_then(|bitmap| {
+                            windows::core::Interface::cast::<ID2D1Bitmap>(&bitmap).ok()
+                        })
+                    });
+                // SAFETY: icon returned by SHGetFileInfoW is owned here.
+                unsafe {
+                    let _ = DestroyIcon(info.hIcon);
+                }
+                icon = created;
+            }
+            apps.push(PinnedApp { name, path, icon });
+        }
+        self.top_bar.pinned_apps = apps;
+    }
+
     /// Static window procedure for the Shell Bar host window.
     pub(crate) unsafe extern "system" fn top_bar_wnd_proc(
         hwnd: HWND,
@@ -184,6 +267,607 @@ impl DesktopApp {
         }
         // SAFETY: default handling before the app pointer exists.
         unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+    }
+
+    /// Window procedure for the clock calendar flyout.
+    pub(crate) unsafe extern "system" fn top_bar_calendar_wnd_proc(
+        hwnd: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        let app = if message == WM_NCCREATE {
+            let create =
+                lparam.0 as *const windows::Win32::UI::WindowsAndMessaging::CREATESTRUCTW;
+            let app = if let Some(create) = create.as_ref() {
+                create.lpCreateParams as *mut Self
+            } else {
+                std::ptr::null_mut()
+            };
+            // SAFETY: the create structure carries the app pointer.
+            unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, app as isize) };
+            app
+        } else {
+            // SAFETY: plain user-data lookup.
+            unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut Self }
+        };
+        if let Some(app) = unsafe { app.as_mut() } {
+            return unsafe { app.handle_top_bar_calendar_message(hwnd, message, wparam, lparam) };
+        }
+        // SAFETY: default handling before the app pointer exists.
+        unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+    }
+
+    fn top_bar_calendar_ensure_formats(&mut self) -> bool {
+        let dpi = self.top_bar.calendar_dpi.max(96);
+        if self.top_bar.calendar_formats.is_none() {
+            self.top_bar.calendar_formats = self
+                .dwrite_factory
+                .as_ref()
+                .and_then(|factory| TopBarCalendarFormats::create(factory, dpi));
+        }
+        self.top_bar.calendar_formats.is_some()
+    }
+
+    fn top_bar_calendar_ensure_surface(&mut self) -> bool {
+        let hwnd = self.top_bar.calendar_hwnd;
+        if !window_valid(hwnd) {
+            return false;
+        }
+        let mut client = RECT::default();
+        // SAFETY: `client` is writable.
+        if unsafe { GetClientRect(hwnd, &mut client) }.is_err() {
+            return false;
+        }
+        let width = (client.right - client.left).max(1) as u32;
+        let height = (client.bottom - client.top).max(1) as u32;
+        if self.top_bar.calendar_surface.is_some()
+            && self.top_bar.calendar_surface_width == width
+            && self.top_bar.calendar_surface_height == height
+        {
+            return true;
+        }
+        let Some(device) = self.dcomp_device.clone() else {
+            return false;
+        };
+        if self.top_bar.calendar_target.is_none() {
+            // SAFETY: creates the composition target for the calendar popup.
+            let Ok(target) = (unsafe { device.CreateTargetForHwnd(hwnd, false) }) else {
+                return false;
+            };
+            // SAFETY: creates a root visual.
+            let Ok(visual) = (unsafe { device.CreateVisual() }) else {
+                return false;
+            };
+            // SAFETY: sets the root visual on the live target.
+            if unsafe { target.SetRoot(&visual) }.is_err() {
+                return false;
+            }
+            self.top_bar.calendar_target = Some(target);
+            self.top_bar.calendar_visual = Some(visual);
+        }
+        // SAFETY: creates the premultiplied composition surface.
+        let surface = unsafe {
+            device.CreateSurface(
+                width,
+                height,
+                DXGI_FORMAT_B8G8R8A8_UNORM,
+                DXGI_ALPHA_MODE_PREMULTIPLIED,
+            )
+        };
+        let Ok(surface) = surface else {
+            return false;
+        };
+        let Some(visual) = self.top_bar.calendar_visual.as_ref() else {
+            return false;
+        };
+        // SAFETY: binds the surface to the calendar visual.
+        if unsafe { visual.SetContent(&surface) }.is_err() {
+            return false;
+        }
+        self.top_bar.calendar_surface = Some(surface);
+        self.top_bar.calendar_surface_width = width;
+        self.top_bar.calendar_surface_height = height;
+        // SAFETY: commits the live composition device.
+        let _ = unsafe { self.commit_composition_frame() };
+        true
+    }
+
+    fn render_top_bar_calendar_frame(&mut self) -> bool {
+        if !self.top_bar_calendar_ensure_formats() {
+            return false;
+        }
+        if !self.top_bar_calendar_ensure_surface() {
+            return false;
+        }
+        let Some(surface) = self.top_bar.calendar_surface.clone() else {
+            return false;
+        };
+        let width = self.top_bar.calendar_surface_width as i32;
+        let height = self.top_bar.calendar_surface_height as i32;
+        let dpi = self.top_bar.calendar_dpi.max(96);
+        if self.top_bar.calendar_backdrop.is_available() {
+            let blur = (self.top_bar.tokens.blur_radius * dpi as f32 / 96.0).clamp(8.0, 48.0);
+            let frame = RECT {
+                left: 0,
+                top: 0,
+                right: width,
+                bottom: height,
+            };
+            let backdrop = &mut self.top_bar.calendar_backdrop;
+            backdrop.begin_frame(true);
+            backdrop.add_panel(frame, 0.0, blur);
+            backdrop.end_frame(true);
+        }
+        let mut update_offset = POINT::default();
+        // SAFETY: draws into the live composition surface.
+        let context: windows::Win32::Graphics::Direct2D::ID2D1DeviceContext =
+            match unsafe { surface.BeginDraw(None, &mut update_offset) } {
+                Ok(context) => context,
+                Err(_) => return false,
+            };
+        let result = (|| -> windows::core::Result<()> {
+            // SAFETY: configuring the draw context for physical pixels.
+            unsafe {
+                context.SetDpi(96.0, 96.0);
+                context.SetUnitMode(D2D1_UNIT_MODE_PIXELS);
+                context.SetTransform(&Matrix3x2::translation(
+                    update_offset.x as f32,
+                    update_offset.y as f32,
+                ));
+                context.SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                context.Clear(Some(&D2D1_COLOR_F {
+                    r: 0.0,
+                    g: 0.0,
+                    b: 0.0,
+                    a: 0.0,
+                }));
+            }
+            let target: ID2D1RenderTarget = context.cast()?;
+            self.draw_top_bar_calendar_content(&target, width, height, dpi);
+            // SAFETY: restores identity before ending the draw.
+            unsafe {
+                context.SetTransform(&Matrix3x2::identity());
+            }
+            Ok(())
+        })();
+        if result.is_err() {
+            // SAFETY: always balance BeginDraw.
+            let _ = unsafe { surface.EndDraw() };
+            return false;
+        }
+        // SAFETY: ends the composition draw.
+        if unsafe { surface.EndDraw() }.is_err() {
+            return false;
+        }
+        // SAFETY: commits the composition frame.
+        unsafe { self.commit_composition_frame() }.is_ok()
+    }
+
+    fn draw_top_bar_calendar_content(
+        &self,
+        target: &ID2D1RenderTarget,
+        width: i32,
+        height: i32,
+        dpi: u32,
+    ) {
+        let tokens = self.top_bar.tokens;
+        let transparent = D2D1_COLOR_F {
+            r: 0.0,
+            g: 0.0,
+            b: 0.0,
+            a: 0.0,
+        };
+        let full = RECT {
+            left: 0,
+            top: 0,
+            right: width,
+            bottom: height,
+        };
+        let mut surface = tokens.surface_rgba;
+        if self.top_bar.calendar_backdrop.is_available() {
+            surface[3] = (surface[3] + 0.14).min(0.90);
+        } else {
+            let boost = if tokens.light { 0.34 } else { 0.24 };
+            surface[3] = (surface[3] + boost).min(0.96);
+        }
+        self.draw_d2d_rounded_rectangle_stroke_impl(
+            target,
+            full,
+            0.0,
+            color(surface, 1.0),
+            transparent,
+            0.0,
+        );
+        // 1 px border around the flyout to separate it from windows below.
+        let line = dip_to_px(1, dpi).max(1);
+        let border = color(tokens.hover_stroke_rgba, 1.0);
+        for rect in [
+            RECT { left: 0, top: 0, right: width, bottom: line },
+            RECT { left: 0, top: (height - line).max(0), right: width, bottom: height },
+            RECT { left: 0, top: 0, right: line, bottom: height },
+            RECT { left: (width - line).max(0), top: 0, right: width, bottom: height },
+        ] {
+            self.draw_d2d_rounded_rectangle_stroke_impl(
+                target,
+                rect,
+                0.0,
+                border,
+                transparent,
+                0.0,
+            );
+        }
+        let layout = layout_calendar(width, height, dpi);
+        let Some(formats) = self.top_bar.calendar_formats.as_ref() else {
+            return;
+        };
+        let text = color(tokens.text_rgba, 1.0);
+        let muted = color(tokens.muted_rgba, 1.0);
+        self.draw_d2d_text_ellipsis(
+            target,
+            "‹",
+            layout.prev_rect,
+            Some(&formats.title),
+            muted,
+            DWRITE_TEXT_ALIGNMENT_CENTER,
+            DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+            false,
+        );
+        self.draw_d2d_text_ellipsis(
+            target,
+            "›",
+            layout.next_rect,
+            Some(&formats.title),
+            muted,
+            DWRITE_TEXT_ALIGNMENT_CENTER,
+            DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+            false,
+        );
+        let title = month_title(self.top_bar.calendar_year, self.top_bar.calendar_month);
+        self.draw_d2d_text_ellipsis(
+            target,
+            &title,
+            layout.title_rect,
+            Some(&formats.title),
+            text,
+            DWRITE_TEXT_ALIGNMENT_CENTER,
+            DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+            false,
+        );
+        for (index, label) in WEEKDAY_LABELS.iter().enumerate() {
+            self.draw_d2d_text_ellipsis(
+                target,
+                label,
+                layout.weekday_rects[index],
+                Some(&formats.weekday),
+                muted,
+                DWRITE_TEXT_ALIGNMENT_CENTER,
+                DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                false,
+            );
+        }
+        // SAFETY: GetLocalTime returns a value struct.
+        let today = unsafe { GetLocalTime() };
+        let cells = month_cells(self.top_bar.calendar_year, self.top_bar.calendar_month);
+        for (index, day) in cells.iter().enumerate() {
+            let Some(day) = *day else { continue };
+            let rect = layout.cells[index];
+            let is_today = self.top_bar.calendar_year == today.wYear as i32
+                && self.top_bar.calendar_month == u32::from(today.wMonth)
+                && day == u32::from(today.wDay);
+            let column = index % 7;
+            if is_today {
+                let inset_x = dip_to_px(4, dpi);
+                let inset_y = dip_to_px(3, dpi);
+                let highlight = RECT {
+                    left: rect.left + inset_x,
+                    top: rect.top + inset_y,
+                    right: (rect.right - inset_x).max(rect.left + inset_x + 1),
+                    bottom: (rect.bottom - inset_y).max(rect.top + inset_y + 1),
+                };
+                self.draw_d2d_rounded_rectangle_stroke_impl(
+                    target,
+                    highlight,
+                    dip_to_px(7, dpi) as f32,
+                    color(tokens.accent_rgba, 1.0),
+                    transparent,
+                    0.0,
+                );
+            }
+            let day_text = day.to_string();
+            let day_color = if is_today {
+                D2D1_COLOR_F {
+                    r: 0.98,
+                    g: 0.99,
+                    b: 1.0,
+                    a: 0.98,
+                }
+            } else if column >= 5 {
+                muted
+            } else {
+                text
+            };
+            let format = if is_today {
+                &formats.day_today
+            } else {
+                &formats.day
+            };
+            self.draw_d2d_text_ellipsis(
+                target,
+                &day_text,
+                rect,
+                Some(format),
+                day_color,
+                DWRITE_TEXT_ALIGNMENT_CENTER,
+                DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                false,
+            );
+        }
+    }
+
+    fn top_bar_calendar_position(&mut self) -> bool {
+        let hwnd = self.top_bar.calendar_hwnd;
+        if !window_valid(hwnd) {
+            return false;
+        }
+        let dpi = self.top_bar.dpi.max(96);
+        let width = dip_to_px(CALENDAR_WIDTH_DIP, dpi);
+        let height = dip_to_px(CALENDAR_HEIGHT_DIP, dpi);
+        let bar_rect = self.top_bar.window_rect;
+        let layout = layout_top_bar_with_apps(
+            self.top_bar.bar_client_rect,
+            self.top_bar.dpi,
+            &self.top_bar.settings.item_order,
+            self.top_bar.settings.show_active_window,
+            self.top_bar_pinned_count(),
+        );
+        let clock_right = layout
+            .cells
+            .iter()
+            .find(|cell| cell.kind == TopBarCellKind::Clock)
+            .map(|cell| cell.rect.right)
+            .unwrap_or(self.top_bar.bar_client_rect.right - dip_to_px(10, self.top_bar.dpi));
+        let mut anchor = POINT {
+            x: clock_right,
+            y: self.top_bar.bar_client_rect.bottom,
+        };
+        // SAFETY: converts client anchor to screen coordinates.
+        let bar_hwnd = self.top_bar.hwnd;
+        if window_valid(bar_hwnd) {
+            let _ = unsafe { ClientToScreen(bar_hwnd, &mut anchor) };
+        }
+        let mut x = anchor.x - width;
+        x = x.clamp(bar_rect.left + dip_to_px(4, dpi), (bar_rect.right - width - dip_to_px(4, dpi)).max(bar_rect.left));
+        let y = bar_rect.bottom + dip_to_px(4, dpi);
+        let rect = RECT {
+            left: x,
+            top: y,
+            right: x + width,
+            bottom: y + height,
+        };
+        self.top_bar.calendar_rect = rect;
+        let dpi_changed = self.top_bar.calendar_dpi != dpi;
+        self.top_bar.calendar_dpi = dpi;
+        if dpi_changed {
+            self.top_bar.calendar_formats = None;
+            self.top_bar.calendar_surface = None;
+            self.top_bar.calendar_surface_width = 0;
+            self.top_bar.calendar_surface_height = 0;
+        }
+        // SAFETY: positions the popup below the bar without activating it.
+        let _ = unsafe {
+            SetWindowPos(
+                hwnd,
+                Some(HWND_TOPMOST),
+                x,
+                y,
+                width,
+                height,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            )
+        };
+        if self.top_bar.calendar_surface_width != width as u32
+            || self.top_bar.calendar_surface_height != height as u32
+        {
+            self.top_bar.calendar_surface = None;
+            self.top_bar.calendar_surface_width = 0;
+            self.top_bar.calendar_surface_height = 0;
+        }
+        self.top_bar.calendar_backdrop.set_popup_topmost(true);
+        self.top_bar.calendar_backdrop.reattach(hwnd);
+        true
+    }
+
+    fn top_bar_calendar_toggle(&mut self) {
+        if self.top_bar.calendar_visible {
+            self.top_bar_calendar_hide();
+            return;
+        }
+        let hwnd = self.top_bar.calendar_hwnd;
+        if !window_valid(hwnd) {
+            let class = wide_z(TOP_BAR_CALENDAR_CLASS_NAME);
+            let title = wide_z("NeatPane Calendar");
+            let ex_style = WS_EX_TOOLWINDOW
+                | WS_EX_TOPMOST
+                | WS_EX_NOACTIVATE
+                | WS_EX_NOREDIRECTIONBITMAP;
+            // SAFETY: creates the calendar popup owned by this app.
+            let created = unsafe {
+                CreateWindowExW(
+                    ex_style,
+                    PCWSTR(class.as_ptr()),
+                    PCWSTR(title.as_ptr()),
+                    WS_POPUP,
+                    0,
+                    0,
+                    dip_to_px(CALENDAR_WIDTH_DIP, self.top_bar.dpi),
+                    dip_to_px(CALENDAR_HEIGHT_DIP, self.top_bar.dpi),
+                    None,
+                    None,
+                    Some(self.instance),
+                    Some(self as *const Self as *const core::ffi::c_void),
+                )
+            };
+            let Ok(created_hwnd) = created else {
+                write_diagnostic_log_entry(
+                    "TopBar calendar CreateWindowExW failed",
+                    DiagnosticLogLevel::Warning,
+                );
+                return;
+            };
+            self.top_bar.calendar_hwnd = created_hwnd;
+            self.top_bar.calendar_dpi = self.top_bar.dpi;
+            self.top_bar.calendar_formats = None;
+            self.top_bar.calendar_surface = None;
+            self.top_bar.calendar_target = None;
+            self.top_bar.calendar_visual = None;
+            self.top_bar.calendar_backdrop =
+                crate::app::desktop_backdrop_compositor::DesktopBackdropCompositor::new();
+            let _ = self
+                .top_bar
+                .calendar_backdrop
+                .initialize_popup(created_hwnd, true, true);
+            apply_material_attributes(created_hwnd, self.top_bar.tokens.light);
+        }
+        // SAFETY: GetLocalTime returns a value struct.
+        let today = unsafe { GetLocalTime() };
+        self.top_bar.calendar_year = today.wYear as i32;
+        self.top_bar.calendar_month = u32::from(today.wMonth);
+        self.top_bar.calendar_visible = true;
+        if !self.top_bar_calendar_position() {
+            self.top_bar_calendar_hide();
+            return;
+        }
+        let _ = self.render_top_bar_calendar_frame();
+        self.top_bar.calendar_lbutton_was_down = true;
+    }
+
+    fn top_bar_calendar_hide(&mut self) {
+        if !self.top_bar.calendar_visible
+            && !window_valid(self.top_bar.calendar_hwnd)
+        {
+            return;
+        }
+        self.top_bar.calendar_visible = false;
+        self.top_bar.calendar_lbutton_was_down = false;
+        self.top_bar.calendar_backdrop.set_visible(false);
+        let hwnd = self.top_bar.calendar_hwnd;
+        if window_valid(hwnd) {
+            // SAFETY: hides the popup without changing focus.
+            unsafe {
+                let _ = ShowWindow(hwnd, SW_HIDE);
+            }
+        }
+    }
+
+    fn top_bar_calendar_shutdown(&mut self) {
+        self.top_bar.calendar_visible = false;
+        self.top_bar.calendar_backdrop.reset();
+        self.top_bar.calendar_target = None;
+        self.top_bar.calendar_visual = None;
+        self.top_bar.calendar_surface = None;
+        self.top_bar.calendar_surface_width = 0;
+        self.top_bar.calendar_surface_height = 0;
+        self.top_bar.calendar_formats = None;
+        self.top_bar.calendar_dpi = 0;
+        self.top_bar.calendar_lbutton_was_down = false;
+        let hwnd = self.top_bar.calendar_hwnd;
+        self.top_bar.calendar_hwnd = HWND::default();
+        if window_valid(hwnd) {
+            // SAFETY: destroys the popup window owned by this app.
+            unsafe {
+                let _ = DestroyWindow(hwnd);
+            }
+        }
+    }
+
+    fn top_bar_calendar_tick(&mut self) {
+        if !self.top_bar.calendar_visible {
+            self.top_bar.calendar_lbutton_was_down = false;
+            return;
+        }
+        // SAFETY: plain async key/cursor queries.
+        let down = (unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } as u16 & 0x8000) != 0;
+        let was_down = self.top_bar.calendar_lbutton_was_down;
+        if down && !was_down {
+            let mut point = POINT::default();
+            if unsafe { GetCursorPos(&mut point) }.is_ok() {
+                let in_popup = point_in_rect(&self.top_bar.calendar_rect, point);
+                let in_bar = point_in_rect(&self.top_bar.window_rect, point);
+                if !in_popup && !in_bar {
+                    self.top_bar_calendar_hide();
+                }
+            }
+        }
+        self.top_bar.calendar_lbutton_was_down = down;
+    }
+
+    fn top_bar_calendar_click(&mut self, point: POINT) {
+        let width = self.top_bar.calendar_surface_width.max(1) as i32;
+        let height = self.top_bar.calendar_surface_height.max(1) as i32;
+        let dpi = self.top_bar.calendar_dpi.max(96);
+        let layout = layout_calendar(width, height, dpi);
+        let mut changed = false;
+        if point_in_rect(&layout.prev_rect, point) {
+            let (year, month) = prev_month(self.top_bar.calendar_year, self.top_bar.calendar_month);
+            self.top_bar.calendar_year = year;
+            self.top_bar.calendar_month = month;
+            changed = true;
+        } else if point_in_rect(&layout.next_rect, point) {
+            let (year, month) = next_month(self.top_bar.calendar_year, self.top_bar.calendar_month);
+            self.top_bar.calendar_year = year;
+            self.top_bar.calendar_month = month;
+            changed = true;
+        } else if point_in_rect(&layout.title_rect, point) {
+            let today = unsafe { GetLocalTime() };
+            self.top_bar.calendar_year = today.wYear as i32;
+            self.top_bar.calendar_month = u32::from(today.wMonth);
+            changed = true;
+        }
+        if changed {
+            let _ = self.render_top_bar_calendar_frame();
+        }
+    }
+
+    unsafe fn handle_top_bar_calendar_message(
+        &mut self,
+        hwnd: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        match message {
+            WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+            WM_NCHITTEST => LRESULT(HTCLIENT as isize),
+            WM_ERASEBKGND => LRESULT(1),
+            WM_PAINT => {
+                let mut paint = PAINTSTRUCT::default();
+                // SAFETY: standard paint cycle; composition surface draws the content.
+                unsafe {
+                    let _ = BeginPaint(hwnd, &mut paint);
+                    let _ = EndPaint(hwnd, &paint);
+                }
+                if self.top_bar.calendar_visible {
+                    let _ = self.render_top_bar_calendar_frame();
+                }
+                LRESULT(0)
+            }
+            WM_LBUTTONUP | WM_LBUTTONDOWN => {
+                if message == WM_LBUTTONUP {
+                    let point = client_point_from_lparam(lparam);
+                    self.top_bar_calendar_click(point);
+                }
+                LRESULT(0)
+            }
+            WM_DESTROY => {
+                if self.top_bar.calendar_hwnd == hwnd {
+                    self.top_bar.calendar_hwnd = HWND::default();
+                    self.top_bar.calendar_visible = false;
+                }
+                LRESULT(0)
+            }
+            _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
+        }
     }
 
     /// Loads persisted settings during startup and starts the bar if enabled.
@@ -225,6 +909,88 @@ impl DesktopApp {
             self.top_bar_start();
             write_diagnostic_log_entry("TopBar toggled ON", DiagnosticLogLevel::Info);
         }
+    }
+
+    fn restart_top_bar_telemetry(&mut self) {
+        if let Some(mut hub) = self.top_bar.hub.take() {
+            hub.stop_all();
+        }
+        let notify_target = self.top_bar_hotkey_target();
+        let on_dirty = notify_callback(notify_target, TOP_BAR_REFRESH_MESSAGE);
+        let config = telemetry_config_from(&self.top_bar.settings.providers);
+        self.top_bar.hub = Some(TelemetryHub::start(config, on_dirty));
+    }
+
+    /// Applies `NeatPane.topbar.json` changes from the settings window live:
+    /// toggles the bar, repositions/resizes it, restarts providers, refreshes
+    /// theme/hotkey and invalidates without recreating the window.
+    pub(crate) fn top_bar_reload_settings(&mut self) {
+        let mut new = crate::top_bar::settings::TopBarSettings::load();
+        new.normalize();
+        // Enabling the bar while it is in "restore" mode switches back to the
+        // safe reserve mode, matching the tray toggle behaviour.
+        if new.enabled && new.taskbar_mode == TASKBAR_MODE_RESTORE {
+            new.taskbar_mode = TASKBAR_MODE_RESERVE.to_owned();
+            new.save();
+        }
+        let old = self.top_bar.settings.clone();
+        if new == old {
+            return;
+        }
+        let running = window_valid(self.top_bar.hwnd);
+        if !new.enabled || new.taskbar_mode == TASKBAR_MODE_RESTORE {
+            if running || self.top_bar.settings.enabled {
+                self.top_bar.settings = new;
+                if self.top_bar.settings.taskbar_mode == TASKBAR_MODE_RESTORE {
+                    self.top_bar.settings.enabled = false;
+                }
+                self.top_bar.settings.save();
+                self.top_bar_shutdown();
+                write_diagnostic_log_entry("TopBar disabled via settings", DiagnosticLogLevel::Info);
+            }
+            return;
+        }
+        if !running {
+            self.top_bar.settings = new;
+            self.top_bar_start();
+            write_diagnostic_log_entry("TopBar enabled via settings", DiagnosticLogLevel::Info);
+            return;
+        }
+        let taskbar_changed = new.taskbar_mode != old.taskbar_mode;
+        let monitor_changed = new.monitor != old.monitor;
+        let height_changed = new.height_dip != old.height_dip;
+        let hotkey_changed = new.emergency_hotkey != old.emergency_hotkey;
+        let providers_changed = new.providers != old.providers;
+        let theme_changed = new.theme != old.theme;
+        let layout_changed = new.show_active_window != old.show_active_window
+            || new.show_pinned_apps != old.show_pinned_apps
+            || new.item_order != old.item_order;
+        self.top_bar.settings = new;
+        if hotkey_changed {
+            if self.top_bar.settings.emergency_hotkey {
+                self.top_bar_register_hotkey();
+            } else {
+                self.top_bar_unregister_hotkey();
+            }
+        }
+        if taskbar_changed {
+            self.top_bar_apply_taskbar_mode();
+        }
+        if providers_changed {
+            self.restart_top_bar_telemetry();
+        }
+        if theme_changed {
+            let _ = self.top_bar_refresh_theme(true);
+        }
+        if monitor_changed || height_changed || taskbar_changed {
+            let _ = self.top_bar_reposition();
+        }
+        if layout_changed {
+            self.refresh_top_bar_hit_rects();
+        }
+        self.top_bar.last_signature.clear();
+        self.top_bar_invalidate();
+        write_diagnostic_log_entry("TopBar settings reloaded", DiagnosticLogLevel::Info);
     }
 
     fn top_bar_hotkey_target(&self) -> HWND {
@@ -344,20 +1110,12 @@ impl DesktopApp {
         self.top_bar_apply_taskbar_mode();
         self.top_bar_reposition();
         self.ensure_top_bar_formats();
+        self.top_bar_load_pinned_apps();
+        self.refresh_top_bar_hit_rects();
 
         let notify_target = self.top_bar_hotkey_target();
         let on_dirty = notify_callback(notify_target, TOP_BAR_REFRESH_MESSAGE);
-        let providers = &self.top_bar.settings.providers;
-        let config = TelemetryConfig {
-            cpu_enabled: providers.cpu.enabled,
-            cpu_interval_ms: providers.cpu.interval_ms,
-            memory_enabled: providers.memory.enabled,
-            memory_interval_ms: providers.memory.interval_ms,
-            clock_enabled: providers.clock.enabled,
-            clock_interval_ms: providers.clock.interval_ms,
-            active_window_enabled: providers.active_window.enabled,
-            active_window_interval_ms: providers.active_window.interval_ms,
-        };
+        let config = telemetry_config_from(&self.top_bar.settings.providers);
         self.top_bar.hub = Some(TelemetryHub::start(config, on_dirty));
         // SAFETY: plain timer registration on the stable control window.
         unsafe {
@@ -412,7 +1170,8 @@ impl DesktopApp {
             appbar.release();
         }
         self.top_bar.taskbar_lease.restore();
-        // 3. Drop composition/backdrop resources and destroy the window.
+        // 3. Drop composition/backdrop resources and destroy the windows.
+        self.top_bar_calendar_shutdown();
         self.top_bar.backdrop.reset();
         self.top_bar.backdrop_available = false;
         self.top_bar.surface = None;
@@ -444,6 +1203,8 @@ impl DesktopApp {
         self.top_bar.emergency_hidden = false;
         self.top_bar.monitor_check_counter = 0;
         self.top_bar.reposition_in_progress = false;
+        self.top_bar.pinned_apps.clear();
+        self.top_bar.pinned_rects.clear();
         self.top_bar.wallpaper_light = None;
         self.top_bar.wallpaper_luma = None;
         self.top_bar.last_wallpaper_probe = None;
@@ -491,7 +1252,14 @@ impl DesktopApp {
         let hwnd = self.top_bar.hwnd;
         if window_valid(hwnd) && self.top_bar.last_material_light != Some(tokens.light) {
             apply_material_attributes(hwnd, tokens.light);
+            let calendar_hwnd = self.top_bar.calendar_hwnd;
+            if window_valid(calendar_hwnd) {
+                apply_material_attributes(calendar_hwnd, tokens.light);
+            }
             self.top_bar.last_material_light = Some(tokens.light);
+        }
+        if changed && self.top_bar.calendar_visible {
+            let _ = self.render_top_bar_calendar_frame();
         }
         changed
     }
@@ -511,13 +1279,15 @@ impl DesktopApp {
     }
 
     fn refresh_top_bar_hit_rects(&mut self) {
-        let layout = layout_top_bar(
+        let layout = layout_top_bar_with_apps(
             self.top_bar.bar_client_rect,
             self.top_bar.dpi,
             &self.top_bar.settings.item_order,
             self.top_bar.settings.show_active_window,
+            self.top_bar_pinned_count(),
         );
         self.top_bar.brand_rect = layout.brand_rect;
+        self.top_bar.pinned_rects = layout.pinned_rects;
         self.top_bar.cell_rects = layout.cells.iter().map(|cell| cell.rect).collect();
     }
 
@@ -626,6 +1396,10 @@ impl DesktopApp {
             self.top_bar.formats = None;
             self.top_bar.formats_dpi = 0;
             let _ = self.ensure_top_bar_formats();
+        }
+        if self.top_bar.calendar_visible {
+            let _ = self.top_bar_calendar_position();
+            let _ = self.render_top_bar_calendar_frame();
         }
         rect_changed || old_dpi != effective_dpi
     }
@@ -873,11 +1647,12 @@ impl DesktopApp {
             0.0,
         );
 
-        let layout = layout_top_bar(
+        let layout = layout_top_bar_with_apps(
             bar,
             dpi,
             &self.top_bar.settings.item_order,
             self.top_bar.settings.show_active_window,
+            self.top_bar_pinned_count(),
         );
         let Some(formats) = self.top_bar.formats.as_ref() else {
             return;
@@ -896,22 +1671,53 @@ impl DesktopApp {
             .memory
             .map(|sample| format_bytes_compact(sample.used_bytes))
             .unwrap_or_else(|| PLACEHOLDER.to_owned());
+        let network_text = snapshot
+            .network
+            .map(|sample| {
+                if sample.connected {
+                    format!(
+                        "↓{} ↑{}",
+                        format_rate_compact(sample.download_bytes_per_sec),
+                        format_rate_compact(sample.upload_bytes_per_sec)
+                    )
+                } else {
+                    "离线".to_owned()
+                }
+            })
+            .unwrap_or_else(|| PLACEHOLDER.to_owned());
+        let volume_text = snapshot
+            .volume
+            .map(|sample| {
+                if sample.muted {
+                    "MUTE".to_owned()
+                } else {
+                    format_percent(sample.volume * 100.0)
+                }
+            })
+            .unwrap_or_else(|| PLACEHOLDER.to_owned());
         let (time_text, date_text) = match snapshot.clock.as_ref() {
             Some(clock) => (clock.time_text.clone(), clock.date_text.clone()),
             None => (PLACEHOLDER.to_owned(), PLACEHOLDER.to_owned()),
         };
         let cpu_placeholder = snapshot.cpu.is_none();
         let memory_placeholder = snapshot.memory.is_none();
+        let network_placeholder = snapshot.network.is_none();
+        let volume_placeholder = snapshot.volume.is_none();
         let clock_placeholder = snapshot.clock.is_none();
 
-        // Hover micro-tint behind the active cell (no persistent frames).
+        // Hover micro-tint behind the active cell or pinned app.
         if let Some(hover_index) = self.top_bar.hover_cell {
             if self.top_bar.hover_progress > 0.01 {
-                if let Some(cell) = layout.cells.get(hover_index) {
+                let hover_rect = if hover_index >= PINNED_HOVER_BASE {
+                    layout.pinned_rects.get(hover_index - PINNED_HOVER_BASE).copied()
+                } else {
+                    layout.cells.get(hover_index).map(|cell| cell.rect)
+                };
+                if let Some(rect) = hover_rect {
                     let progress = self.top_bar.hover_progress;
                     self.draw_d2d_rounded_rectangle_stroke_impl(
                         target,
-                        cell.rect,
+                        rect,
                         dip_to_px(4, dpi) as f32,
                         color(tokens.hover_tint_rgba, progress),
                         color(tokens.hover_stroke_rgba, progress),
@@ -970,6 +1776,35 @@ impl DesktopApp {
             DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
             false,
         );
+
+        // Left pinned application strip (taskbar pinned shortcuts).
+        let icon_size = dip_to_px(16, dpi).max(8);
+        for (index, rect) in layout.pinned_rects.iter().enumerate() {
+            let Some(app) = self.top_bar.pinned_apps.get(index) else {
+                continue;
+            };
+            let Some(bitmap) = app.icon.as_ref() else {
+                continue;
+            };
+            let left = rect.left + (rect.right - rect.left - icon_size) / 2;
+            let top = rect.top + (rect.bottom - rect.top - icon_size) / 2;
+            let dest = D2D_RECT_F {
+                left: left as f32,
+                top: top as f32,
+                right: (left + icon_size) as f32,
+                bottom: (top + icon_size) as f32,
+            };
+            // SAFETY: bitmap belongs to the active D2D device context.
+            unsafe {
+                let _ = target.DrawBitmap(
+                    bitmap,
+                    Some(&dest),
+                    0.96,
+                    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                    None,
+                );
+            }
+        }
 
         // Center: current active window short title (ellipsized, no paths).
         if let Some(title_rect) = layout.title_rect {
@@ -1048,6 +1883,58 @@ impl DesktopApp {
                         false,
                     );
                 }
+                TopBarCellKind::Network => {
+                    self.draw_d2d_text_ellipsis(
+                        target,
+                        "NET",
+                        cell.label_rect,
+                        Some(&formats.label),
+                        muted_color,
+                        DWRITE_TEXT_ALIGNMENT_LEADING,
+                        DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                        false,
+                    );
+                    self.draw_d2d_text_ellipsis(
+                        target,
+                        &network_text,
+                        cell.value_rect,
+                        Some(&formats.value),
+                        if network_placeholder {
+                            muted_color
+                        } else {
+                            text_color
+                        },
+                        DWRITE_TEXT_ALIGNMENT_TRAILING,
+                        DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                        false,
+                    );
+                }
+                TopBarCellKind::Volume => {
+                    self.draw_d2d_text_ellipsis(
+                        target,
+                        "VOL",
+                        cell.label_rect,
+                        Some(&formats.label),
+                        muted_color,
+                        DWRITE_TEXT_ALIGNMENT_LEADING,
+                        DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                        false,
+                    );
+                    self.draw_d2d_text_ellipsis(
+                        target,
+                        &volume_text,
+                        cell.value_rect,
+                        Some(&formats.value),
+                        if volume_placeholder {
+                            muted_color
+                        } else {
+                            text_color
+                        },
+                        DWRITE_TEXT_ALIGNMENT_TRAILING,
+                        DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                        false,
+                    );
+                }
                 TopBarCellKind::Clock => {
                     let value_color = if clock_placeholder {
                         muted_color
@@ -1088,6 +1975,7 @@ impl DesktopApp {
         if self.top_bar.emergency_hidden {
             return;
         }
+        self.top_bar_calendar_tick();
         let mut dirty = self.top_bar_refresh_theme(false);
         if self.ensure_top_bar_formats() {
             dirty = true;
@@ -1132,6 +2020,7 @@ impl DesktopApp {
         }
         self.top_bar.fullscreen_hidden = avoid;
         if avoid {
+            self.top_bar_calendar_hide();
             // SAFETY: drop TopMost and hide while fullscreen owns the screen.
             unsafe {
                 let _ = SetWindowPos(
@@ -1204,6 +2093,7 @@ impl DesktopApp {
             self.top_bar_invalidate();
             write_diagnostic_log_entry("TopBar emergency restore", DiagnosticLogLevel::Info);
         } else {
+            self.top_bar_calendar_hide();
             self.top_bar.emergency_hidden = true;
             self.top_bar.visible = false;
             // SAFETY: hide immediately and release the reserved strip.
@@ -1347,6 +2237,11 @@ impl DesktopApp {
                 let interactive = point_in_rect(&self.top_bar.brand_rect, point)
                     || self
                         .top_bar
+                        .pinned_rects
+                        .iter()
+                        .any(|rect| point_in_rect(rect, point))
+                    || self
+                        .top_bar
                         .cell_rects
                         .iter()
                         .any(|rect| point_in_rect(rect, point));
@@ -1378,7 +2273,14 @@ impl DesktopApp {
                     .top_bar
                     .cell_rects
                     .iter()
-                    .position(|rect| point_in_rect(rect, point));
+                    .position(|rect| point_in_rect(rect, point))
+                    .or_else(|| {
+                        self.top_bar
+                            .pinned_rects
+                            .iter()
+                            .position(|rect| point_in_rect(rect, point))
+                            .map(|index| PINNED_HOVER_BASE + index)
+                    });
                 self.top_bar_set_hover(hovered);
                 LRESULT(0)
             }
@@ -1388,9 +2290,71 @@ impl DesktopApp {
             }
             WM_LBUTTONUP => {
                 let point = client_point_from_lparam(lparam);
+                if let Some(index) = self
+                    .top_bar
+                    .pinned_rects
+                    .iter()
+                    .position(|rect| point_in_rect(rect, point))
+                {
+                    self.top_bar_calendar_hide();
+                    if let Some(app) = self.top_bar.pinned_apps.get(index) {
+                        let path = app.path.clone();
+                        let _ = crate::shell_launch::open_shell_path(hwnd, &path);
+                    }
+                    return LRESULT(0);
+                }
                 if point_in_rect(&self.top_bar.brand_rect, point) {
                     // Left entry opens NeatPane's own surface (settings).
+                    self.top_bar_calendar_hide();
                     self.show_settings_window();
+                } else {
+                    let layout = layout_top_bar_with_apps(
+                        self.top_bar.bar_client_rect,
+                        self.top_bar.dpi,
+                        &self.top_bar.settings.item_order,
+                        self.top_bar.settings.show_active_window,
+                        self.top_bar_pinned_count(),
+                    );
+                    if let Some(cell) =
+                        layout.cells.iter().find(|cell| point_in_rect(&cell.rect, point))
+                    {
+                        if cell.kind != TopBarCellKind::Clock {
+                            self.top_bar_calendar_hide();
+                        }
+                        match cell.kind {
+                            TopBarCellKind::Clock => self.top_bar_calendar_toggle(),
+                            TopBarCellKind::Volume => {
+                                match crate::telemetry::providers::volume::toggle_default_mute() {
+                                    Ok(muted) => {
+                                        self.top_bar.last_signature.clear();
+                                        self.top_bar_invalidate();
+                                        write_diagnostic_log_entry(
+                                            &format!(
+                                                "TopBar mute toggled -> {}",
+                                                if muted { "muted" } else { "unmuted" }
+                                            ),
+                                            DiagnosticLogLevel::Info,
+                                        );
+                                    }
+                                    Err(error) => {
+                                        write_diagnostic_log_entry(
+                                            &format!("TopBar mute toggle failed: {error}"),
+                                            DiagnosticLogLevel::Warning,
+                                        );
+                                    }
+                                }
+                            }
+                            TopBarCellKind::Cpu | TopBarCellKind::Memory => {
+                                let _ = std::process::Command::new("taskmgr.exe").spawn();
+                            }
+                            TopBarCellKind::Network => {
+                                let _ = crate::shell_launch::open_shell_path(
+                                    hwnd,
+                                    "ms-settings:network-status",
+                                );
+                            }
+                        }
+                    }
                 }
                 LRESULT(0)
             }
@@ -1429,6 +2393,19 @@ fn top_bar_signature(snapshot: &TelemetrySnapshot, light: bool, show_title: bool
         .memory
         .map(|sample| format_bytes_compact(sample.used_bytes))
         .unwrap_or_else(|| PLACEHOLDER.to_owned());
+    let network = snapshot
+        .network
+        .map(|sample| {
+            format!(
+                "{}/{}",
+                sample.download_bytes_per_sec, sample.upload_bytes_per_sec
+            )
+        })
+        .unwrap_or_default();
+    let volume = snapshot
+        .volume
+        .map(|sample| format!("{:.2}/{}", sample.volume, sample.muted))
+        .unwrap_or_default();
     let (time, date) = match snapshot.clock.as_ref() {
         Some(clock) => (clock.time_text.as_str(), clock.date_text.as_str()),
         None => (PLACEHOLDER, PLACEHOLDER),
@@ -1442,5 +2419,5 @@ fn top_bar_signature(snapshot: &TelemetrySnapshot, light: bool, show_title: bool
     } else {
         ""
     };
-    format!("{cpu}|{memory}|{time}|{date}|{title}|{light}")
+    format!("{cpu}|{memory}|{network}|{volume}|{time}|{date}|{title}|{light}")
 }

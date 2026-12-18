@@ -513,6 +513,8 @@ pub struct SettingsWindow {
     pub(crate) general_settings_: GeneralSettings,
     pub(crate) general_settings_dirty_: bool,
 
+    pub(crate) topbar_settings_dirty_: bool,
+
     pub(crate) dock_enabled_: bool,
     pub(crate) dock_settings_: DockSettings,
     pub(crate) dock_settings_dirty_: bool,
@@ -560,6 +562,7 @@ pub struct SettingsWindow {
     pub(crate) animation_diagnostics_provider_: Option<StringProvider>,
     pub(crate) animation_diagnostics_toggle_callback_: Option<BoolCallback>,
     pub(crate) general_settings_changed_callback_: Option<VoidCallback>,
+    pub(crate) topbar_settings_changed_callback_: Option<VoidCallback>,
     pub(crate) language_changed_callback_: Option<VoidCallback>,
     pub(crate) dock_enabled_changed_callback_: Option<BoolCallback>,
     pub(crate) dock_settings_changed_callback_: Option<VoidCallback>,
@@ -614,6 +617,7 @@ impl SettingsWindow {
             personalization_save_requested_: false,
             general_settings_: GeneralSettings::default(),
             general_settings_dirty_: false,
+            topbar_settings_dirty_: false,
             dock_enabled_: false,
             dock_settings_: DockSettings::default(),
             dock_settings_dirty_: false,
@@ -655,6 +659,7 @@ impl SettingsWindow {
             animation_diagnostics_provider_: None,
             animation_diagnostics_toggle_callback_: None,
             general_settings_changed_callback_: None,
+            topbar_settings_changed_callback_: None,
             language_changed_callback_: None,
             dock_enabled_changed_callback_: None,
             dock_settings_changed_callback_: None,
@@ -709,6 +714,10 @@ impl SettingsWindow {
 
     pub fn set_general_settings_changed_callback(&mut self, callback: VoidCallback) {
         self.general_settings_changed_callback_ = Some(callback);
+    }
+
+    pub fn set_topbar_settings_changed_callback(&mut self, callback: VoidCallback) {
+        self.topbar_settings_changed_callback_ = Some(callback);
     }
 
     pub fn set_language_changed_callback(&mut self, callback: VoidCallback) {
@@ -902,6 +911,7 @@ impl SettingsWindow {
         self.dock_settings_preview_dirty_ = false;
         self.dock_settings_save_requested_ = false;
         self.general_settings_dirty_ = false;
+        self.topbar_settings_dirty_ = false;
         self.category_settings_dirty_ = false;
         self.category_settings_save_requested_ = false;
 
@@ -1130,6 +1140,7 @@ impl SettingsWindow {
         self.dock_settings_preview_dirty_ = false;
         self.dock_settings_save_requested_ = false;
         self.general_settings_dirty_ = false;
+        self.topbar_settings_dirty_ = false;
         self.category_settings_dirty_ = false;
         self.category_settings_save_requested_ = false;
         if let Some(callback) = self.restart_callback_.as_mut() {

@@ -32,6 +32,7 @@ use crate::settings_window::SettingsWindow;
 use crate::utils::{json_escape_utf8, write_diagnostic_log_entry, DiagnosticLogLevel};
 use crate::widget_engine::WidgetEngine;
 use crate::widget_spacing_rules;
+use crate::top_bar::settings::TopBarSettings;
 
 pub(crate) fn json_str(value: &str) -> String {
     format!("\"{}\"", json_escape_utf8(value))
@@ -255,6 +256,35 @@ pub(crate) fn bool_str(value: bool) -> &'static str {
     } else {
         "false"
     }
+}
+
+fn topbar_provider_json(enabled: bool, interval_ms: u64) -> String {
+    format!("{{\"enabled\":{},\"intervalMs\":{}}}", bool_str(enabled), interval_ms)
+}
+
+fn topbar_settings_json(settings: &TopBarSettings) -> String {
+    format!(
+        "{{\"enabled\":{},\"heightDip\":{},\"monitor\":{},\"taskbarMode\":{},\"theme\":{},\"showActiveWindow\":{},\"showPinnedApps\":{},\"emergencyHotkey\":{},\"items\":{{\"cpu\":{},\"memory\":{},\"network\":{},\"volume\":{},\"clock\":{}}},\"providers\":{{\"cpu\":{},\"memory\":{},\"network\":{},\"volume\":{},\"clock\":{},\"activeWindow\":{}}}}}",
+        bool_str(settings.enabled),
+        settings.height_dip,
+        json_str(&settings.monitor),
+        json_str(&settings.taskbar_mode),
+        json_str(&settings.theme),
+        bool_str(settings.show_active_window),
+        bool_str(settings.show_pinned_apps),
+        bool_str(settings.emergency_hotkey),
+        bool_str(settings.item_visible("cpu")),
+        bool_str(settings.item_visible("memory")),
+        bool_str(settings.item_visible("network")),
+        bool_str(settings.item_visible("volume")),
+        bool_str(settings.item_visible("clock")),
+        topbar_provider_json(settings.providers.cpu.enabled, settings.providers.cpu.interval_ms),
+        topbar_provider_json(settings.providers.memory.enabled, settings.providers.memory.interval_ms),
+        topbar_provider_json(settings.providers.network.enabled, settings.providers.network.interval_ms),
+        topbar_provider_json(settings.providers.volume.enabled, settings.providers.volume.interval_ms),
+        topbar_provider_json(settings.providers.clock.enabled, settings.providers.clock.interval_ms),
+        topbar_provider_json(settings.providers.active_window.enabled, settings.providers.active_window.interval_ms),
+    )
 }
 
 fn mark_personalization(settings: &mut SettingsWindow) {
@@ -488,6 +518,8 @@ impl SettingsWindow {
                     d.system_taskbar_shell_ui.content_theme,
                     bool_str(crate::dock_settings::is_windows_system_light_theme_enabled()),
                 );
+                let topbar = TopBarSettings::load();
+                let _ = write!(os, "\"topbar\":{},", topbar_settings_json(&topbar));
                 os.push_str("\"category\":{\"tabFontSize\":");
                 let _ = write!(
                     os,
@@ -533,6 +565,67 @@ impl SettingsWindow {
                     return "{\"error\":\"missing group or data\"}".to_owned();
                 }
                 let g = group.string.clone();
+
+                if g == "topbar" {
+                    let mut top = TopBarSettings::load();
+                    if let Some(v) = data.find("enabled") {
+                        if v.is_boolean() {
+                            top.enabled = v.boolean;
+                        }
+                    }
+                    if let Some(v) = data.find("heightDip") {
+                        if v.is_number() {
+                            top.height_dip = v.number.round() as i32;
+                        }
+                    }
+                    if let Some(v) = data.find("theme") {
+                        if v.is_string() {
+                            top.theme = v.string.clone();
+                        }
+                    }
+                    if let Some(v) = data.find("monitor") {
+                        if v.is_string() {
+                            top.monitor = v.string.clone();
+                        }
+                    }
+                    if let Some(v) = data.find("taskbarMode") {
+                        if v.is_string() {
+                            top.taskbar_mode = v.string.clone();
+                        }
+                    }
+                    if let Some(v) = data.find("showActiveWindow") {
+                        if v.is_boolean() {
+                            top.show_active_window = v.boolean;
+                        }
+                    }
+                    if let Some(v) = data.find("showPinnedApps") {
+                        if v.is_boolean() {
+                            top.show_pinned_apps = v.boolean;
+                        }
+                    }
+                    if let Some(v) = data.find("emergencyHotkey") {
+                        if v.is_boolean() {
+                            top.emergency_hotkey = v.boolean;
+                        }
+                    }
+                    for (key, item) in [
+                        ("itemCpu", "cpu"),
+                        ("itemMemory", "memory"),
+                        ("itemNetwork", "network"),
+                        ("itemVolume", "volume"),
+                        ("itemClock", "clock"),
+                    ] {
+                        if let Some(v) = data.find(key) {
+                            if v.is_boolean() {
+                                top.set_item_visible(item, v.boolean);
+                            }
+                        }
+                    }
+                    top.normalize();
+                    top.save();
+                    settings.topbar_settings_dirty_ = true;
+                    return "{\"ok\":true}".to_owned();
+                }
 
                 if g == "general" {
                     if let Some(v) = data.find("autoStart") {

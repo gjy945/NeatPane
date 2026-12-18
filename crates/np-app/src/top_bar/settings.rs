@@ -21,10 +21,12 @@ pub const THEME_SYSTEM: &str = "system";
 pub const THEME_LIGHT: &str = "light";
 pub const THEME_DARK: &str = "dark";
 
-pub const VALID_ITEMS: [&str; 3] = ["cpu", "memory", "clock"];
+pub const VALID_ITEMS: [&str; 5] = ["cpu", "memory", "network", "volume", "clock"];
 
 pub const CPU_INTERVAL_MIN_MS: u64 = 500;
 pub const MEMORY_INTERVAL_MIN_MS: u64 = 500;
+pub const NETWORK_INTERVAL_MIN_MS: u64 = 500;
+pub const VOLUME_INTERVAL_MIN_MS: u64 = 500;
 pub const CLOCK_INTERVAL_MIN_MS: u64 = 500;
 pub const ACTIVE_WINDOW_INTERVAL_MIN_MS: u64 = 150;
 pub const PROVIDER_INTERVAL_MAX_MS: u64 = 60_000;
@@ -48,6 +50,8 @@ impl Default for ProviderSettings {
 pub struct TopBarProviders {
     pub cpu: ProviderSettings,
     pub memory: ProviderSettings,
+    pub network: ProviderSettings,
+    pub volume: ProviderSettings,
     pub clock: ProviderSettings,
     pub active_window: ProviderSettings,
 }
@@ -62,6 +66,14 @@ impl Default for TopBarProviders {
             memory: ProviderSettings {
                 enabled: true,
                 interval_ms: 2000,
+            },
+            network: ProviderSettings {
+                enabled: true,
+                interval_ms: 1000,
+            },
+            volume: ProviderSettings {
+                enabled: true,
+                interval_ms: 1000,
             },
             clock: ProviderSettings {
                 enabled: true,
@@ -87,6 +99,7 @@ pub struct TopBarSettings {
     pub taskbar_mode: String,
     pub item_order: Vec<String>,
     pub show_active_window: bool,
+    pub show_pinned_apps: bool,
     pub emergency_hotkey: bool,
     pub theme: String,
     pub providers: TopBarProviders,
@@ -101,6 +114,7 @@ impl Default for TopBarSettings {
             taskbar_mode: TASKBAR_MODE_RESERVE.to_owned(),
             item_order: VALID_ITEMS.iter().map(|item| (*item).to_owned()).collect(),
             show_active_window: true,
+            show_pinned_apps: true,
             emergency_hotkey: true,
             theme: THEME_AUTO.to_owned(),
             providers: TopBarProviders::default(),
@@ -145,6 +159,31 @@ impl TopBarSettings {
                 .map(|v| v.clamp(i32::MIN as i64, i32::MAX as i64) as i32)
                 .unwrap_or(fallback)
         };
+        // Migration: older files predate the network/volume telemetry cells;
+        // enable them once so existing users see the new cells after upgrade.
+        let mut item_order = item_order;
+        for (provider_key, item) in [("network", "network"), ("volume", "volume")] {
+            let provider_missing = providers
+                .and_then(|p| p.get(provider_key))
+                .is_none();
+            if provider_missing && !item_order.iter().any(|existing| existing == item) {
+                let rank = VALID_ITEMS
+                    .iter()
+                    .position(|v| *v == item)
+                    .unwrap_or(usize::MAX);
+                let insert_at = item_order
+                    .iter()
+                    .position(|existing| {
+                        VALID_ITEMS
+                            .iter()
+                            .position(|v| *v == existing.as_str())
+                            .unwrap_or(usize::MAX)
+                            > rank
+                    })
+                    .unwrap_or(item_order.len());
+                item_order.insert(insert_at, item.to_owned());
+            }
+        }
         Self {
             enabled: value
                 .get("enabled")
@@ -166,6 +205,10 @@ impl TopBarSettings {
                 .get("showActiveWindow")
                 .and_then(serde_json::Value::as_bool)
                 .unwrap_or(defaults.show_active_window),
+            show_pinned_apps: value
+                .get("showPinnedApps")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(defaults.show_pinned_apps),
             emergency_hotkey: value
                 .get("emergencyHotkey")
                 .and_then(serde_json::Value::as_bool)
@@ -178,6 +221,8 @@ impl TopBarSettings {
             providers: TopBarProviders {
                 cpu: read_provider("cpu", &defaults.providers.cpu),
                 memory: read_provider("memory", &defaults.providers.memory),
+                network: read_provider("network", &defaults.providers.network),
+                volume: read_provider("volume", &defaults.providers.volume),
                 clock: read_provider("clock", &defaults.providers.clock),
                 active_window: read_provider("activeWindow", &defaults.providers.active_window),
             },
@@ -198,11 +243,14 @@ impl TopBarSettings {
             "taskbarMode": self.taskbar_mode,
             "itemOrder": self.item_order,
             "showActiveWindow": self.show_active_window,
+            "showPinnedApps": self.show_pinned_apps,
             "emergencyHotkey": self.emergency_hotkey,
             "theme": self.theme,
             "providers": {
                 "cpu": provider_json(&self.providers.cpu),
                 "memory": provider_json(&self.providers.memory),
+                "network": provider_json(&self.providers.network),
+                "volume": provider_json(&self.providers.volume),
                 "clock": provider_json(&self.providers.clock),
                 "activeWindow": provider_json(&self.providers.active_window),
             },
@@ -258,6 +306,16 @@ impl TopBarSettings {
             PROVIDER_INTERVAL_MAX_MS,
         );
         normalize_provider(
+            &mut self.providers.network,
+            NETWORK_INTERVAL_MIN_MS,
+            PROVIDER_INTERVAL_MAX_MS,
+        );
+        normalize_provider(
+            &mut self.providers.volume,
+            VOLUME_INTERVAL_MIN_MS,
+            PROVIDER_INTERVAL_MAX_MS,
+        );
+        normalize_provider(
             &mut self.providers.clock,
             CLOCK_INTERVAL_MIN_MS,
             PROVIDER_INTERVAL_MAX_MS,
@@ -267,6 +325,50 @@ impl TopBarSettings {
             ACTIVE_WINDOW_INTERVAL_MIN_MS,
             5_000,
         );
+    }
+
+    /// Adds or removes a telemetry item from `item_order` while keeping the
+    /// canonical left-to-right ordering for newly enabled items.
+    pub fn set_item_visible(&mut self, item: &str, visible: bool) {
+        let item = item.to_ascii_lowercase();
+        if !VALID_ITEMS.contains(&item.as_str()) {
+            return;
+        }
+        self.item_order.retain(|existing| existing != &item);
+        let target_rank = VALID_ITEMS
+            .iter()
+            .position(|v| *v == item)
+            .unwrap_or(usize::MAX);
+        if visible {
+            let insert_at = self
+                .item_order
+                .iter()
+                .position(|existing| {
+                    VALID_ITEMS
+                        .iter()
+                        .position(|v| *v == existing.as_str())
+                        .unwrap_or(usize::MAX)
+                        > target_rank
+                })
+                .unwrap_or(self.item_order.len());
+            self.item_order.insert(insert_at, item);
+        }
+        let provider = match target_rank {
+            0 => Some(&mut self.providers.cpu),
+            1 => Some(&mut self.providers.memory),
+            2 => Some(&mut self.providers.network),
+            3 => Some(&mut self.providers.volume),
+            4 => Some(&mut self.providers.clock),
+            _ => None,
+        };
+        if let Some(provider) = provider {
+            provider.enabled = visible;
+        }
+        self.normalize();
+    }
+
+    pub fn item_visible(&self, item: &str) -> bool {
+        self.item_order.iter().any(|existing| existing == item)
     }
 
     pub fn load() -> Self {
@@ -331,10 +433,15 @@ mod tests {
         assert!(!settings.enabled);
         assert_eq!(settings.height_dip, 32);
         assert_eq!(settings.taskbar_mode, TASKBAR_MODE_RESERVE);
-        assert_eq!(settings.item_order, vec!["cpu", "memory", "clock"]);
+        assert_eq!(
+            settings.item_order,
+            vec!["cpu", "memory", "network", "volume", "clock"]
+        );
         assert!(settings.show_active_window);
         assert_eq!(settings.providers.cpu.interval_ms, 1500);
         assert_eq!(settings.providers.memory.interval_ms, 2000);
+        assert_eq!(settings.providers.network.interval_ms, 1000);
+        assert_eq!(settings.providers.volume.interval_ms, 1000);
         assert_eq!(settings.providers.active_window.interval_ms, 400);
     }
 
@@ -354,6 +461,14 @@ mod tests {
                 memory: ProviderSettings {
                     enabled: true,
                     interval_ms: 9_000_000,
+                },
+                network: ProviderSettings {
+                    enabled: true,
+                    interval_ms: 1,
+                },
+                volume: ProviderSettings {
+                    enabled: true,
+                    interval_ms: 1,
                 },
                 clock: ProviderSettings {
                     enabled: false,
@@ -386,6 +501,25 @@ mod tests {
     }
 
     #[test]
+    fn item_visibility_updates_order_and_provider_flag() {
+        let mut settings = TopBarSettings::default();
+        settings.set_item_visible("network", false);
+        assert!(!settings.item_visible("network"));
+        assert!(!settings.providers.network.enabled);
+        settings.set_item_visible("network", true);
+        assert!(settings.item_visible("network"));
+        assert!(settings.providers.network.enabled);
+        assert_eq!(
+            settings.item_order,
+            vec!["cpu", "memory", "network", "volume", "clock"]
+        );
+        settings.set_item_visible("clock", false);
+        assert_eq!(settings.item_order, vec!["cpu", "memory", "network", "volume"]);
+        settings.set_item_visible("voltage", false);
+        assert_eq!(settings.item_order, vec!["cpu", "memory", "network", "volume"]);
+    }
+
+    #[test]
     fn roundtrip_json_in_memory_and_ignores_legacy_fields() {
         let mut settings = TopBarSettings::default();
         settings.enabled = true;
@@ -408,5 +542,11 @@ mod tests {
         assert_eq!(parsed.height_dip, 34);
         assert_eq!(parsed.taskbar_mode, TASKBAR_MODE_RESERVE);
         assert_eq!(parsed.theme, THEME_AUTO);
+        assert!(parsed.item_visible("network"));
+        assert!(parsed.item_visible("volume"));
+        assert_eq!(
+            parsed.item_order,
+            vec!["cpu", "memory", "network", "volume", "clock"]
+        );
     }
 }

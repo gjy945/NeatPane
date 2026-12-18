@@ -6,8 +6,10 @@
 
 pub mod appbar;
 pub mod backdrop;
+pub mod calendar;
 pub mod geometry;
 pub mod layout;
+pub mod pinned;
 pub mod settings;
 pub mod taskbar;
 pub mod theme;
@@ -74,6 +76,27 @@ fn create_format(
     // SAFETY: plain setter on a live text format.
     let _ = unsafe { format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP) };
     Some(format)
+}
+
+/// Text formats for the clock calendar flyout.
+pub struct TopBarCalendarFormats {
+    pub title: IDWriteTextFormat,
+    pub weekday: IDWriteTextFormat,
+    pub day: IDWriteTextFormat,
+    pub day_today: IDWriteTextFormat,
+}
+
+impl TopBarCalendarFormats {
+    pub fn create(factory: &IDWriteFactory, dpi: u32) -> Option<Self> {
+        let scale = dpi.max(96) as f32 / 96.0;
+        let family = wide_z("Segoe UI");
+        Some(Self {
+            title: create_format(factory, &family, DWRITE_FONT_WEIGHT(600), 13.5 * scale)?,
+            weekday: create_format(factory, &family, DWRITE_FONT_WEIGHT(600), 9.5 * scale)?,
+            day: create_format(factory, &family, DWRITE_FONT_WEIGHT_NORMAL, 11.5 * scale)?,
+            day_today: create_format(factory, &family, DWRITE_FONT_WEIGHT(600), 11.5 * scale)?,
+        })
+    }
 }
 
 impl TopBarTextFormats {
@@ -147,6 +170,25 @@ pub struct TopBar {
     pub last_wallpaper_probe: Option<Instant>,
     /// Last light/dark polarity applied to DWM window attributes.
     pub last_material_light: Option<bool>,
+    /// Clock calendar flyout popup window and its composition resources.
+    pub calendar_hwnd: HWND,
+    pub calendar_visible: bool,
+    pub calendar_rect: RECT,
+    pub calendar_target: Option<IDCompositionTarget>,
+    pub calendar_visual: Option<IDCompositionVisual2>,
+    pub calendar_surface: Option<IDCompositionSurface>,
+    pub calendar_surface_width: u32,
+    pub calendar_surface_height: u32,
+    pub calendar_dpi: u32,
+    pub calendar_year: i32,
+    pub calendar_month: u32,
+    pub calendar_formats: Option<TopBarCalendarFormats>,
+    pub(crate) calendar_backdrop: crate::app::desktop_backdrop_compositor::DesktopBackdropCompositor,
+    pub calendar_lbutton_was_down: bool,
+    /// Pinned taskbar shortcuts with cached D2D icons.
+    pub pinned_apps: Vec<crate::top_bar::pinned::PinnedApp>,
+    /// Client-pixel hit rects for the pinned app strip from the last layout.
+    pub pinned_rects: Vec<RECT>,
 }
 
 impl Default for TopBar {
@@ -192,6 +234,23 @@ impl Default for TopBar {
             wallpaper_luma: None,
             last_wallpaper_probe: None,
             last_material_light: None,
+            calendar_hwnd: HWND::default(),
+            calendar_visible: false,
+            calendar_rect: RECT::default(),
+            calendar_target: None,
+            calendar_visual: None,
+            calendar_surface: None,
+            calendar_surface_width: 0,
+            calendar_surface_height: 0,
+            calendar_dpi: 0,
+            calendar_year: 2026,
+            calendar_month: 1,
+            calendar_formats: None,
+            calendar_backdrop:
+                crate::app::desktop_backdrop_compositor::DesktopBackdropCompositor::new(),
+            calendar_lbutton_was_down: false,
+            pinned_apps: Vec::new(),
+            pinned_rects: Vec::new(),
         }
     }
 }

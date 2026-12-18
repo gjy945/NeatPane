@@ -282,6 +282,99 @@ fn build_general(
         }
         cards.push(push_setting_card(registry, "Dock 栏", "", items));
     }
+
+    if let Some(topbar) = settings.find("topbar") {
+        let tbool = |key: &str| topbar.find(key).is_some_and(|v| v.boolean);
+        let tstr = |key: &str| {
+            topbar
+                .find(key)
+                .map(|v| v.string.clone())
+                .unwrap_or_default()
+        };
+        let items_obj = topbar.find("items");
+        let item_on = |key: &str| {
+            items_obj
+                .and_then(|items| items.find(key))
+                .is_some_and(|v| v.boolean)
+        };
+        let enabled = tbool("enabled");
+        let height = topbar
+            .find("heightDip")
+            .map(|v| v.number)
+            .unwrap_or(32.0)
+            .clamp(28.0, 34.0) as f32;
+        let theme_index = match tstr("theme").as_str() {
+            "system" => 1.0,
+            "light" => 2.0,
+            "dark" => 3.0,
+            _ => 0.0,
+        };
+        let monitor_index = match tstr("monitor").as_str() {
+            "activeWindow" => 1.0,
+            "cursor" => 2.0,
+            _ => 0.0,
+        };
+        let taskbar_index = match tstr("taskbarMode").as_str() {
+            "takeover" => 1.0,
+            "restore" => 2.0,
+            _ => 0.0,
+        };
+        let mut topbar_items = vec![
+            switch("topbar.enabled", "启用顶部状态栏", enabled),
+            select(
+                "topbar.theme",
+                "顶栏主题",
+                theme_index,
+                &["自动（壁纸 + 系统）", "跟随系统", "浅色", "深色"],
+            ),
+            slider_with_reset(
+                "topbar.height",
+                "顶栏高度",
+                height,
+                28.0,
+                34.0,
+                1.0,
+                &format!("{height:.0} DIP"),
+                "topbar.reset.height",
+            ),
+            select(
+                "topbar.monitor",
+                "显示屏幕",
+                monitor_index,
+                &["主屏", "活动窗口所在屏", "鼠标所在屏"],
+            ),
+            select(
+                "topbar.taskbarMode",
+                "原生任务栏联动",
+                taskbar_index,
+                &["仅预留工作区", "接管（自动隐藏原生任务栏）", "恢复默认（关闭顶栏）"],
+            ),
+            switch(
+                "topbar.showActiveWindow",
+                "中段显示当前窗口标题",
+                tbool("showActiveWindow"),
+            ),
+            switch(
+                "topbar.showPinnedApps",
+                "左侧显示固定到任务栏的应用",
+                tbool("showPinnedApps"),
+            ),
+            switch("topbar.itemCpu", "显示 CPU 占用", item_on("cpu")),
+            switch("topbar.itemMemory", "显示内存占用", item_on("memory")),
+            switch("topbar.itemNetwork", "显示网速", item_on("network")),
+            switch("topbar.itemVolume", "显示音量（点击静音）", item_on("volume")),
+            switch("topbar.itemClock", "显示时间日期（点击日历）", item_on("clock")),
+            switch(
+                "topbar.emergencyHotkey",
+                "启用紧急隐藏快捷键",
+                tbool("emergencyHotkey"),
+            ),
+        ];
+        for item in topbar_items.iter_mut().skip(1) {
+            item.enabled = enabled;
+        }
+        cards.push(push_setting_card(registry, "顶部状态栏", "", topbar_items));
+    }
     cards
 }
 
@@ -912,6 +1005,75 @@ pub(crate) fn handle_item_action(
         return;
     }
 
+    if let Some(rest) = id.strip_prefix("topbar.") {
+        let (payload, reload) = match rest {
+            "theme" => {
+                let theme = match value.round() as i32 {
+                    1 => "system",
+                    2 => "light",
+                    3 => "dark",
+                    _ => "auto",
+                };
+                (format!("{{\"theme\":\"{theme}\"}}"), false)
+            }
+            "monitor" => {
+                let monitor = match value.round() as i32 {
+                    1 => "activeWindow",
+                    2 => "cursor",
+                    _ => "primary",
+                };
+                (format!("{{\"monitor\":\"{monitor}\"}}"), false)
+            }
+            "taskbarMode" => {
+                let mode = match value.round() as i32 {
+                    1 => "takeover",
+                    2 => "restore",
+                    _ => "reserve",
+                };
+                (format!("{{\"taskbarMode\":\"{mode}\"}}"), false)
+            }
+            "enabled" => (
+                format!("{{\"enabled\":{}}}", bool_str(value > 0.5)),
+                true,
+            ),
+            "showActiveWindow" => (
+                format!("{{\"showActiveWindow\":{}}}", bool_str(value > 0.5)),
+                false,
+            ),
+            "showPinnedApps" => (
+                format!("{{\"showPinnedApps\":{}}}", bool_str(value > 0.5)),
+                false,
+            ),
+            "emergencyHotkey" => (
+                format!("{{\"emergencyHotkey\":{}}}", bool_str(value > 0.5)),
+                false,
+            ),
+            "itemCpu" => (
+                format!("{{\"itemCpu\":{}}}", bool_str(value > 0.5)),
+                false,
+            ),
+            "itemMemory" => (
+                format!("{{\"itemMemory\":{}}}", bool_str(value > 0.5)),
+                false,
+            ),
+            "itemNetwork" => (
+                format!("{{\"itemNetwork\":{}}}", bool_str(value > 0.5)),
+                false,
+            ),
+            "itemVolume" => (
+                format!("{{\"itemVolume\":{}}}", bool_str(value > 0.5)),
+                false,
+            ),
+            "itemClock" => (
+                format!("{{\"itemClock\":{}}}", bool_str(value > 0.5)),
+                false,
+            ),
+            _ => return,
+        };
+        write_group(ui, ctx, "topbar", &payload, reload);
+        return;
+    }
+
     if let Some(rest) = id.strip_prefix("g.") {
         let (payload, reload) = match rest {
             "language" => {
@@ -1209,7 +1371,11 @@ fn is_percent_slider(id: &str) -> bool {
 fn is_plain_slider(id: &str) -> bool {
     matches!(
         id,
-        "p.cornerRadius" | "p.barHeight" | "p.categorizedTabFontSize" | "d.itemFontSize"
+        "p.cornerRadius"
+            | "p.barHeight"
+            | "p.categorizedTabFontSize"
+            | "d.itemFontSize"
+            | "topbar.height"
     )
 }
 
@@ -1222,8 +1388,12 @@ fn px_text(value: f32) -> String {
     }
 }
 
-fn slider_plain_text(_id: &str, value: f32) -> String {
-    px_text(value)
+fn slider_plain_text(id: &str, value: f32) -> String {
+    if id == "topbar.height" {
+        format!("{value:.0} DIP")
+    } else {
+        px_text(value)
+    }
 }
 
 fn current_slider_value(ctx: &Rc<UiContext>, id: &str) -> Option<f32> {
@@ -1314,10 +1484,11 @@ pub(crate) fn apply_slider_value(ui: &MainWindow, ctx: &Rc<UiContext>, id: &str,
                 "p.glassBlurRadius" => ("personalization", "glassBlurRadius"),
                 "d.itemFontSize" => ("display", "itemFontSize"),
                 "d.itemFontWeight" => ("display", "itemFontWeight"),
+                "topbar.height" => ("topbar", "heightDip"),
                 "tb.appearanceBlur" => ("taskbar", "appearanceGlassBlurRadius"),
                 _ => return,
             };
-            let payload = if id == "d.itemFontWeight" {
+            let payload = if id == "d.itemFontWeight" || id == "topbar.height" {
                 format!("{{\"{field}\":{}}}", value.round() as i32)
             } else {
                 format!("{{\"{field}\":{value}}}")
@@ -1423,6 +1594,9 @@ pub(crate) fn handle_item_click(ui: &MainWindow, ctx: &Rc<UiContext>, id: &str) 
         }
         "dock.reset.thickness" => {
             write_group(ui, ctx, "dock", "{\"thicknessScale\":1}", true)
+        }
+        "topbar.reset.height" => {
+            write_group(ui, ctx, "topbar", "{\"heightDip\":32}", true)
         }
         "about.open.github" => open_url(ui, ctx, "https://github.com/gjy945/"),
         "about.open.releases" => {

@@ -399,6 +399,13 @@ impl SettingsWindow {
             }
         }
 
+        if self.topbar_settings_dirty_ {
+            self.topbar_settings_dirty_ = false;
+            if let Some(callback) = self.topbar_settings_changed_callback_.as_mut() {
+                callback();
+            }
+        }
+
         if self.category_settings_save_requested_ && self.category_settings_dirty_ {
             crate::category_settings::save_category_settings(
                 &get_category_settings_path(),

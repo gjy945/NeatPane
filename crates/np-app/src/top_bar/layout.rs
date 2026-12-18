@@ -12,6 +12,8 @@ use windows::Win32::System::WindowsProgramming::MulDiv;
 pub enum TopBarCellKind {
     Cpu,
     Memory,
+    Network,
+    Volume,
     Clock,
 }
 
@@ -20,6 +22,8 @@ impl TopBarCellKind {
         match name {
             "cpu" => Some(Self::Cpu),
             "memory" => Some(Self::Memory),
+            "network" => Some(Self::Network),
+            "volume" => Some(Self::Volume),
             "clock" => Some(Self::Clock),
             _ => None,
         }
@@ -43,6 +47,8 @@ pub struct TopBarLayout {
     pub brand_rect: RECT,
     pub brand_mark_rect: RECT,
     pub brand_text_rect: RECT,
+    /// Pinned application icon hit rects after the brand entry.
+    pub pinned_rects: Vec<RECT>,
     /// Center active-window title area; `None` when too narrow or disabled.
     pub title_rect: Option<RECT>,
     pub cells: Vec<CellLayout>,
@@ -64,11 +70,20 @@ const CPU_VALUE_W_DIP: i32 = 34;
 const MEMORY_CELL_W_DIP: i32 = 104;
 const MEMORY_LABEL_W_DIP: i32 = 28;
 const MEMORY_VALUE_W_DIP: i32 = 56;
+const NETWORK_CELL_W_DIP: i32 = 136;
+const NETWORK_LABEL_W_DIP: i32 = 24;
+const NETWORK_VALUE_W_DIP: i32 = 92;
+const VOLUME_CELL_W_DIP: i32 = 86;
+const VOLUME_LABEL_W_DIP: i32 = 24;
+const VOLUME_VALUE_W_DIP: i32 = 40;
 const CLOCK_CELL_W_DIP: i32 = 90;
 const CLOCK_TIME_W_DIP: i32 = 38;
 const CLOCK_DATE_W_DIP: i32 = 32;
 const TITLE_SIDE_MARGIN_DIP: i32 = 20;
 const TITLE_MIN_WIDTH_DIP: i32 = 120;
+const PINNED_SIDE_GAP_DIP: i32 = 6;
+const PINNED_ITEM_W_DIP: i32 = 28;
+const PINNED_MAX_ITEMS: usize = 12;
 
 fn px(value: i32, dpi: u32) -> i32 {
     // SAFETY: `MulDiv` has no pointer arguments.
@@ -89,6 +104,16 @@ pub fn layout_top_bar(
     dpi: u32,
     item_order: &[String],
     show_active_window: bool,
+) -> TopBarLayout {
+    layout_top_bar_with_apps(bar, dpi, item_order, show_active_window, 0)
+}
+
+pub fn layout_top_bar_with_apps(
+    bar: RECT,
+    dpi: u32,
+    item_order: &[String],
+    show_active_window: bool,
+    pinned_count: usize,
 ) -> TopBarLayout {
     let height = bar.bottom - bar.top;
     let inset = px(CELL_VERTICAL_INSET_DIP, dpi);
@@ -126,6 +151,8 @@ pub fn layout_top_bar(
         match kind {
             TopBarCellKind::Cpu => CPU_CELL_W_DIP,
             TopBarCellKind::Memory => MEMORY_CELL_W_DIP,
+            TopBarCellKind::Network => NETWORK_CELL_W_DIP,
+            TopBarCellKind::Volume => VOLUME_CELL_W_DIP,
             TopBarCellKind::Clock => CLOCK_CELL_W_DIP,
         }
     };
@@ -165,6 +192,30 @@ pub fn layout_top_bar(
                     sub_rect: RECT::default(),
                 }
             }
+            TopBarCellKind::Network => {
+                let label_right = inner_left + px(NETWORK_LABEL_W_DIP, dpi);
+                let value_left =
+                    (inner_right - px(NETWORK_VALUE_W_DIP, dpi)).max(label_right + label_gap);
+                CellLayout {
+                    kind,
+                    rect: cell_rect,
+                    label_rect: rect_from(inner_left, label_right, content_top, content_bottom),
+                    value_rect: rect_from(value_left, inner_right, content_top, content_bottom),
+                    sub_rect: RECT::default(),
+                }
+            }
+            TopBarCellKind::Volume => {
+                let label_right = inner_left + px(VOLUME_LABEL_W_DIP, dpi);
+                let value_left =
+                    (inner_right - px(VOLUME_VALUE_W_DIP, dpi)).max(label_right + label_gap);
+                CellLayout {
+                    kind,
+                    rect: cell_rect,
+                    label_rect: rect_from(inner_left, label_right, content_top, content_bottom),
+                    value_rect: rect_from(value_left, inner_right, content_top, content_bottom),
+                    sub_rect: RECT::default(),
+                }
+            }
             TopBarCellKind::Clock => {
                 let date_left = inner_right - px(CLOCK_DATE_W_DIP, dpi);
                 let time_right = (date_left - label_gap).max(inner_left);
@@ -185,8 +236,37 @@ pub fn layout_top_bar(
         .map(|cell| cell.rect.left)
         .unwrap_or(bar.right - edge_pad);
 
+    // Pinned app strip after the brand entry, leaving room for the center
+    // title when it is enabled.
+    let pinned_limit = right_group_left
+        - px(TITLE_SIDE_MARGIN_DIP, dpi)
+        - if show_active_window {
+            px(TITLE_MIN_WIDTH_DIP, dpi)
+        } else {
+            0
+        };
+    let mut pinned_rects = Vec::new();
+    let mut pinned_x = brand_rect.right + px(PINNED_SIDE_GAP_DIP, dpi);
+    for _ in 0..pinned_count.min(PINNED_MAX_ITEMS) {
+        let rect = rect_from(
+            pinned_x,
+            pinned_x + px(PINNED_ITEM_W_DIP, dpi),
+            content_top,
+            content_bottom,
+        );
+        if rect.right > pinned_limit {
+            break;
+        }
+        pinned_rects.push(rect);
+        pinned_x = rect.right;
+    }
+
+    let title_left = pinned_rects
+        .last()
+        .map(|rect| rect.right + px(TITLE_SIDE_MARGIN_DIP / 2, dpi))
+        .unwrap_or(brand_rect.right + px(TITLE_SIDE_MARGIN_DIP, dpi));
     let title_rect = if show_active_window {
-        let left = brand_rect.right + px(TITLE_SIDE_MARGIN_DIP, dpi);
+        let left = title_left;
         let right = right_group_left - px(TITLE_SIDE_MARGIN_DIP, dpi);
         if right - left >= px(TITLE_MIN_WIDTH_DIP, dpi) {
             Some(rect_from(left, right, bar.top, bar.bottom))
@@ -201,6 +281,7 @@ pub fn layout_top_bar(
         brand_rect,
         brand_mark_rect,
         brand_text_rect,
+        pinned_rects,
         title_rect,
         cells,
     }
@@ -212,7 +293,9 @@ pub fn is_interactive_point(layout: &TopBarLayout, point: POINT) -> bool {
     let contains = |rect: &RECT| {
         point.x >= rect.left && point.x < rect.right && point.y >= rect.top && point.y < rect.bottom
     };
-    contains(&layout.brand_rect) || layout.cells.iter().any(|cell| contains(&cell.rect))
+    contains(&layout.brand_rect)
+        || layout.pinned_rects.iter().any(contains)
+        || layout.cells.iter().any(|cell| contains(&cell.rect))
 }
 
 #[cfg(test)]
@@ -298,4 +381,58 @@ mod tests {
             }
         ));
     }
+    #[test]
+    fn network_and_volume_cells_have_stable_slots() {
+        let layout = layout_top_bar(
+            bar(1920, 96),
+            96,
+            &order(&["cpu", "memory", "network", "volume", "clock"]),
+            true,
+        );
+        assert_eq!(layout.cells.len(), 5);
+        assert_eq!(layout.cells[2].kind, TopBarCellKind::Network);
+        assert_eq!(layout.cells[3].kind, TopBarCellKind::Volume);
+        assert_eq!(
+            layout.cells[2].value_rect.right - layout.cells[2].value_rect.left,
+            92
+        );
+        assert_eq!(
+            layout.cells[3].value_rect.right - layout.cells[3].value_rect.left,
+            40
+        );
+        for pair in layout.cells.windows(2) {
+            assert!(pair[0].rect.right <= pair[1].rect.left);
+        }
+    }
+
+    #[test]
+    fn pinned_strip_leaves_room_for_title_and_cells() {
+        let layout = layout_top_bar_with_apps(
+            bar(1920, 96),
+            96,
+            &order(&["cpu", "memory", "network", "volume", "clock"]),
+            true,
+            12,
+        );
+        assert!(!layout.pinned_rects.is_empty());
+        assert!(layout.pinned_rects.len() <= 12);
+        let first = layout.pinned_rects[0];
+        assert!(first.left >= layout.brand_rect.right);
+        for pair in layout.pinned_rects.windows(2) {
+            assert!(pair[0].right <= pair[1].left);
+        }
+        let title = layout.title_rect.unwrap();
+        assert!(title.left >= layout.pinned_rects.last().unwrap().right);
+        assert!(title.right < layout.cells[0].rect.left);
+        // Narrow bars drop pinned icons instead of overlapping the title.
+        let narrow = layout_top_bar_with_apps(
+            bar(520, 96),
+            96,
+            &order(&["cpu", "memory", "network", "volume", "clock"]),
+            true,
+            12,
+        );
+        assert!(narrow.pinned_rects.is_empty());
+    }
+
 }

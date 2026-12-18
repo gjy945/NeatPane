@@ -582,11 +582,13 @@ crates/np-app/src/
 │  ├─ layout.rs      三段式通栏布局（品牌入口 / 活动窗口标题 / 遥测组）与命中区域
 │  ├─ theme.rs       浅色 / 深色 Token 与 resolve_theme（auto / system / light / dark）
 │  ├─ wallpaper.rs   顶部壁纸条亮度采样（WIC 64x64 + 顶部 1/6 区域）
-│  └─ backdrop.rs    DWM 材质属性（极性 / 禁用圆角 / 无边框 / 禁用过渡）与弹层材质策略
+│  ├─ backdrop.rs    DWM 材质属性（极性 / 禁用圆角 / 无边框 / 禁用过渡）与弹层材质策略
+│  ├─ calendar.rs    时钟日历弹层日期算法与布局（纯函数，可单测）
+│  └─ pinned.rs      任务栏固定快捷方式发现（%APPDATA% 固定项文件夹）
 ├─ telemetry/
 │  ├─ mod.rs         Provider 线程框架（隔离、退避、过期占位）
-│  ├─ hub.rs         CPU / 内存 / 时钟 / 活动窗口快照聚合
-│  └─ providers/     cpu.rs · memory.rs · clock.rs · active_window.rs
+│  ├─ hub.rs         CPU / 内存 / 网速 / 音量 / 时钟 / 活动窗口快照聚合
+│  └─ providers/     cpu.rs · memory.rs · network.rs · volume.rs · clock.rs · active_window.rs
 └─ app/app_top_bar.rs  DComp+D2D 全宽渲染、backdrop 刷新、WM_NCHITTEST、全屏让出、紧急快捷键、TaskbarCreated 重注册
 ```
 
@@ -626,6 +628,39 @@ crates/np-app/src/
 
 ### 6.4 已实现与待后续阶段
 
-已实现：贴边全宽无圆角通栏、真实背景模糊 + 低 Alpha Tint、Light/Dark 双套 Token 与自动/系统/手动主题联动、顶部壁纸亮度采样、DWM 材质属性同步与弹层材质策略、紧凑 32 DIP 高度（28–34 可配）、正式 AppBar 工作区预留（`rcWork.top = 高度`）、Click-through 命中测试（仅品牌入口与遥测单元可点击）、全屏前台窗口自动隐藏并退出 TopMost、紧急快捷键 `Ctrl+Alt+Shift+F12`、三种任务栏模式（`reserve` / `takeover` / `restore`）、接管模式租约与崩溃恢复标记、`TaskbarCreated` 重注册、活动窗口短标题、CPU/内存/时钟/活动窗口独立 Provider、托盘开关与 10 语言文案、正常退出恢复。
+已实现：贴边全宽无圆角通栏、真实背景模糊 + 低 Alpha Tint、Light/Dark 双套 Token 与自动/系统/手动主题联动、顶部壁纸亮度采样、DWM 材质属性同步与弹层材质策略、紧凑 32 DIP 高度（28–34 可配）、正式 AppBar 工作区预留（`rcWork.top = 高度`）、Click-through 命中测试（仅品牌入口、固定应用与遥测单元可点击）、全屏前台窗口自动隐藏并退出 TopMost、紧急快捷键 `Ctrl+Alt+Shift+F12`、三种任务栏模式（`reserve` / `takeover` / `restore`）、接管模式租约与崩溃恢复标记、`TaskbarCreated` 重注册、活动窗口短标题、CPU/内存/网速/音量/时钟/活动窗口独立 Provider、左侧固定应用图标带（任务栏固定快捷方式 + 图标缓存 + 点击启动）、右侧网速/音量单元与点击动作（CPU/内存打开任务管理器、网速打开网络设置、音量切换静音）、时钟日历弹层（6 周月历、今天高亮、前后月切换、材质与主题同步、点击外部关闭）、设置页「通用 → 顶部状态栏」卡片与实时热重载、托盘开关与 10 语言文案、正常退出恢复。
 
-待后续阶段：应用图标带（窗口枚举/分组/溢出）、系统托盘图标桥接、输入法状态与音量/网络/电池快捷入口、日历/日程浮层（含独立 backdrop popup 窗口）、设置页热更新、多显示器多实例通栏。
+待后续阶段：运行中应用分组/溢出（窗口枚举与最小化/切换）、系统托盘图标桥接、输入法状态、电池/天气/媒体播放单元、日程清单、多显示器多实例通栏。
+
+
+## 7. 顶部功能扩展与设置（YASB / Zebar / GlazeWM 风格借鉴）
+
+参考同类开源状态栏的常见形态，本阶段在不改变 AppBar 工作区、零圆角贴边与防遮挡逻辑的前提下补充了以下能力：
+
+### 7.1 设置入口与热重载
+
+- 设置窗口路径：**设置 → 通用 → 顶部状态栏**（与「Dock 栏」同一级卡片）。
+- 可配置项：启用顶部状态栏、顶栏主题（自动/跟随系统/浅色/深色）、顶栏高度（28–34 DIP，默认 32）、显示屏幕（主屏/活动窗口所在屏/鼠标所在屏）、原生任务栏联动（预留/接管/恢复默认）、中段窗口标题、左侧固定应用图标带、CPU/内存/网速/音量/时钟单元显隐、紧急隐藏快捷键。
+- 设置读写通过 `settings.read` / `settings.write` 的 `topbar` 分组直接读写 `data/NeatPane.topbar.json`；保存后回调 `DesktopApp::top_bar_reload_settings()` 立即生效：开关顶栏、重算 AppBar 位置、重启受影响 Provider、刷新主题/热键/命中区域，不重建主窗口。
+- 旧版配置文件自动迁移：缺少 `network` / `volume` Provider 时自动加入 `itemOrder` 并启用，升级后即可看到新单元。
+
+### 7.2 遥测单元升级
+
+| 单元 | 数据源 | 显示与行为 |
+| --- | --- | --- |
+| 网速 `NET` | `GetIfTable2` 累计字节差分 / 实际间隔（1s） | `↓下载 ↑上传` 紧凑单位（B/K/M/G）；离线显示「离线」；点击打开 `ms-settings:network-status` |
+| 音量 `VOL` | Core Audio 默认播放端点 `IAudioEndpointVolume` | 百分比或 `MUTE`；点击切换静音；Provider 1s 刷新 |
+| CPU / MEM | 既有 Provider | 固定宽度数值槽；点击打开任务管理器 |
+| 时钟 | 整分边界唤醒 | 点击展开日历弹层 |
+
+### 7.3 左侧固定应用图标带
+
+- 来源：`%APPDATA%\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar\*.lnk`（与原生任务栏固定项一致，最多 12 个）。
+- 图标：`SHGetFileInfoW(SHGFI_ICON | SHGFI_LARGEICON)` → `create_alpha_bitmap_from_icon` → `DesktopApp::create_d2d_bitmap_from_hbitmap` 缓存为 D2D 位图，16 DIP 居中绘制。
+- 布局：位于品牌入口右侧、中段标题左侧；窄屏时按可用宽度自动截断，避免与标题/遥测重叠；悬停使用与遥测单元相同的 140ms 微 tint 动画；点击通过 `ShellExecuteW` 启动快捷方式。
+
+### 7.4 时钟日历弹层
+
+- 独立无激活置顶弹窗（`NeatPaneTopBarCalendar`），复用 `DesktopBackdropCompositor` 真实背景模糊与同一套 Light/Dark Token、DWM 材质属性。
+- 304×296 DIP（随 DPI 缩放），周一为首列，6 周网格，当天使用强调色圆角块高亮；`‹` / `›` 切换月份，点击标题回到当前月。
+- 打开 `TopBar` 时会随主题切换同步重绘；全屏让出、紧急隐藏、退出时自动隐藏/析构；在 tick 中通过 `GetAsyncKeyState` 检测外部点击并自动关闭。

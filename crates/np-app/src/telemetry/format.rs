@@ -33,6 +33,29 @@ pub fn format_bytes_compact(bytes: u64) -> String {
     }
 }
 
+/// Compact network rate (bytes per second) without spaces, e.g. `0`, `840B`,
+/// `1.2K`, `15M`.
+#[must_use]
+pub fn format_rate_compact(bytes_per_sec: u64) -> String {
+    if bytes_per_sec == 0 {
+        return "0".to_owned();
+    }
+    const UNITS: [&str; 4] = ["B", "K", "M", "G"];
+    let mut value = bytes_per_sec as f64;
+    let mut unit = 0usize;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes_per_sec}B")
+    } else if value >= 100.0 {
+        format!("{value:.0}{}", UNITS[unit])
+    } else {
+        format!("{value:.1}{}", UNITS[unit])
+    }
+}
+
 /// Placeholder displayed for stale or failed telemetry cells.
 pub const PLACEHOLDER: &str = "—";
 
@@ -49,6 +72,15 @@ mod tests {
         assert_eq!(format_percent(140.0), "100%");
         assert_eq!(format_percent(-3.0), "0%");
         assert_eq!(format_percent(f32::NAN), PLACEHOLDER);
+    }
+
+    #[test]
+    fn rate_compact_units() {
+        assert_eq!(format_rate_compact(0), "0");
+        assert_eq!(format_rate_compact(840), "840B");
+        assert_eq!(format_rate_compact(1536), "1.5K");
+        assert_eq!(format_rate_compact(15 * 1024 * 1024), "15.0M");
+        assert_eq!(format_rate_compact(512 * 1024 * 1024), "512M");
     }
 
     #[test]
