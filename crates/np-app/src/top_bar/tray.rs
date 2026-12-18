@@ -1,194 +1,370 @@
-//! System tray overflow bridge.
+//! Windows 11 XAML system tray bridge for the in-bar tray strip.
 //!
-//! Opens the real Windows hidden-icons flyout instead of drawing a fake tray:
-//! 1. UI Automation finds the "Show hidden icons" button in `Shell_TrayWnd`
-//!    (works with the Windows 11 XAML tray and the classic tray alike).
-//! 2. Fallback: click the classic `Button` child of `TrayNotifyWnd`.
-//! 3. Fallback: toggle the `NotifyIconOverflowWindow` visibility.
+//! The Windows 11 tray is a XAML island (`TopLevelWindowForOverflowXamlIsland`)
+//! that only realizes its buttons while shown. We briefly show it off-screen
+//! (never visible to the user), enumerate the `NotifyItemIcon` buttons through
+//! UI Automation, then hide it again. Left-click on an in-bar tile invokes the
+//! cached `IUIAutomationInvokePattern`; if the element went stale we re-realize
+//! the island off-screen and invoke the fresh element by name.
 
-use windows::core::BSTR;
-use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use std::collections::HashSet;
+use std::ffi::c_void;
+use std::path::Path;
+use std::time::Duration;
+
+use windows::core::{BSTR, PCWSTR};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT};
+use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
+use windows::Win32::Storage::FileSystem::{
+    GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
+};
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
+use windows::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+};
+use windows::Win32::System::Threading::{
+    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+};
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationInvokePattern,
-    UIA_ButtonControlTypeId, UIA_ControlTypePropertyId, UIA_InvokePatternId,
+    TreeScope_Descendants, UIA_ButtonControlTypeId, UIA_ControlTypePropertyId, UIA_InvokePatternId,
 };
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumChildWindows, FindWindowExW, FindWindowW, SendMessageW, ShowWindow, BM_CLICK, SW_HIDE,
-    SW_SHOWNA,
+    EnumWindows, FindWindowW, GetClassNameW, GetWindowRect, SetWindowPos, ShowWindow, SWP_NOACTIVATE,
+    SWP_NOZORDER, SW_HIDE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL,
 };
+
+/// One tray icon discovered in the Windows 11 overflow island.
+pub struct TrayItem {
+    pub name: String,
+    pub element: IUIAutomationElement,
+    pub icon: Option<ID2D1Bitmap>,
+    pub monogram: String,
+}
 
 fn wide_z(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-fn find_window(class: &str) -> HWND {
-    let class = wide_z(class);
-    // SAFETY: class name is NUL-terminated.
-    unsafe { FindWindowW(windows::core::PCWSTR(class.as_ptr()), None) }.unwrap_or_default()
-}
-
-fn find_child(parent: HWND, class: &str) -> HWND {
-    let class = wide_z(class);
-    // SAFETY: class name is NUL-terminated; parent is a valid window handle.
-    unsafe {
-        FindWindowExW(
-            Some(parent),
-            None,
-            windows::core::PCWSTR(class.as_ptr()),
-            None,
-        )
-    }
-    .unwrap_or_default()
-}
-
-fn is_hidden_icons_name(name: &str) -> bool {
-    let lower = name.to_lowercase();
-    lower.contains("hidden icons")
-        || lower.contains("show hidden")
-        || name.contains("隐藏")
-        || lower.contains("overflow")
-}
-
-fn invoke_hidden_icons_uia(shell_tray: HWND) -> bool {
-    // SAFETY: standard COM activation on the UI thread.
-    let Ok(automation): Result<IUIAutomation, _> =
-        (unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) })
-    else {
-        return false;
-    };
-    // SAFETY: element lookup on a live window handle.
-    let Ok(root): Result<IUIAutomationElement, _> =
-        (unsafe { automation.ElementFromHandle(shell_tray) })
-    else {
-        return false;
-    };
-    let variant = windows::Win32::System::Variant::VARIANT::from(UIA_ButtonControlTypeId.0);
-    // SAFETY: property condition creation on live automation objects.
-    let Ok(condition) = (unsafe {
-        automation.CreatePropertyCondition(UIA_ControlTypePropertyId, &variant)
-    }) else {
-        return false;
-    };
-    // SAFETY: descendant search under the taskbar element.
-    let Ok(elements) = (unsafe {
-        root.FindAll(
-            windows::Win32::UI::Accessibility::TreeScope_Descendants,
-            &condition,
-        )
-    }) else {
-        return false;
-    };
-    let length = unsafe { elements.Length() }.unwrap_or(0);
-    let mut fallback: Option<IUIAutomationElement> = None;
-    for index in 0..length {
-        let Ok(element) = (unsafe { elements.GetElement(index) }) else {
-            continue;
-        };
-        let name = unsafe { element.CurrentName() }
-            .map(|value: BSTR| value.to_string())
-            .unwrap_or_default();
-        if is_hidden_icons_name(&name) {
-            if let Ok(pattern) = unsafe {
-                element.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)
-            } {
-                if unsafe { pattern.Invoke() }.is_ok() {
-                    return true;
-                }
-            }
-        }
-        fallback = Some(element);
-    }
-    // Last resort: Windows 11's rightmost tray button is the overflow chevron.
-    if let Some(element) = fallback {
-        let rect = unsafe { element.CurrentBoundingRectangle() }.ok();
-        if let Some(rect) = rect {
-            // Only treat narrow buttons near the right edge as the chevron.
-            if rect.right - rect.left <= 56 && rect.bottom - rect.top <= 56 {
-                if let Ok(pattern) = unsafe {
-                    element.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)
-                } {
-                    return unsafe { pattern.Invoke() }.is_ok();
-                }
-            }
-        }
-    }
-    false
-}
-
-unsafe extern "system" fn click_classic_button(child: HWND, lparam: LPARAM) -> windows::core::BOOL {
-    let result = &mut *(lparam.0 as *mut bool);
-    if *result {
+unsafe extern "system" fn find_overflow_proc(hwnd: HWND, lparam: LPARAM) -> windows::core::BOOL {
+    let result = &mut *(lparam.0 as *mut Option<HWND>);
+    if result.is_some() {
         return false.into();
     }
-    let mut class = [0u16; 64];
-    // SAFETY: buffer is writable.
-    let length = unsafe {
-        windows::Win32::UI::WindowsAndMessaging::GetClassNameW(child, &mut class)
-    }
-    .max(0) as usize;
-    let class = String::from_utf16_lossy(&class[..length]);
-    if class.eq_ignore_ascii_case("Button") {
-        // SAFETY: BM_CLICK on the tray chevron button.
-        unsafe {
-            SendMessageW(child, BM_CLICK, Some(WPARAM(0)), Some(LPARAM(0)));
-        }
-        *result = true;
+    let mut class = [0u16; 128];
+    // SAFETY: class buffer is writable.
+    let length = unsafe { GetClassNameW(hwnd, &mut class) }.max(0) as usize;
+    let name = String::from_utf16_lossy(&class[..length]);
+    if name.contains("Overflow") {
+        *result = Some(hwnd);
         return false.into();
     }
     true.into()
 }
 
-fn click_classic_chevron(tray_notify: HWND) -> bool {
-    if tray_notify.0.is_null() {
-        return false;
+fn find_overflow_window() -> Option<HWND> {
+    let class = wide_z("TopLevelWindowForOverflowXamlIsland");
+    // SAFETY: class name is NUL-terminated.
+    if let Ok(hwnd) = unsafe { FindWindowW(PCWSTR(class.as_ptr()), None) } {
+        if !hwnd.0.is_null() {
+            return Some(hwnd);
+        }
     }
-    let mut clicked = false;
-    // SAFETY: enumerates child windows of the tray notify window.
+    let mut found: Option<HWND> = None;
+    // SAFETY: enumerates top-level windows into a stack-owned option.
     unsafe {
-        let _ = EnumChildWindows(
-            Some(tray_notify),
-            Some(click_classic_button),
-            LPARAM((&mut clicked as *mut bool) as isize),
+        let _ = EnumWindows(
+            Some(find_overflow_proc),
+            LPARAM((&mut found as *mut Option<HWND>) as isize),
         );
     }
-    clicked
+    found
 }
 
-fn toggle_overflow_window() -> bool {
-    let overflow = find_window("NotifyIconOverflowWindow");
-    if overflow.0.is_null() {
-        return false;
-    }
-    // SAFETY: plain visibility toggle of the shell's overflow window.
-    let visible = unsafe {
-        windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(overflow)
-    }
-    .as_bool();
+/// Realizes the overflow XAML island off-screen, enumerates its tray buttons
+/// and hides it again. The window is moved to (-4000,-4000) before showing so
+/// the user never sees the native panel.
+pub fn enumerate_tray_items() -> Result<Vec<TrayItem>, String> {
+    let overflow = find_overflow_window().ok_or_else(|| "tray overflow island not found".to_owned())?;
+    let mut original = RECT::default();
+    // SAFETY: plain window rect query.
+    let _ = unsafe { GetWindowRect(overflow, &mut original) };
+    let width = (original.right - original.left).max(200);
+    let height = (original.bottom - original.top).max(120);
+    // SAFETY: moves the shell's overflow window off-screen without activating.
     unsafe {
-        let _ = ShowWindow(overflow, if visible { SW_HIDE } else { SW_SHOWNA });
+        let _ = SetWindowPos(
+            overflow,
+            None,
+            -4000,
+            -4000,
+            width,
+            height,
+            SWP_NOACTIVATE | SWP_NOZORDER,
+        );
+        let _ = ShowWindow(overflow, SW_SHOWNOACTIVATE);
     }
-    true
+    // XAML needs a moment to realize its button tree after being shown.
+    std::thread::sleep(Duration::from_millis(380));
+    let result = (|| -> Result<Vec<TrayItem>, String> {
+        // SAFETY: standard COM activation on the UI thread.
+        let automation: IUIAutomation =
+            unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }
+                .map_err(|error| format!("CUIAutomation: {error}"))?;
+        // SAFETY: element lookup on a live window handle.
+        let root: IUIAutomationElement = unsafe { automation.ElementFromHandle(overflow) }
+            .map_err(|error| format!("ElementFromHandle: {error}"))?;
+        let variant = windows::Win32::System::Variant::VARIANT::from(UIA_ButtonControlTypeId.0);
+        // SAFETY: property condition creation on live automation objects.
+        let condition = unsafe {
+            automation.CreatePropertyCondition(UIA_ControlTypePropertyId, &variant)
+        }
+        .map_err(|error| format!("CreatePropertyCondition: {error}"))?;
+        // SAFETY: descendant search under the overflow island.
+        let elements = unsafe { root.FindAll(TreeScope_Descendants, &condition) }
+            .map_err(|error| format!("FindAll: {error}"))?;
+        let count = unsafe { elements.Length() }.unwrap_or(0);
+        let mut items = Vec::new();
+        for index in 0..count {
+            let Ok(element) = (unsafe { elements.GetElement(index) }) else {
+                continue;
+            };
+            let automation_id = unsafe { element.CurrentAutomationId() }
+                .map(|value: BSTR| value.to_string())
+                .unwrap_or_default();
+            if automation_id != "NotifyItemIcon" {
+                continue;
+            }
+            let name = unsafe { element.CurrentName() }
+                .map(|value: BSTR| value.to_string())
+                .unwrap_or_default();
+            let name = name.trim().trim_start_matches('\u{200b}').trim().to_owned();
+            if name.is_empty() {
+                continue;
+            }
+            items.push(TrayItem {
+                monogram: monogram_for(&name),
+                name,
+                element,
+                icon: None,
+            });
+        }
+        Ok(items)
+    })();
+    // SAFETY: hide the overflow island and restore its original placement.
+    unsafe {
+        let _ = ShowWindow(overflow, SW_HIDE);
+        if original.right > original.left && original.bottom > original.top {
+            let _ = SetWindowPos(
+                overflow,
+                None,
+                original.left,
+                original.top,
+                original.right - original.left,
+                original.bottom - original.top,
+                SWP_NOACTIVATE | SWP_NOZORDER,
+            );
+        }
+    }
+    result
 }
 
-/// Opens (or toggles) the native system tray hidden-icons flyout.
-pub fn toggle_native_tray_overflow() -> Result<(), String> {
-    let shell_tray = find_window("Shell_TrayWnd");
-    if shell_tray.0.is_null() {
-        return Err("Shell_TrayWnd not found".to_owned());
+/// Invokes a tray item through UI Automation (`InvokePattern`).
+pub fn invoke_element(element: &IUIAutomationElement) -> Result<(), String> {
+    let pattern = unsafe {
+        element.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)
     }
-    if invoke_hidden_icons_uia(shell_tray) {
-        return Ok(());
+    .map_err(|error| format!("InvokePattern: {error}"))?;
+    // SAFETY: pattern belongs to the live element.
+    unsafe { pattern.Invoke() }.map_err(|error| format!("Invoke: {error}"))
+}
+
+/// Normalizes a tray tooltip/name into a short matching key.
+pub fn normalize_tray_name(name: &str) -> String {
+    let first = name
+        .lines()
+        .next()
+        .unwrap_or("")
+        .trim()
+        .trim_start_matches('\u{200b}')
+        .trim();
+    let base = first.split(" - ").next().unwrap_or(first);
+    let base = base.split(':').next().unwrap_or(base);
+    base.trim().to_lowercase()
+}
+
+/// First meaningful character for monogram tiles when no icon matches.
+pub fn monogram_for(name: &str) -> String {
+    let base = normalize_tray_name(name);
+    base.chars()
+        .find(|c| c.is_alphanumeric())
+        .map(|c| c.to_uppercase().collect())
+        .unwrap_or_else(|| "•".to_owned())
+}
+
+/// Pure matcher: finds an executable path whose keys match the tray name.
+pub fn resolve_icon_path(name: &str, candidates: &[(String, Vec<String>)]) -> Option<String> {
+    let normalized = normalize_tray_name(name);
+    if normalized.is_empty() {
+        return None;
     }
-    let tray_notify = find_child(shell_tray, "TrayNotifyWnd");
-    if click_classic_chevron(tray_notify) {
-        return Ok(());
+    for (path, keys) in candidates {
+        for key in keys {
+            if key.chars().count() < 2 {
+                continue;
+            }
+            if normalized == *key
+                || normalized.starts_with(key.as_str())
+                || key.starts_with(&normalized)
+                || (key.chars().count() >= 3 && normalized.contains(key.as_str()))
+            {
+                return Some(path.clone());
+            }
+        }
     }
-    if toggle_overflow_window() {
-        return Ok(());
+    None
+}
+
+fn query_process_path(process_id: u32) -> String {
+    // SAFETY: opens a query-limited process handle.
+    let Ok(process) = (unsafe {
+        OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process_id)
+    }) else {
+        return String::new();
+    };
+    let mut buffer = vec![0u16; 32768];
+    let mut length = buffer.len() as u32;
+    // SAFETY: process handle is open and buffer is writable.
+    let ok = unsafe {
+        QueryFullProcessImageNameW(
+            process,
+            PROCESS_NAME_WIN32,
+            windows::core::PWSTR(buffer.as_mut_ptr()),
+            &mut length,
+        )
     }
-    Err("tray overflow button unavailable".to_owned())
+    .is_ok();
+    // SAFETY: handle is owned here.
+    unsafe {
+        let _ = CloseHandle(process);
+    }
+    if !ok {
+        return String::new();
+    }
+    String::from_utf16_lossy(&buffer[..length as usize])
+}
+
+fn read_version_string(path: &str, key: &str) -> Option<String> {
+    let wide = wide_z(path);
+    let mut ignored = 0u32;
+    // SAFETY: path is NUL-terminated.
+    let size = unsafe { GetFileVersionInfoSizeW(PCWSTR(wide.as_ptr()), Some(&mut ignored)) };
+    if size == 0 {
+        return None;
+    }
+    let mut data = vec![0u8; size as usize];
+    // SAFETY: buffer has the requested size.
+    if unsafe { GetFileVersionInfoW(PCWSTR(wide.as_ptr()), None, size, data.as_mut_ptr().cast()) }
+        .is_err()
+    {
+        return None;
+    }
+    let mut translation: *mut c_void = std::ptr::null_mut();
+    let mut translation_len = 0u32;
+    let query = wide_z("\\VarFileInfo\\Translation");
+    // SAFETY: version data is valid and out pointers are writable.
+    let ok = unsafe {
+        VerQueryValueW(
+            data.as_ptr().cast(),
+            PCWSTR(query.as_ptr()),
+            &mut translation,
+            &mut translation_len,
+        )
+    };
+    if !ok.as_bool() || translation.is_null() || translation_len < 4 {
+        return None;
+    }
+    // SAFETY: translation block has at least 4 bytes (lang + codepage).
+    let (language, codepage) = unsafe {
+        (
+            *(translation as *const u16),
+            *((translation as *const u16).add(1)),
+        )
+    };
+    let sub = wide_z(&format!(
+        "\\StringFileInfo\\{language:04x}{codepage:04x}\\{key}"
+    ));
+    let mut value: *mut c_void = std::ptr::null_mut();
+    let mut value_len = 0u32;
+    // SAFETY: version data is valid and out pointers are writable.
+    let ok = unsafe {
+        VerQueryValueW(
+            data.as_ptr().cast(),
+            PCWSTR(sub.as_ptr()),
+            &mut value,
+            &mut value_len,
+        )
+    };
+    if !ok.as_bool() || value.is_null() || value_len == 0 {
+        return None;
+    }
+    // SAFETY: value_len is measured in UTF-16 units for string values.
+    let slice = unsafe { std::slice::from_raw_parts(value as *const u16, value_len as usize) };
+    let text = String::from_utf16_lossy(slice)
+        .trim_matches('\0')
+        .trim()
+        .to_owned();
+    (!text.is_empty()).then_some(text)
+}
+
+/// Returns `(exe_path, match_keys)` for all running processes, using the file
+/// stem plus the executable's FileDescription/ProductName (which match
+/// localized tray names such as `微信`).
+pub fn process_icon_candidates() -> Vec<(String, Vec<String>)> {
+    let mut result: Vec<(String, Vec<String>)> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    // SAFETY: Toolhelp snapshot handle is closed below.
+    let Ok(snapshot) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
+        return result;
+    };
+    let mut entry = PROCESSENTRY32W {
+        dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: entry is initialized with its size.
+    if unsafe { Process32FirstW(snapshot, &mut entry) }.is_ok() {
+        loop {
+            let path = query_process_path(entry.th32ProcessID);
+            if !path.is_empty() && seen.insert(path.to_lowercase()) {
+                let mut keys = Vec::new();
+                let stem = Path::new(&path)
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .unwrap_or("")
+                    .to_lowercase();
+                if !stem.is_empty() {
+                    keys.push(stem);
+                }
+                if let Some(description) = read_version_string(&path, "FileDescription") {
+                    keys.push(description.to_lowercase());
+                }
+                if let Some(product) = read_version_string(&path, "ProductName") {
+                    keys.push(product.to_lowercase());
+                }
+                result.push((path, keys));
+            }
+            // SAFETY: plain snapshot iteration.
+            if unsafe { Process32NextW(snapshot, &mut entry) }.is_err() {
+                break;
+            }
+        }
+    }
+    // SAFETY: snapshot handle is owned here.
+    unsafe {
+        let _ = CloseHandle(snapshot);
+    }
+    result
 }
 
 /// Opens the Windows network flyout (`ms-availablenetworks:`), falling back to
@@ -200,11 +376,11 @@ pub fn open_network_flyout(owner: HWND) {
     let result = unsafe {
         ShellExecuteW(
             Some(owner),
-            windows::core::PCWSTR(verb.as_ptr()),
-            windows::core::PCWSTR(uri.as_ptr()),
+            PCWSTR(verb.as_ptr()),
+            PCWSTR(uri.as_ptr()),
             None,
             None,
-            windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
+            SW_SHOWNORMAL,
         )
     };
     if result.0 as isize <= 32 {
@@ -212,12 +388,57 @@ pub fn open_network_flyout(owner: HWND) {
         unsafe {
             ShellExecuteW(
                 Some(owner),
-                windows::core::PCWSTR(verb.as_ptr()),
-                windows::core::PCWSTR(fallback.as_ptr()),
+                PCWSTR(verb.as_ptr()),
+                PCWSTR(fallback.as_ptr()),
                 None,
                 None,
-                windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
+                SW_SHOWNORMAL,
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tray_names_normalize_and_match_icons() {
+        assert_eq!(
+            normalize_tray_name(" Tailscale: Connected. Click for options."),
+            "tailscale"
+        );
+        assert_eq!(normalize_tray_name("magpie\n今天：460M token"), "magpie");
+        assert_eq!(normalize_tray_name("\u{200b} 微信"), "微信");
+        assert_eq!(
+            normalize_tray_name("Windows 安全中心 - 不需要执行操作。"),
+            "windows 安全中心"
+        );
+        let candidates = vec![
+            ("C:\\Apps\\Weixin.exe".to_owned(), vec!["weixin".to_owned(), "微信".to_owned()]),
+            ("C:\\Apps\\Tailscale.exe".to_owned(), vec!["tailscale".to_owned()]),
+            ("C:\\Apps\\magpie.exe".to_owned(), vec!["magpie".to_owned()]),
+        ];
+        assert_eq!(
+            resolve_icon_path(" Tailscale: Connected.", &candidates).as_deref(),
+            Some("C:\\Apps\\Tailscale.exe")
+        );
+        assert_eq!(
+            resolve_icon_path(" 微信", &candidates).as_deref(),
+            Some("C:\\Apps\\Weixin.exe")
+        );
+        assert_eq!(
+            resolve_icon_path("magpie\n今天：460M", &candidates).as_deref(),
+            Some("C:\\Apps\\magpie.exe")
+        );
+        assert_eq!(resolve_icon_path("蓝牙设备", &candidates), None);
+    }
+
+    #[test]
+    fn monograms_are_uppercase_or_cjk() {
+        assert_eq!(monogram_for("magpie"), "M");
+        assert_eq!(monogram_for(" 微信"), "微");
+        assert_eq!(monogram_for("\u{200b} Claude"), "C");
+        assert_eq!(monogram_for("???"), "•");
     }
 }

@@ -213,6 +213,11 @@ pub struct TopBar {
     pub task_icons: HashMap<String, Option<windows::Win32::Graphics::Direct2D::ID2D1Bitmap>>,
     pub last_task_signature: String,
     pub task_poll_counter: u32,
+    /// Inline tray items (Win11 overflow island) and expansion state.
+    pub tray_items: Vec<crate::top_bar::tray::TrayItem>,
+    pub tray_expanded: bool,
+    pub tray_last_refresh_ms: u64,
+    pub tray_lbutton_was_down: bool,
     /// Volume flyout popup window and its composition resources.
     pub volume_hwnd: HWND,
     pub volume_visible: bool,
@@ -295,6 +300,10 @@ impl Default for TopBar {
             task_icons: HashMap::new(),
             last_task_signature: String::new(),
             task_poll_counter: 0,
+            tray_items: Vec::new(),
+            tray_expanded: false,
+            tray_last_refresh_ms: 0,
+            tray_lbutton_was_down: false,
             volume_hwnd: HWND::default(),
             volume_visible: false,
             volume_rect: RECT::default(),

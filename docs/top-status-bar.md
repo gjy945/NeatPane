@@ -719,7 +719,7 @@ crates/np-app/src/
 - 运行中应用（按可执行文件分组，激活组优先）：左键激活/最小化，中键关闭（`WM_CLOSE`），右键弹出该窗口的系统菜单（最小化/最大化/关闭/移动/大小）。
 - 固定应用图标 → 通过 `ShellExecuteW` 启动快捷方式；已运行的应用不再重复显示固定图标，图标取自目标 exe（无快捷方式小角标）。
 - 音量图标 → 左键展开/收起自绘轻量滑块弹层（拖动或滚轮调节 0–100%，点击喇叭切换静音）；右键打开系统声音设置（`ms-settings:sound`）。
-- 托盘折叠图标 → 打开原生隐藏图标托盘（UIA 查找 “Show hidden icons/显示隐藏的图标” 按钮并 Invoke；经典托盘回退到 `Button` 的 `BM_CLICK` 与 `NotifyIconOverflowWindow` 切换），右键菜单由系统托盘原生弹出。
+- 托盘折叠图标 → 在顶栏中区**行内展开**托盘图标条（24×24 DIP 槽位、16 DIP 图标、6 DIP 间距，最多 16 个；展开时隐藏中区日期）。图标来自 Windows 11 托盘溢出岛 `TopLevelWindowForOverflowXamlIsland`：将其临时移到屏幕外 (-4000,-4000) 显示约 380 ms 以实例化 XAML 按钮，经 UI Automation 枚举 `NotifyItemIcon` 后立即隐藏并恢复位置，用户看不到系统面板。图标按托盘名称匹配运行进程 exe / 窗口 / 固定应用（含 `FileDescription` / `ProductName`，可匹配“微信”等本地化名称），未匹配时显示首字母/首字。左键通过缓存的 `IUIAutomationInvokePattern::Invoke` 触发真实托盘动作，元素失效时重新离屏枚举后按名称重试；点击后收起。
 - 网络图标 → `ms-availablenetworks:` 唤起系统网络面板，失败回退 `ms-settings:network-status`。
 - 输入法徽标 → 枚举 `GetKeyboardLayoutList`，向焦点窗口投递 `WM_INPUTLANGCHANGEREQUEST` 切换到下一个键盘布局。
 - 时间日期组 → 展开/收起 NeatPane 自绘日历弹层。

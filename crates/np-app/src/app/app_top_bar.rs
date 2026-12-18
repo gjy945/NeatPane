@@ -295,6 +295,8 @@ impl DesktopApp {
             &self.top_bar.settings.item_order,
             !slots.is_empty(),
             slots.len(),
+            self.top_bar.tray_expanded,
+            self.top_bar.tray_items.len(),
         )
     }
 
@@ -1941,6 +1943,9 @@ impl DesktopApp {
         self.top_bar.app_rects.clear();
         self.top_bar.task_groups.clear();
         self.top_bar.task_icons.clear();
+        self.top_bar.tray_items.clear();
+        self.top_bar.tray_expanded = false;
+        self.top_bar.tray_last_refresh_ms = 0;
         self.top_bar.last_task_signature.clear();
         self.top_bar.task_poll_counter = 0;
         self.top_bar.wallpaper_light = None;
@@ -2623,6 +2628,47 @@ impl DesktopApp {
             }
         }
 
+        // Center (expanded): inline tray tiles replacing the date text.
+        if self.top_bar.tray_expanded && !layout.tray_rects.is_empty() {
+            let tray_icon_size = dip_to_px(16, dpi).max(8);
+            for (index, rect) in layout.tray_rects.iter().enumerate() {
+                let Some(item) = self.top_bar.tray_items.get(index) else {
+                    continue;
+                };
+                if let Some(bitmap) = item.icon.as_ref() {
+                    let left = rect.left + (rect.right - rect.left - tray_icon_size) / 2;
+                    let top = rect.top + (rect.bottom - rect.top - tray_icon_size) / 2;
+                    let dest = D2D_RECT_F {
+                        left: left as f32,
+                        top: top as f32,
+                        right: (left + tray_icon_size) as f32,
+                        bottom: (top + tray_icon_size) as f32,
+                    };
+                    // SAFETY: bitmap belongs to the active D2D device context.
+                    unsafe {
+                        let _ = target.DrawBitmap(
+                            bitmap,
+                            Some(&dest),
+                            0.96,
+                            D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                            None,
+                        );
+                    }
+                } else {
+                    self.draw_d2d_text_ellipsis(
+                        target,
+                        &item.monogram,
+                        *rect,
+                        Some(&formats.value),
+                        icon_color,
+                        DWRITE_TEXT_ALIGNMENT_CENTER,
+                        DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                        false,
+                    );
+                }
+            }
+        }
+
         // Right: hardware telemetry cells (11 px weak label + 4 px + 12 px value).
         for cell in &layout.cells {
             let (label, value, placeholder) = match cell.kind {
@@ -2780,6 +2826,21 @@ impl DesktopApp {
         }
         self.top_bar_calendar_tick();
         self.top_bar_volume_tick();
+        if self.top_bar.tray_expanded {
+            // Collapse the inline tray strip when clicking outside the bar.
+            let down = (unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } as u16 & 0x8000) != 0;
+            if down && !self.top_bar.tray_lbutton_was_down {
+                let mut point = POINT::default();
+                if unsafe { GetCursorPos(&mut point) }.is_ok()
+                    && !point_in_rect(&self.top_bar.window_rect, point)
+                {
+                    self.top_bar_tray_collapse();
+                }
+            }
+            self.top_bar.tray_lbutton_was_down = down;
+        } else {
+            self.top_bar.tray_lbutton_was_down = false;
+        }
         let mut dirty = self.top_bar_refresh_theme(false);
         if self.ensure_top_bar_formats() {
             dirty = true;
@@ -2837,6 +2898,7 @@ impl DesktopApp {
         if avoid {
             self.top_bar_calendar_hide();
             self.top_bar_volume_hide();
+            self.top_bar_tray_collapse();
             // SAFETY: drop TopMost and hide while fullscreen owns the screen.
             unsafe {
                 let _ = SetWindowPos(
@@ -2911,6 +2973,7 @@ impl DesktopApp {
         } else {
             self.top_bar_calendar_hide();
             self.top_bar_volume_hide();
+            self.top_bar_tray_collapse();
             self.top_bar.emergency_hidden = true;
             self.top_bar.visible = false;
             // SAFETY: hide immediately and release the reserved strip.
@@ -3030,6 +3093,86 @@ impl DesktopApp {
             self.top_bar.hover_last_frame_ms = 0.0;
         }
         keep
+    }
+
+    /// Enumerates the Windows 11 tray overflow island off-screen, resolves
+    /// icons by matching tray names against running processes/windows/pinned
+    /// apps, and caches the items for the inline tray strip.
+    fn top_bar_refresh_tray_items(&mut self) -> bool {
+        let mut items = match crate::top_bar::tray::enumerate_tray_items() {
+            Ok(items) => items,
+            Err(error) => {
+                write_diagnostic_log_entry(
+                    &format!("TopBar tray enumeration failed: {error}"),
+                    DiagnosticLogLevel::Warning,
+                );
+                return false;
+            }
+        };
+        if items.is_empty() {
+            write_diagnostic_log_entry(
+                "TopBar tray enumeration returned no items",
+                DiagnosticLogLevel::Warning,
+            );
+            return false;
+        }
+        let mut candidates = crate::top_bar::tray::process_icon_candidates();
+        // Running window groups and pinned apps are strong name matches too.
+        for group in &self.top_bar.task_groups {
+            let mut keys = vec![group.key.to_lowercase()];
+            if !group.title.is_empty() {
+                keys.push(group.title.to_lowercase());
+            }
+            candidates.push((group.exe_path.clone(), keys));
+        }
+        for app in &self.top_bar.pinned_apps {
+            if let Some(target) = app.target_path.as_ref() {
+                candidates.push((target.clone(), vec![app.name.to_lowercase()]));
+            }
+        }
+        if let Ok(current) = std::env::current_exe() {
+            candidates.push((
+                current.to_string_lossy().into_owned(),
+                vec!["neatpane".to_owned(), "neatpane-next".to_owned()],
+            ));
+        }
+        for item in &mut items {
+            if let Some(path) = crate::top_bar::tray::resolve_icon_path(&item.name, &candidates) {
+                item.icon = self.top_bar_load_icon_bitmap(&path);
+            }
+        }
+        // SAFETY: plain tick-count query.
+        self.top_bar.tray_last_refresh_ms = unsafe { GetTickCount64() };
+        self.top_bar.tray_items = items;
+        true
+    }
+
+    fn top_bar_tray_collapse(&mut self) {
+        if !self.top_bar.tray_expanded {
+            return;
+        }
+        self.top_bar.tray_expanded = false;
+        self.refresh_top_bar_hit_rects();
+        self.top_bar_invalidate();
+    }
+
+    fn top_bar_tray_toggle(&mut self) {
+        if self.top_bar.tray_expanded {
+            self.top_bar_tray_collapse();
+            return;
+        }
+        // SAFETY: plain tick-count query.
+        let now = unsafe { GetTickCount64() };
+        let stale = self.top_bar.tray_items.is_empty()
+            || now.saturating_sub(self.top_bar.tray_last_refresh_ms) > 30_000;
+        if stale && !self.top_bar_refresh_tray_items() {
+            return;
+        }
+        self.top_bar_calendar_hide();
+        self.top_bar_volume_hide();
+        self.top_bar.tray_expanded = true;
+        self.refresh_top_bar_hit_rects();
+        self.top_bar_invalidate();
     }
 
     fn top_bar_show_overflow_menu(
@@ -3196,6 +3339,46 @@ impl DesktopApp {
                 let layout = self.top_bar_layout();
                 let slots = self.top_bar_app_slots();
                 if let Some(index) = layout
+                    .tray_rects
+                    .iter()
+                    .position(|rect| point_in_rect(rect, point))
+                {
+                    self.top_bar_calendar_hide();
+                    self.top_bar_volume_hide();
+                    let cached = self.top_bar.tray_items.get(index).map(|item| {
+                        (item.name.clone(), item.element.clone())
+                    });
+                    let mut invoked = false;
+                    if let Some((name, element)) = cached {
+                        invoked = crate::top_bar::tray::invoke_element(&element).is_ok();
+                        if !invoked {
+                            if let Ok(fresh) = crate::top_bar::tray::enumerate_tray_items() {
+                                if let Some(item) = fresh.iter().find(|item| item.name == name) {
+                                    invoked =
+                                        crate::top_bar::tray::invoke_element(&item.element).is_ok();
+                                }
+                            }
+                        }
+                    }
+                    if !invoked {
+                        write_diagnostic_log_entry(
+                            "TopBar tray invoke failed",
+                            DiagnosticLogLevel::Warning,
+                        );
+                    }
+                    self.top_bar_tray_collapse();
+                    return LRESULT(0);
+                }
+                // Any click outside the tray chevron collapses the tray strip.
+                let on_tray_chevron = layout
+                    .system_icons
+                    .iter()
+                    .find(|icon| icon.kind == SystemIconKind::Tray)
+                    .is_some_and(|icon| point_in_rect(&icon.rect, point));
+                if self.top_bar.tray_expanded && !on_tray_chevron {
+                    self.top_bar_tray_collapse();
+                }
+                if let Some(index) = layout
                     .app_rects
                     .iter()
                     .position(|rect| point_in_rect(rect, point))
@@ -3251,12 +3434,7 @@ impl DesktopApp {
                         SystemIconKind::Tray => {
                             self.top_bar_calendar_hide();
                             self.top_bar_volume_hide();
-                            if let Err(error) = crate::top_bar::tray::toggle_native_tray_overflow() {
-                                write_diagnostic_log_entry(
-                                    &format!("TopBar tray overflow failed: {error}"),
-                                    DiagnosticLogLevel::Warning,
-                                );
-                            }
+                            self.top_bar_tray_toggle();
                         }
                         SystemIconKind::Network => {
                             self.top_bar_calendar_hide();
