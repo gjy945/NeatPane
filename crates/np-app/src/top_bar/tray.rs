@@ -35,6 +35,58 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SWP_NOZORDER, SW_HIDE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL,
 };
 
+pub const TRAY_PANEL_COLUMNS: usize = 4;
+const TRAY_PANEL_PAD_DIP: i32 = 10;
+const TRAY_TILE_W_DIP: i32 = 68;
+const TRAY_TILE_H_DIP: i32 = 58;
+const TRAY_TILE_GAP_DIP: i32 = 4;
+
+fn panel_px(value: i32, dpi: u32) -> i32 {
+    // SAFETY: pure arithmetic.
+    unsafe { windows::Win32::System::WindowsProgramming::MulDiv(value, dpi.max(96) as i32, 96) }.max(1)
+}
+
+/// Outer panel size in physical pixels for `count` tray items.
+pub fn tray_panel_size_px(count: usize, dpi: u32) -> (i32, i32) {
+    let rows = (count.max(1) + TRAY_PANEL_COLUMNS - 1) / TRAY_PANEL_COLUMNS;
+    let cols = count.max(1).min(TRAY_PANEL_COLUMNS) as i32;
+    let width = panel_px(TRAY_PANEL_PAD_DIP * 2, dpi)
+        + cols * panel_px(TRAY_TILE_W_DIP, dpi)
+        + (cols - 1).max(0) * panel_px(TRAY_TILE_GAP_DIP, dpi);
+    let height = panel_px(TRAY_PANEL_PAD_DIP * 2, dpi)
+        + rows as i32 * panel_px(TRAY_TILE_H_DIP, dpi)
+        + (rows as i32 - 1).max(0) * panel_px(TRAY_TILE_GAP_DIP, dpi);
+    (width.max(panel_px(120, dpi)), height.max(panel_px(60, dpi)))
+}
+
+/// Tile rects inside the dropdown panel (physical pixels).
+pub fn layout_tray_tiles(width: i32, height: i32, dpi: u32, count: usize) -> Vec<RECT> {
+    let pad = panel_px(TRAY_PANEL_PAD_DIP, dpi);
+    let tile_w = panel_px(TRAY_TILE_W_DIP, dpi);
+    let tile_h = panel_px(TRAY_TILE_H_DIP, dpi);
+    let gap = panel_px(TRAY_TILE_GAP_DIP, dpi);
+    let cols = count.max(1).min(TRAY_PANEL_COLUMNS);
+    let rows = (count + cols - 1) / cols;
+    let grid_w = cols as i32 * tile_w + (cols as i32 - 1) * gap;
+    let grid_h = rows as i32 * tile_h + (rows as i32 - 1) * gap;
+    let start_x = (width - grid_w) / 2;
+    let start_y = pad.max((height - grid_h) / 2);
+    let mut tiles = Vec::with_capacity(count);
+    for index in 0..count {
+        let col = (index % cols) as i32;
+        let row = (index / cols) as i32;
+        let x = start_x + col * (tile_w + gap);
+        let y = start_y + row * (tile_h + gap);
+        tiles.push(RECT {
+            left: x,
+            top: y,
+            right: x + tile_w,
+            bottom: y + tile_h,
+        });
+    }
+    tiles
+}
+
 /// One tray icon discovered in the Windows 11 overflow island.
 pub struct TrayItem {
     pub name: String,
@@ -194,6 +246,24 @@ pub fn normalize_tray_name(name: &str) -> String {
     base.trim().to_lowercase()
 }
 
+/// Short human-readable label for a tray tooltip (first line, base name).
+pub fn tray_display_label(name: &str) -> String {
+    let first = name
+        .lines()
+        .next()
+        .unwrap_or("")
+        .trim()
+        .trim_start_matches('\u{200b}')
+        .trim();
+    let base = first.split(" - ").next().unwrap_or(first).trim();
+    let base = base.split(':').next().unwrap_or(base).trim();
+    if base.is_empty() {
+        first.to_owned()
+    } else {
+        base.to_owned()
+    }
+}
+
 /// First meaningful character for monogram tiles when no icon matches.
 pub fn monogram_for(name: &str) -> String {
     let base = normalize_tray_name(name);
@@ -214,13 +284,36 @@ pub fn resolve_icon_path(name: &str, candidates: &[(String, Vec<String>)]) -> Op
             if key.chars().count() < 2 {
                 continue;
             }
+            if is_generic_key(key) {
+                continue;
+            }
+            let key_chars = key.chars().count();
             if normalized == *key
-                || normalized.starts_with(key.as_str())
-                || key.starts_with(&normalized)
-                || (key.chars().count() >= 3 && normalized.contains(key.as_str()))
+                || (key_chars >= 3 && normalized.starts_with(key.as_str()))
+                || (normalized.chars().count() >= 3 && key.starts_with(&normalized))
             {
                 return Some(path.clone());
             }
+        }
+    }
+    None
+}
+
+fn is_generic_key(key: &str) -> bool {
+    matches!(
+        key,
+        "windows" | "microsoft" | "system" | "host" | "service" | "app" | "update" | "setup"
+            | "launcher" | "runtime" | "helper" | "broker" | "server" | "client"
+    )
+}
+
+/// Known Windows tray entries whose icons are not tied to a visible process.
+pub fn known_icon_path(name: &str) -> Option<String> {
+    let normalized = normalize_tray_name(name);
+    if normalized.contains("安全中心") || normalized.contains("security") {
+        let path = Path::new("C:\\Windows\\System32\\SecurityHealthSystray.exe");
+        if path.exists() {
+            return Some(path.to_string_lossy().into_owned());
         }
     }
     None
@@ -432,6 +525,37 @@ mod tests {
             Some("C:\\Apps\\magpie.exe")
         );
         assert_eq!(resolve_icon_path("蓝牙设备", &candidates), None);
+    }
+
+    #[test]
+    fn dropdown_panel_sizes_and_tiles_are_within_bounds() {
+        let (w, h) = tray_panel_size_px(13, 96);
+        assert!(w > 200 && h > 150);
+        let tiles = layout_tray_tiles(w, h, 96, 13);
+        assert_eq!(tiles.len(), 13);
+        for tile in &tiles {
+            assert!(tile.left >= 0 && tile.top >= 0);
+            assert!(tile.right <= w && tile.bottom <= h);
+            assert_eq!(tile.right - tile.left, 68);
+            assert_eq!(tile.bottom - tile.top, 58);
+        }
+        for pair in tiles.windows(2) {
+            assert!(pair[0].right <= pair[1].left || pair[0].bottom <= pair[1].top);
+        }
+    }
+
+    #[test]
+    fn display_labels_are_short_base_names() {
+        assert_eq!(
+            tray_display_label("Windows 安全中心 - 不需要执行操作。"),
+            "Windows 安全中心"
+        );
+        assert_eq!(
+            tray_display_label("Tailscale: Connected. Click for options."),
+            "Tailscale"
+        );
+        assert_eq!(tray_display_label("magpie\n今天：460M token"), "magpie");
+        assert_eq!(tray_display_label("\u{200b} 微信"), "微信");
     }
 
     #[test]

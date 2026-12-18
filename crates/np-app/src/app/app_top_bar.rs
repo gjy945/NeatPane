@@ -52,7 +52,7 @@ use crate::app::desktop_app::DesktopApp;
 use crate::constants::{
     TOP_BAR_APPBAR_MESSAGE, TOP_BAR_CALENDAR_CLASS_NAME, TOP_BAR_HOTKEY_ID,
     TOP_BAR_REFRESH_INTERVAL_MS, TOP_BAR_REFRESH_MESSAGE, TOP_BAR_TIMER_ID,
-    TOP_BAR_VOLUME_CLASS_NAME, TOP_BAR_WINDOW_CLASS_NAME,
+    TOP_BAR_TRAY_CLASS_NAME, TOP_BAR_VOLUME_CLASS_NAME, TOP_BAR_WINDOW_CLASS_NAME,
 };
 use crate::telemetry::format::{format_percent, format_rate_compact, PLACEHOLDER};
 use crate::telemetry::hub::{TelemetryConfig, TelemetryHub, TelemetrySnapshot};
@@ -295,8 +295,6 @@ impl DesktopApp {
             &self.top_bar.settings.item_order,
             !slots.is_empty(),
             slots.len(),
-            self.top_bar.tray_expanded,
-            self.top_bar.tray_items.len(),
         )
     }
 
@@ -307,6 +305,7 @@ impl DesktopApp {
             self.top_bar.hwnd,
             self.top_bar.calendar_hwnd,
             self.top_bar.volume_hwnd,
+            self.top_bar.tray_hwnd,
         ];
         // SAFETY: plain process id query.
         let own_pid = unsafe { GetCurrentProcessId() };
@@ -1064,9 +1063,7 @@ impl DesktopApp {
     }
 
     fn render_top_bar_volume_frame(&mut self) -> bool {
-        if !self.ensure_top_bar_formats() {
-            return false;
-        }
+        let _ = self.ensure_top_bar_formats();
         if !self.top_bar_volume_ensure_surface() {
             return false;
         }
@@ -1605,6 +1602,613 @@ impl DesktopApp {
         }
     }
 
+    /// Window procedure for the tray dropdown panel.
+    pub(crate) unsafe extern "system" fn top_bar_tray_wnd_proc(
+        hwnd: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        let app = if message == WM_NCCREATE {
+            let create =
+                lparam.0 as *const windows::Win32::UI::WindowsAndMessaging::CREATESTRUCTW;
+            let app = if let Some(create) = create.as_ref() {
+                create.lpCreateParams as *mut Self
+            } else {
+                std::ptr::null_mut()
+            };
+            // SAFETY: the create structure carries the app pointer.
+            unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, app as isize) };
+            app
+        } else {
+            // SAFETY: plain user-data lookup.
+            unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut Self }
+        };
+        if let Some(app) = unsafe { app.as_mut() } {
+            return unsafe { app.handle_top_bar_tray_message(hwnd, message, wparam, lparam) };
+        }
+        // SAFETY: default handling before the app pointer exists.
+        unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+    }
+
+    fn top_bar_tray_ensure_surface(&mut self) -> bool {
+        let hwnd = self.top_bar.tray_hwnd;
+        if !window_valid(hwnd) {
+            return false;
+        }
+        let mut client = RECT::default();
+        // SAFETY: `client` is writable.
+        if unsafe { GetClientRect(hwnd, &mut client) }.is_err() {
+            return false;
+        }
+        let width = (client.right - client.left).max(1) as u32;
+        let height = (client.bottom - client.top).max(1) as u32;
+        if self.top_bar.tray_surface.is_some()
+            && self.top_bar.tray_surface_width == width
+            && self.top_bar.tray_surface_height == height
+        {
+            return true;
+        }
+        let Some(device) = self.dcomp_device.clone() else {
+            return false;
+        };
+        if self.top_bar.tray_target.is_none() {
+            // SAFETY: creates the composition target for the tray dropdown.
+            let Ok(target) = (unsafe { device.CreateTargetForHwnd(hwnd, false) }) else {
+                return false;
+            };
+            // SAFETY: creates a root visual.
+            let Ok(visual) = (unsafe { device.CreateVisual() }) else {
+                return false;
+            };
+            // SAFETY: sets the root visual on the live target.
+            if unsafe { target.SetRoot(&visual) }.is_err() {
+                return false;
+            }
+            self.top_bar.tray_target = Some(target);
+            self.top_bar.tray_visual = Some(visual);
+        }
+        // SAFETY: creates the premultiplied composition surface.
+        let surface = unsafe {
+            device.CreateSurface(
+                width,
+                height,
+                DXGI_FORMAT_B8G8R8A8_UNORM,
+                DXGI_ALPHA_MODE_PREMULTIPLIED,
+            )
+        };
+        let Ok(surface) = surface else {
+            return false;
+        };
+        let Some(visual) = self.top_bar.tray_visual.as_ref() else {
+            return false;
+        };
+        // SAFETY: binds the surface to the tray visual.
+        if unsafe { visual.SetContent(&surface) }.is_err() {
+            return false;
+        }
+        self.top_bar.tray_surface = Some(surface);
+        self.top_bar.tray_surface_width = width;
+        self.top_bar.tray_surface_height = height;
+        // SAFETY: commits the live composition device.
+        let _ = unsafe { self.commit_composition_frame() };
+        true
+    }
+
+    fn render_top_bar_tray_frame(&mut self) -> bool {
+        let _ = self.ensure_top_bar_formats();
+        if !self.top_bar_tray_ensure_surface() {
+            return false;
+        }
+        let Some(surface) = self.top_bar.tray_surface.clone() else {
+            return false;
+        };
+        let width = self.top_bar.tray_surface_width as i32;
+        let height = self.top_bar.tray_surface_height as i32;
+        let dpi = self.top_bar.tray_dpi.max(96);
+        if self.top_bar.tray_backdrop.is_available() {
+            let blur = (self.top_bar.tokens.blur_radius * dpi as f32 / 96.0).clamp(8.0, 48.0);
+            let frame = RECT {
+                left: 0,
+                top: 0,
+                right: width,
+                bottom: height,
+            };
+            let backdrop = &mut self.top_bar.tray_backdrop;
+            backdrop.begin_frame(true);
+            backdrop.add_panel(frame, dip_to_px(8, dpi) as f32, blur);
+            backdrop.end_frame(true);
+        }
+        let mut update_offset = POINT::default();
+        // SAFETY: draws into the live composition surface.
+        let context: windows::Win32::Graphics::Direct2D::ID2D1DeviceContext =
+            match unsafe { surface.BeginDraw(None, &mut update_offset) } {
+                Ok(context) => context,
+                Err(_) => return false,
+            };
+        let result = (|| -> windows::core::Result<()> {
+            // SAFETY: configuring the draw context for physical pixels.
+            unsafe {
+                context.SetDpi(96.0, 96.0);
+                context.SetUnitMode(D2D1_UNIT_MODE_PIXELS);
+                context.SetTransform(&Matrix3x2::translation(
+                    update_offset.x as f32,
+                    update_offset.y as f32,
+                ));
+                context.SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                context.Clear(Some(&D2D1_COLOR_F {
+                    r: 0.0,
+                    g: 0.0,
+                    b: 0.0,
+                    a: 0.0,
+                }));
+            }
+            let target: ID2D1RenderTarget = context.cast()?;
+            self.draw_top_bar_tray_content(&target, width, height, dpi);
+            // SAFETY: restores identity before ending the draw.
+            unsafe {
+                context.SetTransform(&Matrix3x2::identity());
+            }
+            Ok(())
+        })();
+        if result.is_err() {
+            // SAFETY: always balance BeginDraw.
+            let _ = unsafe { surface.EndDraw() };
+            return false;
+        }
+        // SAFETY: ends the composition draw.
+        if unsafe { surface.EndDraw() }.is_err() {
+            return false;
+        }
+        // SAFETY: commits the composition frame.
+        unsafe { self.commit_composition_frame() }.is_ok()
+    }
+
+    fn draw_top_bar_tray_content(
+        &self,
+        target: &ID2D1RenderTarget,
+        width: i32,
+        height: i32,
+        dpi: u32,
+    ) {
+        let tokens = self.top_bar.tokens;
+        let transparent = D2D1_COLOR_F {
+            r: 0.0,
+            g: 0.0,
+            b: 0.0,
+            a: 0.0,
+        };
+        let full = RECT {
+            left: 0,
+            top: 0,
+            right: width,
+            bottom: height,
+        };
+        let mut surface = tokens.surface_rgba;
+        if self.top_bar.tray_backdrop.is_available() {
+            surface[3] = (surface[3] + 0.16).min(0.92);
+        } else {
+            let boost = if tokens.light { 0.34 } else { 0.24 };
+            surface[3] = (surface[3] + boost).min(0.96);
+        }
+        let radius = dip_to_px(8, dpi) as f32;
+        self.draw_d2d_rounded_rectangle_stroke_impl(
+            target,
+            full,
+            radius,
+            color(surface, 1.0),
+            color(tokens.divider_rgba, 1.0),
+            1.0,
+        );
+        let Some(formats) = self.top_bar.formats.as_ref() else {
+            return;
+        };
+        let tiles = crate::top_bar::tray::layout_tray_tiles(
+            width,
+            height,
+            dpi,
+            self.top_bar.tray_items.len(),
+        );
+        let icon_size = dip_to_px(24, dpi).max(8);
+        let icon_pad = dip_to_px(6, dpi);
+        let label_gap = dip_to_px(3, dpi);
+        let text_color = color(tokens.text_rgba, 0.92);
+        let glyph_color = color(tokens.muted_rgba, 0.9);
+        for (index, tile) in tiles.iter().enumerate() {
+            let Some(item) = self.top_bar.tray_items.get(index) else {
+                continue;
+            };
+            if self.top_bar.tray_hover == Some(index) {
+                self.draw_d2d_rounded_rectangle_stroke_impl(
+                    target,
+                    *tile,
+                    dip_to_px(6, dpi) as f32,
+                    color(tokens.hover_tint_rgba, 1.0),
+                    transparent,
+                    0.0,
+                );
+            }
+            let left = tile.left + (tile.right - tile.left - icon_size) / 2;
+            let top = tile.top + icon_pad;
+            let icon_rect = RECT {
+                left,
+                top,
+                right: left + icon_size,
+                bottom: top + icon_size,
+            };
+            if let Some(bitmap) = item.icon.as_ref() {
+                let dest = D2D_RECT_F {
+                    left: icon_rect.left as f32,
+                    top: icon_rect.top as f32,
+                    right: icon_rect.right as f32,
+                    bottom: icon_rect.bottom as f32,
+                };
+                // SAFETY: bitmap belongs to the active D2D device context.
+                unsafe {
+                    let _ = target.DrawBitmap(
+                        bitmap,
+                        Some(&dest),
+                        1.0,
+                        D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                        None,
+                    );
+                }
+            } else {
+                // Neutral system-tray glyph: never a guessed letter monogram.
+                self.draw_d2d_text_ellipsis(
+                    target,
+                    "\u{E71D}",
+                    icon_rect,
+                    Some(&formats.glyph),
+                    glyph_color,
+                    DWRITE_TEXT_ALIGNMENT_CENTER,
+                    DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                    false,
+                );
+            }
+            let label = crate::top_bar::tray::tray_display_label(&item.name);
+            let label_rect = RECT {
+                left: tile.left + dip_to_px(2, dpi),
+                top: icon_rect.bottom + label_gap,
+                right: tile.right - dip_to_px(2, dpi),
+                bottom: tile.bottom - dip_to_px(2, dpi),
+            };
+            self.draw_d2d_text_ellipsis(
+                target,
+                &label,
+                label_rect,
+                Some(&formats.label),
+                text_color,
+                DWRITE_TEXT_ALIGNMENT_CENTER,
+                DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                true,
+            );
+        }
+    }
+
+    fn top_bar_tray_position(&mut self) -> bool {
+        let hwnd = self.top_bar.tray_hwnd;
+        if !window_valid(hwnd) {
+            return false;
+        }
+        let dpi = self.top_bar.dpi.max(96);
+        let (width, height) =
+            crate::top_bar::tray::tray_panel_size_px(self.top_bar.tray_items.len(), dpi);
+        let layout = self.top_bar_layout();
+        let anchor = layout
+            .system_icons
+            .iter()
+            .find(|icon| icon.kind == SystemIconKind::Tray)
+            .map(|icon| icon.rect)
+            .unwrap_or(RECT {
+                left: self.top_bar.bar_client_rect.right - dip_to_px(120, dpi),
+                top: 0,
+                right: self.top_bar.bar_client_rect.right - dip_to_px(80, dpi),
+                bottom: 0,
+            });
+        let mut bar_point = POINT {
+            x: anchor.right,
+            y: self.top_bar.bar_client_rect.bottom,
+        };
+        // SAFETY: converts client anchor to screen coordinates.
+        let bar_hwnd = self.top_bar.hwnd;
+        if window_valid(bar_hwnd) {
+            let _ = unsafe { ClientToScreen(bar_hwnd, &mut bar_point) };
+        }
+        let bar_rect = self.top_bar.window_rect;
+        let mut x = bar_point.x - width + dip_to_px(10, dpi);
+        x = x.clamp(
+            bar_rect.left + dip_to_px(4, dpi),
+            (bar_rect.right - width - dip_to_px(4, dpi)).max(bar_rect.left),
+        );
+        let y = bar_rect.bottom + dip_to_px(4, dpi);
+        let rect = RECT {
+            left: x,
+            top: y,
+            right: x + width,
+            bottom: y + height,
+        };
+        self.top_bar.tray_rect = rect;
+        let dpi_changed = self.top_bar.tray_dpi != dpi;
+        self.top_bar.tray_dpi = dpi;
+        if dpi_changed {
+            self.top_bar.tray_surface = None;
+            self.top_bar.tray_surface_width = 0;
+            self.top_bar.tray_surface_height = 0;
+        }
+        // SAFETY: positions the dropdown below the bar without activating it.
+        let _ = unsafe {
+            SetWindowPos(
+                hwnd,
+                Some(HWND_TOPMOST),
+                x,
+                y,
+                width,
+                height,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            )
+        };
+        if self.top_bar.tray_surface_width != width as u32
+            || self.top_bar.tray_surface_height != height as u32
+        {
+            self.top_bar.tray_surface = None;
+            self.top_bar.tray_surface_width = 0;
+            self.top_bar.tray_surface_height = 0;
+        }
+        self.top_bar.tray_backdrop.set_popup_topmost(true);
+        self.top_bar.tray_backdrop.reattach(hwnd);
+        true
+    }
+
+    fn top_bar_tray_toggle(&mut self) {
+        if self.top_bar.tray_visible {
+            self.top_bar_tray_hide();
+            return;
+        }
+        // SAFETY: plain tick-count query.
+        let now = unsafe { GetTickCount64() };
+        let stale = self.top_bar.tray_items.is_empty()
+            || now.saturating_sub(self.top_bar.tray_last_refresh_ms) > 30_000;
+        if stale && !self.top_bar_refresh_tray_items() {
+            return;
+        }
+        let hwnd = self.top_bar.tray_hwnd;
+        if !window_valid(hwnd) {
+            let class = wide_z(TOP_BAR_TRAY_CLASS_NAME);
+            let title = wide_z("NeatPane Tray");
+            let ex_style = WS_EX_TOOLWINDOW
+                | WS_EX_TOPMOST
+                | WS_EX_NOREDIRECTIONBITMAP
+                | WS_EX_NOACTIVATE;
+            let dpi = self.top_bar.dpi.max(96);
+            let (width, height) =
+                crate::top_bar::tray::tray_panel_size_px(self.top_bar.tray_items.len(), dpi);
+            // SAFETY: creates the tray dropdown window owned by this app.
+            let created = unsafe {
+                CreateWindowExW(
+                    ex_style,
+                    PCWSTR(class.as_ptr()),
+                    PCWSTR(title.as_ptr()),
+                    WS_POPUP,
+                    0,
+                    0,
+                    width,
+                    height,
+                    None,
+                    None,
+                    Some(self.instance),
+                    Some(self as *const Self as *const core::ffi::c_void),
+                )
+            };
+            let Ok(created_hwnd) = created else {
+                write_diagnostic_log_entry(
+                    "TopBar tray CreateWindowExW failed",
+                    DiagnosticLogLevel::Warning,
+                );
+                return;
+            };
+            self.top_bar.tray_hwnd = created_hwnd;
+            self.top_bar.tray_dpi = dpi;
+            self.top_bar.tray_surface = None;
+            self.top_bar.tray_target = None;
+            self.top_bar.tray_visual = None;
+            self.top_bar.tray_backdrop =
+                crate::app::desktop_backdrop_compositor::DesktopBackdropCompositor::new();
+            let _ = self
+                .top_bar
+                .tray_backdrop
+                .initialize_popup(created_hwnd, true, true);
+            apply_material_attributes(created_hwnd, self.top_bar.tokens.light);
+        }
+        self.top_bar_calendar_hide();
+        self.top_bar_volume_hide();
+        self.top_bar.tray_visible = true;
+        self.top_bar.tray_hover = None;
+        if !self.top_bar_tray_position() {
+            self.top_bar_tray_hide();
+            return;
+        }
+        let _ = self.render_top_bar_tray_frame();
+        self.top_bar.tray_lbutton_was_down = true;
+        write_diagnostic_log_entry(
+            &format!(
+                "TopBar tray opened items={} rect={:?}",
+                self.top_bar.tray_items.len(),
+                self.top_bar.tray_rect
+            ),
+            DiagnosticLogLevel::Info,
+        );
+    }
+
+    fn top_bar_tray_hide(&mut self) {
+        if !self.top_bar.tray_visible && !window_valid(self.top_bar.tray_hwnd) {
+            return;
+        }
+        self.top_bar.tray_visible = false;
+        self.top_bar.tray_hover = None;
+        self.top_bar.tray_lbutton_was_down = false;
+        self.top_bar.tray_backdrop.set_visible(false);
+        let hwnd = self.top_bar.tray_hwnd;
+        if window_valid(hwnd) {
+            // SAFETY: hides the dropdown without changing focus.
+            unsafe {
+                let _ = ShowWindow(hwnd, SW_HIDE);
+            }
+        }
+    }
+
+    fn top_bar_tray_shutdown(&mut self) {
+        self.top_bar.tray_visible = false;
+        self.top_bar.tray_hover = None;
+        self.top_bar.tray_backdrop.reset();
+        self.top_bar.tray_target = None;
+        self.top_bar.tray_visual = None;
+        self.top_bar.tray_surface = None;
+        self.top_bar.tray_surface_width = 0;
+        self.top_bar.tray_surface_height = 0;
+        self.top_bar.tray_dpi = 0;
+        self.top_bar.tray_lbutton_was_down = false;
+        let hwnd = self.top_bar.tray_hwnd;
+        self.top_bar.tray_hwnd = HWND::default();
+        if window_valid(hwnd) {
+            // SAFETY: destroys the popup window owned by this app.
+            unsafe {
+                let _ = DestroyWindow(hwnd);
+            }
+        }
+    }
+
+    fn top_bar_tray_tick(&mut self) {
+        if !self.top_bar.tray_visible {
+            self.top_bar.tray_lbutton_was_down = false;
+            return;
+        }
+        // SAFETY: plain async key/cursor queries.
+        let down = (unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } as u16 & 0x8000) != 0;
+        let was_down = self.top_bar.tray_lbutton_was_down;
+        if down && !was_down {
+            let mut point = POINT::default();
+            if unsafe { GetCursorPos(&mut point) }.is_ok() {
+                let in_popup = point_in_rect(&self.top_bar.tray_rect, point);
+                let in_bar = point_in_rect(&self.top_bar.window_rect, point);
+                if !in_popup && !in_bar {
+                    self.top_bar_tray_hide();
+                }
+            }
+        }
+        self.top_bar.tray_lbutton_was_down = down;
+    }
+
+    fn top_bar_tray_click(&mut self, point: POINT) {
+        let width = self.top_bar.tray_surface_width.max(1) as i32;
+        let height = self.top_bar.tray_surface_height.max(1) as i32;
+        let dpi = self.top_bar.tray_dpi.max(96);
+        let tiles = crate::top_bar::tray::layout_tray_tiles(
+            width,
+            height,
+            dpi,
+            self.top_bar.tray_items.len(),
+        );
+        let Some(index) = tiles.iter().position(|tile| point_in_rect(tile, point)) else {
+            return;
+        };
+        self.top_bar_tray_hide();
+        let Some((name, element)) = self
+            .top_bar
+            .tray_items
+            .get(index)
+            .map(|item| (item.name.clone(), item.element.clone()))
+        else {
+            return;
+        };
+        let mut invoked = crate::top_bar::tray::invoke_element(&element).is_ok();
+        if !invoked {
+            if let Ok(fresh) = crate::top_bar::tray::enumerate_tray_items() {
+                if let Some(item) = fresh.iter().find(|item| item.name == name) {
+                    invoked = crate::top_bar::tray::invoke_element(&item.element).is_ok();
+                }
+            }
+        }
+        if !invoked {
+            write_diagnostic_log_entry("TopBar tray invoke failed", DiagnosticLogLevel::Warning);
+        }
+    }
+
+    unsafe fn handle_top_bar_tray_message(
+        &mut self,
+        hwnd: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        match message {
+            WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+            WM_NCHITTEST => LRESULT(HTCLIENT as isize),
+            WM_ERASEBKGND => LRESULT(1),
+            WM_PAINT => {
+                let mut paint = PAINTSTRUCT::default();
+                // SAFETY: standard paint cycle; composition surface draws the content.
+                unsafe {
+                    let _ = BeginPaint(hwnd, &mut paint);
+                    let _ = EndPaint(hwnd, &paint);
+                }
+                if self.top_bar.tray_visible {
+                    let _ = self.render_top_bar_tray_frame();
+                }
+                LRESULT(0)
+            }
+            WM_MOUSEMOVE => {
+                if self.top_bar.tray_visible {
+                    let mut tracking = TRACKMOUSEEVENT {
+                        cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                        dwFlags: TME_LEAVE,
+                        hwndTrack: hwnd,
+                        dwHoverTime: 0,
+                    };
+                    // SAFETY: registers a leave notification for the dropdown.
+                    unsafe {
+                        let _ = TrackMouseEvent(&mut tracking);
+                    }
+                    let point = client_point_from_lparam(lparam);
+                    let width = self.top_bar.tray_surface_width.max(1) as i32;
+                    let height = self.top_bar.tray_surface_height.max(1) as i32;
+                    let dpi = self.top_bar.tray_dpi.max(96);
+                    let tiles = crate::top_bar::tray::layout_tray_tiles(
+                        width,
+                        height,
+                        dpi,
+                        self.top_bar.tray_items.len(),
+                    );
+                    let hovered = tiles.iter().position(|tile| point_in_rect(tile, point));
+                    if hovered != self.top_bar.tray_hover {
+                        self.top_bar.tray_hover = hovered;
+                        let _ = self.render_top_bar_tray_frame();
+                    }
+                }
+                LRESULT(0)
+            }
+            WM_MOUSELEAVE => {
+                if self.top_bar.tray_hover.take().is_some() && self.top_bar.tray_visible {
+                    let _ = self.render_top_bar_tray_frame();
+                }
+                LRESULT(0)
+            }
+            WM_LBUTTONUP => {
+                let point = client_point_from_lparam(lparam);
+                self.top_bar_tray_click(point);
+                LRESULT(0)
+            }
+            WM_DESTROY => {
+                if self.top_bar.tray_hwnd == hwnd {
+                    self.top_bar.tray_hwnd = HWND::default();
+                    self.top_bar.tray_visible = false;
+                }
+                LRESULT(0)
+            }
+            _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
+        }
+    }
+
     /// Loads persisted settings during startup and starts the bar if enabled.
     pub(crate) fn top_bar_init(&mut self) {
         self.top_bar = TopBar::load();
@@ -1908,6 +2512,7 @@ impl DesktopApp {
         // 3. Drop composition/backdrop resources and destroy the windows.
         self.top_bar_calendar_shutdown();
         self.top_bar_volume_shutdown();
+        self.top_bar_tray_shutdown();
         self.top_bar.backdrop.reset();
         self.top_bar.backdrop_available = false;
         self.top_bar.surface = None;
@@ -1944,7 +2549,6 @@ impl DesktopApp {
         self.top_bar.task_groups.clear();
         self.top_bar.task_icons.clear();
         self.top_bar.tray_items.clear();
-        self.top_bar.tray_expanded = false;
         self.top_bar.tray_last_refresh_ms = 0;
         self.top_bar.last_task_signature.clear();
         self.top_bar.task_poll_counter = 0;
@@ -2003,6 +2607,10 @@ impl DesktopApp {
             if window_valid(volume_hwnd) {
                 apply_material_attributes(volume_hwnd, tokens.light);
             }
+            let tray_hwnd = self.top_bar.tray_hwnd;
+            if window_valid(tray_hwnd) {
+                apply_material_attributes(tray_hwnd, tokens.light);
+            }
             self.top_bar.last_material_light = Some(tokens.light);
         }
         if changed && self.top_bar.calendar_visible {
@@ -2010,6 +2618,9 @@ impl DesktopApp {
         }
         if changed && self.top_bar.volume_visible {
             let _ = self.render_top_bar_volume_frame();
+        }
+        if changed && self.top_bar.tray_visible {
+            let _ = self.render_top_bar_tray_frame();
         }
         changed
     }
@@ -2150,6 +2761,10 @@ impl DesktopApp {
         if self.top_bar.volume_visible {
             let _ = self.top_bar_volume_position();
             let _ = self.render_top_bar_volume_frame();
+        }
+        if self.top_bar.tray_visible {
+            let _ = self.top_bar_tray_position();
+            let _ = self.render_top_bar_tray_frame();
         }
         rect_changed || old_dpi != effective_dpi
     }
@@ -2628,47 +3243,6 @@ impl DesktopApp {
             }
         }
 
-        // Center (expanded): inline tray tiles replacing the date text.
-        if self.top_bar.tray_expanded && !layout.tray_rects.is_empty() {
-            let tray_icon_size = dip_to_px(16, dpi).max(8);
-            for (index, rect) in layout.tray_rects.iter().enumerate() {
-                let Some(item) = self.top_bar.tray_items.get(index) else {
-                    continue;
-                };
-                if let Some(bitmap) = item.icon.as_ref() {
-                    let left = rect.left + (rect.right - rect.left - tray_icon_size) / 2;
-                    let top = rect.top + (rect.bottom - rect.top - tray_icon_size) / 2;
-                    let dest = D2D_RECT_F {
-                        left: left as f32,
-                        top: top as f32,
-                        right: (left + tray_icon_size) as f32,
-                        bottom: (top + tray_icon_size) as f32,
-                    };
-                    // SAFETY: bitmap belongs to the active D2D device context.
-                    unsafe {
-                        let _ = target.DrawBitmap(
-                            bitmap,
-                            Some(&dest),
-                            0.96,
-                            D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
-                            None,
-                        );
-                    }
-                } else {
-                    self.draw_d2d_text_ellipsis(
-                        target,
-                        &item.monogram,
-                        *rect,
-                        Some(&formats.value),
-                        icon_color,
-                        DWRITE_TEXT_ALIGNMENT_CENTER,
-                        DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-                        false,
-                    );
-                }
-            }
-        }
-
         // Right: hardware telemetry cells (11 px weak label + 4 px + 12 px value).
         for cell in &layout.cells {
             let (label, value, placeholder) = match cell.kind {
@@ -2826,21 +3400,7 @@ impl DesktopApp {
         }
         self.top_bar_calendar_tick();
         self.top_bar_volume_tick();
-        if self.top_bar.tray_expanded {
-            // Collapse the inline tray strip when clicking outside the bar.
-            let down = (unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } as u16 & 0x8000) != 0;
-            if down && !self.top_bar.tray_lbutton_was_down {
-                let mut point = POINT::default();
-                if unsafe { GetCursorPos(&mut point) }.is_ok()
-                    && !point_in_rect(&self.top_bar.window_rect, point)
-                {
-                    self.top_bar_tray_collapse();
-                }
-            }
-            self.top_bar.tray_lbutton_was_down = down;
-        } else {
-            self.top_bar.tray_lbutton_was_down = false;
-        }
+        self.top_bar_tray_tick();
         let mut dirty = self.top_bar_refresh_theme(false);
         if self.ensure_top_bar_formats() {
             dirty = true;
@@ -2898,7 +3458,7 @@ impl DesktopApp {
         if avoid {
             self.top_bar_calendar_hide();
             self.top_bar_volume_hide();
-            self.top_bar_tray_collapse();
+            self.top_bar_tray_hide();
             // SAFETY: drop TopMost and hide while fullscreen owns the screen.
             unsafe {
                 let _ = SetWindowPos(
@@ -2973,7 +3533,7 @@ impl DesktopApp {
         } else {
             self.top_bar_calendar_hide();
             self.top_bar_volume_hide();
-            self.top_bar_tray_collapse();
+            self.top_bar_tray_hide();
             self.top_bar.emergency_hidden = true;
             self.top_bar.visible = false;
             // SAFETY: hide immediately and release the reserved strip.
@@ -3097,7 +3657,7 @@ impl DesktopApp {
 
     /// Enumerates the Windows 11 tray overflow island off-screen, resolves
     /// icons by matching tray names against running processes/windows/pinned
-    /// apps, and caches the items for the inline tray strip.
+    /// apps, and caches the items for the tray dropdown panel.
     fn top_bar_refresh_tray_items(&mut self) -> bool {
         let mut items = match crate::top_bar::tray::enumerate_tray_items() {
             Ok(items) => items,
@@ -3137,6 +3697,10 @@ impl DesktopApp {
             ));
         }
         for item in &mut items {
+            if let Some(path) = crate::top_bar::tray::known_icon_path(&item.name) {
+                item.icon = self.top_bar_load_icon_bitmap(&path);
+                continue;
+            }
             if let Some(path) = crate::top_bar::tray::resolve_icon_path(&item.name, &candidates) {
                 item.icon = self.top_bar_load_icon_bitmap(&path);
             }
@@ -3145,34 +3709,6 @@ impl DesktopApp {
         self.top_bar.tray_last_refresh_ms = unsafe { GetTickCount64() };
         self.top_bar.tray_items = items;
         true
-    }
-
-    fn top_bar_tray_collapse(&mut self) {
-        if !self.top_bar.tray_expanded {
-            return;
-        }
-        self.top_bar.tray_expanded = false;
-        self.refresh_top_bar_hit_rects();
-        self.top_bar_invalidate();
-    }
-
-    fn top_bar_tray_toggle(&mut self) {
-        if self.top_bar.tray_expanded {
-            self.top_bar_tray_collapse();
-            return;
-        }
-        // SAFETY: plain tick-count query.
-        let now = unsafe { GetTickCount64() };
-        let stale = self.top_bar.tray_items.is_empty()
-            || now.saturating_sub(self.top_bar.tray_last_refresh_ms) > 30_000;
-        if stale && !self.top_bar_refresh_tray_items() {
-            return;
-        }
-        self.top_bar_calendar_hide();
-        self.top_bar_volume_hide();
-        self.top_bar.tray_expanded = true;
-        self.refresh_top_bar_hit_rects();
-        self.top_bar_invalidate();
     }
 
     fn top_bar_show_overflow_menu(
@@ -3338,45 +3874,14 @@ impl DesktopApp {
                 let point = client_point_from_lparam(lparam);
                 let layout = self.top_bar_layout();
                 let slots = self.top_bar_app_slots();
-                if let Some(index) = layout
-                    .tray_rects
-                    .iter()
-                    .position(|rect| point_in_rect(rect, point))
-                {
-                    self.top_bar_calendar_hide();
-                    self.top_bar_volume_hide();
-                    let cached = self.top_bar.tray_items.get(index).map(|item| {
-                        (item.name.clone(), item.element.clone())
-                    });
-                    let mut invoked = false;
-                    if let Some((name, element)) = cached {
-                        invoked = crate::top_bar::tray::invoke_element(&element).is_ok();
-                        if !invoked {
-                            if let Ok(fresh) = crate::top_bar::tray::enumerate_tray_items() {
-                                if let Some(item) = fresh.iter().find(|item| item.name == name) {
-                                    invoked =
-                                        crate::top_bar::tray::invoke_element(&item.element).is_ok();
-                                }
-                            }
-                        }
-                    }
-                    if !invoked {
-                        write_diagnostic_log_entry(
-                            "TopBar tray invoke failed",
-                            DiagnosticLogLevel::Warning,
-                        );
-                    }
-                    self.top_bar_tray_collapse();
-                    return LRESULT(0);
-                }
-                // Any click outside the tray chevron collapses the tray strip.
+                // Any click outside the tray chevron closes the dropdown.
                 let on_tray_chevron = layout
                     .system_icons
                     .iter()
                     .find(|icon| icon.kind == SystemIconKind::Tray)
                     .is_some_and(|icon| point_in_rect(&icon.rect, point));
-                if self.top_bar.tray_expanded && !on_tray_chevron {
-                    self.top_bar_tray_collapse();
+                if self.top_bar.tray_visible && !on_tray_chevron {
+                    self.top_bar_tray_hide();
                 }
                 if let Some(index) = layout
                     .app_rects
@@ -3429,11 +3934,10 @@ impl DesktopApp {
                     match icon.kind {
                         SystemIconKind::Volume => {
                             self.top_bar_calendar_hide();
+                            self.top_bar_tray_hide();
                             self.top_bar_volume_toggle();
                         }
                         SystemIconKind::Tray => {
-                            self.top_bar_calendar_hide();
-                            self.top_bar_volume_hide();
                             self.top_bar_tray_toggle();
                         }
                         SystemIconKind::Network => {
@@ -3481,6 +3985,7 @@ impl DesktopApp {
                     .is_some_and(|rect| point_in_rect(&rect, point))
                 {
                     self.top_bar_volume_hide();
+                    self.top_bar_tray_hide();
                     self.top_bar_calendar_toggle();
                     return LRESULT(0);
                 }

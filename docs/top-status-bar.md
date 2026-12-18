@@ -719,7 +719,7 @@ crates/np-app/src/
 - 运行中应用（按可执行文件分组，激活组优先）：左键激活/最小化，中键关闭（`WM_CLOSE`），右键弹出该窗口的系统菜单（最小化/最大化/关闭/移动/大小）。
 - 固定应用图标 → 通过 `ShellExecuteW` 启动快捷方式；已运行的应用不再重复显示固定图标，图标取自目标 exe（无快捷方式小角标）。
 - 音量图标 → 左键展开/收起自绘轻量滑块弹层（拖动或滚轮调节 0–100%，点击喇叭切换静音）；右键打开系统声音设置（`ms-settings:sound`）。
-- 托盘折叠图标 → 在顶栏中区**行内展开**托盘图标条（24×24 DIP 槽位、16 DIP 图标、6 DIP 间距，最多 16 个；展开时隐藏中区日期）。图标来自 Windows 11 托盘溢出岛 `TopLevelWindowForOverflowXamlIsland`：将其临时移到屏幕外 (-4000,-4000) 显示约 380 ms 以实例化 XAML 按钮，经 UI Automation 枚举 `NotifyItemIcon` 后立即隐藏并恢复位置，用户看不到系统面板。图标按托盘名称匹配运行进程 exe / 窗口 / 固定应用（含 `FileDescription` / `ProductName`，可匹配“微信”等本地化名称），未匹配时显示首字母/首字。左键通过缓存的 `IUIAutomationInvokePattern::Invoke` 触发真实托盘动作，元素失效时重新离屏枚举后按名称重试；点击后收起。
+- 托盘折叠图标 → 在顶栏托盘图标正下方**向下弹出**自绘下拉面板 `NeatPaneTopBarTray`（4 列网格，每格 68×58 DIP：24 DIP 图标 + 11 px 名称标签，面板圆角 8 DIP、背景模糊 + 主题 tint，与日历/音量弹层同一套 DComp + DWM 材质；按条目数自适应宽高并限制在顶栏宽度内）。条目来自 Windows 11 托盘溢出岛 `TopLevelWindowForOverflowXamlIsland`：临时移到屏幕外 (-4000,-4000) 显示约 380 ms 实例化 XAML 按钮，经 UI Automation 枚举 `NotifyItemIcon` 后立即隐藏并恢复，用户看不到系统面板。图标按托盘名称严格匹配运行进程 exe / 窗口 / 固定应用（仅精确、前缀匹配，过滤通用词；`Windows 安全中心` 直接取 `SecurityHealthSystray.exe` 图标），未匹配时使用中性系统托盘 glyph 而不是猜测字母/首字；名称标签取首行基础名称（如 `Tailscale: …` → `Tailscale`、`Windows 安全中心 - …` → `Windows 安全中心`）并带省略号截断。左键通过缓存的 `IUIAutomationInvokePattern::Invoke` 触发真实托盘动作，元素失效时重新离屏枚举后按名称重试；点击后收起，点击面板外或再次点击折叠图标关闭。
 - 网络图标 → `ms-availablenetworks:` 唤起系统网络面板，失败回退 `ms-settings:network-status`。
 - 输入法徽标 → 枚举 `GetKeyboardLayoutList`，向焦点窗口投递 `WM_INPUTLANGCHANGEREQUEST` 切换到下一个键盘布局。
 - 时间日期组 → 展开/收起 NeatPane 自绘日历弹层。
@@ -731,6 +731,7 @@ crates/np-app/src/
 - 像素布局与溢出计算：`crates/np-app/src/top_bar/layout.rs`
 - AppBar 注册/释放：`crates/np-app/src/top_bar/appbar.rs`
 - `WM_NCHITTEST` / 点击分发 / 全屏让出 / 主题重刷：`crates/np-app/src/app/app_top_bar.rs`
+- 托盘溢出岛枚举 / 面板网格 / 图标匹配：`crates/np-app/src/top_bar/tray.rs`
 - 真实背景模糊：`crates/np-app/src/app/desktop_backdrop_compositor.rs`
 - 系统状态图标与徽标文本格式：`crates/np-app/src/top_bar/mod.rs`（`TopBarTextFormats`）
 
@@ -765,17 +766,17 @@ crates/np-app/src/
 | --- | --- |
 | `top_bar/tasks.rs` | `EnumWindows` 枚举可见/未 cloak 的顶层窗口，按可执行文件分组；`active` 组置顶；激活/最小化（`SetForegroundWindow` + `AttachThreadInput` 兜底）、中键 `WM_CLOSE`、右键 `GetSystemMenu` + `TrackPopupMenu` 并回投 `WM_SYSCOMMAND` |
 | `top_bar/volume.rs` | 音量弹层纯布局：24×24 静音按钮、滑轨、填充、12 DIP 旋钮、数值槽；`volume_from_track_x` / `stepped_volume(±2%)` |
-| `top_bar/tray.rs` | 托盘桥接：UIA（`IUIAutomation` → 查找隐藏图标按钮 → `IUIAutomationInvokePattern::Invoke`）→ 经典 `TrayNotifyWnd/Button` `BM_CLICK` → `NotifyIconOverflowWindow` 切换；`open_network_flyout` |
+| `top_bar/tray.rs` | 托盘桥接：离屏实例化 Win11 溢出岛后用 UIA `NotifyItemIcon` 枚举按钮、`IUIAutomationInvokePattern::Invoke` 调用、下拉面板尺寸/网格 `tray_panel_size_px` / `layout_tray_tiles`、进程图标匹配与名称标签 `tray_display_label`；`open_network_flyout` |
 | `top_bar/ime.rs` | `GetKeyboardLayoutList` 枚举 + `WM_INPUTLANGCHANGEREQUEST` 循环切换前台线程输入法 |
 | `top_bar/pinned.rs` | 固定快捷方式发现 + `IShellLinkW` 解析目标 exe（用于去重与无角标图标） |
 | `telemetry/providers/volume.rs` | Core Audio 默认输出端点：`read_default_volume` / `set_default_volume` / `set_default_mute` / `toggle_default_mute` |
-| `app/app_top_bar.rs` | 任务条图标与激活态下划线绘制、任务 1 s 轮询、音量弹层窗口（`NeatPaneTopBarVolume`，DComp + 背景模糊 + DWM 材质）、右键/中键/滚轮分发、全屏与紧急隐藏时一并收起弹层 |
+| `app/app_top_bar.rs` | 任务条图标与激活态下划线绘制、任务 1 s 轮询、音量弹层窗口（`NeatPaneTopBarVolume`）与托盘下拉窗口（`NeatPaneTopBarTray`，均为 DComp + 背景模糊 + DWM 材质）、右键/中键/滚轮分发、全屏与紧急隐藏时一并收起弹层 |
 
 ### 9.2 关键交互流程
 
 - **应用条**：`TopBarAppSlot` 列表 = 运行中窗口分组（active 组优先）+ 未运行的固定应用；最多显示 5 个，超出显示 `⋯` 弹出 `TrackPopupMenu` 列表。激活态在图标底部绘制 10×2 DIP 强调色指示条；图标 16 DIP 居中于 22×22 槽位。
 - **音量**：左键音量图标创建/定位 `NeatPaneTopBarVolume`（248×56 DIP，圆角 8 DIP，背景模糊 + 当前主题 tint）。弹层可激活以接收滚轮；拖动滑块时 `SetCapture`，释放时 `ReleaseCapture`；滑块/滚轮/静音立即调用 Core Audio 并写 `volume_display`，1.5 s 内不被轮询快照覆盖。右键音量图标打开系统声音设置（规范明确允许）。
-- **托盘**：托盘折叠按钮打开原生隐藏图标面板，真实图标与右键菜单由 Explorer 提供；不模拟假托盘。
+- **托盘下拉**：左键托盘折叠图标创建/定位 `NeatPaneTopBarTray` 在顶栏下方（`bar_rect.bottom + 4 DIP`，右缘对齐折叠图标），依赖托盘项目数计算 4 列网格尺寸；`WM_MOUSEMOVE` 高亮格子，`WM_LBUTTONUP` 命中格子后收起面板并 `IUIAutomationInvokePattern::Invoke`；点击面板外 / 顶栏其它控件 / 再次点击折叠图标收起。图标仅做严格名称匹配，其余显示中性 glyph + 名称标签。**系统限制**：Windows 不公开第三方托盘图标位图，也不支持外部任务栏重定位托盘菜单——`Invoke` 后由目标应用自行在原生通知区域附近弹出菜单/窗口（仍在底部原生任务栏处），右键/双击也无法经 UIA 转发；需要可靠右键菜单时可直接使用原生溢出面板。
 - **输入法 / 网络**：IME 徽标点击循环切换键盘布局；网络图标唤起系统网络面板。
 - **遥测**：CPU / MEM / NET 独立 Provider 线程（500 ms 最小间隔、panic 隔离、失败退避、过期显示 `—`），UI 只读快照不阻塞。
 
@@ -788,7 +789,7 @@ crates/np-app/src/
 ### 9.4 验收清单
 
 1. **音量可调**：点击音量图标弹出滑块，拖动/滚轮改变系统音量，点击喇叭切换静音，图标与弹层数值同步。
-2. **托盘菜单可弹**：点击托盘折叠按钮打开系统隐藏图标面板，图标可点击，右键菜单正常弹出。
+2. **托盘下拉可弹**：点击托盘折叠图标在顶栏下方弹出下拉面板（不占中区、不隐藏日期），格子显示图标 + 名称标签、悬停高亮、左键点击触发真实托盘动作并收起，点击外部收起；图标无匹配时不显示错误首字/乱配图标。
 3. **切窗/最小化准确**：点击运行中应用图标切换前台；再次点击当前激活应用最小化；中键关闭；右键弹出窗口系统菜单。
 4. **最大化不遮挡**：AppBar 预留后主屏 `rcWork.top` 等于顶栏物理高度（125% DPI 为 45 px），最大化窗口标题栏与关闭按钮位于顶栏下方。
 5. **全屏自动让出**：全屏独占应用前台时顶栏与弹层隐藏并退出 TopMost，退出全屏后恢复；紧急快捷键可隐藏顶栏并恢复原生任务栏。

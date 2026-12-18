@@ -69,8 +69,6 @@ pub struct TopBarLayout {
     pub app_rects: Vec<RECT>,
     pub overflow_rect: Option<RECT>,
     pub center_text_rect: Option<RECT>,
-    /// Inline expanded tray tile slots (24x24 DIP each) in the center zone.
-    pub tray_rects: Vec<RECT>,
     pub cells: Vec<HardwareCellLayout>,
     pub divider_after_telemetry: Option<RECT>,
     pub system_icons: Vec<SystemIconLayout>,
@@ -95,9 +93,6 @@ const PINNED_ICON_DIP: i32 = 16;
 const PINNED_MAX_ICONS: usize = 5;
 const CENTER_BREATHING_DIP: i32 = 48;
 const CENTER_MIN_W_DIP: i32 = 120;
-const TRAY_SLOT_DIP: i32 = 24;
-const TRAY_GAP_DIP: i32 = 6;
-const TRAY_MAX_ICONS: usize = 16;
 const TELEMETRY_GAP_DIP: i32 = 12;
 const METRIC_LABEL_VALUE_GAP_DIP: i32 = 4;
 const METRIC_HOVER_H_DIP: i32 = 24;
@@ -177,17 +172,13 @@ fn metric_parts_dip(kind: TopBarCellKind) -> (i32, i32) {
 /// Build the full pixel-spec layout for `bar` at `dpi`.
 ///
 /// `app_count` is the number of app-strip slots (running groups + pinned
-/// apps); when `show_apps` is false the strip is omitted. When
-/// `tray_expanded` is true the center date is hidden and up to `tray_count`
-/// tray tiles are laid out inline in the center zone.
+/// apps); when `show_apps` is false the strip is omitted.
 pub fn layout_top_bar(
     bar: RECT,
     dpi: u32,
     item_order: &[String],
     show_apps: bool,
     app_count: usize,
-    tray_expanded: bool,
-    tray_count: usize,
 ) -> TopBarLayout {
     let cy = bar.top + (bar.bottom - bar.top) / 2;
     let visible = |name: &str| item_order.iter().any(|item| item == name);
@@ -340,36 +331,14 @@ pub fn layout_top_bar(
         .unwrap_or(left_divider_rect.right);
 
     // ── Center zone ────────────────────────────────────────────────────
-    let mut tray_rects = Vec::new();
-    if tray_expanded && tray_count > 0 {
-        let area_left = left_zone_right + px(EDGE_PAD_DIP, dpi);
-        let area_right = right_zone_left - px(EDGE_PAD_DIP, dpi);
-        let slot_size = px(TRAY_SLOT_DIP, dpi);
-        let gap = px(TRAY_GAP_DIP, dpi);
-        let capacity = if area_right > area_left {
-            ((area_right - area_left + gap) / (slot_size + gap)).max(0) as usize
-        } else {
-            0
-        };
-        let count = tray_count.min(TRAY_MAX_ICONS).min(capacity);
-        if count > 0 {
-            let total = count as i32 * slot_size + (count as i32 - 1) * gap;
-            let start = area_left + (area_right - area_left - total) / 2;
-            for index in 0..count {
-                let x = start + index as i32 * (slot_size + gap);
-                tray_rects.push(slot(x, cy, slot_size, slot_size));
-            }
-        }
-    }
     let center_left = left_zone_right + px(CENTER_BREATHING_DIP, dpi);
     let center_right = right_zone_left - px(CENTER_BREATHING_DIP, dpi);
-    let center_text_rect = (!tray_expanded && center_right - center_left >= px(CENTER_MIN_W_DIP, dpi))
+    let center_text_rect = (center_right - center_left >= px(CENTER_MIN_W_DIP, dpi))
         .then(|| rect(center_left, center_right, bar.top, bar.bottom));
 
     let mut interactive_rects = Vec::new();
     interactive_rects.push(launcher_rect);
     interactive_rects.extend(app_rects.iter().copied());
-    interactive_rects.extend(tray_rects.iter().copied());
     if let Some(rect) = overflow_rect {
         interactive_rects.push(rect);
     }
@@ -386,7 +355,6 @@ pub fn layout_top_bar(
         app_rects,
         overflow_rect,
         center_text_rect,
-        tray_rects,
         cells,
         divider_after_telemetry,
         system_icons,
@@ -433,7 +401,7 @@ mod tests {
 
     #[test]
     fn geometry_matches_pixel_spec_at_100_percent() {
-        let layout = layout_top_bar(bar(1920, 96), 96, &default_order(), true, 2, false, 0);
+        let layout = layout_top_bar(bar(1920, 96), 96, &default_order(), true, 2);
         assert_eq!(layout.launcher_rect.left, 12);
         assert_eq!(layout.launcher_rect.right - layout.launcher_rect.left, 24);
         assert_eq!(layout.launcher_rect.top, 6);
@@ -467,7 +435,7 @@ mod tests {
     #[test]
     fn segments_never_overlap_at_100_and_125_percent() {
         for dpi in [96, 120] {
-            let layout = layout_top_bar(bar(1920, dpi), dpi, &default_order(), true, 9, false, 0);
+            let layout = layout_top_bar(bar(1920, dpi), dpi, &default_order(), true, 9);
             let center = layout.center_text_rect.unwrap();
             let center_pad = px(CENTER_BREATHING_DIP, dpi);
             let left_right = layout
@@ -502,19 +470,19 @@ mod tests {
 
     #[test]
     fn overflow_replaces_sixth_icon_and_never_overlaps() {
-        let layout = layout_top_bar(bar(1920, 96), 96, &default_order(), true, 8, false, 0);
+        let layout = layout_top_bar(bar(1920, 96), 96, &default_order(), true, 8);
         assert_eq!(layout.app_rects.len(), 5);
         let overflow = layout.overflow_rect.unwrap();
         assert_eq!(overflow.right - overflow.left, 22);
         assert!(overflow.left > layout.app_rects.last().unwrap().right);
-        let no_overflow = layout_top_bar(bar(1920, 96), 96, &default_order(), true, 5, false, 0);
+        let no_overflow = layout_top_bar(bar(1920, 96), 96, &default_order(), true, 5);
         assert_eq!(no_overflow.app_rects.len(), 5);
         assert!(no_overflow.overflow_rect.is_none());
     }
 
     #[test]
     fn dividers_sit_between_groups() {
-        let layout = layout_top_bar(bar(1920, 96), 96, &default_order(), true, 2, false, 0);
+        let layout = layout_top_bar(bar(1920, 96), 96, &default_order(), true, 2);
         let div1 = layout.divider_after_telemetry.unwrap();
         assert_eq!(div1.right - div1.left, 1);
         assert_eq!(div1.bottom - div1.top, 14);
@@ -527,7 +495,7 @@ mod tests {
 
     #[test]
     fn hardware_group_defaults_to_cpu_mem_net_and_allows_gpu_battery() {
-        let default_layout = layout_top_bar(bar(1920, 96), 96, &default_order(), false, 0, false, 0);
+        let default_layout = layout_top_bar(bar(1920, 96), 96, &default_order(), false, 0);
         assert_eq!(default_layout.cells.len(), 3);
         assert!(default_layout.cells.iter().all(|cell| matches!(
             cell.kind,
@@ -536,13 +504,13 @@ mod tests {
         let all = order(&[
             "cpu", "memory", "gpu", "network", "battery", "volume", "ime", "clock",
         ]);
-        let all_layout = layout_top_bar(bar(1920, 96), 96, &all, false, 0, false, 0);
+        let all_layout = layout_top_bar(bar(1920, 96), 96, &all, false, 0);
         assert_eq!(all_layout.cells.len(), 5);
     }
 
     #[test]
     fn narrow_bar_drops_center_and_keeps_right_groups() {
-        let layout = layout_top_bar(bar(560, 96), 96, &default_order(), true, 2, false, 0);
+        let layout = layout_top_bar(bar(560, 96), 96, &default_order(), true, 2);
         assert!(layout.center_text_rect.is_none());
         assert!(layout.app_rects.len() <= PINNED_MAX_ICONS);
         assert_eq!(layout.cells.len(), 3);
@@ -550,33 +518,8 @@ mod tests {
     }
 
     #[test]
-    fn expanded_tray_hides_center_and_never_overlaps() {
-        let layout = layout_top_bar(bar(1920, 96), 96, &default_order(), true, 2, true, 13);
-        assert!(layout.center_text_rect.is_none());
-        assert_eq!(layout.tray_rects.len(), 13);
-        let slot = layout.tray_rects[0];
-        assert_eq!(slot.right - slot.left, 24);
-        assert_eq!(slot.bottom - slot.top, 24);
-        for pair in layout.tray_rects.windows(2) {
-            assert_eq!(pair[1].left - pair[0].right, 6);
-        }
-        let left_right = layout.app_rects.last().unwrap().right;
-        let right_left = layout
-            .cells
-            .first()
-            .map(|cell| cell.rect.left)
-            .unwrap_or(layout.system_icons[0].rect.left);
-        assert!(layout.tray_rects.first().unwrap().left >= left_right + 12);
-        assert!(layout.tray_rects.last().unwrap().right <= right_left - 12);
-        assert!(is_interactive_point(&layout, POINT {
-            x: slot.left + 2,
-            y: slot.top + 2
-        }));
-    }
-
-    #[test]
     fn interactive_rects_cover_all_controls() {
-        let layout = layout_top_bar(bar(1920, 96), 96, &default_order(), true, 7, false, 0);
+        let layout = layout_top_bar(bar(1920, 96), 96, &default_order(), true, 7);
         assert!(is_interactive_point(&layout, POINT { x: 12, y: 18 }));
         assert!(is_interactive_point(&layout, POINT { x: 60, y: 18 }));
         // The left divider and the center breathing space are click-through.
