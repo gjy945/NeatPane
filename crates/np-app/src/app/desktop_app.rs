@@ -305,6 +305,7 @@ pub struct DesktopApp {
     pub(crate) instance: HINSTANCE,
     pub(crate) self_ptr: Cell<*mut DesktopApp>,
     pub(crate) scheduler: UiAnimationScheduler,
+    pub(crate) top_bar: crate::top_bar::TopBar,
 
     // ── Window ──────────────────────────────────────────────
     pub(crate) hwnd: HWND,
@@ -880,6 +881,7 @@ impl DesktopApp {
             instance: HINSTANCE::default(),
             self_ptr: Cell::new(std::ptr::null_mut()),
             scheduler: UiAnimationScheduler::new(),
+            top_bar: crate::top_bar::TopBar::default(),
             hwnd: HWND::default(),
             control_hwnd: HWND::default(),
             input_hwnd: HWND::default(),
@@ -1778,6 +1780,10 @@ impl DesktopApp {
                 if let Some(window) = self.settings_window.as_mut() {
                     window.apply_rotated_wallpaper(&path);
                 }
+                LRESULT(0)
+            }
+            crate::constants::TOP_BAR_REFRESH_MESSAGE => {
+                self.top_bar_tick();
                 LRESULT(0)
             }
             crate::constants::SHELL_CHANGE_MESSAGE => {

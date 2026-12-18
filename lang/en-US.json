@@ -855,6 +855,7 @@
   "app.settings.wallpaper.rule_stop": "Stop (free memory)",
   "app.settings.wallpaper.applied_ok": "Applied",
   "app.settings.wallpaper.applying": "Applying dynamic wallpaper…",
+  "app.interact.top_bar_toggle": "Top Status Bar",
   "app.interact.wallpaper_toggle": "Wallpaper Switch",
   "app.interact.wallpaper_running": "Running",
   "app.interact.wallpaper_stopped": "Stopped",

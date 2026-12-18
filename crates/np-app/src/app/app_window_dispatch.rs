@@ -103,6 +103,10 @@ impl DesktopApp {
                 self.reconcile_desktop_hover_state();
                 LRESULT(0)
             }
+            crate::constants::TOP_BAR_REFRESH_MESSAGE => {
+                self.top_bar_tick();
+                LRESULT(0)
+            }
             SHELL_FILE_OPERATION_COMPLETED_MESSAGE => {
                 self.on_shell_file_operation_completed(lparam.0);
                 LRESULT(0)

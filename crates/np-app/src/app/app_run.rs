@@ -613,6 +613,7 @@ impl DesktopApp {
 
         self.startup_initialization_complete = true;
         self.add_tray_icon(false);
+        self.top_bar_init();
         if self.show_settings_pending {
             if let Some(window) = self.settings_window.as_mut() {
                 self.show_settings_pending = false;
@@ -737,6 +738,12 @@ impl DesktopApp {
             FLOATING_DOCK_WINDOW_CLASS_NAME,
             CS_DBLCLKS,
             Some(Self::floating_dock_wnd_proc),
+            self.instance,
+        );
+        register(
+            crate::constants::TOP_BAR_WINDOW_CLASS_NAME,
+            Default::default(),
+            Some(Self::top_bar_wnd_proc),
             self.instance,
         );
         register(

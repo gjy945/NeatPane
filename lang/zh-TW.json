@@ -855,6 +855,7 @@
   "app.settings.wallpaper.group_play": "Playback",
   "app.settings.wallpaper.group_power": "Power",
   "app.settings.wallpaper.group_system": "System",
+  "app.interact.top_bar_toggle": "頂部狀態列",
   "app.interact.wallpaper_toggle": "桌布開關",
   "app.interact.wallpaper_running": "執行中",
   "app.interact.wallpaper_stopped": "已停止",

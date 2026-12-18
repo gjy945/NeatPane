@@ -1,0 +1,566 @@
+# 独立顶部状态栏与轻量监控模块设计（Top Status Bar & Telemetry Strip）
+
+状态：设计稿，未实现。项目按当前 `crates/np-app` 的实际结构编写。
+
+## 0. 范围与分期
+
+| 阶段 | 内容 | 目的 |
+| --- | --- | --- |
+| **MVP-0（建议先落）** | 悬浮胶囊顶栏 + CPU / 内存 / 时钟 + 开关 + 退出恢复 + 基础多屏/DPI | 先跑通生命周期、渲染、采集与清理闭环 |
+| MVP-1 | 贴顶预留（AppBar）+ 全屏避让 + 活动窗口标题 + 网速 | 补齐核心体验 |
+| MVP-2 | 三种任务栏联动模式 + GPU + 设置页热更新 | 完整产品化 |
+
+已决定的方向：
+- 渲染复用现有 `IDCompositionSurface + D2D1DeviceContext` 路线（与浮动 Dock 一致），不引入 Slint/WebView 窗口；Slint 只继续服务设置页。
+- 采集重新做成独立 Provider，不直接把现有 `SystemSnapshotService`（固定 1s 同时采样媒体会话）塞进顶栏；但把可复用的 Win32 采样函数提取到共享模块，避免两套逻辑漂移。
+- 默认关闭（`enabled: false`），避免升级后突然改变桌面布局。
+
+---
+
+## 1. 架构与目录拆分
+
+```
+┌──────────────────────────────────────────────────────────────┐
+│ app/app_top_bar.rs (DesktopApp 集成：启动/退出/消息/定时器)   │
+└───────────────┬───────────────────────────────┬──────────────┘
+                │                               │
+        ┌───────▼────────┐              ┌───────▼──────────────┐
+        │ telemetry/     │              │ top_bar/             │
+        │ Provider 层    │              │ 配置/状态/主题/渲染   │
+        │ 独立线程+快照   │              │ 窗口/几何/动效        │
+        └───────┬────────┘              └───────┬──────────────┘
+                │ 共享采样原语                    │
+        ┌───────▼────────┐              ┌───────▼──────────────┐
+        │ system_snapshot│              │ platform/            │
+        │ (现有 Lua 组件) │              │ AppBar / Taskbar /   │
+        └────────────────┘              │ 全屏与显示器         │
+                                        └──────────────────────┘
+```
+
+### 目录（全部在 `crates/np-app/src/`）
+
+| 文件 | 职责 |
+| --- | --- |
+| `telemetry/mod.rs` | `TelemetryHub`、`Provider` trait、`ProviderCell`、后台线程启停、脏标记合并 |
+| `telemetry/sample.rs` | 从 `system_snapshot.rs` 提取的纯采样函数：CPU 时间差分、内存、网卡累计流量、格式化公共定义 |
+| `telemetry/providers/cpu.rs` | CPU 使用率，1.5~2s，首次采样建基线不显示数值 |
+| `telemetry/providers/memory.rs` | 内存占用/总量/百分比，2s |
+| `telemetry/providers/network.rs` | `GetIfTable2` 累计字节差分 / 实际 `Instant` 间隔，1s |
+| `telemetry/providers/active_window.rs` | 前台窗口标题；事件驱动优先，400ms 轻量轮询兜底 |
+| `telemetry/providers/clock.rs` | 本机时间/日期，按下一个整秒/整分边界睡眠，不空转 |
+| `telemetry/format.rs` | 数值格式（百分比、GB、速率）、稳定宽度槽位、文本布局缓存键 |
+| `top_bar/mod.rs` | 对外门面 `TopBarController`（start/stop/reload/on_display_change/on_foreground） |
+| `top_bar/settings.rs` | `TopBarSettings` serde 读写、默认值、热更新 diff |
+| `top_bar/state.rs` | 状态机 `TopBarState`、降级项状态 |
+| `top_bar/geometry.rs` | 多屏/DPI 坐标、悬浮胶囊与贴顶矩形计算 |
+| `top_bar/theme.rs` | 浅/深主题 Token（色、圆角、高度、间距、动效时长 120~240ms） |
+| `top_bar/window.rs` | `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP` HWND、DComp 表面、消息处理 |
+| `top_bar/render.rs` | 三段式布局、微胶囊、悬停 tint、稳定数字、过渡动画 |
+| `top_bar/platform_appbar.rs` | `SHAppBarMessage` 注册/预留/释放，`AppBarGuard` RAII |
+| `top_bar/platform_taskbar.rs` | 任务栏联动模式（keep / autoHide / blend）与原始状态恢复标记 |
+| `top_bar/platform_monitor.rs` | 显示器枚举/活动屏解析/全屏窗口判定（复用 `SetWinEventHook` 现有前台监控） |
+| `app/app_top_bar.rs` | `impl DesktopApp` 集成方法：初始化、定时器、`WM_DISPLAYCHANGE`/`WM_DPICHANGED`/`TaskbarCreated`、清理 |
+
+### 现有基础设施复用点
+
+- 窗口风格/DPI 缩放：`floating_dock_rules.rs` 的 `WINDOW_EX_STYLE`、`scale_edge_swipe_dip`（内部 `MulDiv`）。
+- 玻璃/面板绘制：`desktop_backdrop_compositor`、`app_glass_render.rs`、`app_host.rs::draw_widget_panel_background`、`app_render_primitives.rs::cached_brush`。
+- 文本：`app_text_render.rs` 的 DWrite 布局/省略；`dwrite_factory` 已存在。
+- 定时器：`app_timer_dispatch.rs` 新增 `TOP_BAR_TIMER_ID`（250ms UI tick，仅检查脏标记与全屏状态）；采样不在 UI 线程。
+- 前台事件：`app_taskbar_integration.rs` 已安装 `SetWinEventHook(EVENT_SYSTEM_FOREGROUND/…)`，顶栏只订阅其通知，不另开钩子。
+- 任务栏自动隐藏：`dock_settings.rs` 的 `is_system_taskbar_auto_hide_enabled` / `set_system_taskbar_auto_hide_enabled`（ABM_GETSTATE/ABM_SETSTATE）。顶栏必须与现有 Dock 的 `system_taskbar_original_auto_hide` 协调，见 §2.5。
+- 前台窗口全屏判定：`wallpaper/video_wallpaper_player.rs::foreground_app_state` 思路，改为按当前显示器矩形判定，排除桌面/Shell/自身窗口。
+- 配置读写风格：`dock_settings.rs` / `general_settings.rs` + `atomic_file`。
+
+### 配置（`data/NeatPane.topbar.json`）
+
+```json
+{
+  "schemaVersion": 1,
+  "enabled": false,
+  "mode": "floatingCapsule",
+  "monitor": "activeWindow",
+  "heightDip": 34,
+  "capsuleWidthDip": 380,
+  "itemOrder": ["cpu", "memory", "net", "clock"],
+  "providers": {
+    "cpu":          { "enabled": true,  "intervalMs": 1500 },
+    "memory":       { "enabled": true,  "intervalMs": 2000 },
+    "network":      { "enabled": false, "intervalMs": 1000 },
+    "activeWindow": { "enabled": false, "intervalMs": 400  },
+    "clock":        { "enabled": true,  "intervalMs": 1000 }
+  },
+  "theme": "followPersonalization",
+  "taskbar": { "mode": "keep" },
+  "fullscreen": { "policy": "hide" },
+  "showActiveWindow": false,
+  "showControlEntry": true
+}
+```
+
+- `mode`: `floatingCapsule`（悬浮胶囊）| `floatingBar`（通栏悬浮）| `appBar`（贴顶预留工作区）。
+- `monitor`: `primary` | `activeWindow` | `cursor` | 显示器设备 id。
+- `theme`: `followPersonalization` | `system` | `light` | `dark`。
+- 所有采样间隔下限钳制到 `MIN_INTERVAL_MS`（CPU/内存 500ms，网络 500ms，活动窗口 150ms，时钟 500ms），防止配置写坏导致热转。
+
+---
+
+## 2. 状态机与降级/恢复时序
+
+### 2.1 顶栏窗口状态机
+
+```
+                 enable(settings)
+   Disabled ─────────────────────► Initializing
+      ▲                               │ create hwnd ok
+      │ disable / fatal               ▼
+      │                         FloatingActive ◄──────────┐
+      │                          │    ▲   │               │
+      │              (mode=appBar)│    │   │fullscreen     │ restore
+      │                          ▼    │   ▼               │
+      │                       AppBarReserved         FullscreenAvoided
+      │                          │    ▲                   │
+      │       display change ────┘    └─── re-query       │
+      └──────────────────────────── MonitorRebinding ◄────┘
+```
+
+- 正交维度：每个 Provider 自身状态 `Ok / Stale / Failed`；某项失败只影响该项占位，不改变窗口状态。
+- `MonitorRebinding` 是短暂过渡态（去抖 250ms），期间保持旧表面显示，完成后一次重排，不闪烁。
+- 失败路径：HWND/DComp 创建失败 → 记录诊断日志，回到 `Disabled` 并把 `enabled` 健康状态记为降级，不弹窗、不影响桌面主体。
+
+### 2.2 启动
+
+1. `app_lifecycle` 创建主窗口完成后调用 `self.top_bar_init()`。
+2. 读取配置；`enabled=false` 则直接结束。
+3. `platform_taskbar::recover_stale_marker()`：如果上次异常退出留下恢复标记，这里先恢复任务栏原状态（§2.5）。
+4. 构建 `TelemetryHub`：只为启用项启动线程；CPU 首次采样只建基线。
+5. 确定目标显示器与几何 → 创建 HWND + DComp 表面 → 若 `appBar` 先 `AppBarGuard::register` 再 `reserve`（`ABM_QUERYPOS` → `ABM_SETPOS`）。
+6. 渲染第一帧后 `ShowWindow(SW_SHOWNOACTIVATE)`，设置脏标记，启动 250ms UI tick。
+
+### 2.3 多屏切换 / 显示器热插拔
+
+1. `WM_DISPLAYCHANGE`、`WM_DPICHANGED`、`WM_SETTINGCHANGE` 或前台窗口事件触发 `notify_display_dirty()`。
+2. 锁存脏标记，250ms 去抖后进入 `MonitorRebinding`。
+3. 重新枚举显示器（复用 `utils.rs::enum_grid_page_monitor_proc` 同款 `EnumDisplayMonitors/GetMonitorInfoW/GetDpiForMonitor`）。
+4. 若目标屏被拔掉：`monitor` 为指定 id 时回退到主屏；为 `activeWindow` 时回退到当前前台窗口所在屏；总为空时回到 `Disabled`。
+5. 新旧 DPI 不同：按新 DPI 重算物理像素尺寸；尺寸变化才重建 DComp 表面，否则只重排。
+6. `appBar` 模式先 `ABM_SETPOS` 到新屏，旧屏的预留自动释放（`ABM_QUERYPOS` 以新 `rc` 重新提交）。
+7. 更新 `last_monitor_id / last_dpi`，恢复窗口可见并重绘一次。
+
+坐标约定：NeatPane 进程按 Per-Monitor DPI Aware 运行，所有 Win32/显示器矩形都使用物理像素、虚拟桌面坐标系（左上屏可能为负坐标）；不要假设主屏 `(0,0)`。DIP 到像素统一用 `MulDiv(value, dpi.max(96) as i32, 96)`。
+
+### 2.4 全屏避让
+
+1. 触发源：现有 `EVENT_SYSTEM_FOREGROUND` 钩子 + UI tick 内 500ms 轻量兜底检查（防止无事件的无边框切换）。
+2. 判定：前台窗口 `IsWindowVisible`、非最小化、非桌面/Shell/`NeatPane*` 自身类、其窗口矩形覆盖当前目标显示器 `rcMonitor`（四边容差 2px，且不是普通最大化——与 `wallpaper/video_wallpaper_player.rs` 规则一致）；可叠加 `SHQueryUserNotificationState == QUNS_RUNNING_D3D_FULL_SCREEN` 作为独占全屏补充。
+3. 进入：`floating*` 模式执行 `SetWindowPos(HWND_NOTOPMOST, SWP_NOACTIVATE)` 并可 160ms 淡出隐藏；`appBar` 模式隐藏顶栏但**保留**工作区预留（避免全屏切换时 WorkArea 抖动；全屏窗口本身不依赖 WorkArea）。
+4. 退出：前台恢复到非全屏窗口后，按 `fullscreen.policy` 恢复 `HWND_TOPMOST` + 显示，重新 `ABM_SETPOS` 校验一次预留。
+5. 多屏：只对顶栏所在的显示器上的全屏窗口响应；另一块屏全屏不影响。
+
+### 2.5 任务栏联动与异常退出恢复
+
+| 模式 | 行为 | 恢复要求 |
+| --- | --- | --- |
+| `keep` | 不改系统任务栏；顶栏以 `work_area` 为边界避让（任务栏在顶部时顶栏自动下移） | 无需恢复 |
+| `autoHide` | 记录原始 `ABS_AUTOHIDE`，调用 `set_system_taskbar_auto_hide_enabled(true)` | 退出/关闭联动时恢复原值 |
+| `blend` | 不改任务栏显隐；顶栏通栏、背景取任务栏同色半透，保留 hook-DLL 动态任务栏作为兜底 | 无需恢复 |
+
+实现约束：
+- 与 Dock 的 `system_taskbar_original_auto_hide` 合并为一个所有者判断：只有“顶栏把 false 改成 true”时，顶栏才记录 `changed_by_topbar = true`；若 Dock 已要求自动隐藏则顶栏不重复接管，也不覆盖 Dock 的恢复值。
+- 不结束/重启 `explorer.exe`，不卸载托盘、不改输入法；`TaskbarCreated` 广播到达时重新 `AppBarGuard::register + reserve` 并重新应用模式。
+- 正常退出：`WM_QUERYENDSESSION` / `WM_ENDSESSION` / `WM_CLOSE` / `WM_DESTROY` 顺序执行 `shutdown_top_bar()`：停 Provider 线程（`stop=true` + `Condvar::notify_all` + `join`）→ `AppBarGuard::release()`（`ABM_REMOVE`）→ 恢复任务栏 auto-hide → 删除恢复标记 → 销毁 HWND 与 DComp 资源。
+- 异常退出（崩溃/强杀）：进程死亡后 Shell 会自动清理 AppBar 注册，但任务栏 auto-hide 是系统设置不会自动恢复。因此在改成 `autoHide` 前，用 `atomic_file` 写 `data/NeatPane.topbar-recovery.json`：
+  ```json
+  { "originalAutoHide": false, "changedByTopBar": true, "pid": 1234 }
+  ```
+  下次启动时 `recover_stale_marker()` 先恢复任务栏并删除标记；正常退出时删除标记。
+
+### 2.6 采集超时 / 异常
+
+- 每个 Provider 独立线程 + `catch_unwind`；UI 通过 `try_lock` 读快照，永不阻塞渲染线程。
+- 每次成功采样更新 `updated_at`；UI 判定 `now - updated_at > 3 × interval + 500ms` 即显示 `—` 占位（`Stale`）。
+- 采样失败：指数退避重试（`interval × 2^failures`，上限 30s），日志按状态变化节流（首次失败与恢复各一条，避免刷日志），恢复后自动清除占位。
+- 耗时保护：worker 记录单次 `sample()` 耗时；超过 `interval / 2` 写 warning 并在 UI 保持上一有效值到超时阈值（不显示半截数据）。
+
+---
+
+## 3. 核心接口与关键代码
+
+以下代码按 windows 0.62 / 当前项目风格编写，省略 D2D 细节处复用现有 `draw_d2d_text_ellipsis`、`cached_brush` 等。
+
+### 3.1 Provider 层：节流、隔离、占位
+
+```rust
+// telemetry/mod.rs
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
+
+pub const MIN_INTERVAL_MS: u64 = 150;
+
+pub struct ProviderCell<T> {
+    state: Mutex<SampleState<T>>,
+    dirty: AtomicBool,
+    on_dirty: Arc<dyn Fn() + Send + Sync>,
+}
+
+pub struct SampleState<T> {
+    pub value: Option<T>,
+    pub updated_at: Option<Instant>,
+    pub error: Option<String>,
+}
+
+pub trait Provider: Send + 'static {
+    type Output: Clone + Send + 'static;
+    fn name(&self) -> &'static str;
+    fn sample(&mut self) -> Result<Self::Output, String>;
+    fn publish(&self, result: Result<Self::Output, String>, now: Instant);
+}
+
+pub struct ProviderControl {
+    stop: Arc<(Mutex<bool>, Condvar)>,
+    interval_ms: Arc<AtomicU64>,
+    join: Option<std::thread::JoinHandle<()>>,
+}
+
+impl ProviderControl {
+    pub fn set_interval_ms(&self, ms: u64) {
+        self.interval_ms.store(ms.max(MIN_INTERVAL_MS), Ordering::Relaxed);
+    }
+    pub fn stop(&mut self) {
+        if let Some(join) = self.join.take() {
+            let (lock, cvar) = &*self.stop;
+            if let Ok(mut stop) = lock.lock() {
+                *stop = true;
+                cvar.notify_all();
+            }
+            let _ = join.join();
+        }
+    }
+}
+
+impl Drop for ProviderControl {
+    fn drop(&mut self) { self.stop(); }
+}
+
+pub fn spawn_provider<P: Provider>(mut provider: P, initial_interval_ms: u64) -> ProviderControl {
+    let stop = Arc::new((Mutex::new(false), Condvar::new()));
+    let interval_ms = Arc::new(AtomicU64::new(initial_interval_ms.max(MIN_INTERVAL_MS)));
+    let stop_thread = Arc::clone(&stop);
+    let interval_thread = Arc::clone(&interval_ms);
+    let join = std::thread::Builder::new()
+        .name(format!("np-telemetry-{}", provider.name()))
+        .spawn(move || {
+            let mut failures = 0u32;
+            let mut next_tick = Instant::now(); // 首次立即建基线
+            loop {
+                let interval = Duration::from_millis(interval_thread.load(Ordering::Relaxed));
+                let now = Instant::now();
+                if now < next_tick {
+                    // Condvar 等待：stop/间隔变更可立即唤醒，不轮询
+                    let (lock, cvar) = &*stop_thread;
+                    let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                    if *guard { break; }
+                    let wait = (next_tick - now).min(Duration::from_millis(250));
+                    let _ = cvar.wait_timeout(guard, wait).unwrap_or_else(|e| e.into_inner());
+                    continue;
+                }
+                let started = Instant::now();
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    provider.sample()
+                }));
+                let elapsed = started.elapsed();
+                let sampled_at = Instant::now();
+                match result {
+                    Ok(Ok(value)) => {
+                        failures = 0;
+                        provider.publish(Ok(value), sampled_at);
+                        next_tick = sampled_at + interval;
+                    }
+                    Ok(Err(message)) => {
+                        failures = failures.saturating_add(1);
+                        provider.publish(Err(message), sampled_at);
+                        let backoff = interval * (1u32 << failures.min(4));
+                        next_tick = sampled_at + backoff.min(Duration::from_secs(30));
+                    }
+                    Err(_) => {
+                        failures = failures.saturating_add(1);
+                        provider.publish(Err("provider panicked".into()), sampled_at);
+                        next_tick = sampled_at + Duration::from_secs(5);
+                    }
+                }
+                if elapsed > interval / 2 {
+                    crate::utils::write_diagnostic_log_entry(
+                        &format!("TopBar provider {} slow: {:?}", provider.name(), elapsed),
+                        crate::utils::DiagnosticLogLevel::Warning,
+                    );
+                }
+            }
+        })
+        .expect("spawn telemetry provider");
+    ProviderControl { stop, interval_ms, join: Some(join) }
+}
+
+/// UI 读取：TryLock + 过期检测，过期或失败返回 None → 渲染为占位符 `—`。
+pub fn read_fresh<T: Clone>(cell: &ProviderCell<T>, interval_ms: u64) -> Option<T> {
+    let state = cell.state.try_lock().ok()?;
+    let value = state.value.as_ref()?.clone();
+    if state.error.is_some() { return None; }
+    let updated = state.updated_at?;
+    let stale_after = Duration::from_millis(interval_ms.saturating_mul(3).saturating_add(500));
+    (updated.elapsed() <= stale_after).then_some(value)
+}
+```
+
+`publish` 实现（每个 Provider 相同）：
+
+```rust
+pub(crate) fn publish_to<T: Clone>(cell: &ProviderCell<T>, result: Result<T, String>, now: Instant) {
+    let mut state = cell.state.lock().unwrap_or_else(|e| e.into_inner());
+    match result {
+        Ok(value) => { state.value = Some(value); state.error = None; }
+        Err(message) => { state.error = Some(message); }
+    }
+    state.updated_at = Some(now);
+    drop(state);
+    if !cell.dirty.swap(true, Ordering::AcqRel) {
+        (cell.on_dirty)(); // 合并 PostMessage，避免采样抖动刷消息
+    }
+}
+```
+
+### 3.2 CPU / 内存 / 网络 / 时钟采样要点
+
+```rust
+// CPU：GetSystemTimes（kernel 含 idle）
+fn sample_cpu(prev: &mut Option<(u64, u64, u64)>) -> Result<f32, String> {
+    let (mut idle, mut kernel, mut user) = (FILETIME::default(), FILETIME::default(), FILETIME::default());
+    unsafe { GetSystemTimes(Some(&mut idle), Some(&mut kernel), Some(&mut user)) }
+        .map_err(|e| format!("GetSystemTimes: {e}"))?;
+    let current = (ft(idle), ft(kernel), ft(user));
+    let Some((pidle, pkernel, puser)) = prev.replace(current) else { return Ok(0.0); };
+    let total = current.1.wrapping_sub(pkernel).wrapping_add(current.2.wrapping_sub(puser));
+    if total == 0 { return Ok(0.0); }
+    let idle_delta = current.0.wrapping_sub(pidle);
+    Ok((((total.saturating_sub(idle_delta)) as f64 / total as f64) * 100.0).clamp(0.0, 100.0) as f32)
+}
+
+// 内存：GlobalMemoryStatusEx，一次调用，无分配
+let mut status = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+unsafe { GlobalMemoryStatusEx(&mut status) }.map_err(|e| e.to_string())?;
+let used = status.ullTotalPhys - status.ullAvailPhys;
+
+// 网络：GetIfTable2 累计计数，按实际经过时间求速率，排除 loopback / 非 Up / 未连接
+let elapsed = now.duration_since(prev_time).as_secs_f64().max(0.001);
+let down = (rx.saturating_sub(prev_rx) as f64 / elapsed) as u64;
+let up   = (tx.saturating_sub(prev_tx) as f64 / elapsed) as u64;
+```
+
+- 时钟 Provider 不每秒固定 `sleep(1000)`，而是计算到下一个显示边界（默认整分；显示秒时整秒）的时长，避免累计漂移；使用 `GetLocalTime` 时区跟随系统。
+- 活动窗口 Provider：若已有前台钩子回调，直接推送 HWND，读取 `GetWindowTextW`（先 `GetWindowTextLengthW` 分配）；过滤桌面/Shell/自身类；标题截断交给渲染层按像素宽度省略，Provider 不截断。
+- `system_snapshot.rs` 与 `telemetry/sample.rs` 共享 `read_cpu_times/read_memory/read_network_totals` 纯函数，现有 Lua 组件行为不变。
+
+### 3.3 数值格式化与不抖动
+
+```rust
+// telemetry/format.rs
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ValueWidth { Percent, Bytes, Rate }
+
+/// 先格式化为右对齐字符串；宽度槽位在样式加载时按模板测一次。
+pub fn format_percent(value: f32) -> String {
+    format!("{}%", value.clamp(0.0, 100.0).round() as u32)
+}
+
+pub fn format_bytes_compact(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let mut v = bytes as f64;
+    let mut unit = 0;
+    while v >= 1024.0 && unit < UNITS.len() - 1 { v /= 1024.0; unit += 1; }
+    if unit == 0 { format!("{bytes} B") }
+    else if v >= 100.0 { format!("{v:.0} {}", UNITS[unit]) }
+    else if v >= 10.0 { format!("{v:.1} {}", UNITS[unit]) }
+    else { format!("{v:.2} {}", UNITS[unit]) }
+}
+```
+
+- **宽度稳定**：`theme` 加载时用 `IDWriteTextLayout::GetMetrics` 测模板 `["0%", "88%", "100%"]`、`["0 B", "99.9 MB", "100 GB"]`、`["↓ 0 B/s", "↓ 99.9 MB/s", "↑ 100 MB/s"]`，取最大宽度作为每个数值槽位的固定像素宽。值区域用 `DWRITE_TEXT_ALIGNMENT_TRAILING` 右对齐，槽位宽度不随数值变化，周围的胶囊与分隔位置完全稳定。
+- **等宽数字**：`render.rs` 对数字用固定字宽绘制 `draw_tabular_text`：首次以 `IDWriteTextLayout` 测量 `'0'..='9'` 的 advance，取最大值作为数字格宽；按字符逐个布局并固定步进，非数字字符用自身宽度。文本布局用 `HashMap<(String, u8/*theme*/, u16/*px*/), IDWriteTextLayout>` 缓存，值变化才重建，帧间零分配。
+- 统一数值格式：百分比整数、内存 `used / total` 用紧凑单位并保留一个稳定槽位，网速 `↓/↑` 分别独立槽位，避免上下行位数互相推挤。
+
+### 3.4 多屏坐标与 AppBar 预留
+
+```rust
+// top_bar/geometry.rs
+#[derive(Clone, Copy, Debug)]
+pub struct MonitorRect { pub monitor: RECT, pub work: RECT, pub dpi_x: u32, pub dpi_y: u32 }
+
+pub fn dip_to_px(value: i32, dpi: u32) -> i32 {
+    unsafe { MulDiv(value, dpi.max(96) as i32, 96) }.max(1)
+}
+
+/// 悬浮胶囊：位于目标屏 work_area 顶部居中（任务栏在顶部时自动让开）。
+pub fn floating_capsule_rect(mon: &MonitorRect, height_dip: i32, width_dip: i32, top_gap_dip: i32) -> RECT {
+    let height = dip_to_px(height_dip, mon.dpi_y);
+    let width = dip_to_px(width_dip, mon.dpi_x).min((mon.work.right - mon.work.left).max(1));
+    let gap = dip_to_px(top_gap_dip, mon.dpi_y);
+    let left = mon.work.left + ((mon.work.right - mon.work.left) - width) / 2;
+    RECT { left, top: mon.work.top + gap, right: left + width, bottom: mon.work.top + gap + height }
+}
+
+/// 贴顶 AppBar：ABM_QUERYPOS 询问允许区域，再修正厚度边后 ABM_SETPOS。
+pub fn reserve_appbar(hwnd: HWND, mon: &MonitorRect, height_dip: i32, edge: u32) -> Option<RECT> {
+    let thickness = dip_to_px(height_dip, mon.dpi_y);
+    let mut data = APPBARDATA {
+        cbSize: std::mem::size_of::<APPBARDATA>() as u32,
+        hwnd, uEdge: edge,
+        rc: RECT { left: mon.monitor.left, top: mon.monitor.top, right: mon.monitor.right, bottom: mon.monitor.top + thickness },
+        ..Default::default()
+    };
+    unsafe { SHAppBarMessage(ABM_QUERYPOS, &mut data) };
+    match edge {
+        ABE_TOP => { data.rc.bottom = data.rc.top + thickness; }
+        ABE_BOTTOM => { data.rc.top = data.rc.bottom - thickness; }
+        ABE_LEFT => { data.rc.right = data.rc.left + thickness; }
+        ABE_RIGHT => { data.rc.left = data.rc.right - thickness; }
+        _ => return None,
+    }
+    unsafe { SHAppBarMessage(ABM_SETPOS, &mut data) };
+    Some(data.rc)
+}
+
+pub struct AppBarGuard { hwnd: HWND, callback_message: u32, registered: bool }
+
+impl AppBarGuard {
+    pub fn register(hwnd: HWND, callback_message: u32) -> Option<Self> {
+        let mut data = APPBARDATA {
+            cbSize: std::mem::size_of::<APPBARDATA>() as u32,
+            hwnd, uCallbackMessage: callback_message, ..Default::default()
+        };
+        (unsafe { SHAppBarMessage(ABM_NEW, &mut data) } != 0).then_some(
+            Self { hwnd, callback_message, registered: true })
+    }
+    pub fn release(&mut self) {
+        if self.registered {
+            let mut data = APPBARDATA {
+                cbSize: std::mem::size_of::<APPBARDATA>() as u32,
+                hwnd: self.hwnd, ..Default::default()
+            };
+            unsafe { SHAppBarMessage(ABM_REMOVE, &mut data) };
+            self.registered = false;
+        }
+    }
+}
+impl Drop for AppBarGuard { fn drop(&mut self) { self.release(); } }
+```
+
+- 监听 AppBar 回调消息：`wParam == ABN_POSCHANGED` 时延迟 50ms 重新 `reserve_appbar`（避免 Explorer 启动阶段递归抖动）。
+- 监听 `TaskbarCreated`（主窗口已 `RegisterWindowMessageW`）：重建 AppBar 注册并重算 `work_area`，不需要重启进程。
+
+### 3.5 渲染与主题 Token
+
+```rust
+// top_bar/theme.rs
+pub struct ThemeTokens {
+    pub surface_rgba: [f32; 4],   // 浅：#F4F7FB/0.72；深：#1C2027/0.78
+    pub stroke_rgba: [f32; 4],    // 1px，浅 0.55 白 / 深 0.10 白
+    pub text_rgba: [f32; 4],
+    pub muted_rgba: [f32; 4],
+    pub accent_rgba: [f32; 4],
+    pub hover_tint_rgba: [f32; 4],
+    pub radius: f32,              // 胶囊 round 高度/2；贴顶 0
+    pub shadow_alpha: f32,
+    pub hover_ms: f32,            // 140
+    pub reveal_ms: f32,           // 180
+    pub height_dip: f32,
+    pub horizontal_padding: f32,
+    pub item_gap: f32,
+}
+```
+
+- 浅色：低饱和半透微霜底 + 1px 柔和描边 + 8~14px 轻阴影；深色：对应半透明深灰，不使用纯黑 `#000` 与高饱和发光。
+- 绘制顺序：阴影（可选 dispatch 层）→ 表面圆角矩形（复用 `draw_d2d_rounded_rectangle` 缓存画刷）→ 1px 描边 → 三段内容。
+- 悬停：胶囊项 `tint_alpha = ease_out(now - hover_start, 140ms)`，只改填充 alpha 与边框亮度；非法/占位数值用 muted 色，不闪红。
+- 过渡用现有 `UiAnimationScheduler` 驱动：仅在悬停/显隐期间每帧 invalidate；空闲时不重绘。数值变化（每 1~2s）只触发一次 `invalidate_top_bar(false)` 异步重绘。
+
+### 3.6 清理与异常恢复
+
+```rust
+// app/app_top_bar.rs
+impl DesktopApp {
+    pub(crate) fn top_bar_shutdown(&mut self) {
+        // 1. 停 UI 定时器与动画 token
+        if !self.hwnd.0.is_null() {
+            unsafe { let _ = KillTimer(Some(self.hwnd), TOP_BAR_TIMER_ID); }
+        }
+        // 2. 停所有 Provider（Drop 也会兜底）
+        if let Some(hub) = self.top_bar.hub.take() { hub.stop_all(); }
+        // 3. 先释放 AppBar 预留，再恢复任务栏，再删恢复标记
+        if let Some(mut guard) = self.top_bar.app_bar.take() { guard.release(); }
+        crate::top_bar::platform_taskbar::release_and_restore(
+            &mut self.top_bar.taskbar_lease,
+        );
+        // 4. 销毁窗口与 DComp 资源
+        if let Some(window) = self.top_bar.window.take() { window.destroy(); }
+        self.top_bar.state = TopBarState::Disabled;
+    }
+}
+
+impl Drop for DesktopApp { /* 或 request_exit / on_destroy 中调用 top_bar_shutdown */ }
+```
+
+- 删除 `data/NeatPane.topbar-recovery.json` 必须在 `release_and_restore` 成功后；恢复失败保留文件下次重试。
+- 顺序固定：**停线程 → 释放 AppBar → 恢复任务栏 → 删标记 → 销毁窗口**，反过来会在窗口销毁时产生额外的 `ABN_POSCHANGED` 回调。
+- 任务栏恢复使用 `system_taskbar_original_auto_hide` 时做所有权判断（`changed_by_topbar`），不覆盖 Dock 已恢复的值。
+
+### 3.7 热更新接入
+
+```rust
+// top_bar/controller.rs
+pub fn apply_settings_diff(&mut self, next: TopBarSettings) {
+    let prev = std::mem::replace(&mut self.settings, next);
+    // 只重启开关/间隔变化的 Provider，其余线程保持运行
+    self.hub.reconfigure(&self.settings.providers);
+    if prev.mode != self.settings.mode || prev.monitor != self.settings.monitor {
+        self.rebind_monitor_only(); // 不重建 HWND，除非像素尺寸变化
+    }
+    self.theme = ThemeTokens::resolve(&self.settings); // 若 token 未变则直接返回
+    if prev.item_order != self.settings.item_order || prev.theme != self.settings.theme {
+        self.invalidate_once(); // 单次重绘，无白帧
+    }
+    save_top_bar_settings(&self.settings);
+}
+```
+
+- 设置页/托盘开关只调 `apply_settings_diff`；主题跟随监听现有 `personalization` 变更回调 + 注册表 `AppsUseLightTheme`（`system` 模式）。
+- 字号/DPR 变化走同一 `relayout()`，文本布局缓存按 `(text, style_key)` 键自动失效。
+
+---
+
+## 4. 自检清单
+
+| 项目 | 验收方式 |
+| --- | --- |
+| **自身 CPU/内存开销** | 顶栏空闲（无悬停、无变化）时进程 `GetProcessTimes` delta 采样 ≤ 0.3% 单核、常驻内存增量 ≤ 15MB；用 Process Explorer 观察 CPU 使用率；确认空闲无持续 `WM_PAINT`（只每 1s 时钟/数值变化重绘一次） |
+| **数值不抖动** | 录制 10 秒 CPU 在 `9% ↔ 10% ↔ 100%` 跳变：胶囊宽度、相邻项 x 坐标像素级不变；每个数字格的 advance 相等 |
+| **多屏与混合 DPI** | 100% / 125% / 150% / 200% 主副屏；副屏在左侧（负坐标）与上方；`WM_DPICHANGED` 拖屏后无裁切、无 1px 缝隙、胶囊居中正确；拔掉目标屏回到主屏 |
+| **全屏让出** | 无边框全屏游戏、F11 浏览器全屏、全屏视频、多屏中另一屏全屏（顶栏不应隐藏）；退出全屏后 240ms 内恢复；确认全屏窗口不再被顶栏 TopMost 覆盖 |
+| **AppBar 工作区** | `keep` 模式顶栏位于任务栏下方不重叠；`appBar` 模式 `GetMonitorInfoW.rcWork` 预留高度正确；切换任务栏位置/自动隐藏后 `ABN_POSCHANGED` 重排正确 |
+| **退出与异常恢复** | 正常退出、托盘退出、任务管理器结束进程、断点崩溃后：`ABM_GETSTATE` 的 `ABS_AUTOHIDE` 恢复原值，AppBar 不再残留（`SHAppBarMessage(ABM_GETAUTOHIDEBAR)` / 桌面工作区恢复）；重启 Explorer 后顶栏仍能重新注册 |
+| **采集降级** | 断网时网络项显示 `—` 且日志仅记一次；注入 Provider panic 时顶栏其余项正常、进程不崩；采样线程 stop 后 250ms 内退出无线程泄漏 |
+| **配置热更新** | 改指标顺序、单项开关、采样间隔、浅/深主题：不重建 HWND、无闪白、内存不增长；非法间隔被钳制到下限 |
+| **输入法与托盘** | 顶栏窗口永不激活（`WS_EX_NOACTIVATE` + `MA_NOACTIVATE`），点击所有现有托盘/输入法/Win 组合键行为不变；任务栏联动不结束 `explorer.exe` |
+| **视觉可读性** | 浅色/深色下 1px 描边可见；无纯黑死块与高饱和霓虹；悬停过渡 120~240ms；长活动窗口标题自然省略，不显示完整路径 |
+
+---
+
+## 5. MVP-0 实现状态（本次落地）
+
+已按最小闭环实现并接入：
+
+- `crates/np-app/src/telemetry/`：Provider 框架（独立线程、`catch_unwind`、失败退避、过期判定 `3×interval+500ms`）、`format.rs`（百分比/紧凑字节）、`hub.rs`（CPU / 内存 / 时钟快照，禁用时输出占位）。
+- `crates/np-app/src/top_bar/`：配置 `data/NeatPane.topbar.json`（默认关闭，字段校验与钳制）、多屏/DPI 几何、主题 Token（浅色微霜玻璃 / 深色半透明石板）、固定槽位布局与 Tabular 对齐。
+- `crates/np-app/src/app/app_top_bar.rs`：DComp + D2D 悬浮胶囊窗口（`WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST`）、1px 描边与软阴影、悬停 140ms 渐入底色、250ms UI tick、`WM_DISPLAYCHANGE` / `WM_DPICHANGED` 重排、退出/销毁清理（先停线程再销毁窗口）。
+- 接入点：`DesktopApp.top_bar` 字段、`TOP_BAR_TIMER_ID` / `TOP_BAR_REFRESH_MESSAGE`、托盘菜单「顶部状态栏」开关（10 种语言）、启动初始化与 `reset_desktop_window_resources` 清理。
+
+尚未实现（后续阶段）：AppBar 预留模式、全屏避让、网络与活动窗口 Provider、任务栏联动、GPU、设置页热更新。

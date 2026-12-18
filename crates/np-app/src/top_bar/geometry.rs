@@ -1,0 +1,204 @@
+//! Multi-monitor geometry and DPI helpers for the floating capsule bar.
+
+use windows::Win32::Foundation::{HWND, POINT, RECT};
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
+    MONITOR_DEFAULTTONEAREST,
+};
+use windows::Win32::System::WindowsProgramming::MulDiv;
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetForegroundWindow};
+use windows::Win32::Graphics::Gdi::HMONITOR;
+
+use crate::top_bar::settings::{MONITOR_ACTIVE_WINDOW, MONITOR_CURSOR};
+
+/// Physical-pixel monitor bounds plus effective DPI.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MonitorRect {
+    pub monitor: RECT,
+    pub work: RECT,
+    pub dpi: u32,
+}
+
+/// Scales a DIP value into physical pixels for the given DPI.
+pub fn dip_to_px(value: i32, dpi: u32) -> i32 {
+    // SAFETY: `MulDiv` has no pointer arguments.
+    let scaled = unsafe { MulDiv(value, dpi.max(96) as i32, 96) };
+    scaled.max(1)
+}
+
+pub fn rect_width(rect: &RECT) -> i32 {
+    (rect.right - rect.left).max(0)
+}
+
+pub fn rect_height(rect: &RECT) -> i32 {
+    (rect.bottom - rect.top).max(0)
+}
+
+pub fn point_in_rect(rect: &RECT, point: POINT) -> bool {
+    point.x >= rect.left && point.x < rect.right && point.y >= rect.top && point.y < rect.bottom
+}
+
+pub fn inflate_rect(rect: RECT, dx: i32, dy: i32) -> RECT {
+    RECT {
+        left: rect.left - dx,
+        top: rect.top - dy,
+        right: rect.right + dx,
+        bottom: rect.bottom + dy,
+    }
+}
+
+pub fn offset_rect(rect: RECT, dx: i32, dy: i32) -> RECT {
+    RECT {
+        left: rect.left + dx,
+        top: rect.top + dy,
+        right: rect.right + dx,
+        bottom: rect.bottom + dy,
+    }
+}
+
+/// Floating capsule centered horizontally at the top of the monitor's work
+/// area (so a top-docked taskbar is automatically respected).
+pub fn floating_capsule_rect(
+    monitor: &MonitorRect,
+    height_dip: i32,
+    width_dip: i32,
+    top_gap_dip: i32,
+) -> RECT {
+    let height = dip_to_px(height_dip, monitor.dpi);
+    let work_width = rect_width(&monitor.work).max(1);
+    let width = dip_to_px(width_dip, monitor.dpi).min(work_width);
+    let gap = dip_to_px(top_gap_dip, monitor.dpi).max(0);
+    let left = monitor.work.left + (work_width - width) / 2;
+    RECT {
+        left,
+        top: monitor.work.top + gap,
+        right: left + width,
+        bottom: monitor.work.top + gap + height,
+    }
+}
+
+fn monitor_rect_from_handle(monitor: HMONITOR) -> Option<MonitorRect> {
+    if monitor.0.is_null() {
+        return None;
+    }
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..MONITORINFO::default()
+    };
+    // SAFETY: `info` is a properly sized writable buffer.
+    if !unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool() {
+        return None;
+    }
+    let mut dpi_x = 96u32;
+    let mut dpi_y = 96u32;
+    // SAFETY: outputs are writable; failure keeps the 96 DPI fallback.
+    let _ = unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) };
+    let dpi = if dpi_x == 0 { 96 } else { dpi_x };
+    Some(MonitorRect {
+        monitor: info.rcMonitor,
+        work: info.rcWork,
+        dpi,
+    })
+}
+
+/// Resolves the target monitor for the configured policy. Falls back to the
+/// primary monitor when the active window / cursor cannot be resolved.
+pub fn query_target_monitor(policy: &str, owner_window: HWND) -> Option<MonitorRect> {
+    let monitor = match policy {
+        MONITOR_ACTIVE_WINDOW => {
+            // SAFETY: plain foreground query.
+            let foreground = unsafe { GetForegroundWindow() };
+            let foreground = if !foreground.0.is_null() && foreground != owner_window {
+                foreground
+            } else {
+                HWND::default()
+            };
+            if !foreground.0.is_null() {
+                // SAFETY: nearest-monitor lookup for a live window.
+                unsafe { MonitorFromWindow(foreground, MONITOR_DEFAULTTONEAREST) }
+            } else {
+                // SAFETY: primary monitor lookup.
+                unsafe { MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY) }
+            }
+        }
+        MONITOR_CURSOR => {
+            let mut point = POINT::default();
+            // SAFETY: plain cursor query.
+            if unsafe { GetCursorPos(&mut point) }.is_ok() {
+                // SAFETY: nearest-monitor lookup for the cursor point.
+                unsafe { MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST) }
+            } else {
+                // SAFETY: primary monitor lookup.
+                unsafe { MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY) }
+            }
+        }
+        _ => {
+            // SAFETY: primary monitor lookup.
+            unsafe { MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY) }
+        }
+    };
+    monitor_rect_from_handle(monitor)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn monitor(left: i32, top: i32, right: i32, bottom: i32, work_top: i32, dpi: u32) -> MonitorRect {
+        MonitorRect {
+            monitor: RECT {
+                left,
+                top,
+                right,
+                bottom,
+            },
+            work: RECT {
+                left,
+                top: work_top,
+                right,
+                bottom,
+            },
+            dpi,
+        }
+    }
+
+    #[test]
+    fn dip_scaling_respects_monitor_dpi() {
+        assert_eq!(dip_to_px(34, 96), 34);
+        assert_eq!(dip_to_px(34, 144), 51);
+        assert_eq!(dip_to_px(34, 120), 43);
+    }
+
+    #[test]
+    fn capsule_centers_on_primary_work_area() {
+        let mon = monitor(0, 0, 1920, 1080, 0, 96);
+        let rect = floating_capsule_rect(&mon, 34, 400, 8);
+        assert_eq!(rect.left, (1920 - 400) / 2);
+        assert_eq!(rect.right - rect.left, 400);
+        assert_eq!(rect.top, 8);
+        assert_eq!(rect.bottom - rect.top, 34);
+    }
+
+    #[test]
+    fn capsule_handles_negative_secondary_and_high_dpi() {
+        let mon = monitor(-2560, -200, -640, 1240, -200, 144);
+        let rect = floating_capsule_rect(&mon, 34, 400, 8);
+        let expected_width = dip_to_px(400, 144);
+        assert_eq!(rect.right - rect.left, expected_width);
+        assert_eq!(rect.left, -2560 + (1920 - expected_width) / 2);
+        assert_eq!(rect.top, -200 + dip_to_px(8, 144));
+        assert_eq!(rect.bottom - rect.top, dip_to_px(34, 144));
+    }
+
+    #[test]
+    fn capsule_avoids_top_docked_taskbar_and_clamps_width() {
+        let mon = monitor(0, 0, 1280, 800, 40, 96);
+        let rect = floating_capsule_rect(&mon, 34, 400, 8);
+        assert_eq!(rect.top, 48);
+        let narrow = monitor(0, 0, 300, 800, 0, 96);
+        let rect = floating_capsule_rect(&narrow, 34, 400, 8);
+        assert_eq!(rect.right - rect.left, 300);
+        assert_eq!(rect.left, 0);
+    }
+}

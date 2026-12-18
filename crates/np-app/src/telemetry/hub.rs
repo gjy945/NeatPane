@@ -1,0 +1,150 @@
+//! Owns the provider threads and exposes a cheap, non-blocking snapshot for
+//! the top status bar UI thread.
+
+use std::sync::Arc;
+
+use crate::telemetry::providers::clock::{spawn_clock_provider, ClockSample};
+use crate::telemetry::providers::cpu::{CpuSample, CpuSampler};
+use crate::telemetry::providers::memory::{MemorySample, MemorySampler};
+use crate::telemetry::{read_fresh, ProviderCell, ProviderControl};
+
+/// Provider enable flags and sampling periods (milliseconds).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TelemetryConfig {
+    pub cpu_enabled: bool,
+    pub cpu_interval_ms: u64,
+    pub memory_enabled: bool,
+    pub memory_interval_ms: u64,
+    pub clock_enabled: bool,
+    pub clock_interval_ms: u64,
+}
+
+impl Default for TelemetryConfig {
+    fn default() -> Self {
+        Self {
+            cpu_enabled: true,
+            cpu_interval_ms: 1500,
+            memory_enabled: true,
+            memory_interval_ms: 2000,
+            clock_enabled: true,
+            clock_interval_ms: 1000,
+        }
+    }
+}
+
+/// Snapshot values read on the UI thread. `None` means "render placeholder".
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TelemetrySnapshot {
+    pub cpu: Option<CpuSample>,
+    pub memory: Option<MemorySample>,
+    pub clock: Option<ClockSample>,
+}
+
+pub struct TelemetryHub {
+    cpu_cell: Arc<ProviderCell<CpuSample>>,
+    memory_cell: Arc<ProviderCell<MemorySample>>,
+    clock_cell: Arc<ProviderCell<ClockSample>>,
+    cpu_control: Option<ProviderControl>,
+    memory_control: Option<ProviderControl>,
+    clock_control: Option<ProviderControl>,
+    cpu_interval_ms: u64,
+    memory_interval_ms: u64,
+    clock_interval_ms: u64,
+}
+
+impl TelemetryHub {
+    pub fn start(
+        config: TelemetryConfig,
+        on_dirty: Arc<dyn Fn() + Send + Sync>,
+    ) -> Self {
+        let cpu_cell = Arc::new(ProviderCell::new(Arc::clone(&on_dirty)));
+        let memory_cell = Arc::new(ProviderCell::new(Arc::clone(&on_dirty)));
+        let clock_cell = Arc::new(ProviderCell::new(on_dirty));
+
+        let cpu_control = config.cpu_enabled.then(|| {
+            let mut sampler = CpuSampler::new();
+            crate::telemetry::spawn_provider(
+                "cpu",
+                config.cpu_interval_ms,
+                Arc::clone(&cpu_cell),
+                move || sampler.sample(),
+            )
+        });
+        let memory_control = config.memory_enabled.then(|| {
+            let mut sampler = MemorySampler::new();
+            crate::telemetry::spawn_provider(
+                "memory",
+                config.memory_interval_ms,
+                Arc::clone(&memory_cell),
+                move || sampler.sample(),
+            )
+        });
+        let clock_control = config
+            .clock_enabled
+            .then(|| spawn_clock_provider(Arc::clone(&clock_cell), config.clock_interval_ms));
+
+        Self {
+            cpu_cell,
+            memory_cell,
+            clock_cell,
+            cpu_control,
+            memory_control,
+            clock_control,
+            cpu_interval_ms: config.cpu_interval_ms,
+            memory_interval_ms: config.memory_interval_ms,
+            clock_interval_ms: config.clock_interval_ms,
+        }
+    }
+
+    pub fn snapshot(&self) -> TelemetrySnapshot {
+        TelemetrySnapshot {
+            cpu: self
+                .cpu_control
+                .as_ref()
+                .and_then(|_| read_fresh(&self.cpu_cell, self.cpu_interval_ms)),
+            memory: self
+                .memory_control
+                .as_ref()
+                .and_then(|_| read_fresh(&self.memory_cell, self.memory_interval_ms)),
+            // The clock publishes once per minute, so its freshness window is
+            // larger than the configured cadence.
+            clock: self
+                .clock_control
+                .as_ref()
+                .and_then(|_| read_fresh(&self.clock_cell, self.clock_interval_ms.max(75_000))),
+        }
+    }
+
+    pub fn set_intervals(&mut self, cpu_ms: u64, memory_ms: u64, clock_ms: u64) {
+        self.cpu_interval_ms = cpu_ms;
+        self.memory_interval_ms = memory_ms;
+        self.clock_interval_ms = clock_ms;
+        if let Some(control) = self.cpu_control.as_ref() {
+            control.set_interval_ms(cpu_ms);
+        }
+        if let Some(control) = self.memory_control.as_ref() {
+            control.set_interval_ms(memory_ms);
+        }
+        if let Some(control) = self.clock_control.as_ref() {
+            control.set_interval_ms(clock_ms);
+        }
+    }
+
+    pub fn stop_all(&mut self) {
+        if let Some(mut control) = self.cpu_control.take() {
+            control.stop();
+        }
+        if let Some(mut control) = self.memory_control.take() {
+            control.stop();
+        }
+        if let Some(mut control) = self.clock_control.take() {
+            control.stop();
+        }
+    }
+}
+
+impl Drop for TelemetryHub {
+    fn drop(&mut self) {
+        self.stop_all();
+    }
+}

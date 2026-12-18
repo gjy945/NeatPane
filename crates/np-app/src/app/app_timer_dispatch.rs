@@ -106,6 +106,8 @@ impl DesktopApp {
             {
                 self.refresh_dock_running_windows(true, HWND::default());
             }
+        } else if timer_id == crate::constants::TOP_BAR_TIMER_ID {
+            self.top_bar_tick();
         } else if timer_id == crate::constants::FLOATING_DOCK_EDGE_SWIPE_TIMER_ID {
             unsafe { self.update_floating_dock_edge_swipe() };
         } else if timer_id == crate::constants::TASKBAR_REVEAL_GUARD_TIMER_ID {
