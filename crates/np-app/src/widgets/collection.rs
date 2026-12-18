@@ -17,7 +17,6 @@ use crate::core::container::{BarStyle, Container, ContainerPtr, SlotCache};
 use crate::core::item::{DesktopIcon, Item, ItemPtr};
 use crate::core::slot::{HitRegion, Slot};
 use crate::core::slot_contract::{self, SlotSurfaceKind};
-use crate::l10n;
 use crate::types::{DesktopItem, DesktopWidget, DesktopWidgetType, GridPage, IconState, OwnedBitmap};
 use crate::utils::{is_rect_empty_rect, make_rect, rects_intersect};
 use crate::widget_spacing_rules::collection_row_offset_for_component_spacing;
@@ -483,7 +482,6 @@ impl Collection {
         let light = app.is_light_content_theme();
         let personalization = app.resolved_personalization();
         let icon_alpha = personalization.icon_opacity.clamp(0.0, 1.0);
-        let title_alpha = personalization.title_opacity.clamp(0.0, 1.0);
 
         let privacy_active = data.privacy_mode
             && !app.drag_session_active()
@@ -628,7 +626,11 @@ impl Collection {
             return;
         }
 
-        let mosaic_rect = app.item_icon_rect(all_rect);
+        // The "all" tile is icon-only: a centred 2×2 mosaic of the remaining
+        // items filling the slot, without the collection title underneath.
+        let mut mosaic_rect = all_rect;
+        let mosaic_inset = self.widget().cu(3.0).max(0);
+        inflate(&mut mosaic_rect, -mosaic_inset, -mosaic_inset);
         for offset in 0..4 {
             let mut tile = self.compact_slot_rect(offset, mosaic_rect, 0);
             let key_index = inline_capacity + offset;
@@ -664,13 +666,6 @@ impl Collection {
                 );
             }
         }
-
-        let collection_title = if data.title.is_empty() {
-            l10n::tr("widget.collection")
-        } else {
-            data.title.clone()
-        };
-        app.draw_item_text(&target, all_rect, &collection_title, false, title_alpha, light);
     }
 
     /// Legacy `Collection::DrawButtons`.
