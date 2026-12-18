@@ -118,6 +118,16 @@ fn enumerate_apps() -> Vec<AppEntry> {
     entries
 }
 
+/// Returns all cached Start-menu applications as `(name, parsing_name)`.
+pub(crate) fn all_apps() -> Vec<(String, String)> {
+    let cache = CACHE.get_or_init(|| Mutex::new(enumerate_apps()));
+    let entries = cache.lock().unwrap_or_else(|error| error.into_inner());
+    entries
+        .iter()
+        .map(|entry| (entry.name.clone(), entry.parsing_name.clone()))
+        .collect()
+}
+
 /// Searches cached start-menu applications by display name.
 pub(crate) fn search_apps(query: &str, max_results: i32) -> Vec<(String, String)> {
     if query.is_empty() || max_results <= 0 {

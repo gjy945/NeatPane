@@ -704,7 +704,10 @@ pub struct DesktopApp {
     pub(crate) everything_search_cache_tick: u32,
     pub(crate) everything_search_cache_results: Vec<EverythingSearchResult>,
     pub(crate) everything_search_available: bool,
-    pub(crate) quick_search_hwnd: HWND,
+    pub(crate) launcher_panel_hwnd: HWND,
+    pub(crate) launcher_store: crate::launcher_model::LauncherStore,
+    pub(crate) launcher_store_loaded: bool,
+    pub(crate) launcher_hotkey_registered: bool,
 
     // ── Interaction / UI state used by the bootstrap ────────
     pub(crate) desktop_icons_hidden: bool,
@@ -1245,7 +1248,10 @@ impl DesktopApp {
             everything_search_cache_tick: 0,
             everything_search_cache_results: Vec::new(),
             everything_search_available: true,
-            quick_search_hwnd: HWND::default(),
+            launcher_panel_hwnd: HWND::default(),
+            launcher_store: crate::launcher_model::LauncherStore::default(),
+            launcher_store_loaded: false,
+            launcher_hotkey_registered: false,
             desktop_icons_hidden: false,
             desktop_backdrop_full_collection_pending: false,
             show_hidden_hint: false,

@@ -475,6 +475,7 @@ impl DesktopApp {
         self.general_settings = settings;
         l10n::set_language(&self.general_settings.language);
         self.general_settings.dock_enabled = dock_enabled;
+        self.apply_launcher_settings();
         unsafe {
             self.set_software_desktop_enabled(self.general_settings.software_desktop_enabled, false)
         };

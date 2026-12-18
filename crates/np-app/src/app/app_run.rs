@@ -612,6 +612,7 @@ impl DesktopApp {
         }
 
         self.startup_initialization_complete = true;
+        self.apply_launcher_settings();
         self.add_tray_icon(false);
         if self.show_settings_pending {
             if let Some(window) = self.settings_window.as_mut() {

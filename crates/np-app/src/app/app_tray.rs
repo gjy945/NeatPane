@@ -220,6 +220,18 @@ impl DesktopApp {
         // 旧版该字形未收录翻译表，回退 Font Awesome 箭头。
         next_item.icon_font = IconFont::FontAwesomeSolid;
         items.push(next_item);
+        items.push(menu_row(
+            crate::constants::TRAY_TOGGLE_LAUNCHER_COMMAND,
+            &status_label(
+                &crate::l10n::tr("app.interact.win_key_launcher"),
+                &crate::l10n::tr(if self.general_settings.launcher_win_key_enabled {
+                    "app.interact.win_key_on"
+                } else {
+                    "app.interact.win_key_off"
+                }),
+            ),
+            "",
+        ));
         items.push(separator());
         items.push(menu_row(
             crate::constants::TRAY_SETTINGS_COMMAND,
@@ -303,6 +315,15 @@ impl DesktopApp {
             crate::constants::TRAY_TOGGLE_DESKTOP_MODE_COMMAND => {
                 // SAFETY: toggles the software desktop with persistence.
                 unsafe { self.set_software_desktop_enabled(!self.custom_desktop_visible, true) };
+            }
+            crate::constants::TRAY_TOGGLE_LAUNCHER_COMMAND => {
+                self.general_settings.launcher_win_key_enabled =
+                    !self.general_settings.launcher_win_key_enabled;
+                crate::general_settings::save_general_settings(
+                    &crate::general_settings::get_general_settings_path(),
+                    &self.general_settings,
+                );
+                self.apply_launcher_settings();
             }
             crate::constants::TRAY_SETTINGS_COMMAND => self.show_settings_window(),
             crate::constants::TRAY_RESTART_COMMAND => unsafe { self.request_restart() },

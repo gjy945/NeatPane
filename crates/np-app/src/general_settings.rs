@@ -17,6 +17,10 @@ pub struct GeneralSettings {
     pub language: String,
     /// Settings-window theme: 0 follow system / 1 light / 2 dark.
     pub theme_mode: i32,
+    /// Whether a lone Win key tap opens the custom launcher panel.
+    pub launcher_win_key_enabled: bool,
+    /// Whether the backup launcher hotkey (Ctrl+Alt+Space) is registered.
+    pub launcher_backup_hotkey_enabled: bool,
 }
 
 impl Default for GeneralSettings {
@@ -27,6 +31,8 @@ impl Default for GeneralSettings {
             dock_enabled: false,
             language: "system".to_owned(),
             theme_mode: 0,
+            launcher_win_key_enabled: false,
+            launcher_backup_hotkey_enabled: true,
         }
     }
 }
@@ -127,6 +133,12 @@ pub fn load_general_settings(path: &Path, settings: &mut GeneralSettings) -> boo
     if let Some(value) = read_int_field(&text, "themeMode") {
         settings.theme_mode = value.clamp(0, 2);
     }
+    if let Some(value) = read_bool_field(&text, "launcherWinKeyEnabled") {
+        settings.launcher_win_key_enabled = value;
+    }
+    if let Some(value) = read_bool_field(&text, "launcherBackupHotkeyEnabled") {
+        settings.launcher_backup_hotkey_enabled = value;
+    }
     true
 }
 
@@ -136,11 +148,15 @@ pub fn save_general_settings(path: &Path, settings: &GeneralSettings) -> bool {
         "{{\n\
          \x20 \"softwareDesktopEnabled\": {},\n\
          \x20 \"doubleClickHideDesktop\": {},\n\
+         \x20 \"launcherWinKeyEnabled\": {},\n\
+         \x20 \"launcherBackupHotkeyEnabled\": {},\n\
          \x20 \"themeMode\": {},\n\
          \x20 \"language\": \"{}\"\n\
          }}\n",
         settings.software_desktop_enabled,
         settings.double_click_hide_desktop,
+        settings.launcher_win_key_enabled,
+        settings.launcher_backup_hotkey_enabled,
         settings.theme_mode,
         settings.language
     );
@@ -168,6 +184,8 @@ mod tests {
         let settings = GeneralSettings::default();
         assert!(settings.software_desktop_enabled);
         assert!(!settings.double_click_hide_desktop);
+        assert!(!settings.launcher_win_key_enabled);
+        assert!(settings.launcher_backup_hotkey_enabled);
         assert_eq!(settings.language, "system");
         assert_eq!(settings.theme_mode, 0);
     }

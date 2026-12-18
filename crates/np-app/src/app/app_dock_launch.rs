@@ -426,6 +426,7 @@ impl DesktopApp {
             return false;
         }
         self.record_dock_item_usage(item_index);
+        self.record_desktop_item_launch(item_index);
         if animate_dock_launch && was_closed {
             self.start_dock_launch_bounce(item_index);
         }
