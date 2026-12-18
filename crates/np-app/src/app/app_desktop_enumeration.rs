@@ -111,6 +111,7 @@ impl DesktopApp {
             }
         }
         self.items.clear();
+        self.item_lookup_cache.borrow_mut().take();
         write_diagnostic_log_entry("LoadItems start", DiagnosticLogLevel::Info);
 
         // SAFETY: COM call; the returned interface is owned here.

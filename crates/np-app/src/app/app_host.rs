@@ -1013,6 +1013,10 @@ impl DockHost for DesktopApp {
         self.dock_entries.get(index).cloned()
     }
 
+    fn dock_entry_ref(&self, index: usize) -> Option<&DockEntry> {
+        self.dock_entries.get(index)
+    }
+
     fn set_dock_entry_selected(&self, index: usize, selected: bool) {
         let Some(app) = self.host_mut() else {
             return;
@@ -1172,6 +1176,41 @@ impl DockHost for DesktopApp {
 
     fn grid_page_item_icon_size(&self, page: &GridPage) -> i32 {
         DesktopApp::get_grid_page_item_icon_size(self, page)
+    }
+
+    fn dock_item_icon_size_at(&self, pt: POINT) -> i32 {
+        DesktopApp::grid_page_from_point(self, pt)
+            .map_or(crate::constants::ICON_SIZE, |page| {
+                DesktopApp::get_grid_page_item_icon_size(self, page)
+            })
+    }
+
+    fn dock_edge_margin_at(&self, pt: POINT, vertical: bool) -> i32 {
+        if let Some(page) = DesktopApp::grid_page_from_point(self, pt) {
+            return DesktopApp::get_component_edge_margin(self, page, vertical);
+        }
+        crate::widget_spacing_rules::effective_component_edge_gap(
+            if vertical {
+                crate::constants::GRID_MARGIN_X
+            } else {
+                crate::constants::GRID_MARGIN_Y
+            },
+            0,
+            1.0,
+            DockHost::component_spacing_scale(self),
+        )
+    }
+
+    fn dock_grid_page_bounds_containing(&self, pt: POINT) -> Option<RECT> {
+        self.grid_pages
+            .iter()
+            .find(|page| {
+                pt.x >= page.bounds.left
+                    && pt.x < page.bounds.right
+                    && pt.y >= page.bounds.top
+                    && pt.y < page.bounds.bottom
+            })
+            .map(|page| page.bounds)
     }
 
     fn component_edge_margin(&self, page: &GridPage, vertical: bool) -> i32 {

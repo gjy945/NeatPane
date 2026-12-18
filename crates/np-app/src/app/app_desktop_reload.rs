@@ -45,17 +45,56 @@ pub(crate) fn are_grid_slots_marked(
     false
 }
 
+/// Cached uppercase lookup tables for desktop items.
+pub(crate) struct DesktopItemLookupCache {
+    pub(crate) by_layout_key: std::collections::HashMap<String, usize>,
+    pub(crate) window_keys: Vec<String>,
+}
+
 impl DesktopApp {
+    /// Builds the desktop item lookup cache on first use.
+    pub(crate) fn ensure_item_lookup_cache(&self) {
+        if self.item_lookup_cache.borrow().is_some() {
+            return;
+        }
+        let mut by_layout_key = std::collections::HashMap::with_capacity(self.items.len());
+        let mut window_keys = Vec::with_capacity(self.items.len());
+        for (index, item) in self.items.iter().enumerate() {
+            let window_key = if item.layout_key.is_empty() {
+                to_upper_invariant(&item.parsing_name)
+            } else {
+                by_layout_key
+                    .entry(to_upper_invariant(&item.layout_key))
+                    .or_insert(index);
+                to_upper_invariant(&item.layout_key)
+            };
+            window_keys.push(window_key);
+        }
+        *self.item_lookup_cache.borrow_mut() = Some(DesktopItemLookupCache {
+            by_layout_key,
+            window_keys,
+        });
+    }
+
     /// Legacy `FindItemIndexByKey`.
     #[must_use]
     pub(crate) fn find_item_index_by_key(&self, key: &str) -> Option<usize> {
+        if key.is_empty() {
+            return None;
+        }
+        self.ensure_item_lookup_cache();
+        let cache = self.item_lookup_cache.borrow();
+        let Some(cache) = cache.as_ref() else {
+            return None;
+        };
+        if let Some(&index) = cache.by_layout_key.get(key) {
+            return Some(index);
+        }
         let normalized = to_upper_invariant(key);
         if normalized.is_empty() {
             return None;
         }
-        self.items
-            .iter()
-            .position(|item| to_upper_invariant(&item.layout_key) == normalized)
+        cache.by_layout_key.get(&normalized).copied()
     }
 
     /// Legacy `TryFindFreeCell`.

@@ -158,6 +158,7 @@ impl DesktopApp {
         }));
         window.set_personalization_changed_callback(Box::new(move || unsafe {
             if !app_ptr.is_null() {
+                (*app_ptr).invalidate_resolved_personalization_cache();
                 (*app_ptr).refresh_system_taskbar_appearance(false, false);
             }
         }));
@@ -542,11 +543,20 @@ impl DesktopApp {
         }
     }
 
+    /// Clears the cached resolved personalization after a settings save.
+    pub(crate) fn invalidate_resolved_personalization_cache(&self) {
+        self.resolved_personalization_cache.borrow_mut().take();
+    }
+
     /// Legacy `GetResolvedPersonalization`.
     #[must_use]
     pub(crate) fn get_resolved_personalization(&self) -> PersonalizationSettings {
+        if let Some(cached) = self.resolved_personalization_cache.borrow().as_ref() {
+            return cached.clone();
+        }
         let mut personalization = PersonalizationSettings::dark_preset();
         load_personalization(&get_personalization_path(), &mut personalization, None);
+        *self.resolved_personalization_cache.borrow_mut() = Some(personalization.clone());
         personalization
     }
 

@@ -457,10 +457,19 @@ impl DesktopApp {
     /// Legacy `GetDockWindowVisualState`.
     #[must_use]
     pub(crate) fn get_dock_window_visual_state(&self, item_index: usize) -> DockWindowVisualState {
-        let Some(item) = self.items.get(item_index) else {
+        if self.items.get(item_index).is_none() {
+            return DockWindowVisualState::Closed;
+        }
+        self.ensure_item_lookup_cache();
+        let cache = self.item_lookup_cache.borrow();
+        let Some(key) = cache
+            .as_ref()
+            .and_then(|cache| cache.window_keys.get(item_index))
+            .map(String::as_str)
+        else {
             return DockWindowVisualState::Closed;
         };
-        let Some(found) = self.dock_running_windows.get(&dock_item_window_key(item)) else {
+        let Some(found) = self.dock_running_windows.get(key) else {
             return DockWindowVisualState::Closed;
         };
         if !found.running {

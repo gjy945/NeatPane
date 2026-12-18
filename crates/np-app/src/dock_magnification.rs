@@ -123,21 +123,38 @@ pub fn packed_axis_shift(
     base_icon_size: i32,
     toward_positive_axis: bool,
 ) -> i32 {
-    if index >= scales.len() {
+    packed_axis_shift_with(
+        scales.len(),
+        index,
+        base_icon_size,
+        toward_positive_axis,
+        |candidate| scales[candidate],
+    )
+}
+
+/// Allocation-free [`packed_axis_shift`] over lazily evaluated scales.
+pub fn packed_axis_shift_with(
+    scale_count: usize,
+    index: usize,
+    base_icon_size: i32,
+    toward_positive_axis: bool,
+    mut scale_at: impl FnMut(usize) -> f32,
+) -> i32 {
+    if index >= scale_count {
         return 0;
     }
-    let growth_at = |candidate: usize| growth_for_scale(scales[candidate], base_icon_size);
-    let current_growth = growth_at(index);
+    let growth_at = |scale: f32| growth_for_scale(scale, base_icon_size);
+    let current_growth = growth_at(scale_at(index));
     if toward_positive_axis {
         let mut previous_growth = 0;
         for candidate in 0..index {
-            previous_growth += growth_at(candidate);
+            previous_growth += growth_at(scale_at(candidate));
         }
         return previous_growth + current_growth / 2;
     }
     let mut following_growth = 0;
-    for candidate in index + 1..scales.len() {
-        following_growth += growth_at(candidate);
+    for candidate in index + 1..scale_count {
+        following_growth += growth_at(scale_at(candidate));
     }
     -(following_growth + (current_growth - current_growth / 2))
 }

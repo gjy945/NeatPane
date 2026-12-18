@@ -49,7 +49,7 @@ use crate::dock_magnification::{
     anchor_tooltip_bounds, axis_shift_for_distance, expand_focus_retention_bounds,
     expand_interaction_bounds, expand_perpendicular_bounds, extend_panel_along_dock_axis,
     fit_overflow_viewport_to_fixed_visuals, has_crossed_focus_switch_boundary, magnify_rect,
-    move_overflow_viewport_with_scrollable_visuals, packed_axis_shift,
+    move_overflow_viewport_with_scrollable_visuals, growth_for_scale,
     resolve_focus_interaction_bounds, scale_for_axis_distance,
 };
 use crate::dock_settings::{clamp_dock_scale, DockPosition, DockSettings};
@@ -162,6 +162,10 @@ pub trait DockHost {
     }
     /// Snapshot of one shared Dock entry.
     fn dock_entry_at(&self, _index: usize) -> Option<DockEntry> {
+        None
+    }
+    /// Borrowed view of one shared Dock entry for hot draw paths.
+    fn dock_entry_ref(&self, _index: usize) -> Option<&DockEntry> {
         None
     }
     /// Replaces the selection flag of one entry.
@@ -334,6 +338,26 @@ pub trait DockHost {
     /// Item icon size of a grid page.
     fn grid_page_item_icon_size(&self, _page: &GridPage) -> i32 {
         ICON_SIZE
+    }
+    /// Dock item icon size for the grid page under `pt`, without cloning the page.
+    fn dock_item_icon_size_at(&self, _pt: POINT) -> i32 {
+        ICON_SIZE
+    }
+    /// Dock edge margin for the grid page under `pt`, without cloning the page.
+    fn dock_edge_margin_at(&self, _pt: POINT, vertical: bool) -> i32 {
+        effective_component_edge_gap(
+            if vertical { GRID_MARGIN_X } else { GRID_MARGIN_Y },
+            0,
+            1.0,
+            self.component_spacing_scale(),
+        )
+    }
+    /// Bounds of the first grid page containing `pt`.
+    fn dock_grid_page_bounds_containing(&self, pt: POINT) -> Option<RECT> {
+        self.grid_pages()
+            .into_iter()
+            .find(|page| pt_in_rect(&page.bounds, pt))
+            .map(|page| page.bounds)
     }
     /// Component edge margin of a grid page.
     fn component_edge_margin(&self, _page: &GridPage, vertical: bool) -> i32 {
@@ -674,8 +698,8 @@ impl Item for DockFrequentItem {
         let Some(host) = self.host_ref() else {
             return false;
         };
-        host.dock_window_visual_state(self.item_index) == DockWindowVisualState::Closed
-            && host.desktop_item_selected(self.item_index)
+        host.desktop_item_selected(self.item_index)
+            && host.dock_window_visual_state(self.item_index) == DockWindowVisualState::Closed
     }
 
     fn set_selected(&mut self, selected: bool) {
@@ -741,9 +765,9 @@ impl DockEntryItem {
         self.entry_index
     }
 
-    fn entry(&self) -> Option<DockEntry> {
+    fn entry(&self) -> Option<&'static DockEntry> {
         self.host_ref()
-            .and_then(|host| host.dock_entry_at(self.entry_index))
+            .and_then(|host| host.dock_entry_ref(self.entry_index))
     }
 
     fn host_ref(&self) -> Option<&'static dyn DockHost> {
@@ -761,7 +785,8 @@ impl DockEntryItem {
     /// Legacy `GetReference`.
     #[must_use]
     pub fn reference(&self) -> String {
-        self.entry().map_or_else(String::new, |entry| entry.reference)
+        self.entry()
+            .map_or_else(String::new, |entry| entry.reference.clone())
     }
 }
 
@@ -832,6 +857,9 @@ impl Item for DockEntryItem {
         let Some(entry) = self.entry() else {
             return false;
         };
+        if !entry.selected {
+            return false;
+        }
         if entry.entry_type == DockEntryType::DesktopItem {
             if let Some(index) = host.find_item_index_by_key(&entry.reference) {
                 if host.dock_window_visual_state(index) != DockWindowVisualState::Closed {
@@ -839,7 +867,7 @@ impl Item for DockEntryItem {
                 }
             }
         }
-        entry.selected
+        true
     }
 
     fn set_selected(&mut self, selected: bool) {
@@ -875,7 +903,7 @@ impl Item for DockEntryItem {
         let Ok(device) = context.cast::<ID2D1DeviceContext>() else {
             return;
         };
-        host.draw_dock_entry(&device, &entry, rect, state);
+        host.draw_dock_entry(&device, entry, rect, state);
     }
 
     fn create_data_object(&mut self) -> Option<IDataObject> {
@@ -917,6 +945,23 @@ pub struct DockContainer {
     hovered_title_bounds_cache_position: i32,
     hovered_title_bounds_cache_light_theme: bool,
     magnification_focus_rect: RECT,
+    magnification_focus_cache: Option<MagnificationFocusCache>,
+    tooltip_text_format_light: Option<IDWriteTextFormat>,
+    tooltip_text_format_dark: Option<IDWriteTextFormat>,
+}
+
+/// Last resolved magnification focus keyed by the inputs that can change it.
+#[derive(Debug, Clone, Copy)]
+struct MagnificationFocusCache {
+    pointer_x: i32,
+    pointer_y: i32,
+    slots_generation: u64,
+    scroll_offset: i32,
+    position: i32,
+    edge_attached: bool,
+    item_pitch: i32,
+    item_icon_size: i32,
+    focus: RECT,
 }
 
 impl DockContainer {
@@ -941,6 +986,9 @@ impl DockContainer {
             hovered_title_bounds_cache_position: -1,
             hovered_title_bounds_cache_light_theme: false,
             magnification_focus_rect: RECT::default(),
+            magnification_focus_cache: None,
+            tooltip_text_format_light: None,
+            tooltip_text_format_dark: None,
         }
     }
 
@@ -1161,11 +1209,7 @@ impl DockContainer {
             x: (self.area.left + self.area.right) / 2,
             y: (self.area.top + self.area.bottom) / 2,
         };
-        let base_icon_size = host
-            .grid_page_from_point(center)
-            .map_or(crate::constants::ICON_SIZE, |page| {
-                host.grid_page_item_icon_size(&page)
-            });
+        let base_icon_size = host.dock_item_icon_size_at(center);
         (base_icon_size as f32 * clamp_dock_scale(self.settings().thickness_scale))
             .round()
             .max(1.0) as i32
@@ -1194,9 +1238,7 @@ impl DockContainer {
                 x: (self.area.left + self.area.right) / 2,
                 y: (self.area.top + self.area.bottom) / 2,
             };
-            if let Some(page) = host.grid_page_from_point(center) {
-                return host.component_edge_margin(&page, self.is_vertical());
-            }
+            return host.dock_edge_margin_at(center, self.is_vertical());
         }
         crate::widget_spacing_rules::effective_component_edge_gap(
             if self.is_vertical() {
@@ -1206,7 +1248,7 @@ impl DockContainer {
             },
             0,
             1.0,
-            self.host_ref().map_or(1.0, DockHost::component_spacing_scale),
+            1.0,
         )
     }
 
@@ -1312,45 +1354,40 @@ impl DockContainer {
         make_rect(left, top, left + length, top + thickness)
     }
 
-    fn get_leading_magnification_rects(&self) -> Vec<RECT> {
-        let mut candidates = Vec::new();
+    fn visit_leading_magnification_rects(&self, mut visit: impl FnMut(RECT)) {
         let windows_button = self.get_windows_button_rect();
         if !is_rect_empty_rect(&windows_button) {
-            candidates.push(windows_button);
+            visit(windows_button);
         }
         let fixed_count = self.sortable_entry_count();
-        candidates.reserve(fixed_count + self.running_items.len() + self.frequent_items.len());
         for index in 0..fixed_count {
             if let Some(bounds) = self.slot_bounds(index) {
                 if !is_rect_empty_rect(&bounds) {
-                    candidates.push(bounds);
+                    visit(bounds);
                 }
             }
         }
         for item in &self.running_items {
             let bounds = item.bounds();
             if !is_rect_empty_rect(&bounds) {
-                candidates.push(bounds);
+                visit(bounds);
             }
         }
         for item in &self.frequent_items {
             let bounds = item.bounds();
             if !is_rect_empty_rect(&bounds) {
-                candidates.push(bounds);
+                visit(bounds);
             }
         }
-        candidates
     }
 
-    fn get_trailing_magnification_rects(&self) -> Vec<RECT> {
-        let mut candidates = Vec::new();
+    fn visit_trailing_magnification_rects(&self, mut visit: impl FnMut(RECT)) {
         let folder_begin = self.folder_entry_begin();
         let folder_end = folder_begin + self.folder_entry_count();
-        candidates.reserve(self.folder_entry_count() + 2);
         for index in folder_begin..folder_end {
             if let Some(bounds) = self.slot_bounds(index) {
                 if !is_rect_empty_rect(&bounds) {
-                    candidates.push(bounds);
+                    visit(bounds);
                 }
             }
         }
@@ -1364,25 +1401,45 @@ impl DockContainer {
         {
             if let Some(recycle_bin) = self.slot_bounds(count - 1) {
                 if !is_rect_empty_rect(&recycle_bin) {
-                    candidates.push(recycle_bin);
+                    visit(recycle_bin);
                 }
             }
         }
+    }
+
+    fn get_leading_magnification_rects(&self) -> Vec<RECT> {
+        let mut candidates = Vec::new();
+        self.visit_leading_magnification_rects(|bounds| candidates.push(bounds));
+        candidates
+    }
+
+    fn get_trailing_magnification_rects(&self) -> Vec<RECT> {
+        let mut candidates = Vec::new();
+        self.visit_trailing_magnification_rects(|bounds| candidates.push(bounds));
         candidates
     }
 
     fn get_magnification_zone(&self, base_rect: &RECT) -> MagnificationZone {
-        for candidate in self.get_leading_magnification_rects() {
+        let mut found_leading = false;
+        self.visit_leading_magnification_rects(|candidate| {
             if equal_rect(&candidate, base_rect) {
-                return MagnificationZone::Leading;
+                found_leading = true;
             }
+        });
+        if found_leading {
+            return MagnificationZone::Leading;
         }
-        for candidate in self.get_trailing_magnification_rects() {
+        let mut found_trailing = false;
+        self.visit_trailing_magnification_rects(|candidate| {
             if equal_rect(&candidate, base_rect) {
-                return MagnificationZone::Trailing;
+                found_trailing = true;
             }
+        });
+        if found_trailing {
+            MagnificationZone::Trailing
+        } else {
+            MagnificationZone::None
         }
-        MagnificationZone::None
     }
 
     fn get_element_base_rects(&self) -> Vec<RECT> {
@@ -1403,7 +1460,28 @@ impl DockContainer {
         };
         if host.drag_session_active() {
             self.magnification_focus_rect = RECT::default();
+            self.magnification_focus_cache = None;
             return RECT::default();
+        }
+        let position = self.settings().position as i32;
+        let edge_attached = self.is_edge_attached();
+        let item_pitch = self.item_pitch();
+        let item_icon_size = self.item_icon_size();
+        let slots_generation = self.cache.generation();
+        let scroll_offset = self.scroll_offset;
+        if let Some(cached) = self.magnification_focus_cache {
+            if cached.pointer_x == pointer.x
+                && cached.pointer_y == pointer.y
+                && cached.slots_generation == slots_generation
+                && cached.scroll_offset == scroll_offset
+                && cached.position == position
+                && cached.edge_attached == edge_attached
+                && cached.item_pitch == item_pitch
+                && cached.item_icon_size == item_icon_size
+            {
+                self.magnification_focus_rect = cached.focus;
+                return cached.focus;
+            }
         }
 
         let candidates = self.get_element_base_rects();
@@ -1546,6 +1624,17 @@ impl DockContainer {
         }
 
         self.magnification_focus_rect = next_focus;
+        self.magnification_focus_cache = Some(MagnificationFocusCache {
+            pointer_x: pointer.x,
+            pointer_y: pointer.y,
+            slots_generation,
+            scroll_offset,
+            position,
+            edge_attached,
+            item_pitch,
+            item_icon_size,
+            focus: next_focus,
+        });
         next_focus
     }
 
@@ -1595,36 +1684,51 @@ impl DockContainer {
             if base_zone == MagnificationZone::None || base_zone != focus_zone {
                 return 0;
             }
-            let zone_rects = if base_zone == MagnificationZone::Leading {
-                self.get_leading_magnification_rects()
-            } else {
-                self.get_trailing_magnification_rects()
-            };
-            let Some(base_index) = zone_rects
-                .iter()
-                .position(|candidate| equal_rect(candidate, &base_rect))
-            else {
-                return 0;
-            };
             let pointer_axis = if self.is_vertical() { pointer.y } else { pointer.x };
-            let mut scales = Vec::with_capacity(zone_rects.len());
-            for candidate in &zone_rects {
-                let candidate_center = if self.is_vertical() {
+            let pitch = self.item_pitch();
+            let base_icon_size = self.item_icon_size();
+            let vertical = self.is_vertical();
+            let mut base_index: Option<usize> = None;
+            let mut growth_before = 0i32;
+            let mut growth_after = 0i32;
+            let mut current_growth = 0i32;
+            let mut candidate_index = 0usize;
+            let mut visit = |candidate: RECT| {
+                let candidate_center = if vertical {
                     (candidate.top + candidate.bottom) / 2
                 } else {
                     (candidate.left + candidate.right) / 2
                 };
-                scales.push(scale_for_axis_distance(
-                    candidate_center.saturating_sub(pointer_axis) as f32,
-                    self.item_pitch(),
-                ));
+                let growth = growth_for_scale(
+                    scale_for_axis_distance(
+                        candidate_center.saturating_sub(pointer_axis) as f32,
+                        pitch,
+                    ),
+                    base_icon_size,
+                );
+                if base_index.is_none() && equal_rect(&candidate, &base_rect) {
+                    base_index = Some(candidate_index);
+                    current_growth = growth;
+                } else if base_index.is_none() {
+                    growth_before += growth;
+                } else {
+                    growth_after += growth;
+                }
+                candidate_index += 1;
+            };
+            if base_zone == MagnificationZone::Leading {
+                self.visit_leading_magnification_rects(&mut visit);
+            } else {
+                self.visit_trailing_magnification_rects(&mut visit);
             }
-            return packed_axis_shift(
-                &scales,
-                base_index,
-                self.item_icon_size(),
-                base_zone == MagnificationZone::Leading,
-            );
+            if base_index.is_none() {
+                return 0;
+            }
+            return if base_zone == MagnificationZone::Leading {
+                growth_before + current_growth / 2
+            } else {
+                -(growth_after + (current_growth - current_growth / 2))
+            };
         }
         let base_center = if self.is_vertical() {
             (base_rect.top + base_rect.bottom) / 2
@@ -1690,8 +1794,47 @@ impl DockContainer {
         panel
     }
 
+    fn tooltip_text_format(
+        &mut self,
+        factory: &IDWriteFactory,
+        light_theme: bool,
+    ) -> Option<IDWriteTextFormat> {
+        let slot = if light_theme {
+            &mut self.tooltip_text_format_light
+        } else {
+            &mut self.tooltip_text_format_dark
+        };
+        if slot.is_none() {
+            let weight = if light_theme {
+                DWRITE_FONT_WEIGHT_LIGHT
+            } else {
+                DWRITE_FONT_WEIGHT_NORMAL
+            };
+            // SAFETY: plain DWrite format creation.
+            let format = unsafe {
+                factory.CreateTextFormat(
+                    w!("Segoe UI"),
+                    None,
+                    weight,
+                    DWRITE_FONT_STYLE_NORMAL,
+                    DWRITE_FONT_STRETCH_NORMAL,
+                    13.0,
+                    w!("zh-CN"),
+                )
+            }
+            .ok()?;
+            // SAFETY: plain DWrite alignment setters.
+            unsafe {
+                let _ = format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+                let _ = format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            }
+            *slot = Some(format);
+        }
+        slot.clone()
+    }
+
     fn calculate_title_tooltip_bounds(
-        &self,
+        &mut self,
         title: &str,
         hovered_bounds: RECT,
         measurement_format: Option<&IDWriteTextFormat>,
@@ -1709,25 +1852,10 @@ impl DockContainer {
         let format = if let Some(format) = measurement_format {
             format
         } else {
-            let weight = if host.is_light_content_theme() {
-                DWRITE_FONT_WEIGHT_LIGHT
-            } else {
-                DWRITE_FONT_WEIGHT_NORMAL
-            };
-            // SAFETY: plain DWrite format creation.
-            fallback_format = match unsafe {
-                factory.CreateTextFormat(
-                    w!("Segoe UI"),
-                    None,
-                    weight,
-                    DWRITE_FONT_STYLE_NORMAL,
-                    DWRITE_FONT_STRETCH_NORMAL,
-                    13.0,
-                    w!("zh-CN"),
-                )
-            } {
-                Ok(format) => format,
-                Err(_) => return RECT::default(),
+            fallback_format = match self.tooltip_text_format(&factory, host.is_light_content_theme())
+            {
+                Some(format) => format,
+                None => return RECT::default(),
             };
             &fallback_format
         };
@@ -1773,20 +1901,16 @@ impl DockContainer {
         let Some(host) = self.host_ref() else {
             return tooltip;
         };
-        for page in host.grid_pages() {
-            if !pt_in_rect(&page.bounds, dock_center) {
-                continue;
-            }
-            let min_left = page.bounds.left + 6;
-            let max_left = (page.bounds.right - tooltip_width - 6)
-                .max(page.bounds.left + 6);
-            let min_top = page.bounds.top + 6;
-            let max_top = (page.bounds.bottom - tooltip_height - 6).max(page.bounds.top + 6);
+        if let Some(page_bounds) = host.dock_grid_page_bounds_containing(dock_center) {
+            let min_left = page_bounds.left + 6;
+            let max_left = (page_bounds.right - tooltip_width - 6)
+                .max(page_bounds.left + 6);
+            let min_top = page_bounds.top + 6;
+            let max_top = (page_bounds.bottom - tooltip_height - 6).max(page_bounds.top + 6);
             tooltip.left = tooltip.left.clamp(min_left, max_left);
             tooltip.top = tooltip.top.clamp(min_top, max_top);
             tooltip.right = tooltip.left + tooltip_width;
             tooltip.bottom = tooltip.top + tooltip_height;
-            break;
         }
         tooltip
     }
@@ -3316,68 +3440,44 @@ impl DockContainer {
 
         if !hovered_title.is_empty() {
             if let Some(factory) = host.dwrite_factory() {
-                let weight = if light_theme {
-                    DWRITE_FONT_WEIGHT_LIGHT
-                } else {
-                    DWRITE_FONT_WEIGHT_NORMAL
+                let Some(tooltip_format) = self.tooltip_text_format(&factory, light_theme) else {
+                    return;
                 };
-                // SAFETY: plain DWrite format creation.
-                let tooltip_format = unsafe {
-                    factory.CreateTextFormat(
-                        w!("Segoe UI"),
-                        None,
-                        weight,
-                        DWRITE_FONT_STYLE_NORMAL,
-                        DWRITE_FONT_STRETCH_NORMAL,
-                        13.0,
-                        w!("zh-CN"),
-                    )
+                let tooltip = self.get_hovered_title_bounds(pointer);
+                if is_rect_empty_rect(&tooltip) {
+                    return;
                 }
-                .ok();
-                if let Some(tooltip_format) = tooltip_format {
-                    // SAFETY: plain DWrite alignment setters.
-                    unsafe {
-                        let _ = tooltip_format
-                            .SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-                        let _ = tooltip_format
-                            .SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-                    }
-                    let tooltip = self.get_hovered_title_bounds(pointer);
-                    if is_rect_empty_rect(&tooltip) {
-                        return;
-                    }
-                    let title_alpha =
-                        host.resolved_personalization().dock_title_opacity.clamp(0.0, 1.0);
-                    host.draw_d2d_rounded_rectangle(
-                        context,
-                        tooltip,
-                        7.0,
-                        if light_theme {
-                            color(0.94, 0.95, 0.97, 0.94 * title_alpha)
-                        } else {
-                            color(0.06, 0.07, 0.09, 0.94 * title_alpha)
-                        },
-                        if light_theme {
-                            color(0.0, 0.0, 0.0, 0.14 * title_alpha)
-                        } else {
-                            color(1.0, 1.0, 1.0, 0.20 * title_alpha)
-                        },
-                    );
-                    host.draw_d2d_text_ellipsis(
-                        context,
-                        &hovered_title,
-                        tooltip,
-                        Some(&tooltip_format),
-                        if light_theme {
-                            color(0.0, 0.0, 0.0, 0.88 * title_alpha)
-                        } else {
-                            color(1.0, 1.0, 1.0, 0.96 * title_alpha)
-                        },
-                        DWRITE_TEXT_ALIGNMENT_CENTER,
-                        DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-                        true,
-                    );
-                }
+                let title_alpha =
+                    host.resolved_personalization().dock_title_opacity.clamp(0.0, 1.0);
+                host.draw_d2d_rounded_rectangle(
+                    context,
+                    tooltip,
+                    7.0,
+                    if light_theme {
+                        color(0.94, 0.95, 0.97, 0.94 * title_alpha)
+                    } else {
+                        color(0.06, 0.07, 0.09, 0.94 * title_alpha)
+                    },
+                    if light_theme {
+                        color(0.0, 0.0, 0.0, 0.14 * title_alpha)
+                    } else {
+                        color(1.0, 1.0, 1.0, 0.20 * title_alpha)
+                    },
+                );
+                host.draw_d2d_text_ellipsis(
+                    context,
+                    &hovered_title,
+                    tooltip,
+                    Some(&tooltip_format),
+                    if light_theme {
+                        color(0.0, 0.0, 0.0, 0.88 * title_alpha)
+                    } else {
+                        color(1.0, 1.0, 1.0, 0.96 * title_alpha)
+                    },
+                    DWRITE_TEXT_ALIGNMENT_CENTER,
+                    DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                    true,
+                );
             }
         }
     }

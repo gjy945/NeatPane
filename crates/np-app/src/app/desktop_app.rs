@@ -334,6 +334,12 @@ pub struct DesktopApp {
     pub(crate) d2d_context: Option<ID2D1DeviceContext>,
     pub(crate) brush_cache: RefCell<HashMap<u64, ID2D1SolidColorBrush>>,
     pub(crate) brush_cache_context: Cell<usize>,
+    /// Cached uppercased desktop item lookup tables; invalidated on item reload.
+    pub(crate) item_lookup_cache:
+        RefCell<Option<crate::app::app_desktop_reload::DesktopItemLookupCache>>,
+    /// Cached resolved personalization; invalidated when the settings host saves.
+    pub(crate) resolved_personalization_cache:
+        RefCell<Option<crate::personalization::PersonalizationSettings>>,
     pub(crate) acrylic_noise_brush_cache: RefCell<HashMap<usize, ID2D1BitmapBrush1>>,
     pub(crate) rendering_floating_dock: bool,
     pub(crate) floating_dock_source_rect: RECT,
@@ -899,6 +905,8 @@ impl DesktopApp {
             d2d_context: None,
             brush_cache: RefCell::new(HashMap::new()),
             brush_cache_context: Cell::new(0),
+            item_lookup_cache: RefCell::new(None),
+            resolved_personalization_cache: RefCell::new(None),
             acrylic_noise_brush_cache: RefCell::new(HashMap::new()),
             rendering_floating_dock: false,
             floating_dock_source_rect: RECT::default(),

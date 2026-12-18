@@ -175,14 +175,16 @@ impl DesktopApp {
         } else {
             color(0.35, 0.68, 1.0, 1.0)
         };
-        // SAFETY: plain D2D brush creation and fill.
-        if let Ok(brush) =
-            unsafe { context.CreateSolidColorBrush(&brush_color, None) }
-        {
-            // SAFETY: the geometry and brush are valid.
-            unsafe {
-                context.FillGeometry(&geometry_base, &brush, None);
-            }
+        let Ok(target) = context.cast::<ID2D1RenderTarget>() else {
+            return;
+        };
+        self.ensure_brush_cache(&target);
+        let Some(brush) = self.cached_brush(&target, brush_color) else {
+            return;
+        };
+        // SAFETY: the geometry and brush are valid.
+        unsafe {
+            context.FillGeometry(&geometry_base, &brush, None);
         }
     }
 
@@ -520,8 +522,11 @@ impl DesktopApp {
             indicator.blue,
             indicator.alpha,
         );
-        // SAFETY: plain D2D brush creation and fills.
-        let Ok(brush) = (unsafe { context.CreateSolidColorBrush(&brush_color, None) }) else {
+        let Ok(target) = context.cast::<ID2D1RenderTarget>() else {
+            return;
+        };
+        self.ensure_brush_cache(&target);
+        let Some(brush) = self.cached_brush(&target, brush_color) else {
             return;
         };
         if minimized {
