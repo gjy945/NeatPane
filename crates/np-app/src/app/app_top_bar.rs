@@ -6,7 +6,7 @@
 use std::time::Instant;
 
 use windows::core::{Interface, PCWSTR};
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
 use windows::Win32::Graphics::Direct2D::{
     ID2D1Bitmap, ID2D1RenderTarget, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
@@ -28,12 +28,16 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES;
 use windows::Win32::UI::Shell::{SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON};
 use windows::Win32::System::SystemInformation::{GetLocalTime, GetTickCount64};
-use windows::Win32::System::Threading::GetCurrentProcessId;
+use windows::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+};
+use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+use windows::Win32::System::Threading::{GetCurrentProcessId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ};
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, RegisterHotKey, ReleaseCapture, SetCapture, TrackMouseEvent, UnregisterHotKey,
-    MOD_ALT, MOD_CONTROL, MOD_SHIFT, TME_LEAVE, TRACKMOUSEEVENT, VK_F12, VK_LBUTTON,
+    GetAsyncKeyState, GetKeyState, RegisterHotKey, ReleaseCapture, SetCapture, TrackMouseEvent,
+    UnregisterHotKey, MOD_ALT, MOD_CONTROL, MOD_SHIFT, TME_LEAVE, TRACKMOUSEEVENT, VK_LBUTTON, VK_RBUTTON, VK_T,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyWindow, GetClassNameW, GetClientRect,
@@ -43,7 +47,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     MA_NOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE,
     SW_SHOWNOACTIVATE, WM_DESTROY, WM_DPICHANGED, WM_DISPLAYCHANGE, WM_ERASEBKGND,
     WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCCREATE, WM_NCHITTEST,
-    WM_CHAR, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
+    WM_CHAR, WM_KEYDOWN, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows_numerics::Matrix3x2;
@@ -51,7 +55,7 @@ use windows_numerics::Matrix3x2;
 use crate::app::desktop_app::DesktopApp;
 use crate::constants::{
     TOP_BAR_APPBAR_MESSAGE, TOP_BAR_CALENDAR_CLASS_NAME, TOP_BAR_HOTKEY_ID,
-    TOP_BAR_NETWORK_CLASS_NAME, TOP_BAR_REFRESH_INTERVAL_MS, TOP_BAR_REFRESH_MESSAGE,
+    TOP_BAR_LAUNCHER_CLASS_NAME, TOP_BAR_NETWORK_CLASS_NAME, TOP_BAR_REFRESH_INTERVAL_MS, TOP_BAR_REFRESH_MESSAGE,
     TOP_BAR_TIMER_ID, TOP_BAR_TRAY_CLASS_NAME, TOP_BAR_VOLUME_CLASS_NAME,
     TOP_BAR_WINDOW_CLASS_NAME,
 };
@@ -63,11 +67,15 @@ use crate::top_bar::calendar::{
     layout_calendar, month_cells, month_title, next_month, prev_month, CALENDAR_HEIGHT_DIP,
     CALENDAR_WIDTH_DIP, WEEKDAY_LABELS,
 };
-use crate::top_bar::layout::{layout_top_bar, SystemIconKind, TopBarCellKind, TopBarLayout};
+use crate::top_bar::layout::{
+    layout_top_bar, SystemIconKind, TopBarCenterKind, TopBarCellKind, TopBarLayout,
+};
+use crate::top_bar::menu::{show_bar_menu, BarMenuEntry};
 use crate::top_bar::network::{layout_network, NetworkHover, NETWORK_MAX_ROWS};
 use crate::top_bar::tasks;
 use crate::top_bar::volume::{
-    layout_volume, stepped_volume, volume_from_track_x, VOLUME_HEIGHT_DIP, VOLUME_WIDTH_DIP,
+    layout_volume, layout_volume_panel, stepped_volume, volume_from_track_x,
+    volume_panel_height_dip, VOLUME_HEIGHT_DIP, VOLUME_MAX_DEVICES, VOLUME_WIDTH_DIP,
 };
 use crate::top_bar::pinned::PinnedApp;
 use crate::top_bar::backdrop::apply_material_attributes;
@@ -248,7 +256,33 @@ impl DesktopApp {
     }
 
     fn top_bar_load_pinned_apps(&mut self) {
-        let specs = crate::top_bar::pinned::load_pinned_shortcuts();
+        let hidden = &self.top_bar.settings.hidden_pinned;
+        let mut specs: Vec<(String, String)> = crate::top_bar::pinned::load_pinned_shortcuts()
+            .into_iter()
+            .filter(|(_, path)| {
+                if hidden.iter().any(|item| item.eq_ignore_ascii_case(path)) {
+                    return false;
+                }
+                !crate::top_bar::pinned::resolve_shortcut_target(path).is_some_and(|target| {
+                    hidden.iter().any(|item| item.eq_ignore_ascii_case(&target))
+                })
+            })
+            .collect();
+        for exe in &self.top_bar.settings.extra_pinned {
+            let already = specs.iter().any(|(_, path)| {
+                path.eq_ignore_ascii_case(exe)
+                    || crate::top_bar::pinned::resolve_shortcut_target(path)
+                        .is_some_and(|target| target.eq_ignore_ascii_case(exe))
+            });
+            if already || exe.trim().is_empty() {
+                continue;
+            }
+            let name = std::path::Path::new(exe)
+                .file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned())
+                .unwrap_or_else(|| exe.clone());
+            specs.push((name, exe.clone()));
+        }
         let mut apps = Vec::with_capacity(specs.len());
         for (name, path) in specs {
             let target_path = crate::top_bar::pinned::resolve_shortcut_target(&path);
@@ -297,6 +331,10 @@ impl DesktopApp {
             &self.top_bar.settings.item_order,
             !slots.is_empty(),
             slots.len(),
+            crate::top_bar::layout::TopBarCenterKind::from_setting(
+                &self.top_bar.settings.center_mode,
+            ),
+            self.top_bar.settings.clock_show_seconds,
         )
     }
 
@@ -1170,13 +1208,15 @@ impl DesktopApp {
             color(tokens.divider_rgba, 1.0),
             1.0,
         );
-        let layout = layout_volume(
+        let panel = layout_volume_panel(
             width,
             height,
             dpi,
             self.top_bar.volume_display.volume,
             self.top_bar.volume_display.muted,
+            self.top_bar.volume_devices.len(),
         );
+        let layout = panel.slider;
         let Some(formats) = self.top_bar.formats.as_ref() else {
             return;
         };
@@ -1244,6 +1284,94 @@ impl DesktopApp {
             DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
             false,
         );
+        // Output device list.
+        self.draw_d2d_filled_rectangle(
+            target,
+            panel.divider_rect,
+            color(tokens.vertical_divider_rgba, 1.0),
+            transparent,
+        );
+        let row_pad = dip_to_px(10, dpi);
+        if self.top_bar.volume_devices.is_empty() {
+            if let Some(row) = panel.device_rects.first() {
+                self.draw_d2d_text_ellipsis(
+                    target,
+                    "未检测到输出设备",
+                    *row,
+                    Some(&formats.title),
+                    muted_color,
+                    DWRITE_TEXT_ALIGNMENT_LEADING,
+                    DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                    true,
+                );
+            }
+        }
+        for (row, device) in panel
+            .device_rects
+            .iter()
+            .take(VOLUME_MAX_DEVICES)
+            .zip(self.top_bar.volume_devices.iter())
+        {
+            let is_default = !self.top_bar.volume_default_id.is_empty()
+                && device.id.eq_ignore_ascii_case(&self.top_bar.volume_default_id);
+            if is_default {
+                self.draw_d2d_rounded_rectangle_stroke_impl(
+                    target,
+                    *row,
+                    dip_to_px(4, dpi) as f32,
+                    color(tokens.hover_tint_rgba, 1.0),
+                    transparent,
+                    0.0,
+                );
+            }
+            let mut text_rect = RECT {
+                left: row.left + row_pad,
+                right: row.right - row_pad,
+                top: row.top,
+                bottom: row.bottom,
+            };
+            if is_default {
+                let check_w = dip_to_px(18, dpi);
+                let check_rect = RECT {
+                    left: row.right - row_pad - check_w,
+                    right: row.right - row_pad,
+                    top: row.top,
+                    bottom: row.bottom,
+                };
+                self.draw_d2d_text_ellipsis(
+                    target,
+                    "\u{E73E}",
+                    check_rect,
+                    Some(&formats.glyph),
+                    color(tokens.accent_rgba, 0.95),
+                    DWRITE_TEXT_ALIGNMENT_CENTER,
+                    DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                    false,
+                );
+                text_rect.right = check_rect.left - dip_to_px(4, dpi);
+            }
+            self.draw_d2d_text_ellipsis(
+                target,
+                &device.name,
+                text_rect,
+                Some(&formats.value),
+                if is_default { text_color } else { color(tokens.muted_rgba, 0.95) },
+                DWRITE_TEXT_ALIGNMENT_LEADING,
+                DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                true,
+            );
+        }
+        // Footer: system sound settings link.
+        self.draw_d2d_text_ellipsis(
+            target,
+            "声音设置 ›",
+            panel.footer_rect,
+            Some(&formats.title),
+            muted_color,
+            DWRITE_TEXT_ALIGNMENT_TRAILING,
+            DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+            false,
+        );
     }
 
     fn top_bar_volume_position(&mut self) -> bool {
@@ -1253,7 +1381,10 @@ impl DesktopApp {
         }
         let dpi = self.top_bar.dpi.max(96);
         let width = dip_to_px(VOLUME_WIDTH_DIP, dpi);
-        let height = dip_to_px(VOLUME_HEIGHT_DIP, dpi);
+        let height = dip_to_px(
+            volume_panel_height_dip(self.top_bar.volume_devices.len()),
+            dpi,
+        );
         let layout = self.top_bar_layout();
         let anchor = layout
             .system_icons
@@ -1378,6 +1509,8 @@ impl DesktopApp {
                     .and_then(|snapshot| snapshot.volume)
                     .unwrap_or_default()
             });
+        self.top_bar.volume_devices = crate::top_bar::audio::list_output_devices();
+        self.top_bar.volume_default_id = crate::top_bar::audio::default_output_device_id();
         self.top_bar.volume_visible = true;
         if !self.top_bar_volume_position() {
             self.top_bar_volume_hide();
@@ -1489,16 +1622,16 @@ impl DesktopApp {
 
     fn top_bar_volume_apply_point(&mut self, point: POINT) {
         let width = self.top_bar.volume_surface_width.max(1) as i32;
-        let height = self.top_bar.volume_surface_height.max(1) as i32;
         let dpi = self.top_bar.volume_dpi.max(96);
-        let layout = layout_volume(
+        let panel = layout_volume_panel(
             width,
-            height,
+            dip_to_px(VOLUME_HEIGHT_DIP, dpi),
             dpi,
             self.top_bar.volume_display.volume,
             self.top_bar.volume_display.muted,
+            self.top_bar.volume_devices.len(),
         );
-        let volume = volume_from_track_x(layout.track_rect, point.x);
+        let volume = volume_from_track_x(panel.slider.track_rect, point.x);
         self.top_bar_apply_volume(volume, false);
     }
 
@@ -1506,19 +1639,47 @@ impl DesktopApp {
         let width = self.top_bar.volume_surface_width.max(1) as i32;
         let height = self.top_bar.volume_surface_height.max(1) as i32;
         let dpi = self.top_bar.volume_dpi.max(96);
-        let layout = layout_volume(
+        let panel = layout_volume_panel(
             width,
             height,
             dpi,
             self.top_bar.volume_display.volume,
             self.top_bar.volume_display.muted,
+            self.top_bar.volume_devices.len(),
         );
+        let layout = panel.slider;
         if point_in_rect(&layout.mute_rect, point) {
             self.top_bar_volume_toggle_mute();
         } else if point_in_rect(&layout.track_rect, point)
             || point_in_rect(&layout.knob_rect, point)
         {
             self.top_bar_volume_apply_point(point);
+        } else if point_in_rect(&panel.footer_rect, point) {
+            let hwnd = self.top_bar.hwnd;
+            let _ = crate::shell_launch::open_shell_path(hwnd, "ms-settings:sound");
+            self.top_bar_volume_hide();
+        } else if let Some(index) = panel
+            .device_rects
+            .iter()
+            .position(|row| point_in_rect(row, point))
+        {
+            if let Some(device) = self.top_bar.volume_devices.get(index).cloned() {
+                if let Err(error) =
+                    crate::top_bar::audio::set_default_output_device(&device.id)
+                {
+                    write_diagnostic_log_entry(
+                        &format!("TopBar switch output device failed: {error}"),
+                        DiagnosticLogLevel::Warning,
+                    );
+                } else {
+                    self.top_bar.volume_default_id = device.id.clone();
+                    self.top_bar.volume_display =
+                        crate::telemetry::providers::volume::read_default_volume()
+                            .unwrap_or(self.top_bar.volume_display);
+                    self.top_bar.volume_ui_until_ms = unsafe { GetTickCount64() } + 1500;
+                    let _ = self.render_top_bar_volume_frame();
+                }
+            }
         }
     }
 
@@ -1547,11 +1708,10 @@ impl DesktopApp {
             WM_LBUTTONDOWN => {
                 let point = client_point_from_lparam(lparam);
                 let width = self.top_bar.volume_surface_width.max(1) as i32;
-                let height = self.top_bar.volume_surface_height.max(1) as i32;
                 let dpi = self.top_bar.volume_dpi.max(96);
                 let layout = layout_volume(
                     width,
-                    height,
+                    dip_to_px(VOLUME_HEIGHT_DIP, dpi),
                     dpi,
                     self.top_bar.volume_display.volume,
                     self.top_bar.volume_display.muted,
@@ -3496,6 +3656,25 @@ impl DesktopApp {
             new.taskbar_mode = TASKBAR_MODE_RESERVE.to_owned();
             new.save();
         }
+        self.apply_top_bar_settings(new);
+    }
+
+    /// Persists and applies a settings change made from bar context menus.
+    fn top_bar_mutate_settings(&mut self, mutate: impl FnOnce(&mut crate::top_bar::settings::TopBarSettings)) {
+        let mut next = self.top_bar.settings.clone();
+        mutate(&mut next);
+        next.normalize();
+        if next.enabled && next.taskbar_mode == TASKBAR_MODE_RESTORE {
+            next.taskbar_mode = TASKBAR_MODE_RESERVE.to_owned();
+        }
+        if next.taskbar_mode == TASKBAR_MODE_RESTORE {
+            next.enabled = false;
+        }
+        next.save();
+        self.apply_top_bar_settings(next);
+    }
+
+    fn apply_top_bar_settings(&mut self, new: crate::top_bar::settings::TopBarSettings) {
         let old = self.top_bar.settings.clone();
         if new == old {
             return;
@@ -3526,7 +3705,11 @@ impl DesktopApp {
         let providers_changed = new.providers != old.providers;
         let theme_changed = new.theme != old.theme;
         let layout_changed = new.show_pinned_apps != old.show_pinned_apps
-            || new.item_order != old.item_order;
+            || new.item_order != old.item_order
+            || new.center_mode != old.center_mode
+            || new.clock_show_seconds != old.clock_show_seconds;
+        let pinned_changed =
+            new.extra_pinned != old.extra_pinned || new.hidden_pinned != old.hidden_pinned;
         self.top_bar.settings = new;
         if hotkey_changed {
             if self.top_bar.settings.emergency_hotkey {
@@ -3546,6 +3729,10 @@ impl DesktopApp {
         }
         if monitor_changed || height_changed || taskbar_changed {
             let _ = self.top_bar_reposition();
+        }
+        if pinned_changed {
+            self.top_bar_load_pinned_apps();
+            self.refresh_top_bar_hit_rects();
         }
         if layout_changed {
             self.refresh_top_bar_hit_rects();
@@ -3577,13 +3764,13 @@ impl DesktopApp {
                 Some(target),
                 TOP_BAR_HOTKEY_ID,
                 MOD_CONTROL | MOD_ALT | MOD_SHIFT,
-                VK_F12.0 as u32,
+                VK_T.0 as u32,
             )
         };
         if result.is_ok() {
             self.top_bar.hotkey_registered = true;
             write_diagnostic_log_entry(
-                "TopBar emergency hotkey registered (Ctrl+Alt+Shift+F12)",
+                "TopBar emergency hotkey registered (Ctrl+Alt+Shift+T)",
                 DiagnosticLogLevel::Info,
             );
         } else {
@@ -3738,6 +3925,7 @@ impl DesktopApp {
         self.top_bar_volume_shutdown();
         self.top_bar_tray_shutdown();
         self.top_bar_network_shutdown();
+        self.top_bar_launcher_shutdown();
         self.top_bar.backdrop.reset();
         self.top_bar.backdrop_available = false;
         self.top_bar.surface = None;
@@ -3840,6 +4028,10 @@ impl DesktopApp {
             if window_valid(network_hwnd) {
                 apply_material_attributes(network_hwnd, tokens.light);
             }
+            let launcher_hwnd = self.top_bar.launcher_hwnd;
+            if window_valid(launcher_hwnd) {
+                apply_material_attributes(launcher_hwnd, tokens.light);
+            }
             self.top_bar.last_material_light = Some(tokens.light);
         }
         if changed && self.top_bar.calendar_visible {
@@ -3853,6 +4045,9 @@ impl DesktopApp {
         }
         if changed && self.top_bar.network_visible {
             let _ = self.render_top_bar_network_frame();
+        }
+        if changed && self.top_bar.launcher_visible {
+            let _ = self.render_top_bar_launcher_frame();
         }
         changed
     }
@@ -4001,6 +4196,10 @@ impl DesktopApp {
         if self.top_bar.network_visible {
             let _ = self.top_bar_network_position();
             let _ = self.render_top_bar_network_frame();
+        }
+        if self.top_bar.launcher_visible {
+            let _ = self.top_bar_launcher_position();
+            let _ = self.render_top_bar_launcher_frame();
         }
         rect_changed || old_dpi != effective_dpi
     }
@@ -4230,7 +4429,7 @@ impl DesktopApp {
             right: bar.right,
             bottom: bar.bottom,
         };
-        self.draw_d2d_filled_rectangle(target, divider, color(tokens.divider_rgba, 1.0), transparent);
+        self.draw_d2d_filled_rectangle(target, divider, color(tokens.vertical_divider_rgba, 1.0), transparent);
 
         let layout = self.top_bar_layout();
         let Some(formats) = self.top_bar.formats.as_ref() else {
@@ -4322,42 +4521,31 @@ impl DesktopApp {
             }
         }
 
-        // Left: 24x24 launcher button with a 16x16 icon (opens NeatPane settings).
+        // Left: 24x24 launcher button with a monochrome 16x16 vector icon
+        // (same ink color and line weight as the system glyphs, no colored
+        // rounded background).
         let launch_icon = layout.launcher_icon_rect;
-        self.draw_d2d_rounded_rectangle_stroke_impl(
-            target,
-            launch_icon,
-            dip_to_px(4, dpi) as f32,
-            color(tokens.accent_rgba, 0.96),
-            transparent,
-            0.0,
-        );
-        let dot = dip_to_px(3, dpi).max(2);
-        let gap = dip_to_px(2, dpi).max(1);
-        let center_x = launch_icon.left + (launch_icon.right - launch_icon.left - (dot * 2 + gap)) / 2;
-        let center_y = launch_icon.top + (launch_icon.bottom - launch_icon.top - (dot * 2 + gap)) / 2;
-        let dot_color = D2D1_COLOR_F {
-            r: 0.98,
-            g: 0.99,
-            b: 1.0,
-            a: 0.96,
-        };
+        let stroke_w = (dip_to_px(2, dpi) as f32) * 0.75;
+        let cell_gap = dip_to_px(2, dpi).max(1);
+        let pane_w = (launch_icon.right - launch_icon.left - cell_gap) / 2;
+        let pane_h = (launch_icon.bottom - launch_icon.top - cell_gap) / 2;
+        let pane_radius = dip_to_px(1, dpi) as f32;
         for row in 0..2 {
             for col in 0..2 {
-                let left = center_x + col * (dot + gap);
-                let top = center_y + row * (dot + gap);
+                let left = launch_icon.left + col * (pane_w + cell_gap);
+                let top = launch_icon.top + row * (pane_h + cell_gap);
                 self.draw_d2d_rounded_rectangle_stroke_impl(
                     target,
                     RECT {
                         left,
                         top,
-                        right: left + dot,
-                        bottom: top + dot,
+                        right: left + pane_w,
+                        bottom: top + pane_h,
                     },
-                    (dot as f32) * 0.32,
-                    dot_color,
+                    pane_radius,
                     transparent,
-                    0.0,
+                    icon_color,
+                    stroke_w,
                 );
             }
         }
@@ -4366,23 +4554,26 @@ impl DesktopApp {
         self.draw_d2d_filled_rectangle(
             target,
             layout.left_divider_rect,
-            color(tokens.divider_rgba, 1.0),
+            color(tokens.vertical_divider_rgba, 1.0),
             transparent,
         );
 
         // Left: running app groups first, then pinned apps that are not
-        // running. 22x22 slots with 16 DIP icons and a 2 DIP active indicator.
+        // running. 24x24 slots with 16 DIP icons, 4x2 running dot and 12x2
+        // active bar at the slot bottom center.
         let icon_size = dip_to_px(16, dpi).max(8);
         let indicator_h = dip_to_px(2, dpi).max(2);
-        let indicator_w = dip_to_px(10, dpi).max(6);
+        let active_w = dip_to_px(12, dpi).max(8);
+        let dot_w = dip_to_px(4, dpi).max(2);
         let slots = self.top_bar_app_slots();
         for (slot, rect) in slots.iter().zip(layout.app_rects.iter()) {
-            let (bitmap, active) = match slot {
+            let (bitmap, running, active) = match slot {
                 TopBarAppSlot::Pinned(index) => (
                     self.top_bar
                         .pinned_apps
                         .get(*index)
                         .and_then(|app| app.icon.as_ref()),
+                    false,
                     false,
                 ),
                 TopBarAppSlot::Running(index) => (
@@ -4391,6 +4582,7 @@ impl DesktopApp {
                         .get(*index)
                         .and_then(|group| self.top_bar.task_icons.get(&group.key))
                         .and_then(|icon| icon.as_ref()),
+                    true,
                     self.top_bar
                         .task_groups
                         .get(*index)
@@ -4434,17 +4626,32 @@ impl DesktopApp {
                 );
             }
             if active {
-                let x = rect.left + (rect.right - rect.left - indicator_w) / 2;
+                let x = rect.left + (rect.right - rect.left - active_w) / 2;
                 self.draw_d2d_rounded_rectangle_stroke_impl(
                     target,
                     RECT {
                         left: x,
                         top: rect.bottom - indicator_h,
-                        right: x + indicator_w,
+                        right: x + active_w,
                         bottom: rect.bottom,
                     },
                     indicator_h as f32 / 2.0,
                     color(tokens.accent_rgba, 0.92),
+                    transparent,
+                    0.0,
+                );
+            } else if running {
+                let x = rect.left + (rect.right - rect.left - dot_w) / 2;
+                self.draw_d2d_rounded_rectangle_stroke_impl(
+                    target,
+                    RECT {
+                        left: x,
+                        top: rect.bottom - indicator_h,
+                        right: x + dot_w,
+                        bottom: rect.bottom,
+                    },
+                    indicator_h as f32 / 2.0,
+                    color(tokens.muted_rgba, 0.85),
                     transparent,
                     0.0,
                 );
@@ -4463,12 +4670,38 @@ impl DesktopApp {
             );
         }
 
-        // Center: single-line weekday/date/time only (no window/media title).
+        // Center: blank by default; optional active window title or centered
+        // date/time (which hides the right-hand clock).
+        let center_kind = TopBarCenterKind::from_setting(&self.top_bar.settings.center_mode);
         if let Some(center_rect) = layout.center_text_rect {
-            if !center_text.is_empty() {
+            let clock_text = match snapshot.clock.as_ref() {
+                Some(clock) => {
+                    let time = if self.top_bar.settings.clock_show_seconds {
+                        clock.time_seconds_text.as_str()
+                    } else {
+                        clock.time_text.as_str()
+                    };
+                    if clock.center_text.is_empty() {
+                        time.to_string()
+                    } else {
+                        format!("{}  {}", clock.center_text, time)
+                    }
+                }
+                None => format!("{center_text}  {time_text}"),
+            };
+            let text = match center_kind {
+                TopBarCenterKind::None => String::new(),
+                TopBarCenterKind::Clock => clock_text,
+                TopBarCenterKind::ActiveWindow => snapshot
+                    .active_window
+                    .as_ref()
+                    .map(|sample| sample.title.trim().to_string())
+                    .unwrap_or_default(),
+            };
+            if !text.is_empty() {
                 self.draw_d2d_text_ellipsis(
                     target,
-                    &center_text,
+                    &text,
                     center_rect,
                     Some(&formats.center),
                     color(tokens.text_rgba, 0.88),
@@ -4525,7 +4758,7 @@ impl DesktopApp {
 
         // Right: divider between telemetry and system status (1x14, 10 DIP gaps).
         if let Some(divider) = layout.divider_after_telemetry {
-            self.draw_d2d_filled_rectangle(target, divider, color(tokens.divider_rgba, 1.0), transparent);
+            self.draw_d2d_filled_rectangle(target, divider, color(tokens.vertical_divider_rgba, 1.0), transparent);
         }
 
         // Right: system status group (tray / volume / network 18x18, IME 22x18).
@@ -4572,14 +4805,7 @@ impl DesktopApp {
                     );
                 }
                 SystemIconKind::Ime => {
-                    self.draw_d2d_rounded_rectangle_stroke_impl(
-                        target,
-                        icon.rect,
-                        dip_to_px(4, dpi) as f32,
-                        color(tokens.hover_tint_rgba, 0.85),
-                        transparent,
-                        0.0,
-                    );
+                    // Plain text 中/EN — no solid pill background.
                     self.draw_d2d_text_ellipsis(
                         target,
                         &ime_text,
@@ -4596,15 +4822,26 @@ impl DesktopApp {
 
         // Right: divider before the clock group (1x14, 10 DIP gaps).
         if let Some(divider) = layout.divider_after_status {
-            self.draw_d2d_filled_rectangle(target, divider, color(tokens.divider_rgba, 1.0), transparent);
+            self.draw_d2d_filled_rectangle(target, divider, color(tokens.vertical_divider_rgba, 1.0), transparent);
         }
 
         // Right: clock group — 12 px SemiBold time, 6 DIP gap, 11 px date.
         if layout.clock_rect.is_some() {
             let value_color = if clock_placeholder { muted_color } else { text_color };
+            let time_display = snapshot
+                .clock
+                .as_ref()
+                .map(|clock| {
+                    if self.top_bar.settings.clock_show_seconds {
+                        clock.time_seconds_text.as_str()
+                    } else {
+                        clock.time_text.as_str()
+                    }
+                })
+                .unwrap_or(time_text.as_str());
             self.draw_d2d_text_ellipsis(
                 target,
-                &time_text,
+                time_display,
                 layout.clock_time_rect,
                 Some(&formats.time),
                 value_color,
@@ -4638,6 +4875,7 @@ impl DesktopApp {
         self.top_bar_volume_tick();
         self.top_bar_tray_tick();
         self.top_bar_network_tick();
+        self.top_bar_launcher_tick();
         let mut dirty = self.top_bar_refresh_theme(false);
         if self.ensure_top_bar_formats() {
             dirty = true;
@@ -4670,7 +4908,7 @@ impl DesktopApp {
                 }
             }
         }
-        let signature = top_bar_signature(&snapshot, self.top_bar.tokens.light);
+        let signature = top_bar_signature(&snapshot, self.top_bar.tokens.light, self.top_bar.settings.clock_show_seconds);
         if signature != self.top_bar.last_signature {
             self.top_bar.last_signature = signature;
             dirty = true;
@@ -4950,6 +5188,1580 @@ impl DesktopApp {
         true
     }
 
+    fn top_bar_slot_label(&self, slot: TopBarAppSlot) -> String {
+        match slot {
+            TopBarAppSlot::Pinned(index) => self
+                .top_bar
+                .pinned_apps
+                .get(index)
+                .map(|app| app.name.clone())
+                .unwrap_or_default(),
+            TopBarAppSlot::Running(index) => self
+                .top_bar
+                .task_groups
+                .get(index)
+                .map(|group| {
+                    let title = if group.title.is_empty() {
+                        group.key.clone()
+                    } else {
+                        group.title.clone()
+                    };
+                    if title.chars().count() > 36 {
+                        format!("{}…", title.chars().take(35).collect::<String>())
+                    } else {
+                        title
+                    }
+                })
+                .unwrap_or_default(),
+        }
+    }
+
+    fn top_bar_is_pinned_path(&self, path: &str) -> bool {
+        self.top_bar.settings.extra_pinned.iter().any(|item| item.eq_ignore_ascii_case(path))
+            || self.top_bar.pinned_apps.iter().any(|app| {
+                app.path.eq_ignore_ascii_case(path)
+                    || app
+                        .target_path
+                        .as_ref()
+                        .is_some_and(|target| target.eq_ignore_ascii_case(path))
+            })
+    }
+
+    fn top_bar_open_new_instance(&mut self, slot: TopBarAppSlot) {
+        let hwnd = self.top_bar.hwnd;
+        let path = match slot {
+            TopBarAppSlot::Pinned(index) => self
+                .top_bar
+                .pinned_apps
+                .get(index)
+                .map(|app| app.path.clone())
+                .unwrap_or_default(),
+            TopBarAppSlot::Running(index) => self
+                .top_bar
+                .task_groups
+                .get(index)
+                .map(|group| group.exe_path.clone())
+                .unwrap_or_default(),
+        };
+        if !path.is_empty() {
+            let _ = crate::shell_launch::open_shell_path(hwnd, &path);
+        }
+    }
+
+    fn top_bar_pin_slot(&mut self, slot: TopBarAppSlot) {
+        if let TopBarAppSlot::Running(index) = slot {
+            if let Some(group) = self.top_bar.task_groups.get(index) {
+                let path = group.exe_path.clone();
+                if !path.is_empty() {
+                    self.top_bar_mutate_settings(|settings| {
+                        if !settings
+                            .extra_pinned
+                            .iter()
+                            .any(|item| item.eq_ignore_ascii_case(&path))
+                        {
+                            settings.extra_pinned.push(path);
+                        }
+                    });
+                }
+            }
+        }
+    }
+
+    fn top_bar_unpin_slot(&mut self, slot: TopBarAppSlot) {
+        match slot {
+            TopBarAppSlot::Pinned(index) => {
+                let Some(app) = self.top_bar.pinned_apps.get(index) else {
+                    return;
+                };
+                let path = app.path.clone();
+                let target = app.target_path.clone().unwrap_or_default();
+                self.top_bar_mutate_settings(|settings| {
+                    settings
+                        .extra_pinned
+                        .retain(|item| !item.eq_ignore_ascii_case(&path));
+                    if !settings.extra_pinned.iter().any(|item| item.eq_ignore_ascii_case(&target)) {
+                        settings.extra_pinned.retain(|item| {
+                            !(!target.is_empty() && item.eq_ignore_ascii_case(&target))
+                        });
+                    }
+                    if !settings.hidden_pinned.iter().any(|item| item.eq_ignore_ascii_case(&path)) {
+                        settings.hidden_pinned.push(path.clone());
+                    }
+                });
+            }
+            TopBarAppSlot::Running(index) => {
+                if let Some(group) = self.top_bar.task_groups.get(index) {
+                    let path = group.exe_path.clone();
+                    self.top_bar_mutate_settings(|settings| {
+                        settings.extra_pinned.retain(|item| !item.eq_ignore_ascii_case(&path));
+                        settings.hidden_pinned.push(path);
+                    });
+                }
+            }
+        }
+    }
+
+    /// Right-click menu on an app strip slot (and the overflow list).
+    fn top_bar_show_app_menu(&mut self, screen_point: POINT, slot: TopBarAppSlot) {
+        let running = matches!(slot, TopBarAppSlot::Running(_));
+        let pinned = self.top_bar_is_pinned_path(&match slot {
+            TopBarAppSlot::Pinned(index) => self
+                .top_bar
+                .pinned_apps
+                .get(index)
+                .map(|app| app.path.clone())
+                .unwrap_or_default(),
+            TopBarAppSlot::Running(index) => self
+                .top_bar
+                .task_groups
+                .get(index)
+                .map(|group| group.exe_path.clone())
+                .unwrap_or_default(),
+        });
+        let mut entries = Vec::new();
+        if running {
+            entries.push(BarMenuEntry::item(1, "切换 / 还原"));
+        } else {
+            entries.push(BarMenuEntry::item(8, "打开"));
+        }
+        entries.push(BarMenuEntry::item(2, "新建窗口"));
+        entries.push(BarMenuEntry::separator());
+        if pinned {
+            entries.push(BarMenuEntry::item(4, "取消固定"));
+        } else if running {
+            entries.push(BarMenuEntry::item(3, "固定到顶栏"));
+        }
+        if running {
+            entries.push(BarMenuEntry::separator());
+            entries.push(BarMenuEntry::item(5, "最小化全部"));
+            entries.push(BarMenuEntry::item(6, "关闭窗口"));
+            entries.push(BarMenuEntry::item(7, "关闭所有窗口"));
+        }
+        let hwnd = self.top_bar.hwnd;
+        let command = show_bar_menu(hwnd, screen_point, &entries);
+        match command {
+            1 => {
+                if let TopBarAppSlot::Running(index) = slot {
+                    if let Some(group) = self.top_bar.task_groups.get(index) {
+                        tasks::activate_task_window(group.primary_window());
+                        self.top_bar_refresh_tasks();
+                    }
+                }
+            }
+            2 => self.top_bar_open_new_instance(slot),
+            3 => self.top_bar_pin_slot(slot),
+            4 => self.top_bar_unpin_slot(slot),
+            5 => {
+                if let TopBarAppSlot::Running(index) = slot {
+                    let windows = self
+                        .top_bar
+                        .task_groups
+                        .get(index)
+                        .map(|group| group.windows.clone())
+                        .unwrap_or_default();
+                    for window in windows {
+                        let _ = crate::app::dock_platform_helpers::request_dock_window_minimize(window);
+                    }
+                    self.top_bar_refresh_tasks();
+                }
+            }
+            6 => {
+                if let TopBarAppSlot::Running(index) = slot {
+                    if let Some(group) = self.top_bar.task_groups.get(index) {
+                        let _ = tasks::close_task_window(group.primary_window());
+                        self.top_bar_refresh_tasks();
+                    }
+                }
+            }
+            7 => {
+                if let TopBarAppSlot::Running(index) = slot {
+                    let windows = self
+                        .top_bar
+                        .task_groups
+                        .get(index)
+                        .map(|group| group.windows.clone())
+                        .unwrap_or_default();
+                    for window in windows {
+                        let _ = tasks::close_task_window(window);
+                    }
+                    self.top_bar_refresh_tasks();
+                }
+            }
+            8 => {
+                if let TopBarAppSlot::Pinned(index) = slot {
+                    if let Some(app) = self.top_bar.pinned_apps.get(index) {
+                        let path = app.path.clone();
+                        let _ = crate::shell_launch::open_shell_path(hwnd, &path);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(crate) unsafe extern "system" fn top_bar_launcher_wnd_proc(
+        hwnd: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        let app = if message == WM_NCCREATE {
+            let create =
+                lparam.0 as *const windows::Win32::UI::WindowsAndMessaging::CREATESTRUCTW;
+            let app = if let Some(create) = create.as_ref() {
+                create.lpCreateParams as *mut Self
+            } else {
+                std::ptr::null_mut()
+            };
+            // SAFETY: the create structure carries the app pointer.
+            unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, app as isize) };
+            app
+        } else {
+            // SAFETY: plain user-data lookup.
+            unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut Self }
+        };
+        if let Some(app) = unsafe { app.as_mut() } {
+            return unsafe { app.handle_top_bar_launcher_message(hwnd, message, wparam, lparam) };
+        }
+        // SAFETY: default handling before the app pointer exists.
+        unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+    }
+
+    fn top_bar_launcher_visible_count(&self) -> usize {
+        self.top_bar
+            .launcher_results
+            .len()
+            .saturating_sub(self.top_bar.launcher_scroll)
+            .min(crate::top_bar::launcher::LAUNCHER_MAX_ROWS)
+    }
+
+    fn top_bar_launcher_apply_filter(&mut self) {
+        let results = crate::top_bar::launcher::filter_launcher_entries(
+            &self.top_bar.launcher_entries,
+            &self.top_bar.launcher_query,
+        );
+        self.top_bar.launcher_results = results;
+        self.top_bar.launcher_selected = 0;
+        self.top_bar.launcher_scroll = 0;
+    }
+
+    fn top_bar_launcher_scan_start_menu() -> Vec<(String, String)> {
+        fn visit(dir: &std::path::Path, depth: u32, out: &mut Vec<(String, String)>) {
+            if depth > 3 || out.len() >= 240 {
+                return;
+            }
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                return;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    visit(&path, depth + 1, out);
+                } else if path
+                    .extension()
+                    .is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("lnk"))
+                {
+                    let name = path
+                        .file_stem()
+                        .map(|stem| stem.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    if !name.is_empty() {
+                        out.push((name, path.to_string_lossy().into_owned()));
+                    }
+                }
+            }
+        }
+        let mut out = Vec::new();
+        if let Some(appdata) = std::env::var_os("APPDATA") {
+            visit(
+                &std::path::Path::new(&appdata)
+                    .join("Microsoft")
+                    .join("Windows")
+                    .join("Start Menu")
+                    .join("Programs"),
+                0,
+                &mut out,
+            );
+        }
+        if let Some(programdata) = std::env::var_os("PROGRAMDATA") {
+            visit(
+                &std::path::Path::new(&programdata)
+                    .join("Microsoft")
+                    .join("Windows")
+                    .join("Start Menu")
+                    .join("Programs"),
+                0,
+                &mut out,
+            );
+        }
+        out.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+        out.truncate(240);
+        out
+    }
+
+    fn top_bar_launcher_build_entries(&mut self) {
+        use crate::top_bar::launcher::{command_entries, LauncherAction, LauncherEntry, LauncherKind};
+        let mut entries: Vec<LauncherEntry> = Vec::new();
+        let mut seen_keys: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut push = |entry: LauncherEntry, entries: &mut Vec<LauncherEntry>| {
+            let key = entry.icon_key();
+            if seen_keys.insert(key) {
+                entries.push(entry);
+            }
+        };
+        // Recent launches first.
+        for path in self.top_bar.launcher_recent.clone() {
+            if !std::path::Path::new(&path).exists() {
+                continue;
+            }
+            let name = std::path::Path::new(&path)
+                .file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.clone());
+            push(
+                LauncherEntry {
+                    title: name,
+                    subtitle: "最近使用".to_string(),
+                    kind: LauncherKind::Recent,
+                    action: LauncherAction::Launch(path),
+                },
+                &mut entries,
+            );
+        }
+        // Pinned apps.
+        for app in &self.top_bar.pinned_apps {
+            push(
+                LauncherEntry {
+                    title: app.name.clone(),
+                    subtitle: app
+                        .target_path
+                        .clone()
+                        .unwrap_or_else(|| app.path.clone()),
+                    kind: LauncherKind::App,
+                    action: LauncherAction::Launch(app.path.clone()),
+                },
+                &mut entries,
+            );
+        }
+        // Running window groups come next.
+        for group in &self.top_bar.task_groups {
+            let title = if group.title.is_empty() {
+                group.key.clone()
+            } else {
+                group.title.clone()
+            };
+            push(
+                LauncherEntry {
+                    title,
+                    subtitle: group.exe_path.clone(),
+                    kind: LauncherKind::App,
+                    action: LauncherAction::Activate {
+                        exe_path: group.exe_path.clone(),
+                        title: group.title.clone(),
+                    },
+                },
+                &mut entries,
+            );
+        }
+        // Quick commands & power actions shown right after the pinned/running apps.
+        for entry in command_entries() {
+            push(entry, &mut entries);
+        }
+        // Installed Start Menu shortcuts.
+        for (name, path) in Self::top_bar_launcher_scan_start_menu() {
+            push(
+                LauncherEntry {
+                    title: name,
+                    subtitle: path.clone(),
+                    kind: LauncherKind::App,
+                    action: LauncherAction::Launch(path),
+                },
+                &mut entries,
+            );
+        }
+        // Preload a bounded set of icons so opening stays snappy.
+        let mut icons: std::collections::HashMap<String, Option<ID2D1Bitmap>> =
+            std::collections::HashMap::new();
+        for entry in entries.iter().take(64) {
+            let key = entry.icon_key();
+            if icons.contains_key(&key) {
+                continue;
+            }
+            let icon = match &entry.action {
+                LauncherAction::Launch(path) => {
+                    let from_pinned = self
+                        .top_bar
+                        .pinned_apps
+                        .iter()
+                        .find(|app| app.path.eq_ignore_ascii_case(path))
+                        .and_then(|app| app.icon.clone());
+                    from_pinned.or_else(|| {
+                        let target = crate::top_bar::pinned::resolve_shortcut_target(path)
+                            .unwrap_or_else(|| path.clone());
+                        self.top_bar_load_icon_bitmap(&target)
+                    })
+                }
+                LauncherAction::Activate { exe_path, .. } => self
+                    .top_bar
+                    .task_groups
+                    .iter()
+                    .find(|group| group.exe_path.eq_ignore_ascii_case(exe_path))
+                    .and_then(|group| self.top_bar.task_icons.get(&group.key).cloned())
+                    .flatten(),
+                _ => None,
+            };
+            icons.insert(key, icon);
+        }
+        self.top_bar.launcher_icons = icons;
+        self.top_bar.launcher_entries = entries;
+        self.top_bar_launcher_apply_filter();
+    }
+
+    fn top_bar_launcher_icon_for(&self, entry: &crate::top_bar::launcher::LauncherEntry) -> Option<ID2D1Bitmap> {
+        self.top_bar
+            .launcher_icons
+            .get(&entry.icon_key())
+            .cloned()
+            .flatten()
+    }
+
+    fn top_bar_launcher_ensure_surface(&mut self) -> bool {
+        let hwnd = self.top_bar.launcher_hwnd;
+        if !window_valid(hwnd) {
+            return false;
+        }
+        let mut client = RECT::default();
+        // SAFETY: `client` is writable.
+        if unsafe { GetClientRect(hwnd, &mut client) }.is_err() {
+            return false;
+        }
+        let width = (client.right - client.left).max(1) as u32;
+        let height = (client.bottom - client.top).max(1) as u32;
+        if self.top_bar.launcher_surface.is_some()
+            && self.top_bar.launcher_surface_width == width
+            && self.top_bar.launcher_surface_height == height
+        {
+            return true;
+        }
+        let Some(device) = self.dcomp_device.clone() else {
+            return false;
+        };
+        if self.top_bar.launcher_target.is_none() {
+            // SAFETY: creates the composition target for the launcher.
+            let Ok(target) = (unsafe { device.CreateTargetForHwnd(hwnd, false) }) else {
+                return false;
+            };
+            // SAFETY: creates a root visual.
+            let Ok(visual) = (unsafe { device.CreateVisual() }) else {
+                return false;
+            };
+            // SAFETY: sets the root visual on the live target.
+            if unsafe { target.SetRoot(&visual) }.is_err() {
+                return false;
+            }
+            self.top_bar.launcher_target = Some(target);
+            self.top_bar.launcher_visual = Some(visual);
+        }
+        // SAFETY: creates the premultiplied composition surface.
+        let Ok(surface) = (unsafe {
+            device.CreateSurface(
+                width,
+                height,
+                DXGI_FORMAT_B8G8R8A8_UNORM,
+                DXGI_ALPHA_MODE_PREMULTIPLIED,
+            )
+        }) else {
+            return false;
+        };
+        let Some(visual) = self.top_bar.launcher_visual.as_ref() else {
+            return false;
+        };
+        // SAFETY: binds the surface to the launcher visual.
+        if unsafe { visual.SetContent(&surface) }.is_err() {
+            return false;
+        }
+        self.top_bar.launcher_surface = Some(surface);
+        self.top_bar.launcher_surface_width = width;
+        self.top_bar.launcher_surface_height = height;
+        // SAFETY: commits the live composition device.
+        let _ = unsafe { self.commit_composition_frame() };
+        true
+    }
+
+    fn render_top_bar_launcher_frame(&mut self) -> bool {
+        let _ = self.ensure_top_bar_formats();
+        if !self.top_bar_launcher_ensure_surface() {
+            return false;
+        }
+        let Some(surface) = self.top_bar.launcher_surface.clone() else {
+            return false;
+        };
+        let width = self.top_bar.launcher_surface_width as i32;
+        let height = self.top_bar.launcher_surface_height as i32;
+        let dpi = self.top_bar.launcher_dpi.max(96);
+        if self.top_bar.launcher_backdrop.is_available() {
+            let blur = (self.top_bar.tokens.blur_radius * dpi as f32 / 96.0).clamp(8.0, 48.0);
+            let frame = RECT {
+                left: 0,
+                top: 0,
+                right: width,
+                bottom: height,
+            };
+            let backdrop = &mut self.top_bar.launcher_backdrop;
+            backdrop.begin_frame(true);
+            backdrop.add_panel(frame, dip_to_px(8, dpi) as f32, blur);
+            backdrop.end_frame(true);
+        }
+        let mut update_offset = POINT::default();
+        // SAFETY: draws into the live composition surface.
+        let context: windows::Win32::Graphics::Direct2D::ID2D1DeviceContext =
+            match unsafe { surface.BeginDraw(None, &mut update_offset) } {
+                Ok(context) => context,
+                Err(_) => return false,
+            };
+        let result = (|| -> windows::core::Result<()> {
+            // SAFETY: configuring the draw context for physical pixels.
+            unsafe {
+                context.SetDpi(96.0, 96.0);
+                context.SetUnitMode(D2D1_UNIT_MODE_PIXELS);
+                context.SetTransform(&Matrix3x2::translation(
+                    update_offset.x as f32,
+                    update_offset.y as f32,
+                ));
+                context.SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                context.Clear(Some(&D2D1_COLOR_F {
+                    r: 0.0,
+                    g: 0.0,
+                    b: 0.0,
+                    a: 0.0,
+                }));
+            }
+            let target: ID2D1RenderTarget = context.cast()?;
+            self.draw_top_bar_launcher_content(&target, width, height, dpi);
+            // SAFETY: restores identity before ending the draw.
+            unsafe {
+                context.SetTransform(&Matrix3x2::identity());
+            }
+            Ok(())
+        })();
+        if result.is_err() {
+            // SAFETY: always balance BeginDraw.
+            let _ = unsafe { surface.EndDraw() };
+            return false;
+        }
+        // SAFETY: ends the composition draw.
+        if unsafe { surface.EndDraw() }.is_err() {
+            return false;
+        }
+        // SAFETY: commits the composition frame.
+        unsafe { self.commit_composition_frame() }.is_ok()
+    }
+
+    fn draw_top_bar_launcher_content(
+        &self,
+        target: &ID2D1RenderTarget,
+        width: i32,
+        height: i32,
+        dpi: u32,
+    ) {
+        use crate::top_bar::launcher::{layout_launcher, LauncherKind};
+        let tokens = self.top_bar.tokens;
+        let transparent = D2D1_COLOR_F {
+            r: 0.0,
+            g: 0.0,
+            b: 0.0,
+            a: 0.0,
+        };
+        let full = RECT {
+            left: 0,
+            top: 0,
+            right: width,
+            bottom: height,
+        };
+        let mut surface = tokens.surface_rgba;
+        if self.top_bar.launcher_backdrop.is_available() {
+            surface[3] = (surface[3] + 0.16).min(0.92);
+        } else {
+            let boost = if tokens.light { 0.34 } else { 0.24 };
+            surface[3] = (surface[3] + boost).min(0.96);
+        }
+        let radius = dip_to_px(8, dpi) as f32;
+        self.draw_d2d_rounded_rectangle_stroke_impl(
+            target,
+            full,
+            radius,
+            color(surface, 1.0),
+            color(tokens.divider_rgba, 1.0),
+            1.0,
+        );
+        let Some(formats) = self.top_bar.formats.as_ref() else {
+            return;
+        };
+        let text_color = color(tokens.text_rgba, 1.0);
+        let muted_color = color(tokens.muted_rgba, 1.0);
+        let row_count = self.top_bar_launcher_visible_count();
+        let layout = layout_launcher(width, height, dpi, row_count);
+        // Search field.
+        self.draw_d2d_rounded_rectangle_stroke_impl(
+            target,
+            layout.search_rect,
+            dip_to_px(6, dpi) as f32,
+            color(tokens.hover_tint_rgba, 0.85),
+            color(tokens.vertical_divider_rgba, 0.8),
+            1.0,
+        );
+        let padding = dip_to_px(10, dpi);
+        let search_text_rect = RECT {
+            left: layout.search_rect.left + padding,
+            right: layout.search_rect.right - padding,
+            top: layout.search_rect.top,
+            bottom: layout.search_rect.bottom,
+        };
+        if self.top_bar.launcher_query.is_empty() {
+            self.draw_d2d_text_ellipsis(
+                target,
+                "搜索应用、最近使用与命令…",
+                search_text_rect,
+                Some(&formats.title),
+                muted_color,
+                DWRITE_TEXT_ALIGNMENT_LEADING,
+                DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                true,
+            );
+        } else {
+            let query_text = format!("{}|", self.top_bar.launcher_query);
+            self.draw_d2d_text_ellipsis(
+                target,
+                &query_text,
+                search_text_rect,
+                Some(&formats.center),
+                text_color,
+                DWRITE_TEXT_ALIGNMENT_LEADING,
+                DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                true,
+            );
+        }
+        // Result rows.
+        if row_count == 0 {
+            self.draw_d2d_text_ellipsis(
+                target,
+                "没有匹配的结果",
+                layout.list_rect,
+                Some(&formats.value),
+                muted_color,
+                DWRITE_TEXT_ALIGNMENT_CENTER,
+                DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                false,
+            );
+        }
+        let icon_px = dip_to_px(16, dpi).max(8);
+        let row_pad = dip_to_px(10, dpi);
+        for visible_index in 0..row_count {
+            let result_index = self.top_bar.launcher_scroll + visible_index;
+            let Some(entry_index) = self.top_bar.launcher_results.get(result_index).copied() else {
+                break;
+            };
+            let Some(entry) = self.top_bar.launcher_entries.get(entry_index) else {
+                break;
+            };
+            let row = layout.rows[visible_index];
+            let selected = result_index == self.top_bar.launcher_selected;
+            if selected {
+                self.draw_d2d_rounded_rectangle_stroke_impl(
+                    target,
+                    row,
+                    dip_to_px(5, dpi) as f32,
+                    color(tokens.hover_tint_rgba, 1.0),
+                    transparent,
+                    0.0,
+                );
+            }
+            let icon_rect = RECT {
+                left: row.left + row_pad,
+                top: row.top + (row.bottom - row.top - icon_px) / 2,
+                right: row.left + row_pad + icon_px,
+                bottom: row.top + (row.bottom - row.top - icon_px) / 2 + icon_px,
+            };
+            if let Some(bitmap) = self.top_bar_launcher_icon_for(entry) {
+                let dest = D2D_RECT_F {
+                    left: icon_rect.left as f32,
+                    top: icon_rect.top as f32,
+                    right: icon_rect.right as f32,
+                    bottom: icon_rect.bottom as f32,
+                };
+                // SAFETY: bitmap belongs to the active D2D device context.
+                unsafe {
+                    let _ = target.DrawBitmap(
+                        &bitmap,
+                        Some(&dest),
+                        0.96,
+                        D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                        None,
+                    );
+                }
+            } else {
+                let badge = match entry.kind {
+                    LauncherKind::Command => "\u{E756}",
+                    LauncherKind::Power => "\u{E7E8}",
+                    _ => "\u{E756}",
+                };
+                self.draw_d2d_text_ellipsis(
+                    target,
+                    badge,
+                    icon_rect,
+                    Some(&formats.glyph),
+                    muted_color,
+                    DWRITE_TEXT_ALIGNMENT_CENTER,
+                    DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                    false,
+                );
+            }
+            let subtitle_w = dip_to_px(180, dpi).min((row.right - row.left) / 2);
+            let title_rect = RECT {
+                left: icon_rect.right + dip_to_px(10, dpi),
+                right: row.right - row_pad - subtitle_w - dip_to_px(8, dpi),
+                top: row.top,
+                bottom: row.bottom,
+            };
+            self.draw_d2d_text_ellipsis(
+                target,
+                &entry.title,
+                title_rect,
+                Some(&formats.value),
+                text_color,
+                DWRITE_TEXT_ALIGNMENT_LEADING,
+                DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                true,
+            );
+            if !entry.subtitle.is_empty() {
+                let subtitle_rect = RECT {
+                    left: title_rect.right + dip_to_px(8, dpi),
+                    right: row.right - row_pad,
+                    top: row.top,
+                    bottom: row.bottom,
+                };
+                self.draw_d2d_text_ellipsis(
+                    target,
+                    &entry.subtitle,
+                    subtitle_rect,
+                    Some(&formats.title),
+                    color(tokens.muted_rgba, 0.85),
+                    DWRITE_TEXT_ALIGNMENT_TRAILING,
+                    DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                    true,
+                );
+            }
+        }
+        // Footer hint.
+        self.draw_d2d_text_ellipsis(
+            target,
+            "↑↓ 选择   Enter 启动   Esc 关闭",
+            layout.footer_rect,
+            Some(&formats.title),
+            color(tokens.muted_rgba, 0.8),
+            DWRITE_TEXT_ALIGNMENT_CENTER,
+            DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+            false,
+        );
+    }
+
+    fn top_bar_launcher_position(&mut self) -> bool {
+        let hwnd = self.top_bar.launcher_hwnd;
+        if !window_valid(hwnd) {
+            return false;
+        }
+        let dpi = self.top_bar.dpi.max(96);
+        let width = dip_to_px(crate::top_bar::launcher::LAUNCHER_WIDTH_DIP, dpi);
+        let height = dip_to_px(crate::top_bar::launcher::LAUNCHER_HEIGHT_DIP, dpi);
+        let layout = self.top_bar_layout();
+        let anchor = layout.launcher_rect;
+        let mut bar_point = POINT {
+            x: anchor.left,
+            y: self.top_bar.bar_client_rect.bottom,
+        };
+        let bar_hwnd = self.top_bar.hwnd;
+        if window_valid(bar_hwnd) {
+            // SAFETY: converts client anchor to screen coordinates.
+            let _ = unsafe { ClientToScreen(bar_hwnd, &mut bar_point) };
+        }
+        let bar_rect = self.top_bar.window_rect;
+        let mut x = bar_point.x;
+        x = x.clamp(
+            bar_rect.left + dip_to_px(4, dpi),
+            (bar_rect.right - width - dip_to_px(4, dpi)).max(bar_rect.left),
+        );
+        let y = bar_rect.bottom + dip_to_px(4, dpi);
+        let rect = RECT {
+            left: x,
+            top: y,
+            right: x + width,
+            bottom: y + height,
+        };
+        self.top_bar.launcher_rect = rect;
+        let dpi_changed = self.top_bar.launcher_dpi != dpi;
+        self.top_bar.launcher_dpi = dpi;
+        if dpi_changed {
+            self.top_bar.launcher_surface = None;
+            self.top_bar.launcher_surface_width = 0;
+            self.top_bar.launcher_surface_height = 0;
+        }
+        // SAFETY: positions the popup below the bar.
+        let _ = unsafe {
+            SetWindowPos(
+                hwnd,
+                Some(HWND_TOPMOST),
+                x,
+                y,
+                width,
+                height,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            )
+        };
+        if self.top_bar.launcher_surface_width != width as u32
+            || self.top_bar.launcher_surface_height != height as u32
+        {
+            self.top_bar.launcher_surface = None;
+            self.top_bar.launcher_surface_width = 0;
+            self.top_bar.launcher_surface_height = 0;
+        }
+        self.top_bar.launcher_backdrop.set_popup_topmost(true);
+        self.top_bar.launcher_backdrop.reattach(hwnd);
+        true
+    }
+
+    fn top_bar_launcher_relayout(&mut self) {
+        if !self.top_bar.launcher_visible {
+            return;
+        }
+        let _ = self.top_bar_launcher_position();
+        let _ = self.render_top_bar_launcher_frame();
+    }
+
+    fn top_bar_launcher_toggle(&mut self) {
+        if self.top_bar.launcher_visible {
+            self.top_bar_launcher_hide();
+            return;
+        }
+        let hwnd = self.top_bar.launcher_hwnd;
+        if !window_valid(hwnd) {
+            let class = wide_z(TOP_BAR_LAUNCHER_CLASS_NAME);
+            let title = wide_z("NeatPane Launcher");
+            // Activatable so the search box receives keyboard input.
+            let ex_style = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP;
+            let dpi = self.top_bar.dpi.max(96);
+            let width = dip_to_px(crate::top_bar::launcher::LAUNCHER_WIDTH_DIP, dpi);
+            let height = dip_to_px(crate::top_bar::launcher::LAUNCHER_HEIGHT_DIP, dpi);
+            // SAFETY: creates the launcher popup owned by this app.
+            let created = unsafe {
+                CreateWindowExW(
+                    ex_style,
+                    PCWSTR(class.as_ptr()),
+                    PCWSTR(title.as_ptr()),
+                    WS_POPUP,
+                    0,
+                    0,
+                    width,
+                    height,
+                    None,
+                    None,
+                    Some(self.instance),
+                    Some(self as *const Self as *const core::ffi::c_void),
+                )
+            };
+            let Ok(created_hwnd) = created else {
+                write_diagnostic_log_entry(
+                    "TopBar launcher CreateWindowExW failed",
+                    DiagnosticLogLevel::Warning,
+                );
+                return;
+            };
+            self.top_bar.launcher_hwnd = created_hwnd;
+            self.top_bar.launcher_dpi = dpi;
+            self.top_bar.launcher_surface = None;
+            self.top_bar.launcher_target = None;
+            self.top_bar.launcher_visual = None;
+            self.top_bar.launcher_backdrop =
+                crate::app::desktop_backdrop_compositor::DesktopBackdropCompositor::new();
+            let _ = self
+                .top_bar
+                .launcher_backdrop
+                .initialize_popup(created_hwnd, true, true);
+            apply_material_attributes(created_hwnd, self.top_bar.tokens.light);
+        }
+        self.top_bar_calendar_hide();
+        self.top_bar_volume_hide();
+        self.top_bar_tray_hide();
+        self.top_bar_network_hide();
+        self.top_bar.launcher_query.clear();
+        self.top_bar.launcher_selected = 0;
+        self.top_bar.launcher_scroll = 0;
+        self.top_bar_launcher_build_entries();
+        self.top_bar.launcher_visible = true;
+        if !self.top_bar_launcher_position() {
+            self.top_bar_launcher_hide();
+            return;
+        }
+        let _ = self.render_top_bar_launcher_frame();
+        let launcher_hwnd = self.top_bar.launcher_hwnd;
+        if window_valid(launcher_hwnd) {
+            // SAFETY: focuses the launcher so search keystrokes arrive.
+            unsafe {
+                let _ = windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(launcher_hwnd);
+            }
+        }
+        self.top_bar.launcher_lbutton_was_down = true;
+    }
+
+    fn top_bar_launcher_hide(&mut self) {
+        if !self.top_bar.launcher_visible && !window_valid(self.top_bar.launcher_hwnd) {
+            return;
+        }
+        self.top_bar.launcher_visible = false;
+        self.top_bar.launcher_lbutton_was_down = false;
+        self.top_bar.launcher_backdrop.set_visible(false);
+        let hwnd = self.top_bar.launcher_hwnd;
+        if window_valid(hwnd) {
+            // SAFETY: hides the popup.
+            unsafe {
+                let _ = ShowWindow(hwnd, SW_HIDE);
+            }
+        }
+    }
+
+    fn top_bar_launcher_shutdown(&mut self) {
+        self.top_bar.launcher_visible = false;
+        self.top_bar.launcher_backdrop.reset();
+        self.top_bar.launcher_target = None;
+        self.top_bar.launcher_visual = None;
+        self.top_bar.launcher_surface = None;
+        self.top_bar.launcher_surface_width = 0;
+        self.top_bar.launcher_surface_height = 0;
+        self.top_bar.launcher_dpi = 0;
+        self.top_bar.launcher_lbutton_was_down = false;
+        self.top_bar.launcher_entries.clear();
+        self.top_bar.launcher_results.clear();
+        self.top_bar.launcher_icons.clear();
+        let hwnd = self.top_bar.launcher_hwnd;
+        self.top_bar.launcher_hwnd = HWND::default();
+        if window_valid(hwnd) {
+            // SAFETY: destroys the popup window owned by this app.
+            unsafe {
+                let _ = DestroyWindow(hwnd);
+            }
+        }
+    }
+
+    fn top_bar_launcher_tick(&mut self) {
+        if !self.top_bar.launcher_visible {
+            self.top_bar.launcher_lbutton_was_down = false;
+            return;
+        }
+        // SAFETY: plain async key/cursor queries.
+        let down = (unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } as u16 & 0x8000) != 0;
+        let was_down = self.top_bar.launcher_lbutton_was_down;
+        if down && !was_down {
+            let mut point = POINT::default();
+            if unsafe { GetCursorPos(&mut point) }.is_ok() {
+                let in_popup = point_in_rect(&self.top_bar.launcher_rect, point);
+                let in_bar = point_in_rect(&self.top_bar.window_rect, point);
+                if !in_popup && !in_bar {
+                    self.top_bar_launcher_hide();
+                    return;
+                }
+            }
+        }
+        self.top_bar.launcher_lbutton_was_down = down;
+    }
+
+    fn top_bar_launcher_move_selection(&mut self, delta: i32) {
+        let total = self.top_bar.launcher_results.len();
+        if total == 0 {
+            return;
+        }
+        let current = self.top_bar.launcher_selected.min(total - 1) as i32;
+        let next = (current + delta).clamp(0, total as i32 - 1) as usize;
+        self.top_bar.launcher_selected = next;
+        self.top_bar.launcher_scroll = crate::top_bar::launcher::clamp_scroll(
+            next,
+            self.top_bar.launcher_scroll,
+            total,
+        );
+        let _ = self.render_top_bar_launcher_frame();
+    }
+
+    fn top_bar_launcher_execute(&mut self, result_index: usize) {
+        let Some(entry_index) = self.top_bar.launcher_results.get(result_index).copied() else {
+            return;
+        };
+        let Some(entry) = self.top_bar.launcher_entries.get(entry_index).cloned() else {
+            return;
+        };
+        use crate::top_bar::launcher::LauncherAction;
+        let bar_hwnd = self.top_bar.hwnd;
+        match entry.action.clone() {
+            LauncherAction::Launch(path) => {
+                let _ = crate::shell_launch::open_shell_path(bar_hwnd, &path);
+                self.top_bar.launcher_recent.retain(|item| !item.eq_ignore_ascii_case(&path));
+                self.top_bar.launcher_recent.insert(0, path);
+                self.top_bar.launcher_recent.truncate(8);
+            }
+            LauncherAction::Activate { exe_path, title } => {
+                let target = self
+                    .top_bar
+                    .task_groups
+                    .iter()
+                    .find(|group| {
+                        group.exe_path.eq_ignore_ascii_case(&exe_path)
+                            && (title.is_empty() || group.title == title)
+                    })
+                    .or_else(|| {
+                        self.top_bar
+                            .task_groups
+                            .iter()
+                            .find(|group| group.exe_path.eq_ignore_ascii_case(&exe_path))
+                    });
+                if let Some(group) = target {
+                    tasks::activate_task_window(group.primary_window());
+                    self.top_bar_refresh_tasks();
+                } else if !exe_path.is_empty() {
+                    let _ = crate::shell_launch::open_shell_path(bar_hwnd, &exe_path);
+                }
+            }
+            LauncherAction::Settings => self.show_settings_window(),
+            LauncherAction::Reload => self.top_bar_reload_settings(),
+            LauncherAction::TaskManager => {
+                let _ = crate::shell_launch::open_shell_path(bar_hwnd, "taskmgr.exe");
+            }
+            LauncherAction::Lock => {
+                // SAFETY: standard workstation lock API.
+                let _ = unsafe { windows::Win32::System::Shutdown::LockWorkStation() };
+            }
+            LauncherAction::Logoff => {
+                let _ = std::process::Command::new("shutdown").args(["/l"]).spawn();
+            }
+            LauncherAction::Restart => {
+                use std::os::windows::process::CommandExt;
+                let _ = std::process::Command::new("shutdown")
+                    .args(["/r", "/t", "0"])
+                    .creation_flags(0x08000000)
+                    .spawn();
+            }
+            LauncherAction::Shutdown => {
+                use std::os::windows::process::CommandExt;
+                let _ = std::process::Command::new("shutdown")
+                    .args(["/s", "/t", "0"])
+                    .creation_flags(0x08000000)
+                    .spawn();
+            }
+        }
+        self.top_bar_launcher_hide();
+    }
+
+    fn top_bar_launcher_click(&mut self, point: POINT) {
+        let width = self.top_bar.launcher_surface_width.max(1) as i32;
+        let height = self.top_bar.launcher_surface_height.max(1) as i32;
+        let dpi = self.top_bar.launcher_dpi.max(96);
+        let layout = crate::top_bar::launcher::layout_launcher(
+            width,
+            height,
+            dpi,
+            self.top_bar_launcher_visible_count(),
+        );
+        if let Some(row) = crate::top_bar::launcher::launcher_row_at(&layout, point.y) {
+            let result_index = self.top_bar.launcher_scroll + row;
+            self.top_bar.launcher_selected = result_index;
+            self.top_bar_launcher_execute(result_index);
+        }
+    }
+
+    fn top_bar_launcher_hover_at(&mut self, point: POINT) {
+        let width = self.top_bar.launcher_surface_width.max(1) as i32;
+        let height = self.top_bar.launcher_surface_height.max(1) as i32;
+        let dpi = self.top_bar.launcher_dpi.max(96);
+        let layout = crate::top_bar::launcher::layout_launcher(
+            width,
+            height,
+            dpi,
+            self.top_bar_launcher_visible_count(),
+        );
+        if let Some(row) = crate::top_bar::launcher::launcher_row_at(&layout, point.y) {
+            let result_index = self.top_bar.launcher_scroll + row;
+            if self.top_bar.launcher_selected != result_index {
+                self.top_bar.launcher_selected = result_index;
+                let _ = self.render_top_bar_launcher_frame();
+            }
+        }
+    }
+
+    unsafe fn handle_top_bar_launcher_message(
+        &mut self,
+        hwnd: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        match message {
+            WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+            WM_PAINT => LRESULT(0),
+            WM_KEYDOWN => {
+                match wparam.0 as u32 {
+                    0x26 => self.top_bar_launcher_move_selection(-1), // VK_UP
+                    0x28 => self.top_bar_launcher_move_selection(1),  // VK_DOWN
+                    0x21 => self.top_bar_launcher_move_selection(-5), // VK_PRIOR
+                    0x22 => self.top_bar_launcher_move_selection(5),  // VK_NEXT
+                    0x0D => {
+                        let index = self.top_bar.launcher_selected;
+                        self.top_bar_launcher_execute(index);
+                    }
+                    0x1B => self.top_bar_launcher_hide(), // VK_ESCAPE
+                    _ => {}
+                }
+                LRESULT(0)
+            }
+            WM_CHAR => {
+                let ch = wparam.0 as u32;
+                let mut changed = false;
+                if ch == 0x08 {
+                    if self.top_bar.launcher_query.pop().is_some() {
+                        changed = true;
+                    }
+                } else if ch >= 0x20 && ch != 0x7F {
+                    if let Some(c) = char::from_u32(ch) {
+                        if self.top_bar.launcher_query.chars().count() < 80 {
+                            self.top_bar.launcher_query.push(c);
+                            changed = true;
+                        }
+                    }
+                }
+                if changed {
+                    self.top_bar_launcher_apply_filter();
+                    let _ = self.render_top_bar_launcher_frame();
+                }
+                LRESULT(0)
+            }
+            WM_MOUSEMOVE => {
+                self.top_bar_launcher_hover_at(client_point_from_lparam(lparam));
+                LRESULT(0)
+            }
+            WM_LBUTTONUP => {
+                self.top_bar_launcher_click(client_point_from_lparam(lparam));
+                LRESULT(0)
+            }
+            WM_MOUSEWHEEL => {
+                let delta = ((wparam.0 >> 16) & 0xFFFF) as i16 as i32;
+                self.top_bar_launcher_move_selection(if delta > 0 { -1 } else { 1 });
+                LRESULT(0)
+            }
+            WM_DESTROY => {
+                if self.top_bar.launcher_hwnd == hwnd {
+                    self.top_bar.launcher_hwnd = HWND::default();
+                    self.top_bar.launcher_visible = false;
+                }
+                LRESULT(0)
+            }
+            _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
+        }
+    }
+
+    fn top_bar_show_launcher_menu(&mut self, screen_point: POINT) {
+        let theme = self.top_bar.settings.theme.clone();
+        let mode = self.top_bar.settings.taskbar_mode.clone();
+        let entries = vec![
+            BarMenuEntry::item(1, "打开 NeatPane 设置"),
+            BarMenuEntry::submenu(
+                "主题切换",
+                vec![
+                    BarMenuEntry::checked(10, "跟随系统", theme == "system"),
+                    BarMenuEntry::checked(11, "浅色", theme == "light"),
+                    BarMenuEntry::checked(12, "深色", theme == "dark"),
+                    BarMenuEntry::checked(13, "随壁纸", theme == "auto"),
+                ],
+            ),
+            BarMenuEntry::submenu(
+                "任务栏模式",
+                vec![
+                    BarMenuEntry::checked(20, "接管原生任务栏", mode == TASKBAR_MODE_TAKEOVER),
+                    BarMenuEntry::checked(21, "仅顶栏避让", mode == TASKBAR_MODE_RESERVE),
+                    BarMenuEntry::item(22, "恢复默认"),
+                ],
+            ),
+            BarMenuEntry::separator(),
+            BarMenuEntry::item(2, "重新加载配置"),
+            BarMenuEntry::item(3, "打开任务管理器"),
+            BarMenuEntry::separator(),
+            BarMenuEntry::item(4, "退出 NeatPane"),
+        ];
+        let hwnd = self.top_bar.hwnd;
+        match show_bar_menu(hwnd, screen_point, &entries) {
+            1 => self.show_settings_window(),
+            10 => self.top_bar_mutate_settings(|s| s.theme = "system".to_string()),
+            11 => self.top_bar_mutate_settings(|s| s.theme = "light".to_string()),
+            12 => self.top_bar_mutate_settings(|s| s.theme = "dark".to_string()),
+            13 => self.top_bar_mutate_settings(|s| s.theme = "auto".to_string()),
+            20 => self.top_bar_mutate_settings(|s| s.taskbar_mode = TASKBAR_MODE_TAKEOVER.to_string()),
+            21 => self.top_bar_mutate_settings(|s| s.taskbar_mode = TASKBAR_MODE_RESERVE.to_string()),
+            22 => self.top_bar_mutate_settings(|s| {
+                s.taskbar_mode = TASKBAR_MODE_RESTORE.to_string();
+                s.enabled = false;
+            }),
+            2 => self.top_bar_reload_settings(),
+            3 => {
+                let _ = crate::shell_launch::open_shell_path(hwnd, "taskmgr.exe");
+            }
+            4 => self.request_exit(),
+            _ => {}
+        }
+    }
+
+    fn top_bar_show_blank_menu(&mut self, screen_point: POINT) {
+        let order = self.top_bar.settings.item_order.clone();
+        let has = |name: &str| order.iter().any(|item| item == name);
+        let center = self.top_bar.settings.center_mode.clone();
+        let entries = vec![
+            BarMenuEntry::submenu(
+                "顶栏布局",
+                vec![
+                    BarMenuEntry::checked(10, "CPU", has("cpu")),
+                    BarMenuEntry::checked(11, "内存 MEM", has("memory")),
+                    BarMenuEntry::checked(12, "网络 NET", has("network")),
+                    BarMenuEntry::checked(13, "显卡 GPU", has("gpu")),
+                    BarMenuEntry::checked(14, "电池 BAT", has("battery")),
+                    BarMenuEntry::separator(),
+                    BarMenuEntry::checked(20, "中区留白", center == "none"),
+                    BarMenuEntry::checked(21, "中区显示当前窗口标题", center == "activeWindow"),
+                    BarMenuEntry::checked(22, "中区显示居中时间日期", center == "clock"),
+                ],
+            ),
+            BarMenuEntry::item(1, "打开 NeatPane 设置"),
+            BarMenuEntry::separator(),
+            BarMenuEntry::item(2, "显示桌面"),
+            BarMenuEntry::item(3, "任务管理器"),
+            BarMenuEntry::separator(),
+            BarMenuEntry::item(4, "恢复原生任务栏"),
+        ];
+        let hwnd = self.top_bar.hwnd;
+        let toggle_item = |order: &mut Vec<String>, name: &str, add: bool| {
+            if add {
+                if !order.iter().any(|item| item == name) {
+                    order.push(name.to_string());
+                }
+            } else {
+                order.retain(|item| item != name);
+            }
+        };
+        match show_bar_menu(hwnd, screen_point, &entries) {
+            10 => {
+                let add = !has("cpu");
+                self.top_bar_mutate_settings(|s| toggle_item(&mut s.item_order, "cpu", add));
+            }
+            11 => {
+                let add = !has("memory");
+                self.top_bar_mutate_settings(|s| toggle_item(&mut s.item_order, "memory", add));
+            }
+            12 => {
+                let add = !has("network");
+                self.top_bar_mutate_settings(|s| toggle_item(&mut s.item_order, "network", add));
+            }
+            13 => {
+                let add = !has("gpu");
+                self.top_bar_mutate_settings(|s| toggle_item(&mut s.item_order, "gpu", add));
+            }
+            14 => {
+                let add = !has("battery");
+                self.top_bar_mutate_settings(|s| toggle_item(&mut s.item_order, "battery", add));
+            }
+            20 => self.top_bar_mutate_settings(|s| s.center_mode = "none".to_string()),
+            21 => self.top_bar_mutate_settings(|s| s.center_mode = "activeWindow".to_string()),
+            22 => self.top_bar_mutate_settings(|s| s.center_mode = "clock".to_string()),
+            1 => self.show_settings_window(),
+            2 => {
+                // SAFETY: standard desktop toggle through the Shell COM object.
+                unsafe {
+                    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
+                    use windows::Win32::UI::Shell::IShellDispatch4;
+                    let clsid: windows::core::GUID =
+                        windows::core::GUID::from_u128(0x13709620_c279_11ce_a49e_444553540000);
+                    if let Ok(shell) = CoCreateInstance::<_, IShellDispatch4>(&clsid, None, CLSCTX_INPROC_SERVER) {
+                        let _ = shell.ToggleDesktop();
+                    }
+                }
+            }
+            3 => {
+                let _ = crate::shell_launch::open_shell_path(hwnd, "taskmgr.exe");
+            }
+            4 => self.top_bar_mutate_settings(|s| {
+                s.taskbar_mode = TASKBAR_MODE_RESTORE.to_string();
+                s.enabled = false;
+            }),
+            _ => {}
+        }
+    }
+
+    fn top_bar_cell_interval(&self, kind: TopBarCellKind) -> u64 {
+        let providers = &self.top_bar.settings.providers;
+        match kind {
+            TopBarCellKind::Cpu => providers.cpu.interval_ms,
+            TopBarCellKind::Memory => providers.memory.interval_ms,
+            TopBarCellKind::Gpu => providers.gpu.interval_ms,
+            TopBarCellKind::Network => providers.network.interval_ms,
+            TopBarCellKind::Battery => providers.battery.interval_ms,
+        }
+    }
+
+    fn top_bar_cell_set_interval(&mut self, kind: TopBarCellKind, interval_ms: u64) {
+        self.top_bar_mutate_settings(|s| {
+            let provider = match kind {
+                TopBarCellKind::Cpu => &mut s.providers.cpu,
+                TopBarCellKind::Memory => &mut s.providers.memory,
+                TopBarCellKind::Gpu => &mut s.providers.gpu,
+                TopBarCellKind::Network => &mut s.providers.network,
+                TopBarCellKind::Battery => &mut s.providers.battery,
+            };
+            provider.interval_ms = interval_ms;
+        });
+    }
+
+    fn top_bar_cell_hide(&mut self, kind: TopBarCellKind) {
+        let name = match kind {
+            TopBarCellKind::Cpu => "cpu",
+            TopBarCellKind::Memory => "memory",
+            TopBarCellKind::Gpu => "gpu",
+            TopBarCellKind::Network => "network",
+            TopBarCellKind::Battery => "battery",
+        };
+        self.top_bar_mutate_settings(|s| s.item_order.retain(|item| item != name));
+    }
+
+    /// Lightweight telemetry popup: current readings, top processes and a
+    /// shortcut to Task Manager.
+    fn top_bar_show_telemetry_flyout(
+        &mut self,
+        screen_point: POINT,
+        kind: TopBarCellKind,
+    ) {
+        let snapshot = self
+            .top_bar
+            .hub
+            .as_ref()
+            .map(TelemetryHub::snapshot)
+            .unwrap_or_default();
+        let mut entries = Vec::new();
+        let header = match kind {
+            TopBarCellKind::Cpu => match snapshot.cpu {
+                Some(sample) => format!("CPU 使用率  {}", format_percent(sample.usage_percent)),
+                None => "CPU  —".to_string(),
+            },
+            TopBarCellKind::Memory => match snapshot.memory {
+                Some(sample) => format!(
+                    "内存  {} / {}",
+                    format_memory_compact_bytes(sample.used_bytes),
+                    format_memory_compact_bytes(sample.total_bytes)
+                ),
+                None => "内存  —".to_string(),
+            },
+            TopBarCellKind::Gpu => match snapshot.gpu {
+                Some(sample) => format!("GPU 使用率  {}", format_percent(sample.usage_percent)),
+                None => "GPU  —".to_string(),
+            },
+            TopBarCellKind::Battery => match snapshot.battery {
+                Some(sample) if sample.available => format!("电池  {}", format_percent(sample.percent)),
+                Some(_) => "电池  接通电源".to_string(),
+                None => "电池  —".to_string(),
+            },
+            TopBarCellKind::Network => match snapshot.network.as_ref() {
+                Some(sample) if sample.connected => format!(
+                    "网络  ↑{}  ↓{}",
+                    format_rate_compact(sample.upload_bytes_per_sec),
+                    format_rate_compact(sample.download_bytes_per_sec)
+                ),
+                _ => "网络  —".to_string(),
+            },
+        };
+        entries.push(BarMenuEntry::info(header));
+        entries.push(BarMenuEntry::separator());
+        let processes = top_bar_top_processes(5);
+        if processes.is_empty() {
+            entries.push(BarMenuEntry::info("Top 进程  —"));
+        } else {
+            entries.push(BarMenuEntry::info("占用最高的进程"));
+            for (index, (name, bytes)) in processes.iter().enumerate() {
+                entries.push(BarMenuEntry::info(format!(
+                    "  {}. {}  {}",
+                    index + 1,
+                    name,
+                    format_memory_compact_bytes(*bytes)
+                )));
+            }
+        }
+        entries.push(BarMenuEntry::separator());
+        entries.push(BarMenuEntry::item(1, "打开任务管理器"));
+        entries.push(BarMenuEntry::item(2, "打开 NeatPane 设置"));
+        let hwnd = self.top_bar.hwnd;
+        match show_bar_menu(hwnd, screen_point, &entries) {
+            1 => {
+                let _ = crate::shell_launch::open_shell_path(hwnd, "taskmgr.exe");
+            }
+            2 => self.show_settings_window(),
+            _ => {}
+        }
+    }
+
+    fn top_bar_show_cell_menu(&mut self, screen_point: POINT, kind: TopBarCellKind) {
+        let interval = self.top_bar_cell_interval(kind);
+        let entries = vec![
+            BarMenuEntry::item(1, "隐藏此项"),
+            BarMenuEntry::submenu(
+                "调整采样间隔",
+                vec![
+                    BarMenuEntry::checked(10, "0.5 秒", interval == 500),
+                    BarMenuEntry::checked(11, "1 秒", interval == 1000),
+                    BarMenuEntry::checked(12, "2 秒", interval == 2000),
+                    BarMenuEntry::checked(13, "5 秒", interval == 5000),
+                ],
+            ),
+            BarMenuEntry::separator(),
+            BarMenuEntry::item(2, "打开任务管理器"),
+        ];
+        let hwnd = self.top_bar.hwnd;
+        match show_bar_menu(hwnd, screen_point, &entries) {
+            1 => self.top_bar_cell_hide(kind),
+            2 => {
+                let _ = crate::shell_launch::open_shell_path(hwnd, "taskmgr.exe");
+            }
+            10 => self.top_bar_cell_set_interval(kind, 500),
+            11 => self.top_bar_cell_set_interval(kind, 1000),
+            12 => self.top_bar_cell_set_interval(kind, 2000),
+            13 => self.top_bar_cell_set_interval(kind, 5000),
+            _ => {}
+        }
+    }
+
+    fn top_bar_show_volume_menu(&mut self, screen_point: POINT) {
+        let muted = self.top_bar.volume_display.muted;
+        let entries = vec![
+            BarMenuEntry::item(1, if muted { "取消静音" } else { "静音" }),
+            BarMenuEntry::separator(),
+            BarMenuEntry::item(2, "打开音量合成器"),
+            BarMenuEntry::item(3, "声音设置"),
+        ];
+        let hwnd = self.top_bar.hwnd;
+        match show_bar_menu(hwnd, screen_point, &entries) {
+            1 => self.top_bar_volume_toggle_mute(),
+            2 => {
+                let _ = crate::shell_launch::open_shell_path(hwnd, "sndvol.exe");
+            }
+            3 => {
+                let _ = crate::shell_launch::open_shell_path(hwnd, "ms-settings:sound");
+            }
+            _ => {}
+        }
+    }
+
+    fn top_bar_show_tray_menu(&mut self, screen_point: POINT) {
+        let entries = vec![
+            BarMenuEntry::item(1, "托盘设置"),
+            BarMenuEntry::item(2, "刷新托盘缓存"),
+        ];
+        let hwnd = self.top_bar.hwnd;
+        match show_bar_menu(hwnd, screen_point, &entries) {
+            1 => {
+                let _ = crate::shell_launch::open_shell_path(hwnd, "ms-settings:taskbar");
+            }
+            2 => {
+                self.top_bar.tray_last_refresh_ms = 0;
+                if self.top_bar_refresh_tray_items() {
+                    if self.top_bar.tray_visible {
+                        let _ = self.render_top_bar_tray_frame();
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn top_bar_show_network_menu(&mut self, screen_point: POINT) {
+        let entries = vec![
+            BarMenuEntry::item(1, "网络和 Internet 设置"),
+            BarMenuEntry::item(2, "复制本机 IP"),
+            BarMenuEntry::item(3, "打开网络适配器"),
+        ];
+        let hwnd = self.top_bar.hwnd;
+        match show_bar_menu(hwnd, screen_point, &entries) {
+            1 => {
+                let _ = crate::shell_launch::open_shell_path(hwnd, "ms-settings:network");
+            }
+            2 => {
+                let ip = local_ipv4_text();
+                crate::app::app_context_commands::copy_paths_to_clipboard(hwnd, &[ip]);
+            }
+            3 => {
+                let _ = crate::shell_launch::open_shell_path(hwnd, "ncpa.cpl");
+            }
+            _ => {}
+        }
+    }
+
+    fn top_bar_show_ime_menu(&mut self, screen_point: POINT) {
+        let layouts = crate::top_bar::ime::installed_keyboard_layouts();
+        let mut layout_items = Vec::new();
+        for (index, layout) in layouts.iter().enumerate() {
+            layout_items.push(BarMenuEntry::checked(
+                100 + index as u32,
+                layout.label.clone(),
+                layout.active,
+            ));
+        }
+        if layout_items.is_empty() {
+            layout_items.push(BarMenuEntry::info("未检测到输入法"));
+        }
+        let entries = vec![
+            BarMenuEntry::submenu("已安装输入法", layout_items),
+            BarMenuEntry::separator(),
+            BarMenuEntry::item(1, "语言和输入法设置"),
+        ];
+        let hwnd = self.top_bar.hwnd;
+        match show_bar_menu(hwnd, screen_point, &entries) {
+            command if command >= 100 => {
+                if let Some(layout) = layouts.get((command - 100) as usize) {
+                    let _ = crate::top_bar::ime::switch_foreground_layout(layout.hkl);
+                    self.top_bar.last_signature.clear();
+                    self.top_bar_invalidate();
+                }
+            }
+            1 => {
+                let _ = crate::shell_launch::open_shell_path(hwnd, "ms-settings:regionlanguage");
+            }
+            _ => {}
+        }
+    }
+
+    fn top_bar_show_clock_menu(&mut self, screen_point: POINT) {
+        let show_seconds = self.top_bar.settings.clock_show_seconds;
+        let entries = vec![
+            BarMenuEntry::item(1, "复制当前时间日期"),
+            BarMenuEntry::item(2, "调整日期和时间"),
+            BarMenuEntry::separator(),
+            BarMenuEntry::checked(3, "显示秒数", show_seconds),
+        ];
+        let hwnd = self.top_bar.hwnd;
+        match show_bar_menu(hwnd, screen_point, &entries) {
+            1 => {
+                // SAFETY: GetLocalTime returns a value struct.
+                let now = unsafe { GetLocalTime() };
+                let line = format!(
+                    "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+                    now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond
+                );
+                crate::app::app_context_commands::copy_paths_to_clipboard(hwnd, &[line]);
+            }
+            2 => {
+                let _ = crate::shell_launch::open_shell_path(hwnd, "ms-settings:dateandtime");
+            }
+            3 => self.top_bar_mutate_settings(|s| s.clock_show_seconds = !show_seconds),
+            _ => {}
+        }
+    }
+
     fn top_bar_show_overflow_menu(
         &mut self,
         screen_point: POINT,
@@ -5073,10 +6885,14 @@ impl DesktopApp {
                         .cell_rects
                         .iter()
                         .any(|rect| point_in_rect(rect, point));
-                if interactive {
+                let right_down = (((unsafe { GetKeyState(VK_RBUTTON.0 as i32) }) as u16) & 0x8000) != 0
+                    || (((unsafe { GetAsyncKeyState(VK_RBUTTON.0 as i32) }) as u16) & 0x8000) != 0;
+                if interactive || right_down {
+                    // Blank areas stay click-through for normal clicks, but a
+                    // right-press anywhere on the bar is captured so the blank
+                    // area context menu can open.
                     LRESULT(HTCLIENT as isize)
                 } else {
-                    // Blank and title areas stay click-through.
                     LRESULT(HTTRANSPARENT as isize)
                 }
             }
@@ -5113,6 +6929,10 @@ impl DesktopApp {
                 let point = client_point_from_lparam(lparam);
                 let layout = self.top_bar_layout();
                 let slots = self.top_bar_app_slots();
+                let on_launcher = point_in_rect(&layout.launcher_rect, point);
+                if self.top_bar.launcher_visible && !on_launcher {
+                    self.top_bar_launcher_hide();
+                }
                 // Any click outside the tray chevron closes the dropdown.
                 let on_tray_chevron = layout
                     .system_icons
@@ -5170,7 +6990,9 @@ impl DesktopApp {
                 if point_in_rect(&layout.launcher_rect, point) {
                     self.top_bar_calendar_hide();
                     self.top_bar_volume_hide();
-                    self.show_settings_window();
+                    self.top_bar_tray_hide();
+                    self.top_bar_network_hide();
+                    self.top_bar_launcher_toggle();
                     return LRESULT(0);
                 }
                 if let Some(icon) = layout
@@ -5216,16 +7038,19 @@ impl DesktopApp {
                     }
                     return LRESULT(0);
                 }
-                if layout
+                if let Some(cell) = layout
                     .cells
                     .iter()
-                    .any(|cell| point_in_rect(&cell.rect, point))
+                    .find(|cell| point_in_rect(&cell.rect, point))
                 {
-                    // Telemetry cells open NeatPane's own settings instead of
-                    // jumping to taskmgr.exe or ms-settings pages.
                     self.top_bar_calendar_hide();
                     self.top_bar_volume_hide();
-                    self.show_settings_window();
+                    self.top_bar_tray_hide();
+                    self.top_bar_network_hide();
+                    let mut screen = point;
+                    // SAFETY: converts the client click point to screen coords.
+                    let _ = unsafe { ClientToScreen(hwnd, &mut screen) };
+                    self.top_bar_show_telemetry_flyout(screen, cell.kind);
                     return LRESULT(0);
                 }
                 if layout
@@ -5248,14 +7073,17 @@ impl DesktopApp {
                     .iter()
                     .position(|rect| point_in_rect(rect, point))
                 {
-                    if let Some(TopBarAppSlot::Running(group_index)) = slots.get(index).copied() {
-                        if let Some(group) = self.top_bar.task_groups.get(group_index) {
-                            let window = group.primary_window();
-                            if tasks::close_task_window(window) {
-                                self.top_bar_refresh_tasks();
-                            }
-                        }
+                    if let Some(slot) = slots.get(index).copied() {
+                        // Middle click launches a new instance for the app.
+                        self.top_bar_open_new_instance(slot);
                     }
+                } else if layout
+                    .system_icons
+                    .iter()
+                    .find(|icon| icon.kind == SystemIconKind::Volume)
+                    .is_some_and(|icon| point_in_rect(&icon.rect, point))
+                {
+                    self.top_bar_volume_toggle_mute();
                 }
                 LRESULT(0)
             }
@@ -5263,21 +7091,34 @@ impl DesktopApp {
                 let point = client_point_from_lparam(lparam);
                 let layout = self.top_bar_layout();
                 let slots = self.top_bar_app_slots();
+                let mut screen = point;
+                // SAFETY: converts the client click point to screen coords.
+                let _ = unsafe { ClientToScreen(hwnd, &mut screen) };
+                self.top_bar_calendar_hide();
+                self.top_bar_volume_hide();
+                self.top_bar_tray_hide();
+                self.top_bar_network_hide();
                 if let Some(index) = layout
                     .app_rects
                     .iter()
                     .position(|rect| point_in_rect(rect, point))
                 {
-                    if let Some(TopBarAppSlot::Running(group_index)) = slots.get(index).copied() {
-                        if let Some(group) = self.top_bar.task_groups.get(group_index) {
-                            let window = group.primary_window();
-                            let mut screen = point;
-                            // SAFETY: converts the client click point to screen coords.
-                            let _ = unsafe { ClientToScreen(hwnd, &mut screen) };
-                            tasks::show_task_window_menu(window, screen);
-                            self.top_bar_refresh_tasks();
-                        }
+                    if let Some(slot) = slots.get(index).copied() {
+                        self.top_bar_show_app_menu(screen, slot);
                     }
+                    return LRESULT(0);
+                }
+                if layout
+                    .overflow_rect
+                    .is_some_and(|rect| point_in_rect(&rect, point))
+                {
+                    if let Some(slot) = slots.get(layout.app_rects.len()).copied() {
+                        self.top_bar_show_app_menu(screen, slot);
+                    }
+                    return LRESULT(0);
+                }
+                if point_in_rect(&layout.launcher_rect, point) {
+                    self.top_bar_show_launcher_menu(screen);
                     return LRESULT(0);
                 }
                 if let Some(icon) = layout
@@ -5285,12 +7126,30 @@ impl DesktopApp {
                     .iter()
                     .find(|icon| point_in_rect(&icon.rect, point))
                 {
-                    if icon.kind == SystemIconKind::Volume {
-                        // System sound settings are explicitly allowed on
-                        // right-click for the volume entry.
-                        let _ = crate::shell_launch::open_shell_path(hwnd, "ms-settings:sound");
+                    match icon.kind {
+                        SystemIconKind::Tray => self.top_bar_show_tray_menu(screen),
+                        SystemIconKind::Volume => self.top_bar_show_volume_menu(screen),
+                        SystemIconKind::Network => self.top_bar_show_network_menu(screen),
+                        SystemIconKind::Ime => self.top_bar_show_ime_menu(screen),
                     }
+                    return LRESULT(0);
                 }
+                if let Some(cell) = layout
+                    .cells
+                    .iter()
+                    .find(|cell| point_in_rect(&cell.rect, point))
+                {
+                    self.top_bar_show_cell_menu(screen, cell.kind);
+                    return LRESULT(0);
+                }
+                if layout
+                    .clock_rect
+                    .is_some_and(|rect| point_in_rect(&rect, point))
+                {
+                    self.top_bar_show_clock_menu(screen);
+                    return LRESULT(0);
+                }
+                self.top_bar_show_blank_menu(screen);
                 LRESULT(0)
             }
             WM_MOUSEWHEEL => {
@@ -5337,7 +7196,87 @@ impl DesktopApp {
     }
 }
 
-fn top_bar_signature(snapshot: &TelemetrySnapshot, light: bool) -> String {
+fn local_ipv4_text() -> String {
+    if let Ok(socket) = std::net::UdpSocket::bind("0.0.0.0:0") {
+        if socket.connect("8.8.8.8:80").is_ok() {
+            if let Ok(address) = socket.local_addr() {
+                let ip = address.ip();
+                if !ip.is_unspecified() {
+                    return ip.to_string();
+                }
+            }
+        }
+    }
+    "127.0.0.1".to_string()
+}
+
+fn top_bar_top_processes(limit: usize) -> Vec<(String, u64)> {
+    use std::collections::HashMap;
+    let mut totals: HashMap<String, u64> = HashMap::new();
+    // SAFETY: snapshot handle is closed before returning.
+    let Ok(snapshot) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
+        return Vec::new();
+    };
+    let mut entry = PROCESSENTRY32W {
+        dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+        ..Default::default()
+    };
+    if unsafe { Process32FirstW(snapshot, &mut entry) }.is_ok() {
+        loop {
+            let length = entry
+                .szExeFile
+                .iter()
+                .position(|&unit| unit == 0)
+                .unwrap_or(entry.szExeFile.len());
+            let name = String::from_utf16_lossy(&entry.szExeFile[..length]);
+            let pid = entry.th32ProcessID;
+            if pid != 0 && !name.is_empty() {
+                // SAFETY: read-only process handle closed immediately after.
+                if let Ok(handle) = unsafe {
+                    OpenProcess(
+                        PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ,
+                        false,
+                        pid,
+                    )
+                } {
+                    let mut counters = PROCESS_MEMORY_COUNTERS {
+                        cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32,
+                        ..Default::default()
+                    };
+                    if unsafe {
+                        GetProcessMemoryInfo(
+                            handle,
+                            &mut counters,
+                            std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32,
+                        )
+                    }
+                    .is_ok()
+                    {
+                        let key = name.to_lowercase();
+                        *totals.entry(key).or_insert(0) += counters.WorkingSetSize as u64;
+                    }
+                    // SAFETY: matches OpenProcess.
+                    unsafe {
+                        let _ = CloseHandle(handle);
+                    }
+                }
+            }
+            if unsafe { Process32NextW(snapshot, &mut entry) }.is_err() {
+                break;
+            }
+        }
+    }
+    // SAFETY: matches CreateToolhelp32Snapshot.
+    unsafe {
+        let _ = CloseHandle(snapshot);
+    }
+    let mut ranked: Vec<(String, u64)> = totals.into_iter().collect();
+    ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    ranked.truncate(limit);
+    ranked
+}
+
+fn top_bar_signature(snapshot: &TelemetrySnapshot, light: bool, clock_show_seconds: bool) -> String {
     let cpu = snapshot
         .cpu
         .map(|sample| format_percent(sample.usage_percent))
@@ -5372,15 +7311,22 @@ fn top_bar_signature(snapshot: &TelemetrySnapshot, light: bool) -> String {
         .as_ref()
         .map(|sample| sample.label.clone())
         .unwrap_or_default();
-    let (time, date, center) = match snapshot.clock.as_ref() {
+    let (time, seconds, date, center) = match snapshot.clock.as_ref() {
         Some(clock) => (
             clock.time_text.as_str(),
+            clock.time_seconds_text.as_str(),
             clock.date_text.as_str(),
             clock.center_text.as_str(),
         ),
-        None => (PLACEHOLDER, PLACEHOLDER, ""),
+        None => (PLACEHOLDER, PLACEHOLDER, PLACEHOLDER, ""),
     };
-    format!("{cpu}|{memory}|{gpu}|{network}|{volume}|{battery}|{ime}|{time}|{date}|{center}|{light}")
+    let active_title = snapshot
+        .active_window
+        .as_ref()
+        .map(|sample| sample.title.as_str())
+        .unwrap_or_default();
+    let seconds_key = if clock_show_seconds { seconds } else { "" };
+    format!("{cpu}|{memory}|{gpu}|{network}|{volume}|{battery}|{ime}|{time}|{seconds_key}|{date}|{center}|{active_title}|{light}|{clock_show_seconds}")
 }
 
 /// Compact memory label for the bar value slot, e.g. `8.92G`.

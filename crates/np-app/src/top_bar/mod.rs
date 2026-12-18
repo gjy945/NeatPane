@@ -5,11 +5,14 @@
 //! integration lives in `app/app_top_bar.rs`.
 
 pub mod appbar;
+pub mod audio;
 pub mod backdrop;
 pub mod calendar;
 pub mod geometry;
 pub mod ime;
+pub mod launcher;
 pub mod layout;
+pub mod menu;
 pub mod network;
 pub mod pinned;
 pub mod settings;
@@ -128,7 +131,7 @@ impl TopBarTextFormats {
             date: create_format(factory, &family, DWRITE_FONT_WEIGHT_NORMAL, 11.0 * scale)?,
             title: create_format(factory, &family, DWRITE_FONT_WEIGHT_NORMAL, 11.0 * scale)?,
             center: create_format(factory, &family, DWRITE_FONT_WEIGHT(600), 12.5 * scale)?,
-            glyph: create_format(factory, &glyph_family, DWRITE_FONT_WEIGHT_NORMAL, 12.0 * scale)?,
+            glyph: create_format(factory, &glyph_family, DWRITE_FONT_WEIGHT_NORMAL, 14.0 * scale)?,
             ime_badge: create_format(factory, &family, DWRITE_FONT_WEIGHT(600), 10.0 * scale)?,
         })
     }
@@ -255,6 +258,25 @@ pub struct TopBar {
     pub network_pending_ssid: String,
     pub network_connect_until_ms: u64,
     pub network_poll_counter: u32,
+    /// Lightweight launcher & search popup.
+    pub launcher_hwnd: HWND,
+    pub launcher_visible: bool,
+    pub launcher_rect: RECT,
+    pub launcher_target: Option<IDCompositionTarget>,
+    pub launcher_visual: Option<IDCompositionVisual2>,
+    pub launcher_surface: Option<IDCompositionSurface>,
+    pub launcher_surface_width: u32,
+    pub launcher_surface_height: u32,
+    pub launcher_dpi: u32,
+    pub(crate) launcher_backdrop: crate::app::desktop_backdrop_compositor::DesktopBackdropCompositor,
+    pub launcher_lbutton_was_down: bool,
+    pub launcher_query: String,
+    pub launcher_entries: Vec<crate::top_bar::launcher::LauncherEntry>,
+    pub launcher_results: Vec<usize>,
+    pub launcher_selected: usize,
+    pub launcher_scroll: usize,
+    pub launcher_recent: Vec<String>,
+    pub launcher_icons: HashMap<String, Option<windows::Win32::Graphics::Direct2D::ID2D1Bitmap>>,
     /// Volume flyout popup window and its composition resources.
     pub volume_hwnd: HWND,
     pub volume_visible: bool,
@@ -267,6 +289,9 @@ pub struct TopBar {
     pub volume_dpi: u32,
     pub volume_dragging: bool,
     pub volume_display: crate::telemetry::providers::volume::VolumeSample,
+    /// Active render endpoints shown in the volume flyout.
+    pub volume_devices: Vec<crate::top_bar::audio::AudioOutputDevice>,
+    pub volume_default_id: String,
     /// Tick count until which UI-driven volume changes override the polled snapshot.
     pub volume_ui_until_ms: u64,
     pub(crate) volume_backdrop: crate::app::desktop_backdrop_compositor::DesktopBackdropCompositor,
@@ -378,6 +403,25 @@ impl Default for TopBar {
             network_pending_ssid: String::new(),
             network_connect_until_ms: 0,
             network_poll_counter: 0,
+            launcher_hwnd: HWND::default(),
+            launcher_visible: false,
+            launcher_rect: RECT::default(),
+            launcher_target: None,
+            launcher_visual: None,
+            launcher_surface: None,
+            launcher_surface_width: 0,
+            launcher_surface_height: 0,
+            launcher_dpi: 0,
+            launcher_backdrop:
+                crate::app::desktop_backdrop_compositor::DesktopBackdropCompositor::new(),
+            launcher_lbutton_was_down: false,
+            launcher_query: String::new(),
+            launcher_entries: Vec::new(),
+            launcher_results: Vec::new(),
+            launcher_selected: 0,
+            launcher_scroll: 0,
+            launcher_recent: Vec::new(),
+            launcher_icons: HashMap::new(),
             volume_hwnd: HWND::default(),
             volume_visible: false,
             volume_rect: RECT::default(),
@@ -389,6 +433,8 @@ impl Default for TopBar {
             volume_dpi: 0,
             volume_dragging: false,
             volume_display: Default::default(),
+            volume_devices: Vec::new(),
+            volume_default_id: String::new(),
             volume_ui_until_ms: 0,
             volume_backdrop:
                 crate::app::desktop_backdrop_compositor::DesktopBackdropCompositor::new(),

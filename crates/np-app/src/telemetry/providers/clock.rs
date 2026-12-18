@@ -1,4 +1,4 @@
-//! Clock provider that wakes on the next minute boundary instead of drifting
+//! Clock provider that wakes on the next second boundary instead of drifting
 //! on a fixed sleep interval.
 
 use std::sync::atomic::AtomicU64;
@@ -14,6 +14,8 @@ use crate::telemetry::{
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ClockSample {
     pub time_text: String,
+    /// `HH:MM:SS`, used when the user enables seconds.
+    pub time_seconds_text: String,
     pub date_text: String,
     /// Single-line center text, e.g. `Sun, Dec 18  21:56`.
     pub center_text: String,
@@ -30,21 +32,22 @@ pub fn read_clock() -> ClockSample {
     let weekday = WEEKDAY_ABBREV[(now.wDayOfWeek as usize) % 7];
     let month = MONTH_ABBREV[((now.wMonth.max(1) - 1) as usize) % 12];
     let time_text = format!("{:02}:{:02}", now.wHour, now.wMinute);
+    let time_seconds_text = format!("{:02}:{:02}:{:02}", now.wHour, now.wMinute, now.wSecond);
     let date_text = format!("{:02}/{:02}", now.wMonth, now.wDay);
     ClockSample {
         center_text: format!("{weekday}, {month} {}", now.wDay),
         time_text,
+        time_seconds_text,
         date_text,
     }
 }
 
-/// Milliseconds until the next wall-clock minute boundary.
-fn milliseconds_to_next_minute() -> u64 {
+/// Milliseconds until the next wall-clock second boundary.
+fn milliseconds_to_next_second() -> u64 {
     // SAFETY: GetLocalTime returns a value struct.
     let now = unsafe { GetLocalTime() };
-    let elapsed = u64::from(now.wSecond) * 1000 + u64::from(now.wMilliseconds);
-    // Wake up just after the rollover so the new minute is visible.
-    60_000u64.saturating_sub(elapsed) + 16
+    // Wake up just after the rollover so the new second is visible.
+    1_000u64.saturating_sub(u64::from(now.wMilliseconds)) + 8
 }
 
 pub fn spawn_clock_provider(
@@ -61,7 +64,7 @@ pub fn spawn_clock_provider(
                 break;
             }
             cell.publish(Ok(read_clock()), Instant::now());
-            let deadline = Instant::now() + Duration::from_millis(milliseconds_to_next_minute());
+            let deadline = Instant::now() + Duration::from_millis(milliseconds_to_next_second());
             wait_until(&stop_thread, deadline);
             if stop_requested(&stop_thread) {
                 break;

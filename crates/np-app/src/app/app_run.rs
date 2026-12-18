@@ -772,6 +772,12 @@ impl DesktopApp {
             self.instance,
         );
         register(
+            crate::constants::TOP_BAR_LAUNCHER_CLASS_NAME,
+            Default::default(),
+            Some(Self::top_bar_launcher_wnd_proc),
+            self.instance,
+        );
+        register(
             CONTROL_WINDOW_CLASS_NAME,
             Default::default(),
             Some(Self::control_wnd_proc),

@@ -2,12 +2,13 @@
 //!
 //! Every value is a logical DIP scaled by monitor DPI through `MulDiv`.
 //! Three-zone geometry:
-//! - Left: launcher 24x24, 1x14 divider (8 DIP gaps), pinned apps 22x22
-//!   (6 DIP gap), max 5 icons plus a 22x22 overflow `⋯` button.
-//! - Center: single-line `Sun, Dec 18  21:56` with >= 48 DIP breathing room.
+//! - Left: launcher 24x24, 1x14 divider (8 DIP gaps), pinned apps 24x24
+//!   (6 DIP gap), max 6 icons plus a 22x22 overflow `⋯` button.
+//! - Center: blank by default; optional single-line active window title
+//!   (max 280 DIP) or centered date/time (which hides the right clock).
 //! - Right: hardware telemetry (CPU/MEM/NET by default, 12 DIP gap),
-//!   1x14 divider (10 DIP gaps), system status (tray/volume/network 18x18,
-//!   IME 22x18, 8 DIP gap), 1x14 divider (10 DIP gaps), time 12 DIP + 6 DIP +
+//!   1x14 divider (10 DIP gaps), system status (tray/volume/network 20x24,
+//!   IME 22x24, 8 DIP gap), 1x14 divider (10 DIP gaps), time 12 DIP + 6 DIP +
 //!   date 11 DIP.
 
 use windows::Win32::Foundation::{POINT, RECT};
@@ -31,6 +32,26 @@ impl TopBarCellKind {
             "network" => Some(Self::Network),
             "battery" => Some(Self::Battery),
             _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TopBarCenterKind {
+    /// Default: the center zone is clean empty space.
+    None,
+    /// Single-line active window title (max 280 DIP, middle-ellipsized).
+    ActiveWindow,
+    /// Centered date + time; the right-hand clock is hidden automatically.
+    Clock,
+}
+
+impl TopBarCenterKind {
+    pub fn from_setting(value: &str) -> Self {
+        match value {
+            "activeWindow" | "active_window" | "title" => Self::ActiveWindow,
+            "clock" | "time" => Self::Clock,
+            _ => Self::None,
         }
     }
 }
@@ -88,11 +109,14 @@ const DIVIDER_H_DIP: i32 = 14;
 const LEFT_DIVIDER_GAP_DIP: i32 = 8;
 const RIGHT_DIVIDER_GAP_DIP: i32 = 10;
 const PINNED_GAP_DIP: i32 = 6;
-const PINNED_SIZE_DIP: i32 = 22;
+const PINNED_SIZE_DIP: i32 = 24;
 const PINNED_ICON_DIP: i32 = 16;
-const PINNED_MAX_ICONS: usize = 5;
+const PINNED_MAX_ICONS: usize = 6;
+const OVERFLOW_SIZE_DIP: i32 = 22;
 const CENTER_BREATHING_DIP: i32 = 48;
 const CENTER_MIN_W_DIP: i32 = 120;
+const CENTER_TITLE_MAX_W_DIP: i32 = 280;
+const CENTER_CLOCK_MAX_W_DIP: i32 = 240;
 const TELEMETRY_GAP_DIP: i32 = 12;
 const METRIC_LABEL_VALUE_GAP_DIP: i32 = 4;
 const METRIC_HOVER_H_DIP: i32 = 24;
@@ -107,11 +131,12 @@ const BATTERY_VALUE_W_DIP: i32 = 34;
 const NETWORK_LABEL_W_DIP: i32 = 24;
 const NETWORK_VALUE_W_DIP: i32 = 42;
 const NETWORK_VALUE_GAP_DIP: i32 = 6;
-const SYS_ICON_SIZE_DIP: i32 = 18;
+const SYS_ICON_SIZE_DIP: i32 = 20;
 const SYS_IME_W_DIP: i32 = 22;
 const SYS_ICON_GAP_DIP: i32 = 8;
-const SYS_ICON_H_DIP: i32 = 18;
+const SYS_ICON_H_DIP: i32 = 24;
 const CLOCK_TIME_W_DIP: i32 = 36;
+const CLOCK_TIME_SECONDS_W_DIP: i32 = 60;
 const CLOCK_DATE_W_DIP: i32 = 32;
 const CLOCK_GAP_DIP: i32 = 6;
 const CLOCK_HIT_H_DIP: i32 = 24;
@@ -179,6 +204,8 @@ pub fn layout_top_bar(
     item_order: &[String],
     show_apps: bool,
     app_count: usize,
+    center_mode: TopBarCenterKind,
+    clock_show_seconds: bool,
 ) -> TopBarLayout {
     let cy = bar.top + (bar.bottom - bar.top) / 2;
     let visible = |name: &str| item_order.iter().any(|item| item == name);
@@ -191,7 +218,7 @@ pub fn layout_top_bar(
     // ── Right zone ─────────────────────────────────────────────────────
     let mut cursor_right = bar.right - edge_pad;
 
-    let clock_visible = visible("clock");
+    let clock_visible = visible("clock") && center_mode != TopBarCenterKind::Clock;
     let mut clock_time_rect = RECT::default();
     let mut clock_date_rect = RECT::default();
     let mut clock_rect = None;
@@ -199,7 +226,14 @@ pub fn layout_top_bar(
         let clock_h = px(CLOCK_HIT_H_DIP, dpi);
         let date_w = px0(CLOCK_DATE_W_DIP, dpi);
         clock_date_rect = slot(cursor_right - date_w, cy, date_w, clock_h);
-        let time_w = px0(CLOCK_TIME_W_DIP, dpi);
+        let time_w = px0(
+            if clock_show_seconds {
+                CLOCK_TIME_SECONDS_W_DIP
+            } else {
+                CLOCK_TIME_W_DIP
+            },
+            dpi,
+        );
         let time_right = clock_date_rect.left - px(CLOCK_GAP_DIP, dpi);
         clock_time_rect = slot(time_right - time_w, cy, time_w, clock_h);
         clock_rect = Some(rect(
@@ -321,8 +355,9 @@ pub fn layout_top_bar(
             app_rects.push(slot(cursor, cy, app_size, app_size));
             cursor += app_size + app_gap;
         }
-        if app_count > PINNED_MAX_ICONS && cursor + app_size <= left_limit {
-            overflow_rect = Some(slot(cursor, cy, app_size, app_size));
+        let overflow_size = px(OVERFLOW_SIZE_DIP, dpi);
+        if app_count > PINNED_MAX_ICONS && cursor + overflow_size <= left_limit {
+            overflow_rect = Some(slot(cursor, cy, overflow_size, overflow_size));
         }
     }
     let left_zone_right = overflow_rect
@@ -333,8 +368,23 @@ pub fn layout_top_bar(
     // ── Center zone ────────────────────────────────────────────────────
     let center_left = left_zone_right + px(CENTER_BREATHING_DIP, dpi);
     let center_right = right_zone_left - px(CENTER_BREATHING_DIP, dpi);
-    let center_text_rect = (center_right - center_left >= px(CENTER_MIN_W_DIP, dpi))
-        .then(|| rect(center_left, center_right, bar.top, bar.bottom));
+    let center_available = center_right - center_left;
+    let center_text_rect = if center_mode == TopBarCenterKind::None
+        || center_available < px(CENTER_MIN_W_DIP, dpi)
+    {
+        None
+    } else {
+        let max_w = px(
+            match center_mode {
+                TopBarCenterKind::Clock => CENTER_CLOCK_MAX_W_DIP,
+                _ => CENTER_TITLE_MAX_W_DIP,
+            },
+            dpi,
+        );
+        let w = center_available.min(max_w);
+        let mid = center_left + center_available / 2;
+        Some(rect(mid - w / 2, mid - w / 2 + w, bar.top, bar.bottom))
+    };
 
     let mut interactive_rects = Vec::new();
     interactive_rects.push(launcher_rect);
@@ -401,7 +451,7 @@ mod tests {
 
     #[test]
     fn geometry_matches_pixel_spec_at_100_percent() {
-        let layout = layout_top_bar(bar(1920, 96), 96, &default_order(), true, 2);
+        let layout = layout_top_bar(bar(1920, 96), 96, &default_order(), true, 2, TopBarCenterKind::None, false);
         assert_eq!(layout.launcher_rect.left, 12);
         assert_eq!(layout.launcher_rect.right - layout.launcher_rect.left, 24);
         assert_eq!(layout.launcher_rect.top, 6);
@@ -412,7 +462,7 @@ mod tests {
         assert_eq!(layout.left_divider_rect.bottom - layout.left_divider_rect.top, 14);
         assert_eq!(layout.app_rects.len(), 2);
         assert_eq!(layout.app_rects[0].left - layout.left_divider_rect.right, 8);
-        assert_eq!(layout.app_rects[0].right - layout.app_rects[0].left, 22);
+        assert_eq!(layout.app_rects[0].right - layout.app_rects[0].left, 24);
         assert_eq!(layout.app_rects[1].left - layout.app_rects[0].right, 6);
         assert_eq!(layout.cells.len(), 3);
         for pair in layout.cells.windows(2) {
@@ -422,20 +472,24 @@ mod tests {
         for pair in layout.system_icons.windows(2) {
             assert_eq!(pair[1].rect.left - pair[0].rect.right, 8);
         }
-        assert_eq!(layout.system_icons[0].rect.right - layout.system_icons[0].rect.left, 18);
+        assert_eq!(layout.system_icons[0].rect.right - layout.system_icons[0].rect.left, 20);
+        assert_eq!(layout.system_icons[0].rect.bottom - layout.system_icons[0].rect.top, 24);
         assert_eq!(layout.system_icons[3].rect.right - layout.system_icons[3].rect.left, 22);
+        assert_eq!(layout.system_icons[3].rect.bottom - layout.system_icons[3].rect.top, 24);
         let clock = layout.clock_rect.unwrap();
         assert_eq!(clock.right, 1920 - 12);
         assert_eq!(clock.bottom - clock.top, 24);
         assert_eq!(layout.clock_date_rect.right - layout.clock_date_rect.left, 32);
         assert_eq!(layout.clock_time_rect.right - layout.clock_time_rect.left, 36);
         assert_eq!(layout.clock_date_rect.left - layout.clock_time_rect.right, 6);
+        // Default center zone is completely blank.
+        assert!(layout.center_text_rect.is_none());
     }
 
     #[test]
     fn segments_never_overlap_at_100_and_125_percent() {
         for dpi in [96, 120] {
-            let layout = layout_top_bar(bar(1920, dpi), dpi, &default_order(), true, 9);
+            let layout = layout_top_bar(bar(1920, dpi), dpi, &default_order(), true, 9, TopBarCenterKind::ActiveWindow, false);
             let center = layout.center_text_rect.unwrap();
             let center_pad = px(CENTER_BREATHING_DIP, dpi);
             let left_right = layout
@@ -469,20 +523,33 @@ mod tests {
     }
 
     #[test]
-    fn overflow_replaces_sixth_icon_and_never_overlaps() {
-        let layout = layout_top_bar(bar(1920, 96), 96, &default_order(), true, 8);
-        assert_eq!(layout.app_rects.len(), 5);
+    fn overflow_replaces_seventh_icon_and_never_overlaps() {
+        let layout = layout_top_bar(bar(1920, 96), 96, &default_order(), true, 8, TopBarCenterKind::ActiveWindow, false);
+        assert_eq!(layout.app_rects.len(), 6);
         let overflow = layout.overflow_rect.unwrap();
         assert_eq!(overflow.right - overflow.left, 22);
         assert!(overflow.left > layout.app_rects.last().unwrap().right);
-        let no_overflow = layout_top_bar(bar(1920, 96), 96, &default_order(), true, 5);
-        assert_eq!(no_overflow.app_rects.len(), 5);
+        let no_overflow = layout_top_bar(bar(1920, 96), 96, &default_order(), true, 6, TopBarCenterKind::None, false);
+        assert_eq!(no_overflow.app_rects.len(), 6);
         assert!(no_overflow.overflow_rect.is_none());
     }
 
     #[test]
+    fn center_clock_hides_right_clock_and_seconds_widen_time() {
+        let clock_center = layout_top_bar(bar(1920, 96), 96, &default_order(), true, 2, TopBarCenterKind::Clock, false);
+        assert!(clock_center.center_text_rect.is_some());
+        assert!(clock_center.clock_rect.is_none());
+        assert!(clock_center.divider_after_status.is_none());
+        let with_seconds = layout_top_bar(bar(1920, 96), 96, &default_order(), true, 2, TopBarCenterKind::None, true);
+        assert_eq!(with_seconds.clock_time_rect.right - with_seconds.clock_time_rect.left, 60);
+        let title = layout_top_bar(bar(1920, 96), 96, &default_order(), true, 2, TopBarCenterKind::ActiveWindow, false);
+        let title_rect = title.center_text_rect.unwrap();
+        assert!(title_rect.right - title_rect.left <= 280);
+    }
+
+    #[test]
     fn dividers_sit_between_groups() {
-        let layout = layout_top_bar(bar(1920, 96), 96, &default_order(), true, 2);
+        let layout = layout_top_bar(bar(1920, 96), 96, &default_order(), true, 2, TopBarCenterKind::None, false);
         let div1 = layout.divider_after_telemetry.unwrap();
         assert_eq!(div1.right - div1.left, 1);
         assert_eq!(div1.bottom - div1.top, 14);
@@ -495,7 +562,7 @@ mod tests {
 
     #[test]
     fn hardware_group_defaults_to_cpu_mem_net_and_allows_gpu_battery() {
-        let default_layout = layout_top_bar(bar(1920, 96), 96, &default_order(), false, 0);
+        let default_layout = layout_top_bar(bar(1920, 96), 96, &default_order(), false, 0, TopBarCenterKind::None, false);
         assert_eq!(default_layout.cells.len(), 3);
         assert!(default_layout.cells.iter().all(|cell| matches!(
             cell.kind,
@@ -504,13 +571,13 @@ mod tests {
         let all = order(&[
             "cpu", "memory", "gpu", "network", "battery", "volume", "ime", "clock",
         ]);
-        let all_layout = layout_top_bar(bar(1920, 96), 96, &all, false, 0);
+        let all_layout = layout_top_bar(bar(1920, 96), 96, &all, false, 0, TopBarCenterKind::None, false);
         assert_eq!(all_layout.cells.len(), 5);
     }
 
     #[test]
     fn narrow_bar_drops_center_and_keeps_right_groups() {
-        let layout = layout_top_bar(bar(560, 96), 96, &default_order(), true, 2);
+        let layout = layout_top_bar(bar(560, 96), 96, &default_order(), true, 2, TopBarCenterKind::ActiveWindow, false);
         assert!(layout.center_text_rect.is_none());
         assert!(layout.app_rects.len() <= PINNED_MAX_ICONS);
         assert_eq!(layout.cells.len(), 3);
@@ -519,7 +586,7 @@ mod tests {
 
     #[test]
     fn interactive_rects_cover_all_controls() {
-        let layout = layout_top_bar(bar(1920, 96), 96, &default_order(), true, 7);
+        let layout = layout_top_bar(bar(1920, 96), 96, &default_order(), true, 7, TopBarCenterKind::None, false);
         assert!(is_interactive_point(&layout, POINT { x: 12, y: 18 }));
         assert!(is_interactive_point(&layout, POINT { x: 60, y: 18 }));
         // The left divider and the center breathing space are click-through.

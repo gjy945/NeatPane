@@ -104,3 +104,58 @@ mod tests {
         assert_eq!(stepped_volume(0.01, -120), 0.0);
     }
 }
+
+/// Extra flyout rows below the master slider: an output-device list and a
+/// footer link to the system sound settings.
+pub const VOLUME_DEVICE_ROW_DIP: i32 = 28;
+pub const VOLUME_FOOTER_DIP: i32 = 30;
+pub const VOLUME_MAX_DEVICES: usize = 5;
+
+#[derive(Clone, Debug)]
+pub struct VolumePanelLayout {
+    pub slider: VolumeLayout,
+    pub divider_rect: RECT,
+    pub device_rects: Vec<RECT>,
+    pub footer_rect: RECT,
+}
+
+pub fn volume_device_rows(device_count: usize) -> usize {
+    device_count.clamp(1, VOLUME_MAX_DEVICES)
+}
+
+pub fn volume_panel_height_dip(device_count: usize) -> i32 {
+    let rows = volume_device_rows(device_count) as i32;
+    VOLUME_HEIGHT_DIP + 7 + rows * VOLUME_DEVICE_ROW_DIP + VOLUME_FOOTER_DIP + 6
+}
+
+pub fn layout_volume_panel(
+    width: i32,
+    height: i32,
+    dpi: u32,
+    volume: f32,
+    muted: bool,
+    device_count: usize,
+) -> VolumePanelLayout {
+    let top_h = px(VOLUME_HEIGHT_DIP, dpi);
+    let slider = layout_volume(width, top_h, dpi, volume, muted);
+    let pad = px(14, dpi);
+    let divider_y = top_h + px(1, dpi);
+    let divider_rect = rect(pad, width - pad, divider_y, divider_y + 1);
+    let rows = volume_device_rows(device_count);
+    let row_h = px(VOLUME_DEVICE_ROW_DIP, dpi);
+    let mut y = divider_rect.bottom + px(4, dpi);
+    let mut device_rects = Vec::with_capacity(rows);
+    for _ in 0..rows {
+        device_rects.push(rect(pad, width - pad, y, y + row_h));
+        y += row_h;
+    }
+    let footer_top = y + px(2, dpi);
+    let footer_bottom = (height - px(4, dpi)).max(footer_top);
+    let footer_rect = rect(pad, width - pad, footer_top, footer_bottom);
+    VolumePanelLayout {
+        slider,
+        divider_rect,
+        device_rects,
+        footer_rect,
+    }
+}

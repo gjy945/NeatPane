@@ -20,6 +20,9 @@ pub const THEME_AUTO: &str = "auto";
 pub const THEME_SYSTEM: &str = "system";
 pub const THEME_LIGHT: &str = "light";
 pub const THEME_DARK: &str = "dark";
+pub const CENTER_MODE_NONE: &str = "none";
+pub const CENTER_MODE_ACTIVE_WINDOW: &str = "activeWindow";
+pub const CENTER_MODE_CLOCK: &str = "clock";
 
 pub const VALID_ITEMS: [&str; 8] = [
     "cpu", "memory", "gpu", "network", "volume", "battery", "ime", "clock",
@@ -134,6 +137,14 @@ pub struct TopBarSettings {
     pub show_media_center: bool,
     pub emergency_hotkey: bool,
     pub theme: String,
+    /// Center-zone content: none (blank) / activeWindow / clock.
+    pub center_mode: String,
+    /// Show seconds in the clock group.
+    pub clock_show_seconds: bool,
+    /// Extra executables pinned to the top bar from the app context menu.
+    pub extra_pinned: Vec<String>,
+    /// Shortcut paths hidden from the strip via "取消固定".
+    pub hidden_pinned: Vec<String>,
     pub providers: TopBarProviders,
 }
 
@@ -150,6 +161,10 @@ impl Default for TopBarSettings {
             show_media_center: true,
             emergency_hotkey: true,
             theme: THEME_AUTO.to_owned(),
+            center_mode: CENTER_MODE_NONE.to_owned(),
+            clock_show_seconds: false,
+            extra_pinned: Vec::new(),
+            hidden_pinned: Vec::new(),
             providers: TopBarProviders::default(),
         }
     }
@@ -260,6 +275,37 @@ impl TopBarSettings {
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or(&defaults.theme)
                 .to_owned(),
+            center_mode: value
+                .get("centerMode")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+                .unwrap_or_else(|| defaults.center_mode.clone()),
+            clock_show_seconds: value
+                .get("clockShowSeconds")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(defaults.clock_show_seconds),
+            extra_pinned: value
+                .get("extraPinned")
+                .and_then(serde_json::Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(serde_json::Value::as_str)
+                        .map(str::to_owned)
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default(),
+            hidden_pinned: value
+                .get("hiddenPinned")
+                .and_then(serde_json::Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(serde_json::Value::as_str)
+                        .map(str::to_owned)
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default(),
             providers: TopBarProviders {
                 cpu: read_provider("cpu", &defaults.providers.cpu),
                 memory: read_provider("memory", &defaults.providers.memory),
@@ -293,6 +339,10 @@ impl TopBarSettings {
             "showMediaCenter": self.show_media_center,
             "emergencyHotkey": self.emergency_hotkey,
             "theme": self.theme,
+            "centerMode": self.center_mode,
+            "clockShowSeconds": self.clock_show_seconds,
+            "extraPinned": self.extra_pinned,
+            "hiddenPinned": self.hidden_pinned,
             "providers": {
                 "cpu": provider_json(&self.providers.cpu),
                 "memory": provider_json(&self.providers.memory),
@@ -331,6 +381,12 @@ impl TopBarSettings {
             THEME_AUTO | THEME_SYSTEM | THEME_LIGHT | THEME_DARK
         ) {
             self.theme = THEME_AUTO.to_owned();
+        }
+        if !matches!(
+            self.center_mode.as_str(),
+            CENTER_MODE_NONE | CENTER_MODE_ACTIVE_WINDOW | CENTER_MODE_CLOCK
+        ) {
+            self.center_mode = CENTER_MODE_NONE.to_owned();
         }
         // Pixel spec: fixed 36 DIP docked bar height (scaled per monitor DPI).
         self.height_dip = BAR_HEIGHT_DIP;
