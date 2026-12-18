@@ -129,17 +129,6 @@ impl DesktopApp {
                 LRESULT(0)
             }
             WM_COMMAND => LRESULT(0),
-            0x0312 => {
-                // WM_HOTKEY: backup launcher hotkey (Ctrl+Alt+Space).
-                if wparam.0 as i32 == crate::win_key_hook::LAUNCHER_HOTKEY_ID {
-                    self.toggle_launcher_panel();
-                }
-                LRESULT(0)
-            }
-            crate::win_key_hook::WM_WIN_KEY_LAUNCHER => {
-                self.toggle_launcher_panel();
-                LRESULT(0)
-            }
             crate::constants::TRAY_CALLBACK_MESSAGE => {
                 // SAFETY: tray payload follows NOTIFYICON_VERSION_4.
                 unsafe { self.on_tray_callback(lparam) };
@@ -151,7 +140,6 @@ impl DesktopApp {
             }
             0x0002 => {
                 // WM_DESTROY
-                self.shutdown_launcher_runtime();
                 unsafe {
                     let _ = KillTimer(Some(hwnd), DISPLAY_TOPOLOGY_REFRESH_TIMER_ID);
                 }

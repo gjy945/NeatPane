@@ -82,8 +82,6 @@ impl DesktopApp {
                     hover_index = unsafe { (*frequent).item_index() };
                 } else if dock_ref.is_windows_button_point(self.last_mouse_point) {
                     hover_kind = 4;
-                } else if dock_ref.is_search_point(self.last_mouse_point) {
-                    hover_kind = 5;
                 } else {
                     hover_kind = 6;
                 }

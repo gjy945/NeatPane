@@ -18,10 +18,9 @@ use windows::Win32::Graphics::Direct2D::Common::{
 use windows::Win32::Graphics::Direct2D::{
     ID2D1Brush, ID2D1DeviceContext, ID2D1Layer, ID2D1RenderTarget,
     ID2D1SolidColorBrush, ID2D1StrokeStyle, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-    D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_SOLID, D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP,
+    D2D1_EXTEND_MODE_CLAMP,
     D2D1_GAMMA_2_2, D2D1_LAYER_PARAMETERS1, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES,
     D2D1_ROUNDED_RECT,
-    D2D1_LINE_JOIN_ROUND, D2D1_STROKE_STYLE_PROPERTIES,
 };
 use windows::Win32::Graphics::DirectWrite::{
     IDWriteFactory, IDWriteTextFormat, DWRITE_FONT_STRETCH_NORMAL,
@@ -1254,7 +1253,7 @@ impl DockContainer {
         let slot_length = self.item_pitch();
         let spacing = self.scaled_spacing();
         let separator_gap = self.scaled_separator_gap();
-        let desired_length = (count + running_count + frequent_count + 1
+        let desired_length = (count + running_count + frequent_count
             + usize::from(show_windows_button)) as i32
             * slot_length
             + spacing
@@ -1354,10 +1353,6 @@ impl DockContainer {
                     candidates.push(bounds);
                 }
             }
-        }
-        let search = self.get_search_rect();
-        if !is_rect_empty_rect(&search) {
-            candidates.push(search);
         }
         let count = self.entries_ref().len();
         if count > 0
@@ -1822,9 +1817,6 @@ impl DockContainer {
         } else if self.is_windows_button_point(pointer) {
             title = l10n::tr("app.dock.start_menu");
             base_bounds = self.get_windows_button_rect();
-        } else if self.is_search_point(pointer) {
-            title = l10n::tr("app.dock.quick_search");
-            base_bounds = self.get_search_rect();
         }
         if title.is_empty() || is_rect_empty_rect(&base_bounds) {
             return RECT::default();
@@ -1919,18 +1911,23 @@ impl DockContainer {
         let has_main_items =
             self.sortable_entry_count() > 0 || running_count > 0 || frequent_count > 0;
         let has_folders = self.folder_entry_count() > 0;
+        let trailing_controls = usize::from(has_recycle_bin);
         let trailing_length = if self.is_edge_attached() {
-            i32::try_from(edge_attached_trailing_reserve(
-                self.folder_entry_count(),
-                1 + usize::from(has_recycle_bin),
-                has_main_items,
-                self.item_pitch(),
-                self.scaled_separator_gap(),
-            ))
-            .unwrap_or(i32::MAX)
+            if !has_folders && trailing_controls == 0 {
+                0
+            } else {
+                i32::try_from(edge_attached_trailing_reserve(
+                    self.folder_entry_count(),
+                    trailing_controls,
+                    has_main_items,
+                    self.item_pitch(),
+                    self.scaled_separator_gap(),
+                ))
+                .unwrap_or(i32::MAX)
+            }
         } else {
-            (1 + i32::from(has_recycle_bin)) * self.item_pitch()
-                + if has_main_items && !has_folders {
+            trailing_controls as i32 * self.item_pitch()
+                + if trailing_controls > 0 && has_main_items && !has_folders {
                     self.scaled_separator_gap()
                 } else {
                     0
@@ -2190,7 +2187,7 @@ impl DockContainer {
             } else {
                 0
             };
-        let trailing_control_slots = 1 + usize::from(has_recycle_bin);
+        let trailing_control_slots = usize::from(has_recycle_bin);
 
         let cell_for =
             |visual_index: usize, axis_offset: i32| {
@@ -2214,13 +2211,24 @@ impl DockContainer {
                 half_gap,
             )
         };
+        let trailing_anchor_start = if has_recycle_bin {
+            let anchor = trailing_for(0);
+            if vertical {
+                anchor.top
+            } else {
+                anchor.left
+            }
+        } else if vertical {
+            bounds.bottom - half_gap
+        } else {
+            bounds.right - half_gap
+        };
         let folder_cell = |folder_index: usize| -> RECT {
             if edge_attached {
-                let search_cell = trailing_for(0);
-                let mut cell = search_cell;
+                let mut cell = bounds;
                 if vertical {
                     let top = i32::try_from(folder_axis_start_before_search(
-                        i64::from(search_cell.top),
+                        i64::from(trailing_anchor_start),
                         folder_count,
                         folder_index,
                         slot_length,
@@ -2230,7 +2238,7 @@ impl DockContainer {
                     cell.bottom = top + slot_length;
                 } else {
                     let left = i32::try_from(folder_axis_start_before_search(
-                        i64::from(search_cell.left),
+                        i64::from(trailing_anchor_start),
                         folder_count,
                         folder_index,
                         slot_length,
@@ -2248,10 +2256,10 @@ impl DockContainer {
         };
 
         let parent: ContainerPtr = self as *mut DockContainer as ContainerPtr;
-        slots.reserve(count + running_count + frequent_count + 1);
+        slots.reserve(count + running_count + frequent_count);
         for index in 0..count {
             let cell = if has_recycle_bin && index + 1 == count {
-                trailing_for(1)
+                trailing_for(0)
             } else if index >= folder_begin && index < folder_begin + folder_count {
                 folder_cell(index - folder_begin)
             } else {
@@ -2294,8 +2302,6 @@ impl DockContainer {
             slots.push(slot);
         }
 
-        let search_index = count + running_count + frequent_count;
-        slots.push(Slot::new(Some(parent), trailing_for(0), search_index));
         slots
     }
 
@@ -2380,7 +2386,33 @@ impl DockContainer {
         };
         let viewport = self.get_scroll_viewport(bounds);
         if folder_source {
-            let mut boundary = self.get_search_rect();
+            let entry_count = self.entries_ref().len();
+            let has_recycle_bin = entry_count > 0
+                && self.host_ref().is_some_and(|host| {
+                    self.entries_ref()
+                        .last()
+                        .is_some_and(|entry| host.is_recycle_bin_dock_entry(entry))
+                });
+            let mut boundary = if has_recycle_bin && entry_count > 0 {
+                self.slot_bounds(entry_count - 1).unwrap_or_default()
+            } else {
+                let half_gap = self.scaled_spacing() / 2;
+                if self.is_vertical() {
+                    make_rect(
+                        bounds.left,
+                        bounds.bottom - half_gap,
+                        bounds.right,
+                        bounds.bottom - half_gap,
+                    )
+                } else {
+                    make_rect(
+                        bounds.right - half_gap,
+                        bounds.top,
+                        bounds.right - half_gap,
+                        bounds.bottom,
+                    )
+                }
+            };
             if insert_index < end {
                 if let Some(bounds) = self.slot_bounds(insert_index) {
                     boundary = bounds;
@@ -2818,7 +2850,6 @@ impl DockContainer {
             }
         }
 
-        let search = self.get_search_rect();
         let max_scroll_offset = self.get_max_scroll_offset(self.get_bounds());
         let has_overflow = max_scroll_offset > 0;
         let mut scroll_viewport = self.get_scroll_viewport(self.get_bounds());
@@ -2874,8 +2905,12 @@ impl DockContainer {
                 } else {
                     visual_rect_for(self, windows_button)
                 };
-                let mut trailing_fixed = search;
-                if self.is_edge_attached() && folder_count > 0 {
+                let mut trailing_fixed = RECT::default();
+                if has_recycle_bin && count > 0 {
+                    if let Some(bounds) = self.slot_bounds(count - 1) {
+                        trailing_fixed = bounds;
+                    }
+                } else if self.is_edge_attached() && folder_count > 0 {
                     if let Some(bounds) = self.slot_bounds(folder_begin) {
                         trailing_fixed = bounds;
                     }
@@ -3210,13 +3245,18 @@ impl DockContainer {
                 );
             }
         }
-        if has_scrollable_items && (folder_count == 0 || self.is_edge_attached()) {
-            let mut following = search;
-            if self.is_edge_attached() && folder_count > 0 {
-                if let Some(bounds) = self.slot_bounds(folder_begin) {
-                    following = bounds;
-                }
-            }
+        let trailing_separator_following = if has_recycle_bin && count > 0 {
+            self.slot_bounds(count - 1)
+        } else if self.is_edge_attached() && folder_count > 0 {
+            self.slot_bounds(folder_begin)
+        } else {
+            None
+        };
+        if has_scrollable_items
+            && (folder_count == 0 || self.is_edge_attached())
+            && trailing_separator_following.is_some()
+        {
+            let following = trailing_separator_following.unwrap_or_default();
             let following_visual = visual_rect_for(self, following);
             let separator_color = if light_theme {
                 color(0.0, 0.0, 0.0, 0.18)
@@ -3272,85 +3312,6 @@ impl DockContainer {
                     hovered_title = unsafe { (&*item).title() };
                 }
             }
-        }
-
-        let search_hovered = is_focused(&search);
-        let search_visual = visual_rect_for(self, search);
-        let background_size = ((self.item_icon_size() as f32)
-            * self.get_magnification_scale(search, magnification_focus, pointer))
-            .round()
-            .max(1.0) as i32;
-        let search_scale = background_size as f32 / 52.0;
-        let search_background = make_rect(
-            search_visual.left
-                + (search_visual.right - search_visual.left - background_size) / 2,
-            search_visual.top + (search_visual.bottom - search_visual.top - background_size) / 2,
-            search_visual.left
-                + (search_visual.right - search_visual.left + background_size) / 2,
-            search_visual.top + (search_visual.bottom - search_visual.top + background_size) / 2,
-        );
-        host.draw_dock_control_background(context, search_background, 0, !light_theme);
-
-        let search_brush_color = if light_theme {
-            color(0.0, 0.0, 0.0, 0.72)
-        } else {
-            color(1.0, 1.0, 1.0, 0.92)
-        };
-        // SAFETY: plain D2D brush creation.
-        if let Ok(search_brush) = unsafe { context.CreateSolidColorBrush(&search_brush_color, None) } {
-            // SAFETY: plain D2D factory query.
-            let factory = unsafe { context.GetFactory() }.ok();
-            let stroke_style = factory.and_then(|factory| {
-                let properties = D2D1_STROKE_STYLE_PROPERTIES {
-                    startCap: D2D1_CAP_STYLE_ROUND,
-                    endCap: D2D1_CAP_STYLE_ROUND,
-                    dashCap: D2D1_CAP_STYLE_ROUND,
-                    lineJoin: D2D1_LINE_JOIN_ROUND,
-                    miterLimit: 10.0,
-                    dashStyle: D2D1_DASH_STYLE_SOLID,
-                    dashOffset: 0.0,
-                };
-                // SAFETY: plain D2D stroke style creation.
-                unsafe { factory.CreateStrokeStyle(&properties, None) }.ok()
-            });
-            let center_x = (search_background.left + search_background.right) as f32 * 0.5
-                - 2.7 * search_scale;
-            let center_y = (search_background.top + search_background.bottom) as f32 * 0.5
-                - 2.7 * search_scale;
-            let search_stroke = (2.35 * search_scale).max(1.5);
-            let ellipse = D2D1_ELLIPSE {
-                point: Vector2 {
-                    X: center_x,
-                    Y: center_y,
-                },
-                radiusX: 9.2 * search_scale,
-                radiusY: 9.2 * search_scale,
-            };
-            // SAFETY: plain D2D draw calls.
-            unsafe {
-                context.DrawEllipse(
-                    &ellipse,
-                    &search_brush,
-                    search_stroke,
-                    stroke_style.as_ref(),
-                );
-                context.DrawLine(
-                    Vector2 {
-                        X: center_x + 6.6 * search_scale,
-                        Y: center_y + 6.6 * search_scale,
-                    },
-                    Vector2 {
-                        X: center_x + 13.5 * search_scale,
-                        Y: center_y + 13.5 * search_scale,
-                    },
-                    &search_brush,
-                    search_stroke,
-                    stroke_style.as_ref(),
-                );
-            }
-        }
-        if search_hovered && !drag_active {
-            hovered_title = l10n::tr("app.dock.quick_search");
         }
 
         if !hovered_title.is_empty() {
@@ -3433,15 +3394,6 @@ impl DockContainer {
         selected
     }
 
-    /// Legacy `GetSearchRect`.
-    #[must_use]
-    pub fn get_search_rect(&self) -> RECT {
-        match self.slot_len().checked_sub(1) {
-            Some(index) => self.slot_bounds(index).unwrap_or_default(),
-            None => RECT::default(),
-        }
-    }
-
     /// Legacy `GetWindowsButtonRect`.
     #[must_use]
     pub fn get_windows_button_rect(&self) -> RECT {
@@ -3472,14 +3424,6 @@ impl DockContainer {
     pub fn is_windows_button_point(&mut self, pt: POINT) -> bool {
         let rect = self.get_windows_button_rect();
         !is_rect_empty_rect(&rect) && self.is_focused_element_rect(&rect, pt)
-    }
-
-    /// Legacy `IsSearchPoint`.
-    #[must_use]
-    pub fn is_search_point(&mut self, pt: POINT) -> bool {
-        let _ = self.slots();
-        let rect = self.get_search_rect();
-        self.is_focused_element_rect(&rect, pt)
     }
 
     /// Legacy `EntryAtPoint`.
@@ -3600,9 +3544,10 @@ impl DockContainer {
             if !pt_in_rect(&bounds, pt) {
                 continue;
             }
-            let target_item = self.slot_item(index);
-            let search_slot = target_item.is_none() && index + 1 == slots_len;
-            let dock_entry = target_item.filter(|item| {
+            let Some(target_item) = self.slot_item(index) else {
+                continue;
+            };
+            let dock_entry = Some(target_item).filter(|item| {
                 // SAFETY: kind probes are legal for every item.
                 unsafe { (*(*item)).kind() == crate::core::item::ItemKind::DockEntry }
             });
@@ -3625,18 +3570,11 @@ impl DockContainer {
                 })
             });
             let fixed_trailing_slot =
-                search_slot || recycle_bin_slot || (folder_slot && self.is_edge_attached());
+                recycle_bin_slot || (folder_slot && self.is_edge_attached());
             if !point_in_scroll_viewport && !fixed_trailing_slot {
                 continue;
             }
             let out_slot = self.slot_ptr(index).unwrap_or(std::ptr::null_mut());
-            let Some(target_item) = target_item else {
-                // The only item-less Dock slot is Search. Dropping here inserts
-                // at the end of the fixed entries; its preview is translated to
-                // that real insertion boundary by DrawDropPreview.
-                reset_dwell();
-                return (out_slot, HitRegion::SortAfter);
-            };
             // SAFETY: kind probes are legal for every item.
             let kind = unsafe { (&*target_item).kind() };
             if kind == crate::core::item::ItemKind::DockFrequent
@@ -3797,22 +3735,6 @@ impl DockContainer {
         {
             return;
         }
-        let last_slot = self
-            .slot_len()
-            .checked_sub(1)
-            .and_then(|index| self.slot_ptr(index))
-            .unwrap_or(std::ptr::null_mut());
-        if last_slot == slot {
-            self.draw_insertion_preview(
-                context,
-                if self.has_only_folder_drag_source() {
-                    self.folder_entry_begin() + self.folder_entry_count()
-                } else {
-                    self.sortable_entry_count()
-                },
-            );
-            return;
-        }
         if region == HitRegion::Handoff {
             // SAFETY: the caller passes a slot owned by a container.
             let bounds = unsafe { (*slot).bounds() };
@@ -3856,15 +3778,13 @@ mod tests {
     fn floating_bottom_dock_layout_matches_legacy() {
         let mut list = entries(5);
         let mut dock = DockContainer::new(None, Some(&mut list), make_rect(0, 0, 1000, 100));
-        assert_eq!(dock.get_bounds(), make_rect(220, 0, 780, 88));
+        assert_eq!(dock.get_bounds(), make_rect(258, 0, 742, 88));
         let slots = Container::slots(&mut dock);
-        assert_eq!(slots.len(), 6);
-        assert_eq!(slots[0].bounds(), make_rect(318, 0, 394, 88));
-        assert_eq!(slots[4].bounds(), make_rect(622, 0, 698, 88));
-        assert_eq!(slots[5].bounds(), make_rect(698, 0, 774, 88));
-        assert!(slots[5].item().is_none());
-        assert_eq!(dock.get_search_rect(), make_rect(698, 0, 774, 88));
-        assert_eq!(dock.get_windows_button_rect(), make_rect(226, 0, 302, 88));
+        assert_eq!(slots.len(), 5);
+        assert!(slots.iter().all(|slot| slot.item().is_some()));
+        assert_eq!(slots[0].bounds(), make_rect(356, 0, 432, 88));
+        assert_eq!(slots[4].bounds(), make_rect(660, 0, 736, 88));
+        assert_eq!(dock.get_windows_button_rect().left, 264);
     }
 
     #[test]
@@ -3884,8 +3804,9 @@ mod tests {
         );
         assert_eq!(dock.get_bounds(), make_rect(0, 712, 1000, 800));
         let slots = Container::slots(&mut dock);
+        assert_eq!(slots.len(), 5);
         assert_eq!(slots[0].bounds(), make_rect(98, 712, 174, 800));
-        assert_eq!(slots[5].bounds(), make_rect(918, 712, 994, 800));
+        assert_eq!(slots[4].bounds(), make_rect(402, 712, 478, 800));
     }
 
     #[test]
@@ -3895,7 +3816,7 @@ mod tests {
         Container::slots(&mut dock);
         assert_eq!(dock.get_max_scroll_offset(dock.get_bounds()), 0);
         assert!(!dock.scroll_by_wheel_delta(POINT { x: 400, y: 40 }, 120));
-        assert_eq!(dock.get_scroll_viewport(dock.get_bounds()), make_rect(318, 0, 698, 88));
+        assert_eq!(dock.get_scroll_viewport(dock.get_bounds()), make_rect(356, 0, 736, 88));
     }
 
     #[test]

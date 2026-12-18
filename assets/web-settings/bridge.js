@@ -1047,15 +1047,6 @@ function renderGeneral(data) {
       writeSettings("general", { doubleClickHide: e.target.checked })),
   ]));
 
-  el.append(makeSettingCard("启动与搜索面板", [
-    makeSwitch("swLauncherWinKey", "接管单按 Win 键（打开启动面板）", data.launcherWinKey, (e) => {
-      writeSettings("general", { launcherWinKey: e.target.checked });
-      loadSettings();
-    }),
-    makeSwitch("swLauncherBackupHotkey", "启用备用快捷键 Ctrl+Alt+Space", data.launcherBackupHotkey, (e) =>
-      writeSettings("general", { launcherBackupHotkey: e.target.checked })),
-  ]));
-
   appendDockCard(el);
 }
 

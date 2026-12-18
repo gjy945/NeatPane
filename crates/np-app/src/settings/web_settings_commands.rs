@@ -382,13 +382,11 @@ impl SettingsWindow {
                 let mut os = String::new();
                 let _ = write!(
                     os,
-                    "{{\"general\":{{\"autoStart\":{},\"softwareDesktopEnabled\":{},\"language\":{},\"doubleClickHide\":{},\"launcherWinKey\":{},\"launcherBackupHotkey\":{},\"themeMode\":{}}},",
+                    "{{\"general\":{{\"autoStart\":{},\"softwareDesktopEnabled\":{},\"language\":{},\"doubleClickHide\":{},\"themeMode\":{}}},",
                     bool_str(settings.is_auto_start_enabled()),
                     bool_str(settings.general_settings_.software_desktop_enabled),
                     json_str(&settings.general_settings_.language),
                     bool_str(settings.general_settings_.double_click_hide_desktop),
-                    bool_str(settings.general_settings_.launcher_win_key_enabled),
-                    bool_str(settings.general_settings_.launcher_backup_hotkey_enabled),
                     settings.general_settings_.theme_mode,
                 );
                 let p = &settings.personalization_;
@@ -551,18 +549,6 @@ impl SettingsWindow {
                     if let Some(v) = data.find("doubleClickHide") {
                         if v.is_boolean() {
                             settings.general_settings_.double_click_hide_desktop = v.boolean;
-                            settings.general_settings_dirty_ = true;
-                        }
-                    }
-                    if let Some(v) = data.find("launcherWinKey") {
-                        if v.is_boolean() {
-                            settings.general_settings_.launcher_win_key_enabled = v.boolean;
-                            settings.general_settings_dirty_ = true;
-                        }
-                    }
-                    if let Some(v) = data.find("launcherBackupHotkey") {
-                        if v.is_boolean() {
-                            settings.general_settings_.launcher_backup_hotkey_enabled = v.boolean;
                             settings.general_settings_dirty_ = true;
                         }
                     }

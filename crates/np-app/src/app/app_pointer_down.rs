@@ -646,21 +646,6 @@ impl DesktopApp {
                     self.prime_dock_minimize_snapshot();
                     return;
                 }
-                if dock_ref.is_search_point(pt) {
-                    self.mouse_down = false;
-                    self.open_quick_search();
-                    if !self.hwnd.0.is_null() {
-                        // SAFETY: plain invalidation of the overlay window.
-                        unsafe {
-                            let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
-                                Some(self.hwnd),
-                                None,
-                                false,
-                            );
-                        }
-                    }
-                    return;
-                }
                 if !ctrl {
                     self.clear_selection();
                 }
