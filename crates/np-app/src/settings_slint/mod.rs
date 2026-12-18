@@ -51,8 +51,8 @@ pub(crate) enum UiEvent {
     Event { name: String, data: String },
     /// 后台线程下载完成的远程缩略图。
     ImageReady { key: String, path: String },
-    /// 显示并聚焦设置窗口。
-    Show,
+    /// 显示并聚焦设置窗口；可同时切换到指定分组并定位 Dock 设置。
+    Show { group: Option<i32>, focus_dock: bool },
     /// 退出 UI 线程。
     Quit,
 }
@@ -66,12 +66,21 @@ static NEXT_REQUEST_ID: AtomicI32 = AtomicI32::new(1);
 
 /// 打开（或聚焦）Slint 设置窗口；必要时创建 UI 线程。
 pub(crate) fn open(host: HWND) -> bool {
+    open_requested(host, None, false)
+}
+
+/// 打开设置窗口并直接定位到“通用 → Dock 栏”详细设置。
+pub(crate) fn open_dock_settings(host: HWND) -> bool {
+    open_requested(host, Some(1), true)
+}
+
+fn open_requested(host: HWND, group: Option<i32>, focus_dock: bool) -> bool {
     if host.0.is_null() {
         return false;
     }
     let mut slot = SLOT.lock().unwrap();
     if let Some(slot) = slot.as_ref() {
-        let _ = slot.tx.send(UiEvent::Show);
+        let _ = slot.tx.send(UiEvent::Show { group, focus_dock });
         return true;
     }
     let (tx, rx) = std::sync::mpsc::channel();
@@ -84,6 +93,7 @@ pub(crate) fn open(host: HWND) -> bool {
         });
     match spawned {
         Ok(_) => {
+            let _ = tx.send(UiEvent::Show { group, focus_dock });
             *slot = Some(UiSlot { tx });
             true
         }

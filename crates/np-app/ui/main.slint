@@ -133,6 +133,8 @@ export component MainWindow inherits Window {
     // ── 页面路由 ────────────────────────────────────────────────────────
     in-out property <int> page: 1; // 0 壁纸库 / 1 设置
     in-out property <int> settings-group: 1;
+    // 负数表示向下滚动；供“Dock 详细设置”直接定位到通用页的 Dock 栏卡片。
+    in-out property <length> general-scroll-y: 0px;
 
     // ── 设置数据 ────────────────────────────────────────────────────────
     in property <[SettingCard]> wallpaper-setting-cards;
@@ -463,6 +465,7 @@ export component MainWindow inherits Window {
             }
             if root.settings-group == 1 : GeneralSettingsPage {
                 cards: root.general-cards;
+                scroll-y <=> root.general-scroll-y;
                 changed(id, value, text) => { root.item-action(id, value, text); }
                 released(id, value) => { root.item-released(id, value); }
                 clicked(id) => { root.item-click(id); }

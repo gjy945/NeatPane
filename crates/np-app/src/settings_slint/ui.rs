@@ -70,8 +70,27 @@ pub(super) fn run_ui(host: HWND, rx: Receiver<UiEvent>, tx: Sender<UiEvent>) {
                         model::on_image_ready(&ui, &ctx_timer, &key, &path);
                     }
                 }
-                Ok(UiEvent::Show) => {
+                Ok(UiEvent::Show { group, focus_dock }) => {
                     if let Some(ui) = weak_timer.upgrade() {
+                        if let Some(group) = group {
+                            ui.set_page(1);
+                            ui.set_settings_group(group);
+                        }
+                        let cards_ready = ctx_timer.state.borrow().cards.is_some();
+                        ctx_timer.state.borrow_mut().focus_dock_pending =
+                            focus_dock && !cards_ready;
+                        if focus_dock {
+                            // 先应用一次；卡片重排后 rebuild_settings 会再次定位。
+                            ui.set_general_scroll_y(-320.0);
+                            if cards_ready {
+                                let weak_scroll = ui.as_weak();
+                                Timer::single_shot(Duration::from_millis(40), move || {
+                                    if let Some(ui) = weak_scroll.upgrade() {
+                                        ui.set_general_scroll_y(-320.0);
+                                    }
+                                });
+                            }
+                        }
                         let _ = ui.show();
                         center_window(&ui);
                         activate(&ui);
@@ -240,12 +259,33 @@ fn center_window(ui: &MainWindow) {
 
 fn activate(ui: &MainWindow) {
     use raw_window_handle::HasWindowHandle;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        BringWindowToTop, IsIconic, SetForegroundWindow, SetWindowPos, ShowWindow, HWND_TOP,
+        SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_RESTORE, SW_SHOW,
+    };
     let handle = ui.window().window_handle();
     if let Ok(handle) = handle.window_handle() {
         if let raw_window_handle::RawWindowHandle::Win32(win32) = handle.as_raw() {
             let hwnd = HWND(win32.hwnd.get() as *mut std::ffi::c_void);
             unsafe {
-                let _ = windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(hwnd);
+                // ui.show() 只切可见性；窗口被最小化或被其它窗口遮挡时
+                // 必须显式恢复、置顶到 z-order 顶端并抢回前台。
+                if IsIconic(hwnd).as_bool() {
+                    let _ = ShowWindow(hwnd, SW_RESTORE);
+                } else {
+                    let _ = ShowWindow(hwnd, SW_SHOW);
+                }
+                let _ = SetWindowPos(
+                    hwnd,
+                    Some(HWND_TOP),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+                );
+                let _ = BringWindowToTop(hwnd);
+                let _ = SetForegroundWindow(hwnd);
             }
         }
     }

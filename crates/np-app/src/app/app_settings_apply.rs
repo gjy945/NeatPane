@@ -36,6 +36,16 @@ impl DesktopApp {
         }
     }
 
+    /// Legacy `SettingsWindow::ShowDockSettings`: open and scroll to Dock section.
+    pub(crate) fn show_dock_detailed_settings(&mut self) {
+        if let Some(window) = self.settings_window.as_mut() {
+            self.show_settings_pending = false;
+            window.show_dock_settings();
+        } else {
+            self.show_settings_pending = true;
+        }
+    }
+
     /// Legacy `SettingsWindow` construction plus callback registration in
     /// `app_run.cpp`.
     ///

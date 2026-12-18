@@ -7,12 +7,14 @@ import { SettingCard } from "../models.slint";
 
 export component GeneralSettingsPage inherits Rectangle {
     in property <[SettingCard]> cards;
+    in-out property <length> scroll-y: 0px;
     callback changed(string, float, string);
     callback released(string, float);
     callback clicked(string);
 
     SettingsCardsPage {
         cards: root.cards;
+        content-y <=> root.scroll-y;
         changed(id, value, text) => { root.changed(id, value, text); }
         released(id, value) => { root.released(id, value); }
         clicked(id) => { root.clicked(id); }

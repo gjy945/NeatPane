@@ -204,6 +204,16 @@ impl SettingsWindow {
 
     /// Legacy `SettingsWindow::Show`.
     pub(crate) fn show(&mut self) {
+        self.show_with(false);
+    }
+
+    /// Opens the settings window directly on the General page, scrolled to the
+    /// detailed Dock section (`ShowDockSettings`).
+    pub(crate) fn show_dock_settings(&mut self) {
+        self.show_with(true);
+    }
+
+    fn show_with(&mut self, focus_dock: bool) {
         if is_packaged() {
             self.packaged_auto_start_state_known_.set(false);
         }
@@ -250,7 +260,12 @@ impl SettingsWindow {
                 None,
             );
         }
-        if !crate::settings_slint::open(self.hwnd_) {
+        let opened = if focus_dock {
+            crate::settings_slint::open_dock_settings(self.hwnd_)
+        } else {
+            crate::settings_slint::open(self.hwnd_)
+        };
+        if !opened {
             write_diagnostic_log_entry(
                 "[settings] failed to open Slint window",
                 DiagnosticLogLevel::Error,

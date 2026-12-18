@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use slint::{Model, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use super::super::ui::{MainWindow, UiContext};
 use super::super::{CategoryRule, SettingCard, SettingItem};
@@ -94,6 +94,16 @@ pub(crate) fn rebuild_settings(ui: &MainWindow, ctx: &Rc<UiContext>) {
         about: Some(about_model),
         locs: registry.locs,
     });
+
+    let focus_dock = std::mem::take(&mut ctx.state.borrow_mut().focus_dock_pending);
+    if focus_dock {
+        let weak = ui.as_weak();
+        slint::Timer::single_shot(std::time::Duration::from_millis(40), move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_general_scroll_y(-320.0);
+            }
+        });
+    }
 }
 
 fn build_general(
@@ -158,18 +168,119 @@ fn build_general(
         ),
     ];
 
-    if dock.is_some() {
-        cards.push(push_setting_card(
-            registry,
-            "Dock 栏",
-            "",
-            vec![switch(
-                "dock.enabled",
-                "启用 Dock 栏",
-                dock.and_then(|d| d.find("enabled"))
-                    .is_some_and(|v| v.boolean),
-            )],
-        ));
+    if let Some(dock) = dock {
+        let dnum = |key: &str| {
+            dock.find(key)
+                .map(|v| v.number)
+                .unwrap_or(0.0)
+        };
+        let dbool = |key: &str| dock.find(key).is_some_and(|v| v.boolean);
+        let p = settings.find("personalization");
+        let pnum = |key: &str| {
+            p.and_then(|p| p.find(key))
+                .map(|v| v.number)
+                .unwrap_or(1.0)
+        };
+        let dock_enabled = dbool("enabled");
+        let thickness = dnum("thicknessScale").clamp(0.5, 1.0);
+        let thickness_pct = (thickness * 100.0).round() as f32;
+        let dock_icon_opacity = (pnum("dockIconOpacity") * 100.0).round() as f32;
+        let dock_title_opacity = (pnum("dockTitleOpacity") * 100.0).round() as f32;
+        let frequent_count = dnum("frequentItemCount").clamp(1.0, 8.0).round() as f32;
+        let mut items = vec![
+            switch("dock.enabled", "启用 Dock 栏", dock_enabled),
+            switch(
+                "dock.floatingEdgeSwipe",
+                "屏幕边缘手势唤出",
+                dbool("floatingEdgeSwipe"),
+            ),
+            select(
+                "dock.position",
+                "位置",
+                dnum("position").round() as f32,
+                &["底部", "顶部", "左侧", "右侧"],
+            ),
+            select(
+                "dock.monitorScope",
+                "显示范围",
+                dnum("monitorScope").round() as f32,
+                &["第一屏", "末屏", "所有屏幕"],
+            ),
+            select(
+                "dock.layout",
+                "布局",
+                if dbool("edgeAttached") { 1.0 } else { 0.0 },
+                &["岛式", "贴边"],
+            ),
+            slider_with_reset(
+                "dock.thickness",
+                "Dock 厚度",
+                thickness_pct,
+                50.0,
+                100.0,
+                1.0,
+                &format!("{thickness_pct:.0}%"),
+                "dock.reset.thickness",
+            ),
+            slider_with_reset(
+                "p.dockIconOpacity",
+                "Dock 图标透明度",
+                dock_icon_opacity,
+                0.0,
+                100.0,
+                1.0,
+                &format!("{dock_icon_opacity:.0}%"),
+                "p.reset.dockIconOpacity",
+            ),
+            slider_with_reset(
+                "p.dockTitleOpacity",
+                "Dock 标题透明度",
+                dock_title_opacity,
+                0.0,
+                100.0,
+                1.0,
+                &format!("{dock_title_opacity:.0}%"),
+                "p.reset.dockTitleOpacity",
+            ),
+            switch(
+                "dock.showWindowsButton",
+                "显示 Windows 按钮",
+                dbool("showWindowsButton"),
+            ),
+            switch(
+                "dock.showFrequentItems",
+                "显示常用项目",
+                dbool("showFrequentItems"),
+            ),
+        ];
+        if dbool("showFrequentItems") {
+            let mut count = slider(
+                "dock.frequentItemCount",
+                "常用项目数量",
+                frequent_count,
+                1.0,
+                8.0,
+                1.0,
+                &format!("{frequent_count:.0} 项"),
+            );
+            count.enabled = dock_enabled;
+            items.push(count);
+        }
+        let mut keep_hidden = switch(
+            "dock.keepWhenDesktopHidden",
+            "隐藏桌面时保留",
+            dbool("keepWhenDesktopHidden"),
+        );
+        keep_hidden.hint = SharedString::from("隐藏桌面图标时仍保留 Dock 栏");
+        keep_hidden.enabled = dock_enabled;
+        items.push(keep_hidden);
+
+        for item in items.iter_mut().skip(1) {
+            if item.id != "dock.frequentItemCount" {
+                item.enabled = dock_enabled;
+            }
+        }
+        cards.push(push_setting_card(registry, "Dock 栏", "", items));
     }
     cards
 }
@@ -697,6 +808,14 @@ pub(crate) fn handle_item_action(
         });
         return;
     }
+    if id == "dock.frequentItemCount" {
+        update_item_view(ctx, id, Some(value), &format!("{value:.0} 项"));
+        ctx.state
+            .borrow_mut()
+            .pending_slider
+            .replace((id.to_owned(), value));
+        return;
+    }
     if is_percent_slider(id) {
         update_item_view(ctx, id, Some(value), &format!("{value:.0}%"));
         ctx.state
@@ -1079,7 +1198,11 @@ fn taskbar_mode(ctx: &Rc<UiContext>) -> i32 {
 fn is_percent_slider(id: &str) -> bool {
     matches!(
         id,
-        "d.iconSpacingPct" | "p.componentSpacingPct"
+        "d.iconSpacingPct"
+            | "p.componentSpacingPct"
+            | "p.dockIconOpacity"
+            | "p.dockTitleOpacity"
+            | "dock.thickness"
     )
 }
 

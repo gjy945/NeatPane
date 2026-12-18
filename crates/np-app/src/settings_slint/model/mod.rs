@@ -94,6 +94,7 @@ pub(super) struct UiState {
     pub(super) backup_last_done_op: u64,
     pub(super) library: LibraryState,
     pub(super) pending_slider: Option<(String, f32)>,
+    pub(super) focus_dock_pending: bool,
     pub(super) cards: Option<CardModels>,
     pub(super) install_pending: Option<(String, String)>,
     pub(super) ctx_menu: Option<ContextMenuState>,

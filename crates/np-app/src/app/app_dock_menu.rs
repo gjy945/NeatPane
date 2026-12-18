@@ -212,9 +212,7 @@ impl DesktopApp {
                 updated.keep_when_desktop_hidden = false;
             }
             CONTEXT_DOCK_DETAILED_SETTINGS => {
-                // The new Slint/WebView settings host owns Dock settings; the
-                // legacy page-specific sync/show has no 1:1 entry point yet.
-                self.show_settings_window();
+                self.show_dock_detailed_settings();
                 return;
             }
             _ => {

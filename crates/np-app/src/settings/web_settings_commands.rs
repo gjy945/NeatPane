@@ -422,7 +422,7 @@ impl SettingsWindow {
                 let d = &settings.dock_settings_;
                 let _ = write!(
                     os,
-                    "\"dock\":{{\"enabled\":{},\"position\":{},\"edgeAttached\":{},\"floatingEdgeSwipe\":{},\"monitorScope\":{},\"showWindowsButton\":{},\"showFrequentItems\":{},\"frequentItemCount\":{},\"thicknessScale\":{},\"autoHideTaskbar\":{},\"taskbarPolicy\":{},\"taskbarAlignment\":{}}},",
+                    "\"dock\":{{\"enabled\":{},\"position\":{},\"edgeAttached\":{},\"floatingEdgeSwipe\":{},\"monitorScope\":{},\"showWindowsButton\":{},\"showFrequentItems\":{},\"keepWhenDesktopHidden\":{},\"frequentItemCount\":{},\"thicknessScale\":{},\"autoHideTaskbar\":{},\"taskbarPolicy\":{},\"taskbarAlignment\":{}}},",
                     bool_str(settings.dock_enabled_),
                     dock_position_index(d.position),
                     bool_str(d.edge_attached),
@@ -430,6 +430,7 @@ impl SettingsWindow {
                     monitor_scope_index(d.monitor_scope),
                     bool_str(d.show_windows_button),
                     bool_str(d.show_frequent_items),
+                    bool_str(d.keep_when_desktop_hidden),
                     d.frequent_item_count,
                     json_f32(d.thickness_scale),
                     bool_str(d.system_taskbar_auto_hide),
@@ -727,6 +728,7 @@ impl SettingsWindow {
                     dock_bool!("floatingEdgeSwipe", floating_edge_swipe_enabled);
                     dock_bool!("showWindowsButton", show_windows_button);
                     dock_bool!("showFrequentItems", show_frequent_items);
+                    dock_bool!("keepWhenDesktopHidden", keep_when_desktop_hidden);
                     dock_int!("frequentItemCount", frequent_item_count);
                     dock_float!("thicknessScale", thickness_scale);
                     dock_bool!("autoHideTaskbar", system_taskbar_auto_hide);
