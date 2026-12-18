@@ -8,13 +8,18 @@ pub mod appbar;
 pub mod backdrop;
 pub mod calendar;
 pub mod geometry;
+pub mod ime;
 pub mod layout;
 pub mod pinned;
 pub mod settings;
+pub mod tasks;
 pub mod taskbar;
 pub mod theme;
+pub mod tray;
+pub mod volume;
 pub mod wallpaper;
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -201,8 +206,29 @@ pub struct TopBar {
     pub calendar_lbutton_was_down: bool,
     /// Pinned taskbar shortcuts with cached D2D icons.
     pub pinned_apps: Vec<crate::top_bar::pinned::PinnedApp>,
-    /// Client-pixel hit rects for the pinned app strip from the last layout.
-    pub pinned_rects: Vec<RECT>,
+    /// Client-pixel hit rects for the app strip from the last layout.
+    pub app_rects: Vec<RECT>,
+    /// Running window groups (active group first) and cached icons by exe path.
+    pub task_groups: Vec<crate::top_bar::tasks::TaskGroup>,
+    pub task_icons: HashMap<String, Option<windows::Win32::Graphics::Direct2D::ID2D1Bitmap>>,
+    pub last_task_signature: String,
+    pub task_poll_counter: u32,
+    /// Volume flyout popup window and its composition resources.
+    pub volume_hwnd: HWND,
+    pub volume_visible: bool,
+    pub volume_rect: RECT,
+    pub volume_target: Option<IDCompositionTarget>,
+    pub volume_visual: Option<IDCompositionVisual2>,
+    pub volume_surface: Option<IDCompositionSurface>,
+    pub volume_surface_width: u32,
+    pub volume_surface_height: u32,
+    pub volume_dpi: u32,
+    pub volume_dragging: bool,
+    pub volume_display: crate::telemetry::providers::volume::VolumeSample,
+    /// Tick count until which UI-driven volume changes override the polled snapshot.
+    pub volume_ui_until_ms: u64,
+    pub(crate) volume_backdrop: crate::app::desktop_backdrop_compositor::DesktopBackdropCompositor,
+    pub volume_lbutton_was_down: bool,
 }
 
 impl Default for TopBar {
@@ -264,7 +290,26 @@ impl Default for TopBar {
                 crate::app::desktop_backdrop_compositor::DesktopBackdropCompositor::new(),
             calendar_lbutton_was_down: false,
             pinned_apps: Vec::new(),
-            pinned_rects: Vec::new(),
+            app_rects: Vec::new(),
+            task_groups: Vec::new(),
+            task_icons: HashMap::new(),
+            last_task_signature: String::new(),
+            task_poll_counter: 0,
+            volume_hwnd: HWND::default(),
+            volume_visible: false,
+            volume_rect: RECT::default(),
+            volume_target: None,
+            volume_visual: None,
+            volume_surface: None,
+            volume_surface_width: 0,
+            volume_surface_height: 0,
+            volume_dpi: 0,
+            volume_dragging: false,
+            volume_display: Default::default(),
+            volume_ui_until_ms: 0,
+            volume_backdrop:
+                crate::app::desktop_backdrop_compositor::DesktopBackdropCompositor::new(),
+            volume_lbutton_was_down: false,
         }
     }
 }

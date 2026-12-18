@@ -76,6 +76,61 @@ impl Default for VolumeSampler {
     }
 }
 
+/// Reads the default render endpoint volume/mute on the UI thread.
+pub fn read_default_volume() -> Result<VolumeSample, String> {
+    let endpoint = default_endpoint_volume()?;
+    // SAFETY: interface calls on a live endpoint volume object.
+    unsafe {
+        let volume = endpoint
+            .GetMasterVolumeLevelScalar()
+            .map_err(|error| format!("GetMasterVolumeLevelScalar: {error}"))?;
+        let muted = endpoint
+            .GetMute()
+            .map_err(|error| format!("GetMute: {error}"))?
+            .as_bool();
+        Ok(VolumeSample {
+            volume: volume.clamp(0.0, 1.0),
+            muted,
+        })
+    }
+}
+
+/// Sets the default render endpoint volume scalar (0..1). Raising volume from
+/// zero also unmutes, matching the Windows volume flyout behavior.
+pub fn set_default_volume(volume: f32) -> Result<(), String> {
+    let endpoint = default_endpoint_volume()?;
+    let clamped = volume.clamp(0.0, 1.0);
+    // SAFETY: interface calls on a live endpoint volume object.
+    unsafe {
+        endpoint
+            .SetMasterVolumeLevelScalar(clamped, std::ptr::null())
+            .map_err(|error| format!("SetMasterVolumeLevelScalar: {error}"))?;
+        if clamped > 0.0 {
+            let muted = endpoint
+                .GetMute()
+                .map_err(|error| format!("GetMute: {error}"))?
+                .as_bool();
+            if muted {
+                endpoint
+                    .SetMute(false, std::ptr::null())
+                    .map_err(|error| format!("SetMute: {error}"))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Sets the default render endpoint mute state.
+pub fn set_default_mute(muted: bool) -> Result<(), String> {
+    let endpoint = default_endpoint_volume()?;
+    // SAFETY: interface calls on a live endpoint volume object.
+    unsafe {
+        endpoint
+            .SetMute(muted, std::ptr::null())
+            .map_err(|error| format!("SetMute: {error}"))
+    }
+}
+
 /// Toggles mute on the default render endpoint (UI-thread click action).
 pub fn toggle_default_mute() -> Result<bool, String> {
     let endpoint = default_endpoint_volume()?;

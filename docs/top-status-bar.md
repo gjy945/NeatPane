@@ -715,11 +715,15 @@ crates/np-app/src/
 
 ### 8.3 点击行为（全部在 NeatPane 内完成）
 
-- 启动器 / `⋯` 溢出按钮 / 托盘折叠 / 网络图标 / 输入法徽标 / 遥测单元（CPU、MEM、GPU、BAT、NET）→ 打开 NeatPane 自己的设置窗口；**已移除** `ms-settings:network-status`、`ms-settings:batterysaver`、`ms-settings:regionlanguage` 与 `taskmgr.exe` 跳转。
-- 音量图标 → 直接切换系统默认输出静音（Core Audio `IAudioEndpointVolume::SetMute`），立即刷新图标。
-- 固定应用图标 → 通过 `ShellExecuteW` 启动快捷方式。
+- 启动器 / `⋯` 溢出菜单（列出未显示的运行窗口与固定应用）/ 遥测单元（CPU、MEM、GPU、BAT、NET）→ 打开 NeatPane 自己的设置窗口；**已移除** `taskmgr.exe` 与遥测单元的 `ms-settings:*` 跳转。
+- 运行中应用（按可执行文件分组，激活组优先）：左键激活/最小化，中键关闭（`WM_CLOSE`），右键弹出该窗口的系统菜单（最小化/最大化/关闭/移动/大小）。
+- 固定应用图标 → 通过 `ShellExecuteW` 启动快捷方式；已运行的应用不再重复显示固定图标，图标取自目标 exe（无快捷方式小角标）。
+- 音量图标 → 左键展开/收起自绘轻量滑块弹层（拖动或滚轮调节 0–100%，点击喇叭切换静音）；右键打开系统声音设置（`ms-settings:sound`）。
+- 托盘折叠图标 → 打开原生隐藏图标托盘（UIA 查找 “Show hidden icons/显示隐藏的图标” 按钮并 Invoke；经典托盘回退到 `Button` 的 `BM_CLICK` 与 `NotifyIconOverflowWindow` 切换），右键菜单由系统托盘原生弹出。
+- 网络图标 → `ms-availablenetworks:` 唤起系统网络面板，失败回退 `ms-settings:network-status`。
+- 输入法徽标 → 枚举 `GetKeyboardLayoutList`，向焦点窗口投递 `WM_INPUTLANGCHANGEREQUEST` 切换到下一个键盘布局。
 - 时间日期组 → 展开/收起 NeatPane 自绘日历弹层。
-- 空白与中区留白 → `WM_NCHITTEST` 返回 `HTTRANSPARENT`，不吞桌面点击。
+- 空白与中区留白 → `WM_NCHITTEST` 返回 `HTTRANSPARENT`，不吞桌面点击；窗口扩展样式不含 `WS_EX_TRANSPARENT`（仅 `NOACTIVATE | TOOLWINDOW | NOREDIRECTIONBITMAP | TOPMOST`）。
 
 ### 8.4 核心代码索引
 
@@ -749,3 +753,44 @@ crates/np-app/src/
 3. **最大化不盖标题栏**：AppBar 注册后主屏工作区 `rcWork.top` 等于顶栏物理高度（45 px@125%），普通窗口最大化从分割线下方开始；退出后工作区恢复。
 4. **亮壁纸不发白**：亮壁纸 + 浅色系统时底色为 #E8ECF2 @72% 叠加真实模糊，可透出背景色块且非乳白挡板；暗色主题为 rgba(20,24,33,0.74)，文字/图标极性随主题同步。
 5. **点击不跳 Windows 设置 + 强杀可恢复**：点击遥测/系统状态/启动器只打开 NeatPane 设置或直接切换静音，日志与源码中无 `ms-settings:` / `taskmgr.exe` 跳转；强杀进程后工作区与任务栏恢复，重新启动时自检清理 AppBar/任务栏租约。
+
+
+---
+
+## 9. 任务栏级交互与崩溃恢复（v3）
+
+### 9.1 模块拆分
+
+| 模块 | 职责 |
+| --- | --- |
+| `top_bar/tasks.rs` | `EnumWindows` 枚举可见/未 cloak 的顶层窗口，按可执行文件分组；`active` 组置顶；激活/最小化（`SetForegroundWindow` + `AttachThreadInput` 兜底）、中键 `WM_CLOSE`、右键 `GetSystemMenu` + `TrackPopupMenu` 并回投 `WM_SYSCOMMAND` |
+| `top_bar/volume.rs` | 音量弹层纯布局：24×24 静音按钮、滑轨、填充、12 DIP 旋钮、数值槽；`volume_from_track_x` / `stepped_volume(±2%)` |
+| `top_bar/tray.rs` | 托盘桥接：UIA（`IUIAutomation` → 查找隐藏图标按钮 → `IUIAutomationInvokePattern::Invoke`）→ 经典 `TrayNotifyWnd/Button` `BM_CLICK` → `NotifyIconOverflowWindow` 切换；`open_network_flyout` |
+| `top_bar/ime.rs` | `GetKeyboardLayoutList` 枚举 + `WM_INPUTLANGCHANGEREQUEST` 循环切换前台线程输入法 |
+| `top_bar/pinned.rs` | 固定快捷方式发现 + `IShellLinkW` 解析目标 exe（用于去重与无角标图标） |
+| `telemetry/providers/volume.rs` | Core Audio 默认输出端点：`read_default_volume` / `set_default_volume` / `set_default_mute` / `toggle_default_mute` |
+| `app/app_top_bar.rs` | 任务条图标与激活态下划线绘制、任务 1 s 轮询、音量弹层窗口（`NeatPaneTopBarVolume`，DComp + 背景模糊 + DWM 材质）、右键/中键/滚轮分发、全屏与紧急隐藏时一并收起弹层 |
+
+### 9.2 关键交互流程
+
+- **应用条**：`TopBarAppSlot` 列表 = 运行中窗口分组（active 组优先）+ 未运行的固定应用；最多显示 5 个，超出显示 `⋯` 弹出 `TrackPopupMenu` 列表。激活态在图标底部绘制 10×2 DIP 强调色指示条；图标 16 DIP 居中于 22×22 槽位。
+- **音量**：左键音量图标创建/定位 `NeatPaneTopBarVolume`（248×56 DIP，圆角 8 DIP，背景模糊 + 当前主题 tint）。弹层可激活以接收滚轮；拖动滑块时 `SetCapture`，释放时 `ReleaseCapture`；滑块/滚轮/静音立即调用 Core Audio 并写 `volume_display`，1.5 s 内不被轮询快照覆盖。右键音量图标打开系统声音设置（规范明确允许）。
+- **托盘**：托盘折叠按钮打开原生隐藏图标面板，真实图标与右键菜单由 Explorer 提供；不模拟假托盘。
+- **输入法 / 网络**：IME 徽标点击循环切换键盘布局；网络图标唤起系统网络面板。
+- **遥测**：CPU / MEM / NET 独立 Provider 线程（500 ms 最小间隔、panic 隔离、失败退避、过期显示 `—`），UI 只读快照不阻塞。
+
+### 9.3 原生任务栏接管与恢复
+
+- `reserve`：仅 AppBar 预留 36 DIP 工作区；`takeover`：记录原始 `ABS_AUTOHIDE` 并开启自动隐藏（不杀 explorer、不销毁原生任务栏）；`restore`：恢复默认并关闭顶栏。
+- 退出顺序：停 Provider → `ABM_REMOVE` → 恢复任务栏租约 → 删除恢复标记 → 释放 backdrop/弹层 → 销毁顶栏窗口。
+- 崩溃恢复：接管前写 `data/NeatPane.topbar-recovery.json`，下次启动自检恢复原生任务栏并删除标记；`TaskbarCreated` 到达时重新注册 AppBar 与任务栏租约。
+
+### 9.4 验收清单
+
+1. **音量可调**：点击音量图标弹出滑块，拖动/滚轮改变系统音量，点击喇叭切换静音，图标与弹层数值同步。
+2. **托盘菜单可弹**：点击托盘折叠按钮打开系统隐藏图标面板，图标可点击，右键菜单正常弹出。
+3. **切窗/最小化准确**：点击运行中应用图标切换前台；再次点击当前激活应用最小化；中键关闭；右键弹出窗口系统菜单。
+4. **最大化不遮挡**：AppBar 预留后主屏 `rcWork.top` 等于顶栏物理高度（125% DPI 为 45 px），最大化窗口标题栏与关闭按钮位于顶栏下方。
+5. **全屏自动让出**：全屏独占应用前台时顶栏与弹层隐藏并退出 TopMost，退出全屏后恢复；紧急快捷键可隐藏顶栏并恢复原生任务栏。
+6. **亮壁纸不发白**：Light `#E8ECF2 @72%` + 真实模糊；Dark `rgba(20,24,33,0.74)`；文字/图标/分割线/弹层极性同步切换。
+7. **强杀后桌面可点**：任务管理器强杀 `neatpane-next.exe` 后 AppBar 工作区由 Shell 清理，桌面可正常点击；下次启动自检恢复原生任务栏与工作区。

@@ -32,10 +32,7 @@ pub fn read_clock() -> ClockSample {
     let time_text = format!("{:02}:{:02}", now.wHour, now.wMinute);
     let date_text = format!("{:02}/{:02}", now.wMonth, now.wDay);
     ClockSample {
-        center_text: format!(
-            "{weekday}, {month} {}  {time_text}",
-            now.wDay
-        ),
+        center_text: format!("{weekday}, {month} {}", now.wDay),
         time_text,
         date_text,
     }

@@ -66,7 +66,7 @@ pub struct TopBarLayout {
     pub launcher_rect: RECT,
     pub launcher_icon_rect: RECT,
     pub left_divider_rect: RECT,
-    pub pinned_rects: Vec<RECT>,
+    pub app_rects: Vec<RECT>,
     pub overflow_rect: Option<RECT>,
     pub center_text_rect: Option<RECT>,
     pub cells: Vec<HardwareCellLayout>,
@@ -310,7 +310,7 @@ pub fn layout_top_bar(
     let app_size = px(PINNED_SIZE_DIP, dpi);
     let app_gap = px(PINNED_GAP_DIP, dpi);
     let left_limit = right_zone_left - edge_pad;
-    let mut pinned_rects = Vec::new();
+    let mut app_rects = Vec::new();
     let mut overflow_rect = None;
     if show_pinned && pinned_count > 0 {
         let icons_to_show = pinned_count.min(PINNED_MAX_ICONS);
@@ -318,7 +318,7 @@ pub fn layout_top_bar(
             if cursor + app_size > left_limit {
                 break;
             }
-            pinned_rects.push(slot(cursor, cy, app_size, app_size));
+            app_rects.push(slot(cursor, cy, app_size, app_size));
             cursor += app_size + app_gap;
         }
         if pinned_count > PINNED_MAX_ICONS && cursor + app_size <= left_limit {
@@ -327,7 +327,7 @@ pub fn layout_top_bar(
     }
     let left_zone_right = overflow_rect
         .map(|rect| rect.right)
-        .or_else(|| pinned_rects.last().map(|rect| rect.right))
+        .or_else(|| app_rects.last().map(|rect| rect.right))
         .unwrap_or(left_divider_rect.right);
 
     // ── Center zone ────────────────────────────────────────────────────
@@ -338,7 +338,7 @@ pub fn layout_top_bar(
 
     let mut interactive_rects = Vec::new();
     interactive_rects.push(launcher_rect);
-    interactive_rects.extend(pinned_rects.iter().copied());
+    interactive_rects.extend(app_rects.iter().copied());
     if let Some(rect) = overflow_rect {
         interactive_rects.push(rect);
     }
@@ -352,7 +352,7 @@ pub fn layout_top_bar(
         launcher_rect,
         launcher_icon_rect,
         left_divider_rect,
-        pinned_rects,
+        app_rects,
         overflow_rect,
         center_text_rect,
         cells,
@@ -410,10 +410,10 @@ mod tests {
         assert_eq!(layout.left_divider_rect.left - layout.launcher_rect.right, 8);
         assert_eq!(layout.left_divider_rect.right - layout.left_divider_rect.left, 1);
         assert_eq!(layout.left_divider_rect.bottom - layout.left_divider_rect.top, 14);
-        assert_eq!(layout.pinned_rects.len(), 2);
-        assert_eq!(layout.pinned_rects[0].left - layout.left_divider_rect.right, 8);
-        assert_eq!(layout.pinned_rects[0].right - layout.pinned_rects[0].left, 22);
-        assert_eq!(layout.pinned_rects[1].left - layout.pinned_rects[0].right, 6);
+        assert_eq!(layout.app_rects.len(), 2);
+        assert_eq!(layout.app_rects[0].left - layout.left_divider_rect.right, 8);
+        assert_eq!(layout.app_rects[0].right - layout.app_rects[0].left, 22);
+        assert_eq!(layout.app_rects[1].left - layout.app_rects[0].right, 6);
         assert_eq!(layout.cells.len(), 3);
         for pair in layout.cells.windows(2) {
             assert_eq!(pair[1].rect.left - pair[0].rect.right, 12);
@@ -441,7 +441,7 @@ mod tests {
             let left_right = layout
                 .overflow_rect
                 .map(|r| r.right)
-                .or_else(|| layout.pinned_rects.last().map(|r| r.right))
+                .or_else(|| layout.app_rects.last().map(|r| r.right))
                 .unwrap();
             assert!(center.left >= left_right + center_pad);
             let first_right = layout
@@ -451,7 +451,7 @@ mod tests {
                 .unwrap_or_else(|| layout.system_icons[0].rect.left);
             assert!(center.right <= first_right - center_pad);
             let mut prev = layout.left_divider_rect.right;
-            for rect in &layout.pinned_rects {
+            for rect in &layout.app_rects {
                 assert!(rect.left >= prev);
                 prev = rect.right;
             }
@@ -471,12 +471,12 @@ mod tests {
     #[test]
     fn overflow_replaces_sixth_icon_and_never_overlaps() {
         let layout = layout_top_bar(bar(1920, 96), 96, &default_order(), true, 8);
-        assert_eq!(layout.pinned_rects.len(), 5);
+        assert_eq!(layout.app_rects.len(), 5);
         let overflow = layout.overflow_rect.unwrap();
         assert_eq!(overflow.right - overflow.left, 22);
-        assert!(overflow.left > layout.pinned_rects.last().unwrap().right);
+        assert!(overflow.left > layout.app_rects.last().unwrap().right);
         let no_overflow = layout_top_bar(bar(1920, 96), 96, &default_order(), true, 5);
-        assert_eq!(no_overflow.pinned_rects.len(), 5);
+        assert_eq!(no_overflow.app_rects.len(), 5);
         assert!(no_overflow.overflow_rect.is_none());
     }
 
@@ -512,7 +512,7 @@ mod tests {
     fn narrow_bar_drops_center_and_keeps_right_groups() {
         let layout = layout_top_bar(bar(560, 96), 96, &default_order(), true, 2);
         assert!(layout.center_text_rect.is_none());
-        assert!(layout.pinned_rects.len() <= PINNED_MAX_ICONS);
+        assert!(layout.app_rects.len() <= PINNED_MAX_ICONS);
         assert_eq!(layout.cells.len(), 3);
         assert_eq!(layout.system_icons.len(), 4);
     }
