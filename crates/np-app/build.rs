@@ -98,6 +98,10 @@ fn embed_exe_icon(manifest_dir: &Path) {
         "cargo:rerun-if-changed={}",
         icons_dir.join("icon_small.ico").display()
     );
+    println!(
+        "cargo:rerun-if-changed={}",
+        icons_dir.join("app.manifest").display()
+    );
 
     let Some(rc_exe) = find_rc_exe() else {
         println!("cargo:warning=rc.exe not found; exe icon will not be embedded");

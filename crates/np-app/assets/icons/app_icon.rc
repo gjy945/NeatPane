@@ -3,3 +3,5 @@
 // 2: small icon (tray)
 1 ICON "icon.ico"
 2 ICON "icon_small.ico"
+// 1 (CREATEPROCESS_MANIFEST_RESOURCE_ID) / 24 (RT_MANIFEST): Common Controls v6 for TaskDialog.
+1 24 "app.manifest"
