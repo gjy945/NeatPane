@@ -35,10 +35,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 pub const TRAY_PANEL_COLUMNS: usize = 4;
-const TRAY_PANEL_PAD_DIP: i32 = 10;
-const TRAY_TILE_W_DIP: i32 = 68;
-const TRAY_TILE_H_DIP: i32 = 58;
-const TRAY_TILE_GAP_DIP: i32 = 4;
+const TRAY_PANEL_PAD_DIP: i32 = 12;
+const TRAY_TILE_W_DIP: i32 = 88;
+const TRAY_TILE_H_DIP: i32 = 72;
+const TRAY_TILE_GAP_DIP: i32 = 6;
 
 fn panel_px(value: i32, dpi: u32) -> i32 {
     // SAFETY: pure arithmetic.
@@ -92,6 +92,61 @@ pub struct TrayItem {
     pub element: IUIAutomationElement,
     pub icon: Option<ID2D1Bitmap>,
     pub monogram: String,
+    /// Stable UIA runtime id of the tray button; used as the icon uid when
+    /// deduplicating items on refresh.
+    pub icon_uid: String,
+    /// Owner exe path (when matched) or normalized name; used together with
+    /// `icon_uid` as the dedup key.
+    pub owner_key: String,
+}
+
+/// True for placeholder rows the shell exposes when nothing is running, e.g.
+/// "没有正在运行的虚拟机".
+pub fn is_placeholder_tray_name(name: &str) -> bool {
+    let normalized = normalize_tray_name(name);
+    if normalized.is_empty() {
+        return true;
+    }
+    normalized.contains("没有正在")
+        || normalized.contains("没有运行")
+        || normalized.contains("无正在运行")
+        || normalized.contains("暂无可显示")
+        || normalized.contains("暂无正在运行")
+        || normalized.starts_with("no running")
+        || normalized.starts_with("nothing")
+}
+
+fn runtime_id_string(element: &IUIAutomationElement) -> String {
+    use windows::Win32::System::Ole::{
+        SafeArrayDestroy, SafeArrayGetElement, SafeArrayGetLBound, SafeArrayGetUBound,
+    };
+    // SAFETY: UIA returns a newly allocated SAFEARRAY owned by the caller.
+    let Ok(array) = (unsafe { element.GetRuntimeId() }) else {
+        return String::new();
+    };
+    if array.is_null() {
+        return String::new();
+    }
+    let mut parts = Vec::new();
+    // SAFETY: array is a live SAFEARRAY of 4-byte integers.
+    unsafe {
+        let lower = SafeArrayGetLBound(array, 1).unwrap_or(0);
+        let upper = SafeArrayGetUBound(array, 1).unwrap_or(-1);
+        for index in lower..=upper {
+            let mut value = 0i32;
+            if SafeArrayGetElement(
+                array,
+                &index as *const i32,
+                (&mut value as *mut i32).cast(),
+            )
+            .is_ok()
+            {
+                parts.push(value.to_string());
+            }
+        }
+        let _ = SafeArrayDestroy(array);
+    }
+    parts.join(".")
 }
 
 fn wide_z(text: &str) -> Vec<u16> {
@@ -177,6 +232,7 @@ pub fn enumerate_tray_items() -> Result<Vec<TrayItem>, String> {
             .map_err(|error| format!("FindAll: {error}"))?;
         let count = unsafe { elements.Length() }.unwrap_or(0);
         let mut items = Vec::new();
+        let mut seen_uids: HashSet<String> = HashSet::new();
         for index in 0..count {
             let Ok(element) = (unsafe { elements.GetElement(index) }) else {
                 continue;
@@ -190,8 +246,21 @@ pub fn enumerate_tray_items() -> Result<Vec<TrayItem>, String> {
             let name = unsafe { element.CurrentName() }
                 .map(|value: BSTR| value.to_string())
                 .unwrap_or_default();
-            let name = name.trim().trim_start_matches('\u{200b}').trim().to_owned();
-            if name.is_empty() {
+            let name = name
+                .trim()
+                .trim_start_matches('\u{200b}')
+                .trim()
+                .to_string();
+            if name.is_empty() || is_placeholder_tray_name(&name) {
+                continue;
+            }
+            let icon_uid = runtime_id_string(&element);
+            let dedup = if icon_uid.is_empty() {
+                format!("name:{}", normalize_tray_name(&name))
+            } else {
+                format!("uid:{icon_uid}")
+            };
+            if !seen_uids.insert(dedup) {
                 continue;
             }
             items.push(TrayItem {
@@ -199,6 +268,8 @@ pub fn enumerate_tray_items() -> Result<Vec<TrayItem>, String> {
                 name,
                 element,
                 icon: None,
+                icon_uid,
+                owner_key: String::new(),
             });
         }
         Ok(items)
@@ -498,18 +569,28 @@ mod tests {
     #[test]
     fn dropdown_panel_sizes_and_tiles_are_within_bounds() {
         let (w, h) = tray_panel_size_px(13, 96);
-        assert!(w > 200 && h > 150);
+        assert!(w > 380 && h > 230);
         let tiles = layout_tray_tiles(w, h, 96, 13);
         assert_eq!(tiles.len(), 13);
         for tile in &tiles {
             assert!(tile.left >= 0 && tile.top >= 0);
             assert!(tile.right <= w && tile.bottom <= h);
-            assert_eq!(tile.right - tile.left, 68);
-            assert_eq!(tile.bottom - tile.top, 58);
+            assert_eq!(tile.right - tile.left, 88);
+            assert_eq!(tile.bottom - tile.top, 72);
         }
         for pair in tiles.windows(2) {
             assert!(pair[0].right <= pair[1].left || pair[0].bottom <= pair[1].top);
         }
+    }
+
+    #[test]
+    fn placeholder_and_empty_tray_names_are_filtered() {
+        assert!(is_placeholder_tray_name("没有正在运行的虚拟机"));
+        assert!(is_placeholder_tray_name("  没有正在运行的应用 "));
+        assert!(is_placeholder_tray_name(""));
+        assert!(is_placeholder_tray_name("\u{200b}"));
+        assert!(!is_placeholder_tray_name(" 微信"));
+        assert!(!is_placeholder_tray_name("Tailscale: Connected."));
     }
 
     #[test]

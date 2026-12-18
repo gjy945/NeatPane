@@ -145,6 +145,9 @@ pub struct TopBarSettings {
     pub extra_pinned: Vec<String>,
     /// Shortcut paths hidden from the strip via "取消固定".
     pub hidden_pinned: Vec<String>,
+    /// Force popups/flyouts to use the dark frosted material regardless of the
+    /// bar theme ("弹层单独锁定 Dark 磨砂").
+    pub popup_dark_material: bool,
     pub providers: TopBarProviders,
 }
 
@@ -165,6 +168,7 @@ impl Default for TopBarSettings {
             clock_show_seconds: false,
             extra_pinned: Vec::new(),
             hidden_pinned: Vec::new(),
+            popup_dark_material: false,
             providers: TopBarProviders::default(),
         }
     }
@@ -306,6 +310,10 @@ impl TopBarSettings {
                         .collect::<Vec<_>>()
                 })
                 .unwrap_or_default(),
+            popup_dark_material: value
+                .get("popupDarkMaterial")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(defaults.popup_dark_material),
             providers: TopBarProviders {
                 cpu: read_provider("cpu", &defaults.providers.cpu),
                 memory: read_provider("memory", &defaults.providers.memory),
@@ -343,6 +351,7 @@ impl TopBarSettings {
             "clockShowSeconds": self.clock_show_seconds,
             "extraPinned": self.extra_pinned,
             "hiddenPinned": self.hidden_pinned,
+            "popupDarkMaterial": self.popup_dark_material,
             "providers": {
                 "cpu": provider_json(&self.providers.cpu),
                 "memory": provider_json(&self.providers.memory),

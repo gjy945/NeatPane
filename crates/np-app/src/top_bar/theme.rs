@@ -34,6 +34,13 @@ pub struct ThemeTokens {
     pub hover_stroke_rgba: [f32; 4],
     /// Pressed/active tint for interactive cells.
     pub active_tint_rgba: [f32; 4],
+    /// Popup/flyout surface: deliberately more opaque than the bar tint so
+    /// desktop icons underneath do not ghost through the panel.
+    pub popup_surface_rgba: [f32; 4],
+    /// 1 px popup border (rgba(15,23,42,0.14) / rgba(255,255,255,0.14)).
+    pub popup_border_rgba: [f32; 4],
+    /// Restrained outer shadow tint for popup panels.
+    pub popup_shadow_rgba: [f32; 4],
     /// Backdrop Gaussian blur radius in DIP.
     pub blur_radius: f32,
     /// Hover transition duration in milliseconds (120–180 ms).
@@ -61,6 +68,11 @@ impl ThemeTokens {
             hover_tint_rgba: [15.0 / 255.0, 23.0 / 255.0, 42.0 / 255.0, 0.06],
             hover_stroke_rgba: [0.0, 0.0, 0.0, 0.0],
             active_tint_rgba: [15.0 / 255.0, 23.0 / 255.0, 42.0 / 255.0, 0.10],
+            // rgba(236, 240, 245, 0.90): opaque enough to prevent ghosting.
+            popup_surface_rgba: [236.0 / 255.0, 240.0 / 255.0, 245.0 / 255.0, 0.90],
+            // rgba(15, 23, 42, 0.14)
+            popup_border_rgba: [15.0 / 255.0, 23.0 / 255.0, 42.0 / 255.0, 0.14],
+            popup_shadow_rgba: [15.0 / 255.0, 23.0 / 255.0, 42.0 / 255.0, 0.16],
             blur_radius: 24.0,
             hover_ms: 140.0,
         }
@@ -86,6 +98,11 @@ impl ThemeTokens {
             hover_tint_rgba: [1.0, 1.0, 1.0, 0.08],
             hover_stroke_rgba: [0.0, 0.0, 0.0, 0.0],
             active_tint_rgba: [1.0, 1.0, 1.0, 0.12],
+            // rgba(18, 22, 30, 0.92): dark frosted popup material.
+            popup_surface_rgba: [18.0 / 255.0, 22.0 / 255.0, 30.0 / 255.0, 0.92],
+            // rgba(255, 255, 255, 0.14)
+            popup_border_rgba: [1.0, 1.0, 1.0, 0.14],
+            popup_shadow_rgba: [0.0, 0.0, 0.0, 0.36],
             blur_radius: 24.0,
             hover_ms: 140.0,
         }
@@ -174,6 +191,15 @@ mod tests {
         assert!((dark.vertical_divider_rgba[3] - 0.12).abs() < 1e-4);
         assert!((light.active_tint_rgba[3] - 0.10).abs() < 1e-4);
         assert!((dark.active_tint_rgba[3] - 0.12).abs() < 1e-4);
+        assert!((light.popup_surface_rgba[0] - 236.0 / 255.0).abs() < 1e-4);
+        assert!((light.popup_surface_rgba[1] - 240.0 / 255.0).abs() < 1e-4);
+        assert!((light.popup_surface_rgba[2] - 245.0 / 255.0).abs() < 1e-4);
+        assert!((light.popup_surface_rgba[3] - 0.90).abs() < 1e-4);
+        assert!((dark.popup_surface_rgba[3] - 0.92).abs() < 1e-4);
+        assert!(light.popup_surface_rgba[3] > light.surface_rgba[3]);
+        assert!(dark.popup_surface_rgba[3] > dark.surface_rgba[3]);
+        assert!((light.popup_border_rgba[3] - 0.14).abs() < 1e-4);
+        assert!((dark.popup_border_rgba[3] - 0.14).abs() < 1e-4);
         assert!((light.hover_ms - 140.0).abs() < 1e-4);
         assert!((dark.hover_ms - 140.0).abs() < 1e-4);
         assert!(light.blur_radius >= 12.0 && dark.blur_radius >= 12.0);

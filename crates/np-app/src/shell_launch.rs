@@ -211,3 +211,21 @@ pub(crate) fn launch_shell_item(
 pub(crate) fn open_shell_path(owner: HWND, path: &str) -> bool {
     launch_shell_item(owner, path, "", std::ptr::null())
 }
+
+/// Launches a path/shortcut elevated through the `runas` Shell verb.
+pub(crate) fn open_shell_path_as_admin(owner: HWND, path: &str) -> bool {
+    let verb = wide_z("runas");
+    let file = wide_z(path);
+    // SAFETY: both strings are NUL-terminated and live for the call.
+    let result = unsafe {
+        ShellExecuteW(
+            Some(owner),
+            PCWSTR(verb.as_ptr()),
+            PCWSTR(file.as_ptr()),
+            PCWSTR::null(),
+            PCWSTR::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    result.0 as isize > 32
+}

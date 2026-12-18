@@ -193,6 +193,13 @@ pub struct TopBar {
     pub last_wallpaper_probe: Option<Instant>,
     /// Last light/dark polarity applied to DWM window attributes.
     pub last_material_light: Option<bool>,
+    /// Last material polarity applied to popup/flyout windows.
+    pub last_popup_material_light: Option<bool>,
+    /// Last foreground window seen by the popup dismissal monitor.
+    pub last_foreground_hwnd: HWND,
+    /// Guards while a native popup menu is open from the launcher/tray panel.
+    pub launcher_menu_open: bool,
+    pub tray_menu_open: bool,
     /// Clock calendar flyout popup window and its composition resources.
     pub calendar_hwnd: HWND,
     pub calendar_visible: bool,
@@ -232,6 +239,10 @@ pub struct TopBar {
     pub tray_hover: Option<usize>,
     pub(crate) tray_backdrop: crate::app::desktop_backdrop_compositor::DesktopBackdropCompositor,
     pub tray_lbutton_was_down: bool,
+    /// Native tooltip window and last hovered tile.
+    pub tray_tooltip_hwnd: HWND,
+    pub tray_tooltip_registered: bool,
+    pub tray_tooltip_tile: Option<usize>,
     /// Network (Wi-Fi) dropdown popup window and state.
     pub network_hwnd: HWND,
     pub network_visible: bool,
@@ -277,6 +288,10 @@ pub struct TopBar {
     pub launcher_scroll: usize,
     pub launcher_recent: Vec<String>,
     pub launcher_icons: HashMap<String, Option<windows::Win32::Graphics::Direct2D::ID2D1Bitmap>>,
+    /// True once the user navigated with the keyboard (shows footer hints).
+    pub launcher_keyboard_hint: bool,
+    /// Persisted launch counts keyed by LauncherEntry::icon_key().
+    pub launcher_usage: HashMap<String, u32>,
     /// Volume flyout popup window and its composition resources.
     pub volume_hwnd: HWND,
     pub volume_visible: bool,
@@ -341,6 +356,10 @@ impl Default for TopBar {
             wallpaper_luma: None,
             last_wallpaper_probe: None,
             last_material_light: None,
+            last_popup_material_light: None,
+            last_foreground_hwnd: HWND::default(),
+            launcher_menu_open: false,
+            tray_menu_open: false,
             calendar_hwnd: HWND::default(),
             calendar_visible: false,
             calendar_rect: RECT::default(),
@@ -377,6 +396,9 @@ impl Default for TopBar {
             tray_backdrop:
                 crate::app::desktop_backdrop_compositor::DesktopBackdropCompositor::new(),
             tray_lbutton_was_down: false,
+            tray_tooltip_hwnd: HWND::default(),
+            tray_tooltip_registered: false,
+            tray_tooltip_tile: None,
             network_hwnd: HWND::default(),
             network_visible: false,
             network_rect: RECT::default(),
@@ -422,6 +444,8 @@ impl Default for TopBar {
             launcher_scroll: 0,
             launcher_recent: Vec::new(),
             launcher_icons: HashMap::new(),
+            launcher_keyboard_hint: false,
+            launcher_usage: HashMap::new(),
             volume_hwnd: HWND::default(),
             volume_visible: false,
             volume_rect: RECT::default(),
@@ -445,9 +469,27 @@ impl Default for TopBar {
 
 impl TopBar {
     pub fn load() -> Self {
-        Self {
+        let mut bar = Self {
             settings: TopBarSettings::load(),
             ..Self::default()
+        };
+        let state_path =
+            crate::data_paths::get_data_file_path(crate::top_bar::launcher::LAUNCHER_STATE_FILE_NAME);
+        let (usage, recent) =
+            crate::top_bar::launcher::load_launcher_state(&state_path);
+        bar.launcher_usage = usage;
+        bar.launcher_recent = recent;
+        bar
+    }
+
+    /// Material tokens for popup/flyout windows. Always uses the more opaque
+    /// `popup_*` surface; when the user locks "Dark 磨砂" for popups it uses
+    /// the full dark token set regardless of the bar theme.
+    pub fn popup_tokens(&self) -> ThemeTokens {
+        if self.settings.popup_dark_material {
+            ThemeTokens::dark()
+        } else {
+            self.tokens
         }
     }
 }

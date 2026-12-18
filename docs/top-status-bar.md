@@ -816,3 +816,12 @@ crates/np-app/src/
   - 时钟：左键日历，右键复制时间日期、日期时间设置、显示/隐藏秒数。
 - **应急热键**：默认 `Ctrl+Alt+Shift+T`，隐藏顶栏并恢复原生任务栏。
 - **已知平台限制**：Win11 托盘溢出岛仅通过 UI Automation 暴露 Invoke，无法可靠转发右键/双击到宿主窗口；多窗口悬停缩略图与告警圆点暂无数据源，未包含在本版。
+
+## 11. 弹层材质隔离、启动器 v2 与托盘网格（v4 落地说明）
+
+- **共享 `PopupTheme`（`top_bar/theme.rs`）**：所有弹层（搜索面板、托盘网格、音量、日历、Wi-Fi、遥测）共用 `popup_surface_rgba` / `popup_border_rgba` / `popup_shadow_rgba` 与 8 DIP 圆角、1 DIP 描边：Light `rgba(236,240,245,0.90)`、`rgba(15,23,42,0.14)`；Dark `rgba(18,22,30,0.92)`、`rgba(255,255,255,0.14)`。顶栏底边与弹层间保留 4 DIP 间隙；DComp backdrop 不可用时自动把不透明度提升至 0.98 防止透底重影。
+- **独立弹窗生命周期**：日历与托盘改为可激活顶层窗口；日历/音量/网络/托盘/启动器统一处理 `Esc`、`WM_KILLFOCUS` 与 `top_bar_foreground_tick` 前台窗口切换即时关闭；正在拖动音量滑块或打开右键菜单时不会误关。
+- **弹层深色磨砂锁定**：`TopBarSettings.popupDarkMaterial`（JSON `popupDarkMaterial`）独立于顶栏主题，可在托盘右键菜单中切换，持久化到 `data/NeatPane.topbar.json`，`TopBar::popup_tokens()` 统一输出弹层 Token。
+- **启动器 v2（`top_bar/launcher.rs` + `app_top_bar.rs`）**：固定宽 560 DIP、最大高 440 DIP、内边距 12 DIP；搜索框 38 DIP（搜索图标 + 清空按钮）；结果行 44 DIP、图标 20 DIP、主标题 + 弱化路径尾部省略；底部快捷键提示仅在键盘导航后显示。索引开始菜单快捷方式（解析目标并过滤 `debug`/`temp`/卸载残留/缺失目标）、运行中应用与常用命令，按匹配分 + 启动频次排序；`↑↓/PgUp/PgDn/Enter` 启动、`Ctrl+Enter` 以管理员运行；右键菜单提供 `打开 / 以管理员运行 / 打开文件所在位置 / 固定到顶栏 / 复制路径`。启动频次与最近项目持久化到 `data/NeatPane.launcher.json`。
+- **托盘网格 v2（`top_bar/tray.rs` + `app_top_bar.rs`）**：4 列、单格 88×72 DIP、图标 24 DIP、间距 6 DIP、内边距 12 DIP；过滤空标题、占位文本（如“没有正在…”），按 UIA `RuntimeId`（`icon_uid`）与宿主路径/名称严格去重；悬停使用原生 `tooltips_class32` 显示完整名称；左键/双击通过 UIA `Invoke` 触发，右键格子或空白区域弹出菜单（`打开 / 刷新托盘 / 托盘设置 / 弹层深色磨砂`）。
+- **托盘右键限制**：Win11 托盘溢出岛仅通过 UIA 暴露 `Invoke`（探针验证无 `BoundingRectangle`、无宿主窗口句柄、无右键 Pattern），无法把原始右键/双击消息精确转发给宿主窗口；当前以“打开（Invoke）+ 弹层菜单 + 刷新托盘/托盘设置”作为平台可行范围内的闭环实现。
