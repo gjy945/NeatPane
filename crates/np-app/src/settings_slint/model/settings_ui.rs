@@ -359,10 +359,18 @@ fn build_general(
                 "左侧显示固定到任务栏的应用",
                 tbool("showPinnedApps"),
             ),
+            switch(
+                "topbar.showMediaCenter",
+                "播放媒体时中段优先显示歌曲/视频标题",
+                tbool("showMediaCenter"),
+            ),
             switch("topbar.itemCpu", "显示 CPU 占用", item_on("cpu")),
             switch("topbar.itemMemory", "显示内存占用", item_on("memory")),
+            switch("topbar.itemGpu", "显示 GPU 占用", item_on("gpu")),
             switch("topbar.itemNetwork", "显示网速", item_on("network")),
             switch("topbar.itemVolume", "显示音量（点击静音）", item_on("volume")),
+            switch("topbar.itemBattery", "显示电池/电源（点击电源设置）", item_on("battery")),
+            switch("topbar.itemIme", "显示输入法语言（点击语言设置）", item_on("ime")),
             switch("topbar.itemClock", "显示时间日期（点击日历）", item_on("clock")),
             switch(
                 "topbar.emergencyHotkey",
@@ -1044,6 +1052,10 @@ pub(crate) fn handle_item_action(
                 format!("{{\"showPinnedApps\":{}}}", bool_str(value > 0.5)),
                 false,
             ),
+            "showMediaCenter" => (
+                format!("{{\"showMediaCenter\":{}}}", bool_str(value > 0.5)),
+                false,
+            ),
             "emergencyHotkey" => (
                 format!("{{\"emergencyHotkey\":{}}}", bool_str(value > 0.5)),
                 false,
@@ -1056,12 +1068,24 @@ pub(crate) fn handle_item_action(
                 format!("{{\"itemMemory\":{}}}", bool_str(value > 0.5)),
                 false,
             ),
+            "itemGpu" => (
+                format!("{{\"itemGpu\":{}}}", bool_str(value > 0.5)),
+                false,
+            ),
             "itemNetwork" => (
                 format!("{{\"itemNetwork\":{}}}", bool_str(value > 0.5)),
                 false,
             ),
             "itemVolume" => (
                 format!("{{\"itemVolume\":{}}}", bool_str(value > 0.5)),
+                false,
+            ),
+            "itemBattery" => (
+                format!("{{\"itemBattery\":{}}}", bool_str(value > 0.5)),
+                false,
+            ),
+            "itemIme" => (
+                format!("{{\"itemIme\":{}}}", bool_str(value > 0.5)),
                 false,
             ),
             "itemClock" => (

@@ -12,8 +12,11 @@ use windows::Win32::System::WindowsProgramming::MulDiv;
 pub enum TopBarCellKind {
     Cpu,
     Memory,
+    Gpu,
     Network,
     Volume,
+    Battery,
+    Ime,
     Clock,
 }
 
@@ -22,8 +25,11 @@ impl TopBarCellKind {
         match name {
             "cpu" => Some(Self::Cpu),
             "memory" => Some(Self::Memory),
+            "gpu" => Some(Self::Gpu),
             "network" => Some(Self::Network),
             "volume" => Some(Self::Volume),
+            "battery" => Some(Self::Battery),
+            "ime" => Some(Self::Ime),
             "clock" => Some(Self::Clock),
             _ => None,
         }
@@ -70,12 +76,21 @@ const CPU_VALUE_W_DIP: i32 = 34;
 const MEMORY_CELL_W_DIP: i32 = 104;
 const MEMORY_LABEL_W_DIP: i32 = 28;
 const MEMORY_VALUE_W_DIP: i32 = 56;
+const GPU_CELL_W_DIP: i32 = 82;
+const GPU_LABEL_W_DIP: i32 = 26;
+const GPU_VALUE_W_DIP: i32 = 34;
 const NETWORK_CELL_W_DIP: i32 = 136;
 const NETWORK_LABEL_W_DIP: i32 = 24;
 const NETWORK_VALUE_W_DIP: i32 = 92;
 const VOLUME_CELL_W_DIP: i32 = 86;
 const VOLUME_LABEL_W_DIP: i32 = 24;
 const VOLUME_VALUE_W_DIP: i32 = 40;
+const BATTERY_CELL_W_DIP: i32 = 84;
+const BATTERY_LABEL_W_DIP: i32 = 24;
+const BATTERY_VALUE_W_DIP: i32 = 36;
+const IME_CELL_W_DIP: i32 = 72;
+const IME_LABEL_W_DIP: i32 = 22;
+const IME_VALUE_W_DIP: i32 = 30;
 const CLOCK_CELL_W_DIP: i32 = 90;
 const CLOCK_TIME_W_DIP: i32 = 38;
 const CLOCK_DATE_W_DIP: i32 = 32;
@@ -151,8 +166,11 @@ pub fn layout_top_bar_with_apps(
         match kind {
             TopBarCellKind::Cpu => CPU_CELL_W_DIP,
             TopBarCellKind::Memory => MEMORY_CELL_W_DIP,
+            TopBarCellKind::Gpu => GPU_CELL_W_DIP,
             TopBarCellKind::Network => NETWORK_CELL_W_DIP,
             TopBarCellKind::Volume => VOLUME_CELL_W_DIP,
+            TopBarCellKind::Battery => BATTERY_CELL_W_DIP,
+            TopBarCellKind::Ime => IME_CELL_W_DIP,
             TopBarCellKind::Clock => CLOCK_CELL_W_DIP,
         }
     };
@@ -192,6 +210,18 @@ pub fn layout_top_bar_with_apps(
                     sub_rect: RECT::default(),
                 }
             }
+            TopBarCellKind::Gpu => {
+                let label_right = inner_left + px(GPU_LABEL_W_DIP, dpi);
+                let value_left =
+                    (inner_right - px(GPU_VALUE_W_DIP, dpi)).max(label_right + label_gap);
+                CellLayout {
+                    kind,
+                    rect: cell_rect,
+                    label_rect: rect_from(inner_left, label_right, content_top, content_bottom),
+                    value_rect: rect_from(value_left, inner_right, content_top, content_bottom),
+                    sub_rect: RECT::default(),
+                }
+            }
             TopBarCellKind::Network => {
                 let label_right = inner_left + px(NETWORK_LABEL_W_DIP, dpi);
                 let value_left =
@@ -208,6 +238,30 @@ pub fn layout_top_bar_with_apps(
                 let label_right = inner_left + px(VOLUME_LABEL_W_DIP, dpi);
                 let value_left =
                     (inner_right - px(VOLUME_VALUE_W_DIP, dpi)).max(label_right + label_gap);
+                CellLayout {
+                    kind,
+                    rect: cell_rect,
+                    label_rect: rect_from(inner_left, label_right, content_top, content_bottom),
+                    value_rect: rect_from(value_left, inner_right, content_top, content_bottom),
+                    sub_rect: RECT::default(),
+                }
+            }
+            TopBarCellKind::Battery => {
+                let label_right = inner_left + px(BATTERY_LABEL_W_DIP, dpi);
+                let value_left =
+                    (inner_right - px(BATTERY_VALUE_W_DIP, dpi)).max(label_right + label_gap);
+                CellLayout {
+                    kind,
+                    rect: cell_rect,
+                    label_rect: rect_from(inner_left, label_right, content_top, content_bottom),
+                    value_rect: rect_from(value_left, inner_right, content_top, content_bottom),
+                    sub_rect: RECT::default(),
+                }
+            }
+            TopBarCellKind::Ime => {
+                let label_right = inner_left + px(IME_LABEL_W_DIP, dpi);
+                let value_left =
+                    (inner_right - px(IME_VALUE_W_DIP, dpi)).max(label_right + label_gap);
                 CellLayout {
                     kind,
                     rect: cell_rect,
@@ -433,6 +487,27 @@ mod tests {
             12,
         );
         assert!(narrow.pinned_rects.is_empty());
+    }
+
+    #[test]
+    fn battery_and_ime_cells_have_stable_slots() {
+        let layout = layout_top_bar(
+            bar(1920, 96),
+            96,
+            &order(&["cpu", "memory", "network", "volume", "battery", "ime", "clock"]),
+            true,
+        );
+        assert_eq!(layout.cells.len(), 7);
+        assert_eq!(layout.cells[4].kind, TopBarCellKind::Battery);
+        assert_eq!(layout.cells[5].kind, TopBarCellKind::Ime);
+        assert_eq!(
+            layout.cells[4].value_rect.right - layout.cells[4].value_rect.left,
+            36
+        );
+        assert_eq!(
+            layout.cells[5].value_rect.right - layout.cells[5].value_rect.left,
+            30
+        );
     }
 
 }

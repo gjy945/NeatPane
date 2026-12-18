@@ -21,12 +21,18 @@ pub const THEME_SYSTEM: &str = "system";
 pub const THEME_LIGHT: &str = "light";
 pub const THEME_DARK: &str = "dark";
 
-pub const VALID_ITEMS: [&str; 5] = ["cpu", "memory", "network", "volume", "clock"];
+pub const VALID_ITEMS: [&str; 8] = [
+    "cpu", "memory", "gpu", "network", "volume", "battery", "ime", "clock",
+];
 
 pub const CPU_INTERVAL_MIN_MS: u64 = 500;
 pub const MEMORY_INTERVAL_MIN_MS: u64 = 500;
+pub const GPU_INTERVAL_MIN_MS: u64 = 500;
 pub const NETWORK_INTERVAL_MIN_MS: u64 = 500;
 pub const VOLUME_INTERVAL_MIN_MS: u64 = 500;
+pub const BATTERY_INTERVAL_MIN_MS: u64 = 1000;
+pub const IME_INTERVAL_MIN_MS: u64 = 250;
+pub const MEDIA_INTERVAL_MIN_MS: u64 = 500;
 pub const CLOCK_INTERVAL_MIN_MS: u64 = 500;
 pub const ACTIVE_WINDOW_INTERVAL_MIN_MS: u64 = 150;
 pub const PROVIDER_INTERVAL_MAX_MS: u64 = 60_000;
@@ -50,8 +56,12 @@ impl Default for ProviderSettings {
 pub struct TopBarProviders {
     pub cpu: ProviderSettings,
     pub memory: ProviderSettings,
+    pub gpu: ProviderSettings,
     pub network: ProviderSettings,
     pub volume: ProviderSettings,
+    pub battery: ProviderSettings,
+    pub ime: ProviderSettings,
+    pub media: ProviderSettings,
     pub clock: ProviderSettings,
     pub active_window: ProviderSettings,
 }
@@ -67,11 +77,27 @@ impl Default for TopBarProviders {
                 enabled: true,
                 interval_ms: 2000,
             },
+            gpu: ProviderSettings {
+                enabled: true,
+                interval_ms: 2000,
+            },
             network: ProviderSettings {
                 enabled: true,
                 interval_ms: 1000,
             },
             volume: ProviderSettings {
+                enabled: true,
+                interval_ms: 1000,
+            },
+            battery: ProviderSettings {
+                enabled: true,
+                interval_ms: 2000,
+            },
+            ime: ProviderSettings {
+                enabled: true,
+                interval_ms: 500,
+            },
+            media: ProviderSettings {
                 enabled: true,
                 interval_ms: 1000,
             },
@@ -100,6 +126,7 @@ pub struct TopBarSettings {
     pub item_order: Vec<String>,
     pub show_active_window: bool,
     pub show_pinned_apps: bool,
+    pub show_media_center: bool,
     pub emergency_hotkey: bool,
     pub theme: String,
     pub providers: TopBarProviders,
@@ -115,6 +142,7 @@ impl Default for TopBarSettings {
             item_order: VALID_ITEMS.iter().map(|item| (*item).to_owned()).collect(),
             show_active_window: true,
             show_pinned_apps: true,
+            show_media_center: true,
             emergency_hotkey: true,
             theme: THEME_AUTO.to_owned(),
             providers: TopBarProviders::default(),
@@ -162,7 +190,13 @@ impl TopBarSettings {
         // Migration: older files predate the network/volume telemetry cells;
         // enable them once so existing users see the new cells after upgrade.
         let mut item_order = item_order;
-        for (provider_key, item) in [("network", "network"), ("volume", "volume")] {
+        for (provider_key, item) in [
+            ("gpu", "gpu"),
+            ("network", "network"),
+            ("volume", "volume"),
+            ("battery", "battery"),
+            ("ime", "ime"),
+        ] {
             let provider_missing = providers
                 .and_then(|p| p.get(provider_key))
                 .is_none();
@@ -209,6 +243,10 @@ impl TopBarSettings {
                 .get("showPinnedApps")
                 .and_then(serde_json::Value::as_bool)
                 .unwrap_or(defaults.show_pinned_apps),
+            show_media_center: value
+                .get("showMediaCenter")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(defaults.show_media_center),
             emergency_hotkey: value
                 .get("emergencyHotkey")
                 .and_then(serde_json::Value::as_bool)
@@ -221,8 +259,12 @@ impl TopBarSettings {
             providers: TopBarProviders {
                 cpu: read_provider("cpu", &defaults.providers.cpu),
                 memory: read_provider("memory", &defaults.providers.memory),
+                gpu: read_provider("gpu", &defaults.providers.gpu),
                 network: read_provider("network", &defaults.providers.network),
                 volume: read_provider("volume", &defaults.providers.volume),
+                battery: read_provider("battery", &defaults.providers.battery),
+                ime: read_provider("ime", &defaults.providers.ime),
+                media: read_provider("media", &defaults.providers.media),
                 clock: read_provider("clock", &defaults.providers.clock),
                 active_window: read_provider("activeWindow", &defaults.providers.active_window),
             },
@@ -244,13 +286,18 @@ impl TopBarSettings {
             "itemOrder": self.item_order,
             "showActiveWindow": self.show_active_window,
             "showPinnedApps": self.show_pinned_apps,
+            "showMediaCenter": self.show_media_center,
             "emergencyHotkey": self.emergency_hotkey,
             "theme": self.theme,
             "providers": {
                 "cpu": provider_json(&self.providers.cpu),
                 "memory": provider_json(&self.providers.memory),
+                "gpu": provider_json(&self.providers.gpu),
                 "network": provider_json(&self.providers.network),
                 "volume": provider_json(&self.providers.volume),
+                "battery": provider_json(&self.providers.battery),
+                "ime": provider_json(&self.providers.ime),
+                "media": provider_json(&self.providers.media),
                 "clock": provider_json(&self.providers.clock),
                 "activeWindow": provider_json(&self.providers.active_window),
             },
@@ -306,6 +353,11 @@ impl TopBarSettings {
             PROVIDER_INTERVAL_MAX_MS,
         );
         normalize_provider(
+            &mut self.providers.gpu,
+            GPU_INTERVAL_MIN_MS,
+            PROVIDER_INTERVAL_MAX_MS,
+        );
+        normalize_provider(
             &mut self.providers.network,
             NETWORK_INTERVAL_MIN_MS,
             PROVIDER_INTERVAL_MAX_MS,
@@ -314,6 +366,21 @@ impl TopBarSettings {
             &mut self.providers.volume,
             VOLUME_INTERVAL_MIN_MS,
             PROVIDER_INTERVAL_MAX_MS,
+        );
+        normalize_provider(
+            &mut self.providers.battery,
+            BATTERY_INTERVAL_MIN_MS,
+            PROVIDER_INTERVAL_MAX_MS,
+        );
+        normalize_provider(
+            &mut self.providers.ime,
+            IME_INTERVAL_MIN_MS,
+            PROVIDER_INTERVAL_MAX_MS,
+        );
+        normalize_provider(
+            &mut self.providers.media,
+            MEDIA_INTERVAL_MIN_MS,
+            5_000,
         );
         normalize_provider(
             &mut self.providers.clock,
@@ -356,9 +423,12 @@ impl TopBarSettings {
         let provider = match target_rank {
             0 => Some(&mut self.providers.cpu),
             1 => Some(&mut self.providers.memory),
-            2 => Some(&mut self.providers.network),
-            3 => Some(&mut self.providers.volume),
-            4 => Some(&mut self.providers.clock),
+            2 => Some(&mut self.providers.gpu),
+            3 => Some(&mut self.providers.network),
+            4 => Some(&mut self.providers.volume),
+            5 => Some(&mut self.providers.battery),
+            6 => Some(&mut self.providers.ime),
+            7 => Some(&mut self.providers.clock),
             _ => None,
         };
         if let Some(provider) = provider {
@@ -435,13 +505,18 @@ mod tests {
         assert_eq!(settings.taskbar_mode, TASKBAR_MODE_RESERVE);
         assert_eq!(
             settings.item_order,
-            vec!["cpu", "memory", "network", "volume", "clock"]
+            vec!["cpu", "memory", "gpu", "network", "volume", "battery", "ime", "clock"]
         );
         assert!(settings.show_active_window);
+        assert!(settings.show_media_center);
         assert_eq!(settings.providers.cpu.interval_ms, 1500);
         assert_eq!(settings.providers.memory.interval_ms, 2000);
+        assert_eq!(settings.providers.gpu.interval_ms, 2000);
         assert_eq!(settings.providers.network.interval_ms, 1000);
         assert_eq!(settings.providers.volume.interval_ms, 1000);
+        assert_eq!(settings.providers.battery.interval_ms, 2000);
+        assert_eq!(settings.providers.ime.interval_ms, 500);
+        assert_eq!(settings.providers.media.interval_ms, 1000);
         assert_eq!(settings.providers.active_window.interval_ms, 400);
     }
 
@@ -462,11 +537,27 @@ mod tests {
                     enabled: true,
                     interval_ms: 9_000_000,
                 },
+                gpu: ProviderSettings {
+                    enabled: true,
+                    interval_ms: 1,
+                },
                 network: ProviderSettings {
                     enabled: true,
                     interval_ms: 1,
                 },
                 volume: ProviderSettings {
+                    enabled: true,
+                    interval_ms: 1,
+                },
+                battery: ProviderSettings {
+                    enabled: true,
+                    interval_ms: 100,
+                },
+                ime: ProviderSettings {
+                    enabled: true,
+                    interval_ms: 1,
+                },
+                media: ProviderSettings {
                     enabled: true,
                     interval_ms: 1,
                 },
@@ -511,12 +602,18 @@ mod tests {
         assert!(settings.providers.network.enabled);
         assert_eq!(
             settings.item_order,
-            vec!["cpu", "memory", "network", "volume", "clock"]
+            vec!["cpu", "memory", "gpu", "network", "volume", "battery", "ime", "clock"]
         );
         settings.set_item_visible("clock", false);
-        assert_eq!(settings.item_order, vec!["cpu", "memory", "network", "volume"]);
+        assert_eq!(
+            settings.item_order,
+            vec!["cpu", "memory", "gpu", "network", "volume", "battery", "ime"]
+        );
         settings.set_item_visible("voltage", false);
-        assert_eq!(settings.item_order, vec!["cpu", "memory", "network", "volume"]);
+        assert_eq!(
+            settings.item_order,
+            vec!["cpu", "memory", "gpu", "network", "volume", "battery", "ime"]
+        );
     }
 
     #[test]
@@ -542,11 +639,14 @@ mod tests {
         assert_eq!(parsed.height_dip, 34);
         assert_eq!(parsed.taskbar_mode, TASKBAR_MODE_RESERVE);
         assert_eq!(parsed.theme, THEME_AUTO);
+        assert!(parsed.item_visible("gpu"));
         assert!(parsed.item_visible("network"));
         assert!(parsed.item_visible("volume"));
+        assert!(parsed.item_visible("battery"));
+        assert!(parsed.item_visible("ime"));
         assert_eq!(
             parsed.item_order,
-            vec!["cpu", "memory", "network", "volume", "clock"]
+            vec!["cpu", "memory", "gpu", "network", "volume", "battery", "ime", "clock"]
         );
     }
 }

@@ -264,7 +264,7 @@ fn topbar_provider_json(enabled: bool, interval_ms: u64) -> String {
 
 fn topbar_settings_json(settings: &TopBarSettings) -> String {
     format!(
-        "{{\"enabled\":{},\"heightDip\":{},\"monitor\":{},\"taskbarMode\":{},\"theme\":{},\"showActiveWindow\":{},\"showPinnedApps\":{},\"emergencyHotkey\":{},\"items\":{{\"cpu\":{},\"memory\":{},\"network\":{},\"volume\":{},\"clock\":{}}},\"providers\":{{\"cpu\":{},\"memory\":{},\"network\":{},\"volume\":{},\"clock\":{},\"activeWindow\":{}}}}}",
+        "{{\"enabled\":{},\"heightDip\":{},\"monitor\":{},\"taskbarMode\":{},\"theme\":{},\"showActiveWindow\":{},\"showPinnedApps\":{},\"showMediaCenter\":{},\"emergencyHotkey\":{},\"items\":{{\"cpu\":{},\"memory\":{},\"gpu\":{},\"network\":{},\"volume\":{},\"battery\":{},\"ime\":{},\"clock\":{}}},\"providers\":{{\"cpu\":{},\"memory\":{},\"gpu\":{},\"network\":{},\"volume\":{},\"battery\":{},\"ime\":{},\"media\":{},\"clock\":{},\"activeWindow\":{}}}}}",
         bool_str(settings.enabled),
         settings.height_dip,
         json_str(&settings.monitor),
@@ -272,16 +272,24 @@ fn topbar_settings_json(settings: &TopBarSettings) -> String {
         json_str(&settings.theme),
         bool_str(settings.show_active_window),
         bool_str(settings.show_pinned_apps),
+        bool_str(settings.show_media_center),
         bool_str(settings.emergency_hotkey),
         bool_str(settings.item_visible("cpu")),
         bool_str(settings.item_visible("memory")),
+        bool_str(settings.item_visible("gpu")),
         bool_str(settings.item_visible("network")),
         bool_str(settings.item_visible("volume")),
+        bool_str(settings.item_visible("battery")),
+        bool_str(settings.item_visible("ime")),
         bool_str(settings.item_visible("clock")),
         topbar_provider_json(settings.providers.cpu.enabled, settings.providers.cpu.interval_ms),
         topbar_provider_json(settings.providers.memory.enabled, settings.providers.memory.interval_ms),
+        topbar_provider_json(settings.providers.gpu.enabled, settings.providers.gpu.interval_ms),
         topbar_provider_json(settings.providers.network.enabled, settings.providers.network.interval_ms),
         topbar_provider_json(settings.providers.volume.enabled, settings.providers.volume.interval_ms),
+        topbar_provider_json(settings.providers.battery.enabled, settings.providers.battery.interval_ms),
+        topbar_provider_json(settings.providers.ime.enabled, settings.providers.ime.interval_ms),
+        topbar_provider_json(settings.providers.media.enabled, settings.providers.media.interval_ms),
         topbar_provider_json(settings.providers.clock.enabled, settings.providers.clock.interval_ms),
         topbar_provider_json(settings.providers.active_window.enabled, settings.providers.active_window.interval_ms),
     )
@@ -603,6 +611,11 @@ impl SettingsWindow {
                             top.show_pinned_apps = v.boolean;
                         }
                     }
+                    if let Some(v) = data.find("showMediaCenter") {
+                        if v.is_boolean() {
+                            top.show_media_center = v.boolean;
+                        }
+                    }
                     if let Some(v) = data.find("emergencyHotkey") {
                         if v.is_boolean() {
                             top.emergency_hotkey = v.boolean;
@@ -611,8 +624,11 @@ impl SettingsWindow {
                     for (key, item) in [
                         ("itemCpu", "cpu"),
                         ("itemMemory", "memory"),
+                        ("itemGpu", "gpu"),
                         ("itemNetwork", "network"),
                         ("itemVolume", "volume"),
+                        ("itemBattery", "battery"),
+                        ("itemIme", "ime"),
                         ("itemClock", "clock"),
                     ] {
                         if let Some(v) = data.find(key) {

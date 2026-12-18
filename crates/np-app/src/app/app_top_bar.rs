@@ -178,10 +178,18 @@ fn telemetry_config_from(providers: &TopBarProviders) -> TelemetryConfig {
         cpu_interval_ms: providers.cpu.interval_ms,
         memory_enabled: providers.memory.enabled,
         memory_interval_ms: providers.memory.interval_ms,
+        gpu_enabled: providers.gpu.enabled,
+        gpu_interval_ms: providers.gpu.interval_ms,
         network_enabled: providers.network.enabled,
         network_interval_ms: providers.network.interval_ms,
         volume_enabled: providers.volume.enabled,
         volume_interval_ms: providers.volume.interval_ms,
+        battery_enabled: providers.battery.enabled,
+        battery_interval_ms: providers.battery.interval_ms,
+        ime_enabled: providers.ime.enabled,
+        ime_interval_ms: providers.ime.interval_ms,
+        media_enabled: providers.media.enabled,
+        media_interval_ms: providers.media.interval_ms,
         clock_enabled: providers.clock.enabled,
         clock_interval_ms: providers.clock.interval_ms,
         active_window_enabled: providers.active_window.enabled,
@@ -192,6 +200,10 @@ fn telemetry_config_from(providers: &TopBarProviders) -> TelemetryConfig {
 const PINNED_HOVER_BASE: usize = 1000;
 
 impl DesktopApp {
+    fn top_bar_center_enabled(&self) -> bool {
+        self.top_bar.settings.show_active_window || self.top_bar.settings.show_media_center
+    }
+
     fn top_bar_pinned_count(&self) -> usize {
         if self.top_bar.settings.show_pinned_apps {
             self.top_bar.pinned_apps.len()
@@ -618,7 +630,7 @@ impl DesktopApp {
             self.top_bar.bar_client_rect,
             self.top_bar.dpi,
             &self.top_bar.settings.item_order,
-            self.top_bar.settings.show_active_window,
+            self.top_bar_center_enabled(),
             self.top_bar_pinned_count(),
         );
         let clock_right = layout
@@ -963,6 +975,7 @@ impl DesktopApp {
         let providers_changed = new.providers != old.providers;
         let theme_changed = new.theme != old.theme;
         let layout_changed = new.show_active_window != old.show_active_window
+            || new.show_media_center != old.show_media_center
             || new.show_pinned_apps != old.show_pinned_apps
             || new.item_order != old.item_order;
         self.top_bar.settings = new;
@@ -1283,7 +1296,7 @@ impl DesktopApp {
             self.top_bar.bar_client_rect,
             self.top_bar.dpi,
             &self.top_bar.settings.item_order,
-            self.top_bar.settings.show_active_window,
+            self.top_bar_center_enabled(),
             self.top_bar_pinned_count(),
         );
         self.top_bar.brand_rect = layout.brand_rect;
@@ -1651,7 +1664,7 @@ impl DesktopApp {
             bar,
             dpi,
             &self.top_bar.settings.item_order,
-            self.top_bar.settings.show_active_window,
+            self.top_bar_center_enabled(),
             self.top_bar_pinned_count(),
         );
         let Some(formats) = self.top_bar.formats.as_ref() else {
@@ -1670,6 +1683,10 @@ impl DesktopApp {
         let memory_text = snapshot
             .memory
             .map(|sample| format_bytes_compact(sample.used_bytes))
+            .unwrap_or_else(|| PLACEHOLDER.to_owned());
+        let gpu_text = snapshot
+            .gpu
+            .map(|sample| format_percent(sample.usage_percent))
             .unwrap_or_else(|| PLACEHOLDER.to_owned());
         let network_text = snapshot
             .network
@@ -1695,14 +1712,32 @@ impl DesktopApp {
                 }
             })
             .unwrap_or_else(|| PLACEHOLDER.to_owned());
+        let battery_text = snapshot
+            .battery
+            .map(|sample| {
+                if sample.available {
+                    format_percent(sample.percent)
+                } else {
+                    "AC".to_owned()
+                }
+            })
+            .unwrap_or_else(|| PLACEHOLDER.to_owned());
+        let ime_text = snapshot
+            .ime
+            .as_ref()
+            .map(|sample| sample.label.clone())
+            .unwrap_or_else(|| PLACEHOLDER.to_owned());
         let (time_text, date_text) = match snapshot.clock.as_ref() {
             Some(clock) => (clock.time_text.clone(), clock.date_text.clone()),
             None => (PLACEHOLDER.to_owned(), PLACEHOLDER.to_owned()),
         };
         let cpu_placeholder = snapshot.cpu.is_none();
         let memory_placeholder = snapshot.memory.is_none();
+        let gpu_placeholder = snapshot.gpu.is_none();
         let network_placeholder = snapshot.network.is_none();
         let volume_placeholder = snapshot.volume.is_none();
+        let battery_placeholder = snapshot.battery.is_none();
+        let ime_placeholder = snapshot.ime.is_none();
         let clock_placeholder = snapshot.clock.is_none();
 
         // Hover micro-tint behind the active cell or pinned app.
@@ -1806,9 +1841,40 @@ impl DesktopApp {
             }
         }
 
-        // Center: current active window short title (ellipsized, no paths).
+        // Center: playing media title takes priority, then active window title.
         if let Some(title_rect) = layout.title_rect {
-            if self.top_bar.settings.show_active_window {
+            let media_center = if self.top_bar.settings.show_media_center {
+                snapshot
+                    .media
+                    .as_ref()
+                    .filter(|media| {
+                        media.has_session
+                            && !media.title.is_empty()
+                            && (media.playing || media.paused)
+                    })
+                    .map(|media| {
+                        let icon = if media.playing { "▶" } else { "⏸" };
+                        if media.artist.is_empty() {
+                            format!("{icon}  {}", media.title)
+                        } else {
+                            format!("{icon}  {} — {}", media.title, media.artist)
+                        }
+                    })
+            } else {
+                None
+            };
+            if let Some(text) = media_center {
+                self.draw_d2d_text_ellipsis(
+                    target,
+                    &text,
+                    title_rect,
+                    Some(&formats.title),
+                    color(tokens.muted_rgba, 0.92),
+                    DWRITE_TEXT_ALIGNMENT_CENTER,
+                    DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                    true,
+                );
+            } else if self.top_bar.settings.show_active_window {
                 if let Some(active) = snapshot.active_window.as_ref() {
                     if !active.title.is_empty() {
                         self.draw_d2d_text_ellipsis(
@@ -1883,6 +1949,32 @@ impl DesktopApp {
                         false,
                     );
                 }
+                TopBarCellKind::Gpu => {
+                    self.draw_d2d_text_ellipsis(
+                        target,
+                        "GPU",
+                        cell.label_rect,
+                        Some(&formats.label),
+                        muted_color,
+                        DWRITE_TEXT_ALIGNMENT_LEADING,
+                        DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                        false,
+                    );
+                    self.draw_d2d_text_ellipsis(
+                        target,
+                        &gpu_text,
+                        cell.value_rect,
+                        Some(&formats.value),
+                        if gpu_placeholder {
+                            muted_color
+                        } else {
+                            text_color
+                        },
+                        DWRITE_TEXT_ALIGNMENT_TRAILING,
+                        DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                        false,
+                    );
+                }
                 TopBarCellKind::Network => {
                     self.draw_d2d_text_ellipsis(
                         target,
@@ -1926,6 +2018,58 @@ impl DesktopApp {
                         cell.value_rect,
                         Some(&formats.value),
                         if volume_placeholder {
+                            muted_color
+                        } else {
+                            text_color
+                        },
+                        DWRITE_TEXT_ALIGNMENT_TRAILING,
+                        DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                        false,
+                    );
+                }
+                TopBarCellKind::Battery => {
+                    self.draw_d2d_text_ellipsis(
+                        target,
+                        "BAT",
+                        cell.label_rect,
+                        Some(&formats.label),
+                        muted_color,
+                        DWRITE_TEXT_ALIGNMENT_LEADING,
+                        DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                        false,
+                    );
+                    self.draw_d2d_text_ellipsis(
+                        target,
+                        &battery_text,
+                        cell.value_rect,
+                        Some(&formats.value),
+                        if battery_placeholder {
+                            muted_color
+                        } else {
+                            text_color
+                        },
+                        DWRITE_TEXT_ALIGNMENT_TRAILING,
+                        DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                        false,
+                    );
+                }
+                TopBarCellKind::Ime => {
+                    self.draw_d2d_text_ellipsis(
+                        target,
+                        "IME",
+                        cell.label_rect,
+                        Some(&formats.label),
+                        muted_color,
+                        DWRITE_TEXT_ALIGNMENT_LEADING,
+                        DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                        false,
+                    );
+                    self.draw_d2d_text_ellipsis(
+                        target,
+                        &ime_text,
+                        cell.value_rect,
+                        Some(&formats.value),
+                        if ime_placeholder {
                             muted_color
                         } else {
                             text_color
@@ -1996,7 +2140,7 @@ impl DesktopApp {
         let signature = top_bar_signature(
             &snapshot,
             self.top_bar.tokens.light,
-            self.top_bar.settings.show_active_window,
+            self.top_bar_center_enabled(),
         );
         if signature != self.top_bar.last_signature {
             self.top_bar.last_signature = signature;
@@ -2312,7 +2456,7 @@ impl DesktopApp {
                         self.top_bar.bar_client_rect,
                         self.top_bar.dpi,
                         &self.top_bar.settings.item_order,
-                        self.top_bar.settings.show_active_window,
+                        self.top_bar_center_enabled(),
                         self.top_bar_pinned_count(),
                     );
                     if let Some(cell) =
@@ -2344,13 +2488,25 @@ impl DesktopApp {
                                     }
                                 }
                             }
-                            TopBarCellKind::Cpu | TopBarCellKind::Memory => {
+                            TopBarCellKind::Cpu | TopBarCellKind::Memory | TopBarCellKind::Gpu => {
                                 let _ = std::process::Command::new("taskmgr.exe").spawn();
                             }
                             TopBarCellKind::Network => {
                                 let _ = crate::shell_launch::open_shell_path(
                                     hwnd,
                                     "ms-settings:network-status",
+                                );
+                            }
+                            TopBarCellKind::Battery => {
+                                let _ = crate::shell_launch::open_shell_path(
+                                    hwnd,
+                                    "ms-settings:batterysaver",
+                                );
+                            }
+                            TopBarCellKind::Ime => {
+                                let _ = crate::shell_launch::open_shell_path(
+                                    hwnd,
+                                    "ms-settings:regionlanguage",
                                 );
                             }
                         }
@@ -2393,6 +2549,10 @@ fn top_bar_signature(snapshot: &TelemetrySnapshot, light: bool, show_title: bool
         .memory
         .map(|sample| format_bytes_compact(sample.used_bytes))
         .unwrap_or_else(|| PLACEHOLDER.to_owned());
+    let gpu = snapshot
+        .gpu
+        .map(|sample| format!("{:.1}", sample.usage_percent))
+        .unwrap_or_default();
     let network = snapshot
         .network
         .map(|sample| {
@@ -2405,6 +2565,20 @@ fn top_bar_signature(snapshot: &TelemetrySnapshot, light: bool, show_title: bool
     let volume = snapshot
         .volume
         .map(|sample| format!("{:.2}/{}", sample.volume, sample.muted))
+        .unwrap_or_default();
+    let battery = snapshot
+        .battery
+        .map(|sample| format!("{:.0}/{}", sample.percent, sample.available))
+        .unwrap_or_default();
+    let ime = snapshot
+        .ime
+        .as_ref()
+        .map(|sample| sample.label.clone())
+        .unwrap_or_default();
+    let media = snapshot
+        .media
+        .as_ref()
+        .map(|sample| format!("{}|{}|{}", sample.title, sample.artist, sample.playing))
         .unwrap_or_default();
     let (time, date) = match snapshot.clock.as_ref() {
         Some(clock) => (clock.time_text.as_str(), clock.date_text.as_str()),
@@ -2419,5 +2593,7 @@ fn top_bar_signature(snapshot: &TelemetrySnapshot, light: bool, show_title: bool
     } else {
         ""
     };
-    format!("{cpu}|{memory}|{network}|{volume}|{time}|{date}|{title}|{light}")
+    format!(
+        "{cpu}|{memory}|{gpu}|{network}|{volume}|{battery}|{ime}|{media}|{time}|{date}|{title}|{light}"
+    )
 }
