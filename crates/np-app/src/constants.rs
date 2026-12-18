@@ -198,6 +198,7 @@ pub const TOP_BAR_WINDOW_CLASS_NAME: &str = "NeatPaneTopBar";
 pub const TOP_BAR_CALENDAR_CLASS_NAME: &str = "NeatPaneTopBarCalendar";
 pub const TOP_BAR_VOLUME_CLASS_NAME: &str = "NeatPaneTopBarVolume";
 pub const TOP_BAR_TRAY_CLASS_NAME: &str = "NeatPaneTopBarTray";
+pub const TOP_BAR_NETWORK_CLASS_NAME: &str = "NeatPaneTopBarNetwork";
 pub const TOP_BAR_TIMER_ID: usize = 17;
 pub const TOP_BAR_REFRESH_INTERVAL_MS: u32 = 250;
 pub const SHELL_CHANGE_TIMER_ID: usize = 2;

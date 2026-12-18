@@ -43,7 +43,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     MA_NOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE,
     SW_SHOWNOACTIVATE, WM_DESTROY, WM_DPICHANGED, WM_DISPLAYCHANGE, WM_ERASEBKGND,
     WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCCREATE, WM_NCHITTEST,
-    WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
+    WM_CHAR, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows_numerics::Matrix3x2;
@@ -51,8 +51,9 @@ use windows_numerics::Matrix3x2;
 use crate::app::desktop_app::DesktopApp;
 use crate::constants::{
     TOP_BAR_APPBAR_MESSAGE, TOP_BAR_CALENDAR_CLASS_NAME, TOP_BAR_HOTKEY_ID,
-    TOP_BAR_REFRESH_INTERVAL_MS, TOP_BAR_REFRESH_MESSAGE, TOP_BAR_TIMER_ID,
-    TOP_BAR_TRAY_CLASS_NAME, TOP_BAR_VOLUME_CLASS_NAME, TOP_BAR_WINDOW_CLASS_NAME,
+    TOP_BAR_NETWORK_CLASS_NAME, TOP_BAR_REFRESH_INTERVAL_MS, TOP_BAR_REFRESH_MESSAGE,
+    TOP_BAR_TIMER_ID, TOP_BAR_TRAY_CLASS_NAME, TOP_BAR_VOLUME_CLASS_NAME,
+    TOP_BAR_WINDOW_CLASS_NAME,
 };
 use crate::telemetry::format::{format_percent, format_rate_compact, PLACEHOLDER};
 use crate::telemetry::hub::{TelemetryConfig, TelemetryHub, TelemetrySnapshot};
@@ -63,6 +64,7 @@ use crate::top_bar::calendar::{
     CALENDAR_WIDTH_DIP, WEEKDAY_LABELS,
 };
 use crate::top_bar::layout::{layout_top_bar, SystemIconKind, TopBarCellKind, TopBarLayout};
+use crate::top_bar::network::{layout_network, NetworkHover, NETWORK_MAX_ROWS};
 use crate::top_bar::tasks;
 use crate::top_bar::volume::{
     layout_volume, stepped_volume, volume_from_track_x, VOLUME_HEIGHT_DIP, VOLUME_WIDTH_DIP,
@@ -306,6 +308,7 @@ impl DesktopApp {
             self.top_bar.calendar_hwnd,
             self.top_bar.volume_hwnd,
             self.top_bar.tray_hwnd,
+            self.top_bar.network_hwnd,
         ];
         // SAFETY: plain process id query.
         let own_pid = unsafe { GetCurrentProcessId() };
@@ -2209,6 +2212,1227 @@ impl DesktopApp {
         }
     }
 
+    /// Window procedure for the Wi-Fi dropdown flyout.
+    pub(crate) unsafe extern "system" fn top_bar_network_wnd_proc(
+        hwnd: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        let app = if message == WM_NCCREATE {
+            let create =
+                lparam.0 as *const windows::Win32::UI::WindowsAndMessaging::CREATESTRUCTW;
+            let app = if let Some(create) = create.as_ref() {
+                create.lpCreateParams as *mut Self
+            } else {
+                std::ptr::null_mut()
+            };
+            // SAFETY: the create structure carries the app pointer.
+            unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, app as isize) };
+            app
+        } else {
+            // SAFETY: plain user-data lookup.
+            unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut Self }
+        };
+        if let Some(app) = unsafe { app.as_mut() } {
+            return unsafe { app.handle_top_bar_network_message(hwnd, message, wparam, lparam) };
+        }
+        // SAFETY: default handling before the app pointer exists.
+        unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+    }
+
+    fn network_footer_visible(&self) -> bool {
+        !self.top_bar.network_message.is_empty() && !self.top_bar.network_password_mode
+    }
+
+    fn network_row_count(&self) -> usize {
+        if self.top_bar.network_password_mode {
+            1
+        } else {
+            self.top_bar
+                .network_snapshot
+                .networks
+                .len()
+                .clamp(1, NETWORK_MAX_ROWS)
+        }
+    }
+
+    fn top_bar_network_ensure_surface(&mut self) -> bool {
+        let hwnd = self.top_bar.network_hwnd;
+        if !window_valid(hwnd) {
+            return false;
+        }
+        let mut client = RECT::default();
+        // SAFETY: `client` is writable.
+        if unsafe { GetClientRect(hwnd, &mut client) }.is_err() {
+            return false;
+        }
+        let width = (client.right - client.left).max(1) as u32;
+        let height = (client.bottom - client.top).max(1) as u32;
+        if self.top_bar.network_surface.is_some()
+            && self.top_bar.network_surface_width == width
+            && self.top_bar.network_surface_height == height
+        {
+            return true;
+        }
+        let Some(device) = self.dcomp_device.clone() else {
+            return false;
+        };
+        if self.top_bar.network_target.is_none() {
+            // SAFETY: creates the composition target for the network flyout.
+            let Ok(target) = (unsafe { device.CreateTargetForHwnd(hwnd, false) }) else {
+                return false;
+            };
+            // SAFETY: creates a root visual.
+            let Ok(visual) = (unsafe { device.CreateVisual() }) else {
+                return false;
+            };
+            // SAFETY: sets the root visual on the live target.
+            if unsafe { target.SetRoot(&visual) }.is_err() {
+                return false;
+            }
+            self.top_bar.network_target = Some(target);
+            self.top_bar.network_visual = Some(visual);
+        }
+        // SAFETY: creates the premultiplied composition surface.
+        let surface = unsafe {
+            device.CreateSurface(
+                width,
+                height,
+                DXGI_FORMAT_B8G8R8A8_UNORM,
+                DXGI_ALPHA_MODE_PREMULTIPLIED,
+            )
+        };
+        let Ok(surface) = surface else {
+            return false;
+        };
+        let Some(visual) = self.top_bar.network_visual.as_ref() else {
+            return false;
+        };
+        // SAFETY: binds the surface to the network visual.
+        if unsafe { visual.SetContent(&surface) }.is_err() {
+            return false;
+        }
+        self.top_bar.network_surface = Some(surface);
+        self.top_bar.network_surface_width = width;
+        self.top_bar.network_surface_height = height;
+        // SAFETY: commits the live composition device.
+        let _ = unsafe { self.commit_composition_frame() };
+        true
+    }
+
+    fn render_top_bar_network_frame(&mut self) -> bool {
+        let _ = self.ensure_top_bar_formats();
+        if !self.top_bar_network_ensure_surface() {
+            return false;
+        }
+        let Some(surface) = self.top_bar.network_surface.clone() else {
+            return false;
+        };
+        let width = self.top_bar.network_surface_width as i32;
+        let height = self.top_bar.network_surface_height as i32;
+        let dpi = self.top_bar.network_dpi.max(96);
+        if self.top_bar.network_backdrop.is_available() {
+            let blur = (self.top_bar.tokens.blur_radius * dpi as f32 / 96.0).clamp(8.0, 48.0);
+            let frame = RECT {
+                left: 0,
+                top: 0,
+                right: width,
+                bottom: height,
+            };
+            let backdrop = &mut self.top_bar.network_backdrop;
+            backdrop.begin_frame(true);
+            backdrop.add_panel(frame, dip_to_px(8, dpi) as f32, blur);
+            backdrop.end_frame(true);
+        }
+        let mut update_offset = POINT::default();
+        // SAFETY: draws into the live composition surface.
+        let context: windows::Win32::Graphics::Direct2D::ID2D1DeviceContext =
+            match unsafe { surface.BeginDraw(None, &mut update_offset) } {
+                Ok(context) => context,
+                Err(_) => return false,
+            };
+        let result = (|| -> windows::core::Result<()> {
+            // SAFETY: configuring the draw context for physical pixels.
+            unsafe {
+                context.SetDpi(96.0, 96.0);
+                context.SetUnitMode(D2D1_UNIT_MODE_PIXELS);
+                context.SetTransform(&Matrix3x2::translation(
+                    update_offset.x as f32,
+                    update_offset.y as f32,
+                ));
+                context.SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                context.Clear(Some(&D2D1_COLOR_F {
+                    r: 0.0,
+                    g: 0.0,
+                    b: 0.0,
+                    a: 0.0,
+                }));
+            }
+            let target: ID2D1RenderTarget = context.cast()?;
+            self.draw_top_bar_network_content(&target, width, height, dpi);
+            // SAFETY: restores identity before ending the draw.
+            unsafe {
+                context.SetTransform(&Matrix3x2::identity());
+            }
+            Ok(())
+        })();
+        if result.is_err() {
+            // SAFETY: always balance BeginDraw.
+            let _ = unsafe { surface.EndDraw() };
+            return false;
+        }
+        // SAFETY: ends the composition draw.
+        if unsafe { surface.EndDraw() }.is_err() {
+            return false;
+        }
+        // SAFETY: commits the composition frame.
+        unsafe { self.commit_composition_frame() }.is_ok()
+    }
+
+    fn draw_top_bar_network_content(
+        &self,
+        target: &ID2D1RenderTarget,
+        width: i32,
+        height: i32,
+        dpi: u32,
+    ) {
+        let tokens = self.top_bar.tokens;
+        let transparent = D2D1_COLOR_F {
+            r: 0.0,
+            g: 0.0,
+            b: 0.0,
+            a: 0.0,
+        };
+        let full = RECT {
+            left: 0,
+            top: 0,
+            right: width,
+            bottom: height,
+        };
+        let mut surface = tokens.surface_rgba;
+        if self.top_bar.network_backdrop.is_available() {
+            surface[3] = (surface[3] + 0.16).min(0.92);
+        } else {
+            let boost = if tokens.light { 0.34 } else { 0.24 };
+            surface[3] = (surface[3] + boost).min(0.96);
+        }
+        let radius = dip_to_px(8, dpi) as f32;
+        self.draw_d2d_rounded_rectangle_stroke_impl(
+            target,
+            full,
+            radius,
+            color(surface, 1.0),
+            color(tokens.divider_rgba, 1.0),
+            1.0,
+        );
+        let Some(formats) = self.top_bar.formats.as_ref() else {
+            return;
+        };
+        let text_color = color(tokens.text_rgba, 1.0);
+        let muted_color = color(tokens.muted_rgba, 1.0);
+        let accent_color = color(tokens.accent_rgba, 1.0);
+        let hover_tint = color(tokens.hover_tint_rgba, 1.0);
+        let divider_color = color(tokens.divider_rgba, 1.0);
+        let error_color = D2D1_COLOR_F {
+            r: 0.86,
+            g: 0.25,
+            b: 0.25,
+            a: 1.0,
+        };
+        let password_mode = self.top_bar.network_password_mode;
+        let footer = self.network_footer_visible();
+        let rows = self.network_row_count();
+        let layout = layout_network(width, height, dpi, rows, password_mode, footer);
+        let hover = self.top_bar.network_hover;
+
+        if password_mode {
+            if hover == Some(NetworkHover::Back) {
+                self.draw_d2d_rounded_rectangle_stroke_impl(
+                    target,
+                    layout.back_rect,
+                    dip_to_px(6, dpi) as f32,
+                    hover_tint,
+                    transparent,
+                    0.0,
+                );
+            }
+            self.draw_d2d_text_ellipsis(
+                target,
+                "\u{E72B}",
+                layout.back_rect,
+                Some(&formats.glyph),
+                text_color,
+                DWRITE_TEXT_ALIGNMENT_CENTER,
+                DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                false,
+            );
+            let title = format!("连接到 {}", self.top_bar.network_password_ssid);
+            self.draw_d2d_text_ellipsis(
+                target,
+                &title,
+                layout.title_rect,
+                Some(&formats.brand),
+                text_color,
+                DWRITE_TEXT_ALIGNMENT_LEADING,
+                DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                true,
+            );
+            self.draw_d2d_text_ellipsis(
+                target,
+                "输入网络安全密钥",
+                layout.prompt_rect,
+                Some(&formats.label),
+                muted_color,
+                DWRITE_TEXT_ALIGNMENT_LEADING,
+                DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                false,
+            );
+            let input_border = if hover == Some(NetworkHover::Input) {
+                accent_color
+            } else {
+                divider_color
+            };
+            self.draw_d2d_rounded_rectangle_stroke_impl(
+                target,
+                layout.input_rect,
+                dip_to_px(6, dpi) as f32,
+                hover_tint,
+                input_border,
+                1.0,
+            );
+            let count = self.top_bar.network_password_text.chars().count();
+            let (display, display_color) = if count == 0 {
+                ("输入密码".to_owned(), muted_color)
+            } else {
+                (format!("{}|", "●".repeat(count)), text_color)
+            };
+            let inner = RECT {
+                left: layout.input_rect.left + dip_to_px(10, dpi),
+                top: layout.input_rect.top,
+                right: layout.input_rect.right - dip_to_px(10, dpi),
+                bottom: layout.input_rect.bottom,
+            };
+            self.draw_d2d_text_ellipsis(
+                target,
+                &display,
+                inner,
+                Some(&formats.value),
+                display_color,
+                DWRITE_TEXT_ALIGNMENT_LEADING,
+                DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                true,
+            );
+            let connect_fill = if hover == Some(NetworkHover::Connect) {
+                color(tokens.accent_rgba, 1.0)
+            } else {
+                color(tokens.accent_rgba, 0.9)
+            };
+            self.draw_d2d_rounded_rectangle_stroke_impl(
+                target,
+                layout.connect_rect,
+                dip_to_px(6, dpi) as f32,
+                connect_fill,
+                transparent,
+                0.0,
+            );
+            let white = D2D1_COLOR_F {
+                r: 1.0,
+                g: 1.0,
+                b: 1.0,
+                a: 1.0,
+            };
+            self.draw_d2d_text_ellipsis(
+                target,
+                "连接",
+                layout.connect_rect,
+                Some(&formats.label),
+                white,
+                DWRITE_TEXT_ALIGNMENT_CENTER,
+                DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                false,
+            );
+            self.draw_d2d_rounded_rectangle_stroke_impl(
+                target,
+                layout.cancel_rect,
+                dip_to_px(6, dpi) as f32,
+                if hover == Some(NetworkHover::Cancel) {
+                    hover_tint
+                } else {
+                    transparent
+                },
+                divider_color,
+                1.0,
+            );
+            self.draw_d2d_text_ellipsis(
+                target,
+                "取消",
+                layout.cancel_rect,
+                Some(&formats.label),
+                text_color,
+                DWRITE_TEXT_ALIGNMENT_CENTER,
+                DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                false,
+            );
+            if !self.top_bar.network_message.is_empty() {
+                self.draw_d2d_text_ellipsis(
+                    target,
+                    &self.top_bar.network_message,
+                    layout.error_rect,
+                    Some(&formats.label),
+                    error_color,
+                    DWRITE_TEXT_ALIGNMENT_LEADING,
+                    DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                    true,
+                );
+            }
+            return;
+        }
+
+        // ── Normal list mode ───────────────────────────────────────────
+        self.draw_d2d_text_ellipsis(
+            target,
+            "Wi-Fi",
+            layout.title_rect,
+            Some(&formats.brand),
+            text_color,
+            DWRITE_TEXT_ALIGNMENT_LEADING,
+            DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+            false,
+        );
+        if hover == Some(NetworkHover::Refresh) {
+            self.draw_d2d_rounded_rectangle_stroke_impl(
+                target,
+                layout.refresh_rect,
+                dip_to_px(6, dpi) as f32,
+                hover_tint,
+                transparent,
+                0.0,
+            );
+        }
+        self.draw_d2d_text_ellipsis(
+            target,
+            "\u{E72C}",
+            layout.refresh_rect,
+            Some(&formats.glyph),
+            if hover == Some(NetworkHover::Refresh) || self.top_bar.network_scanning {
+                text_color
+            } else {
+                muted_color
+            },
+            DWRITE_TEXT_ALIGNMENT_CENTER,
+            DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+            false,
+        );
+
+        let snapshot = &self.top_bar.network_snapshot;
+        let pending = !self.top_bar.network_pending_ssid.is_empty();
+        let (status_text, status_muted) = if !snapshot.available {
+            ("未检测到无线网卡".to_owned(), true)
+        } else if pending {
+            (
+                format!("正在连接 {}…", self.top_bar.network_pending_ssid),
+                false,
+            )
+        } else if snapshot.connected {
+            (format!("已连接 · {}", snapshot.connected_ssid), false)
+        } else {
+            ("未连接".to_owned(), true)
+        };
+        let glyph_rect = RECT {
+            left: layout.status_rect.left,
+            top: layout.status_rect.top,
+            right: layout.status_rect.left + dip_to_px(18, dpi),
+            bottom: layout.status_rect.bottom,
+        };
+        self.draw_d2d_text_ellipsis(
+            target,
+            if snapshot.connected || pending {
+                "\u{E701}"
+            } else {
+                "\u{E774}"
+            },
+            glyph_rect,
+            Some(&formats.glyph),
+            if snapshot.connected || pending {
+                text_color
+            } else {
+                muted_color
+            },
+            DWRITE_TEXT_ALIGNMENT_CENTER,
+            DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+            false,
+        );
+        let status_text_rect = RECT {
+            left: glyph_rect.right + dip_to_px(6, dpi),
+            top: layout.status_rect.top,
+            right: layout.status_rect.right,
+            bottom: layout.status_rect.bottom,
+        };
+        self.draw_d2d_text_ellipsis(
+            target,
+            &status_text,
+            status_text_rect,
+            Some(&formats.label),
+            if status_muted { muted_color } else { text_color },
+            DWRITE_TEXT_ALIGNMENT_LEADING,
+            DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+            true,
+        );
+        if snapshot.connected && !pending {
+            self.draw_d2d_rounded_rectangle_stroke_impl(
+                target,
+                layout.disconnect_rect,
+                dip_to_px(6, dpi) as f32,
+                if hover == Some(NetworkHover::Disconnect) {
+                    hover_tint
+                } else {
+                    transparent
+                },
+                divider_color,
+                1.0,
+            );
+            self.draw_d2d_text_ellipsis(
+                target,
+                "断开",
+                layout.disconnect_rect,
+                Some(&formats.label),
+                text_color,
+                DWRITE_TEXT_ALIGNMENT_CENTER,
+                DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                false,
+            );
+        }
+        self.draw_d2d_rounded_rectangle_stroke_impl(
+            target,
+            layout.divider_rect,
+            0.0,
+            divider_color,
+            transparent,
+            0.0,
+        );
+
+        let networks = &snapshot.networks;
+        if networks.is_empty() {
+            let row = layout.rows[0];
+            let empty_text = if snapshot.error.is_some() {
+                "无法获取网络列表"
+            } else if self.top_bar.network_scanning {
+                "正在扫描…"
+            } else {
+                "未发现可用网络"
+            };
+            self.draw_d2d_text_ellipsis(
+                target,
+                empty_text,
+                row,
+                Some(&formats.label),
+                muted_color,
+                DWRITE_TEXT_ALIGNMENT_CENTER,
+                DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                false,
+            );
+        } else {
+            for (index, row) in layout.rows.iter().enumerate() {
+                let Some(net) = networks.get(index) else {
+                    break;
+                };
+                if hover == Some(NetworkHover::Row(index)) {
+                    self.draw_d2d_rounded_rectangle_stroke_impl(
+                        target,
+                        *row,
+                        dip_to_px(6, dpi) as f32,
+                        hover_tint,
+                        transparent,
+                        0.0,
+                    );
+                }
+                let mid_y = (row.top + row.bottom) / 2;
+                let base_x = row.left + dip_to_px(10, dpi);
+                let bar_w = dip_to_px(3, dpi).max(2);
+                let bar_gap = dip_to_px(2, dpi);
+                let bars = crate::top_bar::network::signal_bars(net.signal) as usize;
+                let bar_bottom = mid_y + dip_to_px(7, dpi);
+                for bar in 0..4usize {
+                    let bar_h = dip_to_px(4 + bar as i32 * 3, dpi);
+                    let left = base_x + bar as i32 * (bar_w + bar_gap);
+                    let bar_rect = RECT {
+                        left,
+                        top: bar_bottom - bar_h,
+                        right: left + bar_w,
+                        bottom: bar_bottom,
+                    };
+                    let fill = if bar < bars {
+                        if net.connected {
+                            accent_color
+                        } else {
+                            text_color
+                        }
+                    } else {
+                        color(tokens.muted_rgba, 0.22)
+                    };
+                    self.draw_d2d_rounded_rectangle_stroke_impl(
+                        target,
+                        bar_rect,
+                        bar_w as f32 / 2.0,
+                        fill,
+                        transparent,
+                        0.0,
+                    );
+                }
+                let mut right_cursor = row.right - dip_to_px(12, dpi);
+                if net.secured {
+                    let lock_size = dip_to_px(16, dpi);
+                    let lock_rect = RECT {
+                        left: right_cursor - lock_size,
+                        top: mid_y - lock_size / 2,
+                        right: right_cursor,
+                        bottom: mid_y + lock_size / 2,
+                    };
+                    self.draw_d2d_text_ellipsis(
+                        target,
+                        "\u{E72E}",
+                        lock_rect,
+                        Some(&formats.glyph),
+                        muted_color,
+                        DWRITE_TEXT_ALIGNMENT_CENTER,
+                        DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                        false,
+                    );
+                    right_cursor = lock_rect.left - dip_to_px(6, dpi);
+                }
+                if net.connected {
+                    let label_w = dip_to_px(46, dpi);
+                    let label_rect = RECT {
+                        left: right_cursor - label_w,
+                        top: row.top,
+                        right: right_cursor,
+                        bottom: row.bottom,
+                    };
+                    self.draw_d2d_text_ellipsis(
+                        target,
+                        "已连接",
+                        label_rect,
+                        Some(&formats.label),
+                        accent_color,
+                        DWRITE_TEXT_ALIGNMENT_TRAILING,
+                        DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                        false,
+                    );
+                    right_cursor = label_rect.left - dip_to_px(6, dpi);
+                }
+                let ssid_rect = RECT {
+                    left: base_x + 4 * (bar_w + bar_gap) + dip_to_px(10, dpi),
+                    top: row.top,
+                    right: right_cursor,
+                    bottom: row.bottom,
+                };
+                self.draw_d2d_text_ellipsis(
+                    target,
+                    &net.ssid,
+                    ssid_rect,
+                    Some(&formats.value),
+                    if net.connected {
+                        text_color
+                    } else {
+                        color(tokens.text_rgba, 0.95)
+                    },
+                    DWRITE_TEXT_ALIGNMENT_LEADING,
+                    DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                    true,
+                );
+            }
+        }
+        if footer {
+            let message = &self.top_bar.network_message;
+            let is_error = message.starts_with("连接失败") || message.starts_with("断开失败");
+            self.draw_d2d_text_ellipsis(
+                target,
+                message,
+                layout.footer_rect,
+                Some(&formats.label),
+                if is_error { error_color } else { muted_color },
+                DWRITE_TEXT_ALIGNMENT_LEADING,
+                DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                true,
+            );
+        }
+    }
+
+    fn top_bar_network_position(&mut self) -> bool {
+        let hwnd = self.top_bar.network_hwnd;
+        if !window_valid(hwnd) {
+            return false;
+        }
+        let dpi = self.top_bar.dpi.max(96);
+        let password_mode = self.top_bar.network_password_mode;
+        let footer = self.network_footer_visible();
+        let rows = self.network_row_count();
+        let (width, height) =
+            crate::top_bar::network::network_panel_size_px(dpi, rows, password_mode, footer);
+        let layout = self.top_bar_layout();
+        let anchor = layout
+            .system_icons
+            .iter()
+            .find(|icon| icon.kind == SystemIconKind::Network)
+            .map(|icon| icon.rect)
+            .unwrap_or(RECT {
+                left: self.top_bar.bar_client_rect.right - dip_to_px(120, dpi),
+                top: 0,
+                right: self.top_bar.bar_client_rect.right - dip_to_px(90, dpi),
+                bottom: 0,
+            });
+        let mut bar_point = POINT {
+            x: anchor.right,
+            y: self.top_bar.bar_client_rect.bottom,
+        };
+        // SAFETY: converts client anchor to screen coordinates.
+        let bar_hwnd = self.top_bar.hwnd;
+        if window_valid(bar_hwnd) {
+            let _ = unsafe { ClientToScreen(bar_hwnd, &mut bar_point) };
+        }
+        let bar_rect = self.top_bar.window_rect;
+        let mut x = bar_point.x - width + dip_to_px(10, dpi);
+        x = x.clamp(
+            bar_rect.left + dip_to_px(4, dpi),
+            (bar_rect.right - width - dip_to_px(4, dpi)).max(bar_rect.left),
+        );
+        let y = bar_rect.bottom + dip_to_px(4, dpi);
+        let rect = RECT {
+            left: x,
+            top: y,
+            right: x + width,
+            bottom: y + height,
+        };
+        self.top_bar.network_rect = rect;
+        let dpi_changed = self.top_bar.network_dpi != dpi;
+        self.top_bar.network_dpi = dpi;
+        if dpi_changed {
+            self.top_bar.network_surface = None;
+            self.top_bar.network_surface_width = 0;
+            self.top_bar.network_surface_height = 0;
+        }
+        // SAFETY: positions the flyout below the bar without activating it.
+        let _ = unsafe {
+            SetWindowPos(
+                hwnd,
+                Some(HWND_TOPMOST),
+                x,
+                y,
+                width,
+                height,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            )
+        };
+        if self.top_bar.network_surface_width != width as u32
+            || self.top_bar.network_surface_height != height as u32
+        {
+            self.top_bar.network_surface = None;
+            self.top_bar.network_surface_width = 0;
+            self.top_bar.network_surface_height = 0;
+        }
+        self.top_bar.network_backdrop.set_popup_topmost(true);
+        self.top_bar.network_backdrop.reattach(hwnd);
+        true
+    }
+
+    fn top_bar_network_start_scan(&mut self) {
+        // SAFETY: plain tick-count query.
+        let now = unsafe { GetTickCount64() };
+        match crate::top_bar::network::request_scan() {
+            Ok(()) => {
+                self.top_bar.network_scanning = true;
+                self.top_bar.network_rescan_at_ms = now + 2800;
+            }
+            Err(error) => {
+                self.top_bar.network_scanning = false;
+                self.top_bar.network_rescan_at_ms = 0;
+                write_diagnostic_log_entry(
+                    &format!("TopBar network scan failed: {error}"),
+                    DiagnosticLogLevel::Warning,
+                );
+            }
+        }
+    }
+
+    fn top_bar_network_relayout(&mut self) {
+        if !self.top_bar.network_visible {
+            return;
+        }
+        let _ = self.top_bar_network_position();
+        let _ = self.render_top_bar_network_frame();
+    }
+
+    fn top_bar_network_toggle(&mut self) {
+        if self.top_bar.network_visible {
+            self.top_bar_network_hide();
+            return;
+        }
+        let hwnd = self.top_bar.network_hwnd;
+        if !window_valid(hwnd) {
+            let class = wide_z(TOP_BAR_NETWORK_CLASS_NAME);
+            let title = wide_z("NeatPane Network");
+            // Activatable: password entry needs keyboard focus.
+            let ex_style = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP;
+            let dpi = self.top_bar.dpi.max(96);
+            let (width, height) =
+                crate::top_bar::network::network_panel_size_px(dpi, 1, false, false);
+            // SAFETY: creates the Wi-Fi flyout window owned by this app.
+            let created = unsafe {
+                CreateWindowExW(
+                    ex_style,
+                    PCWSTR(class.as_ptr()),
+                    PCWSTR(title.as_ptr()),
+                    WS_POPUP,
+                    0,
+                    0,
+                    width,
+                    height,
+                    None,
+                    None,
+                    Some(self.instance),
+                    Some(self as *const Self as *const core::ffi::c_void),
+                )
+            };
+            let Ok(created_hwnd) = created else {
+                write_diagnostic_log_entry(
+                    "TopBar network CreateWindowExW failed",
+                    DiagnosticLogLevel::Warning,
+                );
+                return;
+            };
+            self.top_bar.network_hwnd = created_hwnd;
+            self.top_bar.network_dpi = dpi;
+            self.top_bar.network_surface = None;
+            self.top_bar.network_target = None;
+            self.top_bar.network_visual = None;
+            self.top_bar.network_backdrop =
+                crate::app::desktop_backdrop_compositor::DesktopBackdropCompositor::new();
+            let _ = self
+                .top_bar
+                .network_backdrop
+                .initialize_popup(created_hwnd, true, true);
+            apply_material_attributes(created_hwnd, self.top_bar.tokens.light);
+        }
+        self.top_bar_calendar_hide();
+        self.top_bar_volume_hide();
+        self.top_bar_tray_hide();
+        self.top_bar.network_snapshot = crate::top_bar::network::snapshot(true);
+        // SAFETY: plain tick-count query.
+        self.top_bar.network_last_refresh_ms = unsafe { GetTickCount64() };
+        self.top_bar.network_message.clear();
+        self.top_bar.network_pending_ssid.clear();
+        self.top_bar.network_connect_until_ms = 0;
+        self.top_bar.network_password_mode = false;
+        self.top_bar.network_password_text.clear();
+        self.top_bar.network_hover = None;
+        self.top_bar.network_scanning = false;
+        self.top_bar.network_rescan_at_ms = 0;
+        self.top_bar.network_poll_counter = 0;
+        self.top_bar.network_visible = true;
+        self.top_bar_network_start_scan();
+        if !self.top_bar_network_position() {
+            self.top_bar_network_hide();
+            return;
+        }
+        let _ = self.render_top_bar_network_frame();
+        let network_hwnd = self.top_bar.network_hwnd;
+        if window_valid(network_hwnd) {
+            // SAFETY: focuses the flyout so password entry receives keys.
+            unsafe {
+                let _ = windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(network_hwnd);
+            }
+        }
+        self.top_bar.network_lbutton_was_down = true;
+        write_diagnostic_log_entry(
+            &format!(
+                "TopBar network opened connected={} networks={} error={:?}",
+                self.top_bar.network_snapshot.connected_ssid,
+                self.top_bar.network_snapshot.networks.len(),
+                self.top_bar.network_snapshot.error
+            ),
+            DiagnosticLogLevel::Info,
+        );
+    }
+
+    fn top_bar_network_hide(&mut self) {
+        if !self.top_bar.network_visible && !window_valid(self.top_bar.network_hwnd) {
+            return;
+        }
+        self.top_bar.network_visible = false;
+        self.top_bar.network_hover = None;
+        self.top_bar.network_lbutton_was_down = false;
+        self.top_bar.network_password_mode = false;
+        self.top_bar.network_password_text.clear();
+        self.top_bar.network_message.clear();
+        self.top_bar.network_pending_ssid.clear();
+        self.top_bar.network_connect_until_ms = 0;
+        self.top_bar.network_scanning = false;
+        self.top_bar.network_rescan_at_ms = 0;
+        self.top_bar.network_backdrop.set_visible(false);
+        let hwnd = self.top_bar.network_hwnd;
+        if window_valid(hwnd) {
+            // SAFETY: hides the flyout.
+            unsafe {
+                let _ = ShowWindow(hwnd, SW_HIDE);
+            }
+        }
+    }
+
+    fn top_bar_network_shutdown(&mut self) {
+        self.top_bar.network_visible = false;
+        self.top_bar.network_hover = None;
+        self.top_bar.network_backdrop.reset();
+        self.top_bar.network_target = None;
+        self.top_bar.network_visual = None;
+        self.top_bar.network_surface = None;
+        self.top_bar.network_surface_width = 0;
+        self.top_bar.network_surface_height = 0;
+        self.top_bar.network_dpi = 0;
+        self.top_bar.network_lbutton_was_down = false;
+        self.top_bar.network_password_mode = false;
+        self.top_bar.network_password_text.clear();
+        self.top_bar.network_password_ssid.clear();
+        self.top_bar.network_message.clear();
+        self.top_bar.network_pending_ssid.clear();
+        self.top_bar.network_snapshot = Default::default();
+        let hwnd = self.top_bar.network_hwnd;
+        self.top_bar.network_hwnd = HWND::default();
+        if window_valid(hwnd) {
+            // SAFETY: destroys the popup window owned by this app.
+            unsafe {
+                let _ = DestroyWindow(hwnd);
+            }
+        }
+    }
+
+    fn top_bar_network_tick(&mut self) {
+        if !self.top_bar.network_visible {
+            self.top_bar.network_lbutton_was_down = false;
+            return;
+        }
+        // SAFETY: plain async key/cursor queries.
+        let down = (unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } as u16 & 0x8000) != 0;
+        let was_down = self.top_bar.network_lbutton_was_down;
+        if down && !was_down {
+            let mut point = POINT::default();
+            if unsafe { GetCursorPos(&mut point) }.is_ok() {
+                let in_popup = point_in_rect(&self.top_bar.network_rect, point);
+                let in_bar = point_in_rect(&self.top_bar.window_rect, point);
+                if !in_popup && !in_bar {
+                    self.top_bar_network_hide();
+                    return;
+                }
+            }
+        }
+        self.top_bar.network_lbutton_was_down = down;
+        self.top_bar.network_poll_counter = self.top_bar.network_poll_counter.wrapping_add(1);
+        // SAFETY: plain tick-count query.
+        let now = unsafe { GetTickCount64() };
+        let rescan_due = self.top_bar.network_scanning
+            && self.top_bar.network_rescan_at_ms != 0
+            && now >= self.top_bar.network_rescan_at_ms;
+        let periodic = self.top_bar.network_poll_counter % 4 == 0;
+        if !rescan_due && !periodic {
+            return;
+        }
+        let snapshot = crate::top_bar::network::snapshot(true);
+        if rescan_due {
+            self.top_bar.network_scanning = false;
+            self.top_bar.network_rescan_at_ms = 0;
+        }
+        if !self.top_bar.network_pending_ssid.is_empty() {
+            if snapshot.connected
+                && snapshot
+                    .connected_ssid
+                    .eq_ignore_ascii_case(&self.top_bar.network_pending_ssid)
+            {
+                self.top_bar.network_pending_ssid.clear();
+                self.top_bar.network_connect_until_ms = 0;
+                self.top_bar.network_message.clear();
+            } else if now >= self.top_bar.network_connect_until_ms {
+                let ssid = std::mem::take(&mut self.top_bar.network_pending_ssid);
+                self.top_bar.network_connect_until_ms = 0;
+                self.top_bar.network_message = format!("连接失败：无法连接到 {ssid}");
+            }
+        }
+        self.top_bar.network_snapshot = snapshot;
+        if self.top_bar.network_visible {
+            self.top_bar_network_relayout();
+        }
+    }
+
+    fn top_bar_network_begin_connect(&mut self, ssid: &str, result: Result<(), String>) {
+        // SAFETY: plain tick-count query.
+        let now = unsafe { GetTickCount64() };
+        match result {
+            Ok(()) => {
+                self.top_bar.network_pending_ssid = ssid.to_owned();
+                self.top_bar.network_connect_until_ms = now + 9000;
+                self.top_bar.network_message = format!("正在连接 {ssid}…");
+            }
+            Err(error) => {
+                self.top_bar.network_pending_ssid.clear();
+                self.top_bar.network_connect_until_ms = 0;
+                self.top_bar.network_message = format!("连接失败：{error}");
+            }
+        }
+        self.top_bar_network_relayout();
+    }
+
+    fn top_bar_network_click_row(&mut self, index: usize) {
+        let Some(net) = self.top_bar.network_snapshot.networks.get(index).cloned() else {
+            return;
+        };
+        if net.connected || self.top_bar.network_pending_ssid.eq_ignore_ascii_case(&net.ssid) {
+            return;
+        }
+        self.top_bar.network_message.clear();
+        if net.secured
+            && !net.has_profile
+            && crate::top_bar::network::is_enterprise_auth(net.auth_alg)
+        {
+            self.top_bar.network_message = "该网络需要企业认证，暂不支持在此连接".to_owned();
+            self.top_bar_network_relayout();
+            return;
+        }
+        if net.secured && !net.has_profile && crate::top_bar::network::is_owe_auth(net.auth_alg) {
+            self.top_bar.network_message = "该网络使用 OWE 加密，暂不支持在此连接".to_owned();
+            self.top_bar_network_relayout();
+            return;
+        }
+        if crate::top_bar::network::needs_password(&net) {
+            self.top_bar.network_password_mode = true;
+            self.top_bar.network_password_ssid = net.ssid.clone();
+            self.top_bar.network_password_auth = net.auth_alg;
+            self.top_bar.network_password_cipher = net.cipher_alg;
+            self.top_bar.network_password_text.clear();
+            self.top_bar.network_message.clear();
+            self.top_bar.network_hover = None;
+            self.top_bar_network_relayout();
+            let hwnd = self.top_bar.network_hwnd;
+            if window_valid(hwnd) {
+                // SAFETY: focuses the flyout for keyboard password entry.
+                unsafe {
+                    let _ = windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(hwnd);
+                }
+            }
+            return;
+        }
+        let ssid = net.ssid.clone();
+        let result = crate::top_bar::network::connect_network(&net);
+        self.top_bar_network_begin_connect(&ssid, result);
+    }
+
+    fn top_bar_network_submit_password(&mut self) {
+        let password = self.top_bar.network_password_text.clone();
+        if password.chars().count() < 8 {
+            self.top_bar.network_message = "密码至少需要 8 位".to_owned();
+            let _ = self.render_top_bar_network_frame();
+            return;
+        }
+        let ssid = self.top_bar.network_password_ssid.clone();
+        let auth = self.top_bar.network_password_auth;
+        let cipher = self.top_bar.network_password_cipher;
+        let result = crate::top_bar::network::connect_with_password(&ssid, auth, cipher, &password);
+        match result {
+            Ok(()) => {
+                self.top_bar.network_password_mode = false;
+                self.top_bar.network_password_text.clear();
+                self.top_bar.network_message.clear();
+                self.top_bar_network_begin_connect(&ssid, Ok(()));
+            }
+            Err(error) => {
+                self.top_bar.network_message = format!("连接失败：{error}");
+                let _ = self.render_top_bar_network_frame();
+            }
+        }
+    }
+
+    fn top_bar_network_cancel_password(&mut self) {
+        self.top_bar.network_password_mode = false;
+        self.top_bar.network_password_text.clear();
+        self.top_bar.network_message.clear();
+        self.top_bar.network_hover = None;
+        self.top_bar_network_relayout();
+    }
+
+    fn top_bar_network_click(&mut self, point: POINT) {
+        let width = self.top_bar.network_surface_width.max(1) as i32;
+        let height = self.top_bar.network_surface_height.max(1) as i32;
+        let dpi = self.top_bar.network_dpi.max(96);
+        let layout = layout_network(
+            width,
+            height,
+            dpi,
+            self.network_row_count(),
+            self.top_bar.network_password_mode,
+            self.network_footer_visible(),
+        );
+        if self.top_bar.network_password_mode {
+            if point_in_rect(&layout.back_rect, point)
+                || point_in_rect(&layout.cancel_rect, point)
+            {
+                self.top_bar_network_cancel_password();
+            } else if point_in_rect(&layout.connect_rect, point) {
+                self.top_bar_network_submit_password();
+            }
+            return;
+        }
+        if point_in_rect(&layout.refresh_rect, point) {
+            self.top_bar.network_message.clear();
+            self.top_bar.network_snapshot = crate::top_bar::network::snapshot(true);
+            self.top_bar_network_start_scan();
+            self.top_bar_network_relayout();
+            return;
+        }
+        let can_disconnect = self.top_bar.network_snapshot.connected
+            && self.top_bar.network_pending_ssid.is_empty();
+        if can_disconnect && point_in_rect(&layout.disconnect_rect, point) {
+            self.top_bar.network_message.clear();
+            match crate::top_bar::network::disconnect() {
+                Ok(()) => {
+                    self.top_bar.network_snapshot = crate::top_bar::network::snapshot(true);
+                }
+                Err(error) => {
+                    self.top_bar.network_message = format!("断开失败：{error}");
+                }
+            }
+            self.top_bar_network_relayout();
+            return;
+        }
+        if let Some(index) = layout.rows.iter().position(|row| point_in_rect(row, point)) {
+            self.top_bar_network_click_row(index);
+        }
+    }
+
+    fn top_bar_network_hover_at(&mut self, point: POINT) {
+        let width = self.top_bar.network_surface_width.max(1) as i32;
+        let height = self.top_bar.network_surface_height.max(1) as i32;
+        let dpi = self.top_bar.network_dpi.max(96);
+        let layout = layout_network(
+            width,
+            height,
+            dpi,
+            self.network_row_count(),
+            self.top_bar.network_password_mode,
+            self.network_footer_visible(),
+        );
+        let mut hover = None;
+        if self.top_bar.network_password_mode {
+            if point_in_rect(&layout.back_rect, point) {
+                hover = Some(NetworkHover::Back);
+            } else if point_in_rect(&layout.input_rect, point) {
+                hover = Some(NetworkHover::Input);
+            } else if point_in_rect(&layout.connect_rect, point) {
+                hover = Some(NetworkHover::Connect);
+            } else if point_in_rect(&layout.cancel_rect, point) {
+                hover = Some(NetworkHover::Cancel);
+            }
+        } else if point_in_rect(&layout.refresh_rect, point) {
+            hover = Some(NetworkHover::Refresh);
+        } else if self.top_bar.network_snapshot.connected
+            && self.top_bar.network_pending_ssid.is_empty()
+            && point_in_rect(&layout.disconnect_rect, point)
+        {
+            hover = Some(NetworkHover::Disconnect);
+        } else if let Some(index) = layout.rows.iter().position(|row| point_in_rect(row, point)) {
+            if index < self.top_bar.network_snapshot.networks.len() {
+                hover = Some(NetworkHover::Row(index));
+            }
+        }
+        if hover != self.top_bar.network_hover {
+            self.top_bar.network_hover = hover;
+            let _ = self.render_top_bar_network_frame();
+        }
+    }
+
+    unsafe fn handle_top_bar_network_message(
+        &mut self,
+        hwnd: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        match message {
+            WM_NCHITTEST => LRESULT(HTCLIENT as isize),
+            WM_ERASEBKGND => LRESULT(1),
+            WM_PAINT => {
+                let mut paint = PAINTSTRUCT::default();
+                // SAFETY: standard paint cycle; composition surface draws the content.
+                unsafe {
+                    let _ = BeginPaint(hwnd, &mut paint);
+                    let _ = EndPaint(hwnd, &paint);
+                }
+                if self.top_bar.network_visible {
+                    let _ = self.render_top_bar_network_frame();
+                }
+                LRESULT(0)
+            }
+            WM_MOUSEMOVE => {
+                if self.top_bar.network_visible {
+                    let mut tracking = TRACKMOUSEEVENT {
+                        cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                        dwFlags: TME_LEAVE,
+                        hwndTrack: hwnd,
+                        dwHoverTime: 0,
+                    };
+                    // SAFETY: registers a leave notification for the flyout.
+                    unsafe {
+                        let _ = TrackMouseEvent(&mut tracking);
+                    }
+                    let point = client_point_from_lparam(lparam);
+                    self.top_bar_network_hover_at(point);
+                }
+                LRESULT(0)
+            }
+            WM_MOUSELEAVE => {
+                if self.top_bar.network_hover.take().is_some() && self.top_bar.network_visible {
+                    let _ = self.render_top_bar_network_frame();
+                }
+                LRESULT(0)
+            }
+            WM_LBUTTONUP => {
+                let point = client_point_from_lparam(lparam);
+                self.top_bar_network_click(point);
+                LRESULT(0)
+            }
+            WM_CHAR => {
+                if self.top_bar.network_visible {
+                    let code = wparam.0 as u32;
+                    if self.top_bar.network_password_mode {
+                        match code {
+                            0x08 => {
+                                self.top_bar.network_password_text.pop();
+                                let _ = self.render_top_bar_network_frame();
+                            }
+                            0x0D => self.top_bar_network_submit_password(),
+                            0x1B => self.top_bar_network_cancel_password(),
+                            0x20..=0x7E => {
+                                if self.top_bar.network_password_text.chars().count() < 63 {
+                                    self.top_bar.network_password_text.push(code as u8 as char);
+                                    let _ = self.render_top_bar_network_frame();
+                                }
+                            }
+                            _ => {}
+                        }
+                    } else if code == 0x1B {
+                        self.top_bar_network_hide();
+                    }
+                }
+                LRESULT(0)
+            }
+            WM_DESTROY => {
+                if self.top_bar.network_hwnd == hwnd {
+                    self.top_bar.network_hwnd = HWND::default();
+                    self.top_bar.network_visible = false;
+                }
+                LRESULT(0)
+            }
+            _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
+        }
+    }
+
     /// Loads persisted settings during startup and starts the bar if enabled.
     pub(crate) fn top_bar_init(&mut self) {
         self.top_bar = TopBar::load();
@@ -2513,6 +3737,7 @@ impl DesktopApp {
         self.top_bar_calendar_shutdown();
         self.top_bar_volume_shutdown();
         self.top_bar_tray_shutdown();
+        self.top_bar_network_shutdown();
         self.top_bar.backdrop.reset();
         self.top_bar.backdrop_available = false;
         self.top_bar.surface = None;
@@ -2611,6 +3836,10 @@ impl DesktopApp {
             if window_valid(tray_hwnd) {
                 apply_material_attributes(tray_hwnd, tokens.light);
             }
+            let network_hwnd = self.top_bar.network_hwnd;
+            if window_valid(network_hwnd) {
+                apply_material_attributes(network_hwnd, tokens.light);
+            }
             self.top_bar.last_material_light = Some(tokens.light);
         }
         if changed && self.top_bar.calendar_visible {
@@ -2621,6 +3850,9 @@ impl DesktopApp {
         }
         if changed && self.top_bar.tray_visible {
             let _ = self.render_top_bar_tray_frame();
+        }
+        if changed && self.top_bar.network_visible {
+            let _ = self.render_top_bar_network_frame();
         }
         changed
     }
@@ -2765,6 +3997,10 @@ impl DesktopApp {
         if self.top_bar.tray_visible {
             let _ = self.top_bar_tray_position();
             let _ = self.render_top_bar_tray_frame();
+        }
+        if self.top_bar.network_visible {
+            let _ = self.top_bar_network_position();
+            let _ = self.render_top_bar_network_frame();
         }
         rect_changed || old_dpi != effective_dpi
     }
@@ -3401,6 +4637,7 @@ impl DesktopApp {
         self.top_bar_calendar_tick();
         self.top_bar_volume_tick();
         self.top_bar_tray_tick();
+        self.top_bar_network_tick();
         let mut dirty = self.top_bar_refresh_theme(false);
         if self.ensure_top_bar_formats() {
             dirty = true;
@@ -3459,6 +4696,7 @@ impl DesktopApp {
             self.top_bar_calendar_hide();
             self.top_bar_volume_hide();
             self.top_bar_tray_hide();
+            self.top_bar_network_hide();
             // SAFETY: drop TopMost and hide while fullscreen owns the screen.
             unsafe {
                 let _ = SetWindowPos(
@@ -3534,6 +4772,7 @@ impl DesktopApp {
             self.top_bar_calendar_hide();
             self.top_bar_volume_hide();
             self.top_bar_tray_hide();
+            self.top_bar_network_hide();
             self.top_bar.emergency_hidden = true;
             self.top_bar.visible = false;
             // SAFETY: hide immediately and release the reserved strip.
@@ -3883,6 +5122,14 @@ impl DesktopApp {
                 if self.top_bar.tray_visible && !on_tray_chevron {
                     self.top_bar_tray_hide();
                 }
+                let on_network_icon = layout
+                    .system_icons
+                    .iter()
+                    .find(|icon| icon.kind == SystemIconKind::Network)
+                    .is_some_and(|icon| point_in_rect(&icon.rect, point));
+                if self.top_bar.network_visible && !on_network_icon {
+                    self.top_bar_network_hide();
+                }
                 if let Some(index) = layout
                     .app_rects
                     .iter()
@@ -3943,7 +5190,8 @@ impl DesktopApp {
                         SystemIconKind::Network => {
                             self.top_bar_calendar_hide();
                             self.top_bar_volume_hide();
-                            crate::top_bar::tray::open_network_flyout(hwnd);
+                            self.top_bar_tray_hide();
+                            self.top_bar_network_toggle();
                         }
                         SystemIconKind::Ime => {
                             self.top_bar_calendar_hide();

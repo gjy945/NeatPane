@@ -10,6 +10,7 @@ pub mod calendar;
 pub mod geometry;
 pub mod ime;
 pub mod layout;
+pub mod network;
 pub mod pinned;
 pub mod settings;
 pub mod tasks;
@@ -228,6 +229,32 @@ pub struct TopBar {
     pub tray_hover: Option<usize>,
     pub(crate) tray_backdrop: crate::app::desktop_backdrop_compositor::DesktopBackdropCompositor,
     pub tray_lbutton_was_down: bool,
+    /// Network (Wi-Fi) dropdown popup window and state.
+    pub network_hwnd: HWND,
+    pub network_visible: bool,
+    pub network_rect: RECT,
+    pub network_target: Option<IDCompositionTarget>,
+    pub network_visual: Option<IDCompositionVisual2>,
+    pub network_surface: Option<IDCompositionSurface>,
+    pub network_surface_width: u32,
+    pub network_surface_height: u32,
+    pub network_dpi: u32,
+    pub network_hover: Option<crate::top_bar::network::NetworkHover>,
+    pub(crate) network_backdrop: crate::app::desktop_backdrop_compositor::DesktopBackdropCompositor,
+    pub network_lbutton_was_down: bool,
+    pub network_snapshot: crate::top_bar::network::NetworkSnapshot,
+    pub network_last_refresh_ms: u64,
+    pub network_rescan_at_ms: u64,
+    pub network_scanning: bool,
+    pub network_password_mode: bool,
+    pub network_password_ssid: String,
+    pub network_password_auth: i32,
+    pub network_password_cipher: i32,
+    pub network_password_text: String,
+    pub network_message: String,
+    pub network_pending_ssid: String,
+    pub network_connect_until_ms: u64,
+    pub network_poll_counter: u32,
     /// Volume flyout popup window and its composition resources.
     pub volume_hwnd: HWND,
     pub volume_visible: bool,
@@ -325,6 +352,32 @@ impl Default for TopBar {
             tray_backdrop:
                 crate::app::desktop_backdrop_compositor::DesktopBackdropCompositor::new(),
             tray_lbutton_was_down: false,
+            network_hwnd: HWND::default(),
+            network_visible: false,
+            network_rect: RECT::default(),
+            network_target: None,
+            network_visual: None,
+            network_surface: None,
+            network_surface_width: 0,
+            network_surface_height: 0,
+            network_dpi: 0,
+            network_hover: None,
+            network_backdrop:
+                crate::app::desktop_backdrop_compositor::DesktopBackdropCompositor::new(),
+            network_lbutton_was_down: false,
+            network_snapshot: Default::default(),
+            network_last_refresh_ms: 0,
+            network_rescan_at_ms: 0,
+            network_scanning: false,
+            network_password_mode: false,
+            network_password_ssid: String::new(),
+            network_password_auth: 0,
+            network_password_cipher: 0,
+            network_password_text: String::new(),
+            network_message: String::new(),
+            network_pending_ssid: String::new(),
+            network_connect_until_ms: 0,
+            network_poll_counter: 0,
             volume_hwnd: HWND::default(),
             volume_visible: false,
             volume_rect: RECT::default(),

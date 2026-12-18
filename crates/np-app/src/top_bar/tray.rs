@@ -1,4 +1,4 @@
-//! Windows 11 XAML system tray bridge for the in-bar tray strip.
+//! Windows 11 XAML system tray bridge for the dropdown tray panel.
 //!
 //! The Windows 11 tray is a XAML island (`TopLevelWindowForOverflowXamlIsland`)
 //! that only realizes its buttons while shown. We briefly show it off-screen
@@ -29,10 +29,9 @@ use windows::Win32::UI::Accessibility::{
     CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationInvokePattern,
     TreeScope_Descendants, UIA_ButtonControlTypeId, UIA_ControlTypePropertyId, UIA_InvokePatternId,
 };
-use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, FindWindowW, GetClassNameW, GetWindowRect, SetWindowPos, ShowWindow, SWP_NOACTIVATE,
-    SWP_NOZORDER, SW_HIDE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL,
+    SWP_NOZORDER, SW_HIDE, SW_SHOWNOACTIVATE,
 };
 
 pub const TRAY_PANEL_COLUMNS: usize = 4;
@@ -458,37 +457,6 @@ pub fn process_icon_candidates() -> Vec<(String, Vec<String>)> {
         let _ = CloseHandle(snapshot);
     }
     result
-}
-
-/// Opens the Windows network flyout (`ms-availablenetworks:`), falling back to
-/// the network settings page.
-pub fn open_network_flyout(owner: HWND) {
-    let uri = wide_z("ms-availablenetworks:");
-    let verb = wide_z("open");
-    // SAFETY: ShellExecuteW with NUL-terminated strings.
-    let result = unsafe {
-        ShellExecuteW(
-            Some(owner),
-            PCWSTR(verb.as_ptr()),
-            PCWSTR(uri.as_ptr()),
-            None,
-            None,
-            SW_SHOWNORMAL,
-        )
-    };
-    if result.0 as isize <= 32 {
-        let fallback = wide_z("ms-settings:network-status");
-        unsafe {
-            ShellExecuteW(
-                Some(owner),
-                PCWSTR(verb.as_ptr()),
-                PCWSTR(fallback.as_ptr()),
-                None,
-                None,
-                SW_SHOWNORMAL,
-            );
-        }
-    }
 }
 
 #[cfg(test)]

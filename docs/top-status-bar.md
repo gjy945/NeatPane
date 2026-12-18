@@ -720,7 +720,7 @@ crates/np-app/src/
 - 固定应用图标 → 通过 `ShellExecuteW` 启动快捷方式；已运行的应用不再重复显示固定图标，图标取自目标 exe（无快捷方式小角标）。
 - 音量图标 → 左键展开/收起自绘轻量滑块弹层（拖动或滚轮调节 0–100%，点击喇叭切换静音）；右键打开系统声音设置（`ms-settings:sound`）。
 - 托盘折叠图标 → 在顶栏托盘图标正下方**向下弹出**自绘下拉面板 `NeatPaneTopBarTray`（4 列网格，每格 68×58 DIP：24 DIP 图标 + 11 px 名称标签，面板圆角 8 DIP、背景模糊 + 主题 tint，与日历/音量弹层同一套 DComp + DWM 材质；按条目数自适应宽高并限制在顶栏宽度内）。条目来自 Windows 11 托盘溢出岛 `TopLevelWindowForOverflowXamlIsland`：临时移到屏幕外 (-4000,-4000) 显示约 380 ms 实例化 XAML 按钮，经 UI Automation 枚举 `NotifyItemIcon` 后立即隐藏并恢复，用户看不到系统面板。图标按托盘名称严格匹配运行进程 exe / 窗口 / 固定应用（仅精确、前缀匹配，过滤通用词；`Windows 安全中心` 直接取 `SecurityHealthSystray.exe` 图标），未匹配时使用中性系统托盘 glyph 而不是猜测字母/首字；名称标签取首行基础名称（如 `Tailscale: …` → `Tailscale`、`Windows 安全中心 - …` → `Windows 安全中心`）并带省略号截断。左键通过缓存的 `IUIAutomationInvokePattern::Invoke` 触发真实托盘动作，元素失效时重新离屏枚举后按名称重试；点击后收起，点击面板外或再次点击折叠图标关闭。
-- 网络图标 → `ms-availablenetworks:` 唤起系统网络面板，失败回退 `ms-settings:network-status`。
+- 网络图标 → 在顶栏网络图标正下方弹出自绘 **Wi-Fi 下拉面板** `NeatPaneTopBarNetwork`（328 DIP 宽，圆角 8 DIP + 背景模糊 + 主题 Token）：标题行（`Wi-Fi` + 刷新按钮）、状态行（Wi-Fi glyph + `已连接 · SSID` / `未连接` / `正在连接 SSID…` + `断开` 按钮）、最多 8 行按信号排序的可见网络（4 根自绘信号条、SSID、锁图标、`已连接` 强调色标签，悬停高亮）。后端直接调用原生 WLAN API（`wlanapi.dll`）：`WlanOpenHandle` / `WlanEnumInterfaces` / `WlanQueryInterface(current_connection)` / `WlanGetAvailableNetworkList` 枚举并去重（`WLAN_AVAILABLE_NETWORK` 的 SSID / 信号质量 / 安全标志 / 认证与加密算法 / 已有配置文件 / 已连接标志），打开时与点击刷新时调用 `WlanScan` 后台扫描并在 2.8 s 后刷新列表，每秒轮询连接状态。点击网络行：有配置文件直接 `WlanConnect`；开放网络生成 open 配置文件后连接；未保存配置的 WPA/WPA2/WPA3-PSK 网络切换到自绘**密码输入视图**（`WlanSetProfile` 创建 `WPA2PSK` / `WPAPSK` / `WPA3SAE` 或 open 配置文件再 `WlanConnect`，密码输入走 `WM_CHAR`，少于 8 位提示错误，`Enter` 连接、`Esc`/取消返回、隐藏时清空密码）；企业认证（802.1X）与 OWE 网络给出不支持提示。`断开` 调用 `WlanDisconnect`。全程不调用 `ms-availablenetworks:` 或跳转系统设置页。
 - 输入法徽标 → 枚举 `GetKeyboardLayoutList`，向焦点窗口投递 `WM_INPUTLANGCHANGEREQUEST` 切换到下一个键盘布局。
 - 时间日期组 → 展开/收起 NeatPane 自绘日历弹层。
 - 空白与中区留白 → `WM_NCHITTEST` 返回 `HTTRANSPARENT`，不吞桌面点击；窗口扩展样式不含 `WS_EX_TRANSPARENT`（仅 `NOACTIVATE | TOOLWINDOW | NOREDIRECTIONBITMAP | TOPMOST`）。
@@ -767,17 +767,19 @@ crates/np-app/src/
 | `top_bar/tasks.rs` | `EnumWindows` 枚举可见/未 cloak 的顶层窗口，按可执行文件分组；`active` 组置顶；激活/最小化（`SetForegroundWindow` + `AttachThreadInput` 兜底）、中键 `WM_CLOSE`、右键 `GetSystemMenu` + `TrackPopupMenu` 并回投 `WM_SYSCOMMAND` |
 | `top_bar/volume.rs` | 音量弹层纯布局：24×24 静音按钮、滑轨、填充、12 DIP 旋钮、数值槽；`volume_from_track_x` / `stepped_volume(±2%)` |
 | `top_bar/tray.rs` | 托盘桥接：离屏实例化 Win11 溢出岛后用 UIA `NotifyItemIcon` 枚举按钮、`IUIAutomationInvokePattern::Invoke` 调用、下拉面板尺寸/网格 `tray_panel_size_px` / `layout_tray_tiles`、进程图标匹配与名称标签 `tray_display_label`；`open_network_flyout` |
+| `top_bar/network.rs` | 原生 WLAN API 封装：`snapshot`（接口状态/当前连接/可见网络）、`request_scan`、`connect_network`、`connect_with_password`、`disconnect`；配置文件 XML（open / PSK）与纯布局 `layout_network` / `network_panel_size_px` |
 | `top_bar/ime.rs` | `GetKeyboardLayoutList` 枚举 + `WM_INPUTLANGCHANGEREQUEST` 循环切换前台线程输入法 |
 | `top_bar/pinned.rs` | 固定快捷方式发现 + `IShellLinkW` 解析目标 exe（用于去重与无角标图标） |
 | `telemetry/providers/volume.rs` | Core Audio 默认输出端点：`read_default_volume` / `set_default_volume` / `set_default_mute` / `toggle_default_mute` |
-| `app/app_top_bar.rs` | 任务条图标与激活态下划线绘制、任务 1 s 轮询、音量弹层窗口（`NeatPaneTopBarVolume`）与托盘下拉窗口（`NeatPaneTopBarTray`，均为 DComp + 背景模糊 + DWM 材质）、右键/中键/滚轮分发、全屏与紧急隐藏时一并收起弹层 |
+| `app/app_top_bar.rs` | 任务条图标与激活态下划线绘制、任务 1 s 轮询、音量弹层窗口（`NeatPaneTopBarVolume`）、托盘下拉窗口（`NeatPaneTopBarTray`）与 Wi-Fi 下拉窗口（`NeatPaneTopBarNetwork`，均为 DComp + 背景模糊 + DWM 材质）、右键/中键/滚轮分发、密码输入键盘处理、全屏与紧急隐藏时一并收起弹层 |
 
 ### 9.2 关键交互流程
 
 - **应用条**：`TopBarAppSlot` 列表 = 运行中窗口分组（active 组优先）+ 未运行的固定应用；最多显示 5 个，超出显示 `⋯` 弹出 `TrackPopupMenu` 列表。激活态在图标底部绘制 10×2 DIP 强调色指示条；图标 16 DIP 居中于 22×22 槽位。
 - **音量**：左键音量图标创建/定位 `NeatPaneTopBarVolume`（248×56 DIP，圆角 8 DIP，背景模糊 + 当前主题 tint）。弹层可激活以接收滚轮；拖动滑块时 `SetCapture`，释放时 `ReleaseCapture`；滑块/滚轮/静音立即调用 Core Audio 并写 `volume_display`，1.5 s 内不被轮询快照覆盖。右键音量图标打开系统声音设置（规范明确允许）。
 - **托盘下拉**：左键托盘折叠图标创建/定位 `NeatPaneTopBarTray` 在顶栏下方（`bar_rect.bottom + 4 DIP`，右缘对齐折叠图标），依赖托盘项目数计算 4 列网格尺寸；`WM_MOUSEMOVE` 高亮格子，`WM_LBUTTONUP` 命中格子后收起面板并 `IUIAutomationInvokePattern::Invoke`；点击面板外 / 顶栏其它控件 / 再次点击折叠图标收起。图标仅做严格名称匹配，其余显示中性 glyph + 名称标签。**系统限制**：Windows 不公开第三方托盘图标位图，也不支持外部任务栏重定位托盘菜单——`Invoke` 后由目标应用自行在原生通知区域附近弹出菜单/窗口（仍在底部原生任务栏处），右键/双击也无法经 UIA 转发；需要可靠右键菜单时可直接使用原生溢出面板。
-- **输入法 / 网络**：IME 徽标点击循环切换键盘布局；网络图标唤起系统网络面板。
+- **Wi-Fi 下拉（`NeatPaneTopBarNetwork`）**：点击网络图标 toggle；窗口可激活以接收密码键盘输入，打开/刷新时 `WlanScan` 异步扫描 + 2.8 s 后重读列表，每秒轮询连接状态并重排布局；连接中显示 `正在连接 SSID…`，成功清空提示，9 s 超时显示失败；点击面板外/顶栏其它控件/再次点击网络图标收起并清空密码。进度与结果统一写诊断日志。
+- **输入法**：IME 徽标点击循环切换键盘布局。
 - **遥测**：CPU / MEM / NET 独立 Provider 线程（500 ms 最小间隔、panic 隔离、失败退避、过期显示 `—`），UI 只读快照不阻塞。
 
 ### 9.3 原生任务栏接管与恢复
@@ -795,3 +797,4 @@ crates/np-app/src/
 5. **全屏自动让出**：全屏独占应用前台时顶栏与弹层隐藏并退出 TopMost，退出全屏后恢复；紧急快捷键可隐藏顶栏并恢复原生任务栏。
 6. **亮壁纸不发白**：Light `#E8ECF2 @72%` + 真实模糊；Dark `rgba(20,24,33,0.74)`；文字/图标/分割线/弹层极性同步切换。
 7. **强杀后桌面可点**：任务管理器强杀 `neatpane-next.exe` 后 AppBar 工作区由 Shell 清理，桌面可正常点击；下次启动自检恢复原生任务栏与工作区。
+8. **Wi-Fi 面板自绘可连**：点击网络图标在顶栏下方弹出 Wi-Fi 下拉（不打开系统面板/设置页），显示当前连接与可见网络（信号条/锁/已连接标记）；点击已有配置或开放网络直接连接，新加密网络进入密码视图并可输入（<8 位有提示）、连接与断开，点击外部收起。
