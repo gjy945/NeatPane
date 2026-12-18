@@ -1,9 +1,14 @@
-//! Pure layout for the docked full-width Shell Bar.
+//! Pixel-accurate layout for the docked full-width Shell Bar.
 //!
-//! Left: brand/launcher entry. Center: active window short title (optional).
-//! Right: telemetry micro-group with fixed-width value slots so changing
-//! numbers never shift neighbors. All metrics are physical pixels derived
-//! from DIPs at the monitor DPI.
+//! Every value is a logical DIP scaled by monitor DPI through `MulDiv`.
+//! Three-zone geometry:
+//! - Left: launcher 24x24, 1x14 divider (8 DIP gaps), pinned apps 22x22
+//!   (6 DIP gap), max 5 icons plus a 22x22 overflow `⋯` button.
+//! - Center: single-line `Sun, Dec 18  21:56` with >= 48 DIP breathing room.
+//! - Right: hardware telemetry (CPU/MEM/NET by default, 12 DIP gap),
+//!   1x14 divider (10 DIP gaps), system status (tray/volume/network 18x18,
+//!   IME 22x18, 8 DIP gap), 1x14 divider (10 DIP gaps), time 12 DIP + 6 DIP +
+//!   date 11 DIP.
 
 use windows::Win32::Foundation::{POINT, RECT};
 use windows::Win32::System::WindowsProgramming::MulDiv;
@@ -14,10 +19,7 @@ pub enum TopBarCellKind {
     Memory,
     Gpu,
     Network,
-    Volume,
     Battery,
-    Ime,
-    Clock,
 }
 
 impl TopBarCellKind {
@@ -27,85 +29,104 @@ impl TopBarCellKind {
             "memory" => Some(Self::Memory),
             "gpu" => Some(Self::Gpu),
             "network" => Some(Self::Network),
-            "volume" => Some(Self::Volume),
             "battery" => Some(Self::Battery),
-            "ime" => Some(Self::Ime),
-            "clock" => Some(Self::Clock),
             _ => None,
         }
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SystemIconKind {
+    Tray,
+    Volume,
+    Network,
+    Ime,
+}
+
 #[derive(Clone, Copy, Debug)]
-pub struct CellLayout {
+pub struct HardwareCellLayout {
     pub kind: TopBarCellKind,
-    /// Hover/click area of the cell (inside bar bounds).
+    /// Hover / click area of the metric.
     pub rect: RECT,
     pub label_rect: RECT,
+    /// Primary value slot (for NET: upload part).
     pub value_rect: RECT,
-    /// Secondary value slot (date text for the clock cell).
-    pub sub_rect: RECT,
+    /// Secondary value slot (NET: download part); default rect for others.
+    pub value_rect2: RECT,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct SystemIconLayout {
+    pub kind: SystemIconKind,
+    pub rect: RECT,
 }
 
 #[derive(Clone, Debug)]
 pub struct TopBarLayout {
-    /// Interactive brand/launcher entry hit rect.
-    pub brand_rect: RECT,
-    pub brand_mark_rect: RECT,
-    pub brand_text_rect: RECT,
-    /// Pinned application icon hit rects after the brand entry.
+    pub launcher_rect: RECT,
+    pub launcher_icon_rect: RECT,
+    pub left_divider_rect: RECT,
     pub pinned_rects: Vec<RECT>,
-    /// Center active-window title area; `None` when too narrow or disabled.
-    pub title_rect: Option<RECT>,
-    pub cells: Vec<CellLayout>,
+    pub overflow_rect: Option<RECT>,
+    pub center_text_rect: Option<RECT>,
+    pub cells: Vec<HardwareCellLayout>,
+    pub divider_after_telemetry: Option<RECT>,
+    pub system_icons: Vec<SystemIconLayout>,
+    pub divider_after_status: Option<RECT>,
+    pub clock_rect: Option<RECT>,
+    pub clock_time_rect: RECT,
+    pub clock_date_rect: RECT,
+    /// Every clickable/hoverable control, in stable order.
+    pub interactive_rects: Vec<RECT>,
 }
 
-// DIP metrics (physical pixels = DIP * dpi / 96).
-const EDGE_PAD_DIP: i32 = 10;
-const BRAND_PAD_X_DIP: i32 = 8;
-const MARK_SIZE_DIP: i32 = 15;
-const MARK_GAP_DIP: i32 = 5;
-const BRAND_TEXT_WIDTH_DIP: i32 = 58;
-const CELL_PAD_X_DIP: i32 = 8;
-const CELL_GAP_DIP: i32 = 2;
-const CELL_VERTICAL_INSET_DIP: i32 = 3;
-const LABEL_GAP_DIP: i32 = 4;
-const CPU_CELL_W_DIP: i32 = 80;
-const CPU_LABEL_W_DIP: i32 = 26;
-const CPU_VALUE_W_DIP: i32 = 34;
-const MEMORY_CELL_W_DIP: i32 = 104;
-const MEMORY_LABEL_W_DIP: i32 = 28;
-const MEMORY_VALUE_W_DIP: i32 = 56;
-const GPU_CELL_W_DIP: i32 = 82;
-const GPU_LABEL_W_DIP: i32 = 26;
-const GPU_VALUE_W_DIP: i32 = 34;
-const NETWORK_CELL_W_DIP: i32 = 136;
-const NETWORK_LABEL_W_DIP: i32 = 24;
-const NETWORK_VALUE_W_DIP: i32 = 92;
-const VOLUME_CELL_W_DIP: i32 = 86;
-const VOLUME_LABEL_W_DIP: i32 = 24;
-const VOLUME_VALUE_W_DIP: i32 = 40;
-const BATTERY_CELL_W_DIP: i32 = 84;
+const EDGE_PAD_DIP: i32 = 12;
+const LAUNCHER_SIZE_DIP: i32 = 24;
+const LAUNCHER_ICON_DIP: i32 = 16;
+const DIVIDER_W_DIP: i32 = 1;
+const DIVIDER_H_DIP: i32 = 14;
+const LEFT_DIVIDER_GAP_DIP: i32 = 8;
+const RIGHT_DIVIDER_GAP_DIP: i32 = 10;
+const PINNED_GAP_DIP: i32 = 6;
+const PINNED_SIZE_DIP: i32 = 22;
+const PINNED_ICON_DIP: i32 = 16;
+const PINNED_MAX_ICONS: usize = 5;
+const CENTER_BREATHING_DIP: i32 = 48;
+const CENTER_MIN_W_DIP: i32 = 120;
+const TELEMETRY_GAP_DIP: i32 = 12;
+const METRIC_LABEL_VALUE_GAP_DIP: i32 = 4;
+const METRIC_HOVER_H_DIP: i32 = 24;
+const CPU_LABEL_W_DIP: i32 = 22;
+const CPU_VALUE_W_DIP: i32 = 30;
+const MEMORY_LABEL_W_DIP: i32 = 26;
+const MEMORY_VALUE_W_DIP: i32 = 46;
+const GPU_LABEL_W_DIP: i32 = 24;
+const GPU_VALUE_W_DIP: i32 = 32;
 const BATTERY_LABEL_W_DIP: i32 = 24;
-const BATTERY_VALUE_W_DIP: i32 = 36;
-const IME_CELL_W_DIP: i32 = 72;
-const IME_LABEL_W_DIP: i32 = 22;
-const IME_VALUE_W_DIP: i32 = 30;
-const CLOCK_CELL_W_DIP: i32 = 90;
-const CLOCK_TIME_W_DIP: i32 = 38;
+const BATTERY_VALUE_W_DIP: i32 = 34;
+const NETWORK_LABEL_W_DIP: i32 = 24;
+const NETWORK_VALUE_W_DIP: i32 = 42;
+const NETWORK_VALUE_GAP_DIP: i32 = 6;
+const SYS_ICON_SIZE_DIP: i32 = 18;
+const SYS_IME_W_DIP: i32 = 22;
+const SYS_ICON_GAP_DIP: i32 = 8;
+const SYS_ICON_H_DIP: i32 = 18;
+const CLOCK_TIME_W_DIP: i32 = 36;
 const CLOCK_DATE_W_DIP: i32 = 32;
-const TITLE_SIDE_MARGIN_DIP: i32 = 20;
-const TITLE_MIN_WIDTH_DIP: i32 = 120;
-const PINNED_SIDE_GAP_DIP: i32 = 6;
-const PINNED_ITEM_W_DIP: i32 = 28;
-const PINNED_MAX_ITEMS: usize = 12;
+const CLOCK_GAP_DIP: i32 = 6;
+const CLOCK_HIT_H_DIP: i32 = 24;
 
 fn px(value: i32, dpi: u32) -> i32 {
-    // SAFETY: `MulDiv` has no pointer arguments.
-    unsafe { MulDiv(value, dpi.max(96) as i32, 96) }.max(0)
+    // SAFETY: pure arithmetic, no pointers.
+    unsafe { MulDiv(value, dpi.max(96) as i32, 96) }.max(1)
 }
 
-fn rect_from(start: i32, end: i32, top: i32, bottom: i32) -> RECT {
+fn px0(value: i32, dpi: u32) -> i32 {
+    // SAFETY: pure arithmetic, no pointers.
+    (unsafe { MulDiv(value, dpi.max(96) as i32, 96) }).max(0)
+}
+
+fn rect(start: i32, end: i32, top: i32, bottom: i32) -> RECT {
     RECT {
         left: start,
         top,
@@ -114,242 +135,247 @@ fn rect_from(start: i32, end: i32, top: i32, bottom: i32) -> RECT {
     }
 }
 
+fn slot(x: i32, cy: i32, width: i32, height: i32) -> RECT {
+    rect(x, x + width, cy - height / 2, cy - height / 2 + height)
+}
+
+fn metric_width_dip(kind: TopBarCellKind) -> i32 {
+    match kind {
+        TopBarCellKind::Cpu => CPU_LABEL_W_DIP + METRIC_LABEL_VALUE_GAP_DIP + CPU_VALUE_W_DIP,
+        TopBarCellKind::Memory => {
+            MEMORY_LABEL_W_DIP + METRIC_LABEL_VALUE_GAP_DIP + MEMORY_VALUE_W_DIP
+        }
+        TopBarCellKind::Gpu => GPU_LABEL_W_DIP + METRIC_LABEL_VALUE_GAP_DIP + GPU_VALUE_W_DIP,
+        TopBarCellKind::Battery => {
+            BATTERY_LABEL_W_DIP + METRIC_LABEL_VALUE_GAP_DIP + BATTERY_VALUE_W_DIP
+        }
+        TopBarCellKind::Network => {
+            NETWORK_LABEL_W_DIP
+                + METRIC_LABEL_VALUE_GAP_DIP
+                + NETWORK_VALUE_W_DIP
+                + NETWORK_VALUE_GAP_DIP
+                + NETWORK_VALUE_W_DIP
+        }
+    }
+}
+
+fn metric_parts_dip(kind: TopBarCellKind) -> (i32, i32) {
+    match kind {
+        TopBarCellKind::Cpu => (CPU_LABEL_W_DIP, CPU_VALUE_W_DIP),
+        TopBarCellKind::Memory => (MEMORY_LABEL_W_DIP, MEMORY_VALUE_W_DIP),
+        TopBarCellKind::Gpu => (GPU_LABEL_W_DIP, GPU_VALUE_W_DIP),
+        TopBarCellKind::Battery => (BATTERY_LABEL_W_DIP, BATTERY_VALUE_W_DIP),
+        TopBarCellKind::Network => (NETWORK_LABEL_W_DIP, NETWORK_VALUE_W_DIP),
+    }
+}
+
+/// Build the full pixel-spec layout for `bar` at `dpi`.
+///
+/// `pinned_count` is the number of taskbar pinned shortcuts; when
+/// `show_pinned` is false the app strip is omitted.
 pub fn layout_top_bar(
     bar: RECT,
     dpi: u32,
     item_order: &[String],
-    show_active_window: bool,
-) -> TopBarLayout {
-    layout_top_bar_with_apps(bar, dpi, item_order, show_active_window, 0)
-}
-
-pub fn layout_top_bar_with_apps(
-    bar: RECT,
-    dpi: u32,
-    item_order: &[String],
-    show_active_window: bool,
+    show_pinned: bool,
     pinned_count: usize,
 ) -> TopBarLayout {
-    let height = bar.bottom - bar.top;
-    let inset = px(CELL_VERTICAL_INSET_DIP, dpi);
-    let content_top = bar.top + inset;
-    let content_bottom = bar.bottom - inset;
-
-    // Left brand/launcher entry.
+    let cy = bar.top + (bar.bottom - bar.top) / 2;
+    let visible = |name: &str| item_order.iter().any(|item| item == name);
     let edge_pad = px(EDGE_PAD_DIP, dpi);
-    let brand_pad = px(BRAND_PAD_X_DIP, dpi);
-    let mark_size = px(MARK_SIZE_DIP, dpi).max(8);
-    let mark_left = bar.left + edge_pad + brand_pad;
-    let mark_top = bar.top + (height - mark_size) / 2;
-    let brand_mark_rect = rect_from(mark_left, mark_left + mark_size, mark_top, mark_top + mark_size);
-    let brand_text_left = brand_mark_rect.right + px(MARK_GAP_DIP, dpi);
-    let brand_text_width = px(BRAND_TEXT_WIDTH_DIP, dpi);
-    let brand_text_rect = rect_from(
-        brand_text_left,
-        brand_text_left + brand_text_width,
-        bar.top,
-        bar.bottom,
-    );
-    let brand_rect = rect_from(
-        bar.left + edge_pad,
-        brand_text_rect.right + brand_pad,
-        content_top,
-        content_bottom,
-    );
+    let div_w = px(DIVIDER_W_DIP, dpi);
+    let div_h = px(DIVIDER_H_DIP, dpi);
+    let right_div_gap = px(RIGHT_DIVIDER_GAP_DIP, dpi);
+    let divider_at = |x: i32| rect(x, x + div_w, cy - div_h / 2, cy - div_h / 2 + div_h);
 
-    // Right telemetry group, anchored to the right edge.
+    // ── Right zone ─────────────────────────────────────────────────────
+    let mut cursor_right = bar.right - edge_pad;
+
+    let clock_visible = visible("clock");
+    let mut clock_time_rect = RECT::default();
+    let mut clock_date_rect = RECT::default();
+    let mut clock_rect = None;
+    if clock_visible {
+        let clock_h = px(CLOCK_HIT_H_DIP, dpi);
+        let date_w = px0(CLOCK_DATE_W_DIP, dpi);
+        clock_date_rect = slot(cursor_right - date_w, cy, date_w, clock_h);
+        let time_w = px0(CLOCK_TIME_W_DIP, dpi);
+        let time_right = clock_date_rect.left - px(CLOCK_GAP_DIP, dpi);
+        clock_time_rect = slot(time_right - time_w, cy, time_w, clock_h);
+        clock_rect = Some(rect(
+            clock_time_rect.left,
+            clock_date_rect.right,
+            cy - clock_h / 2,
+            cy - clock_h / 2 + clock_h,
+        ));
+        cursor_right = clock_time_rect.left;
+    }
+
+    let mut divider_after_status = None;
+    if clock_visible {
+        let x = cursor_right - right_div_gap - div_w;
+        divider_after_status = Some(divider_at(x));
+        cursor_right = x - right_div_gap;
+    }
+
+    // System status icons: tray, [volume], network, [IME].
+    let mut status_specs = vec![SystemIconKind::Tray];
+    if visible("volume") {
+        status_specs.push(SystemIconKind::Volume);
+    }
+    status_specs.push(SystemIconKind::Network);
+    if visible("ime") {
+        status_specs.push(SystemIconKind::Ime);
+    }
+    let status_gap = px(SYS_ICON_GAP_DIP, dpi);
+    let icon_h = px(SYS_ICON_H_DIP, dpi);
+    let mut system_icons = Vec::with_capacity(status_specs.len());
+    for kind in status_specs.iter().rev() {
+        let width = if *kind == SystemIconKind::Ime {
+            px(SYS_IME_W_DIP, dpi)
+        } else {
+            px(SYS_ICON_SIZE_DIP, dpi)
+        };
+        let item = slot(cursor_right - width, cy, width, icon_h);
+        system_icons.push(SystemIconLayout { kind: *kind, rect: item });
+        cursor_right = item.left - status_gap;
+    }
+    system_icons.reverse();
+    let status_left = system_icons
+        .first()
+        .map(|icon| icon.rect.left)
+        .unwrap_or(cursor_right + status_gap);
+
+    // Hardware telemetry cells.
     let kinds: Vec<TopBarCellKind> = item_order
         .iter()
         .filter_map(|item| TopBarCellKind::from_item(item))
         .collect();
-    let cell_width_dip = |kind: TopBarCellKind| -> i32 {
-        match kind {
-            TopBarCellKind::Cpu => CPU_CELL_W_DIP,
-            TopBarCellKind::Memory => MEMORY_CELL_W_DIP,
-            TopBarCellKind::Gpu => GPU_CELL_W_DIP,
-            TopBarCellKind::Network => NETWORK_CELL_W_DIP,
-            TopBarCellKind::Volume => VOLUME_CELL_W_DIP,
-            TopBarCellKind::Battery => BATTERY_CELL_W_DIP,
-            TopBarCellKind::Ime => IME_CELL_W_DIP,
-            TopBarCellKind::Clock => CLOCK_CELL_W_DIP,
+    let mut divider_after_telemetry = None;
+    let mut cells = Vec::new();
+    let mut telemetry_left = status_left;
+    if !kinds.is_empty() {
+        let x = status_left - right_div_gap - div_w;
+        divider_after_telemetry = Some(divider_at(x));
+        let telemetry_right = x - right_div_gap;
+        let total_w: i32 = kinds.iter().map(|kind| px0(metric_width_dip(*kind), dpi)).sum::<i32>()
+            + px(TELEMETRY_GAP_DIP, dpi) * (kinds.len().saturating_sub(1) as i32);
+        telemetry_left = telemetry_right - total_w;
+        let label_gap = px(METRIC_LABEL_VALUE_GAP_DIP, dpi);
+        let cell_h = px(METRIC_HOVER_H_DIP, dpi);
+        let mut cursor = telemetry_left;
+        for kind in &kinds {
+            let w = px0(metric_width_dip(*kind), dpi);
+            let cell = rect(cursor, cursor + w, cy - cell_h / 2, cy - cell_h / 2 + cell_h);
+            let (label_w_dip, value_w_dip) = metric_parts_dip(*kind);
+            let label_w = px0(label_w_dip, dpi);
+            let value_w = px0(value_w_dip, dpi);
+            let label_rect = rect(cell.left, cell.left + label_w, cell.top, cell.bottom);
+            let value_left = label_rect.right + label_gap;
+            let value_rect = rect(value_left, value_left + value_w, cell.top, cell.bottom);
+            let value_rect2 = if *kind == TopBarCellKind::Network {
+                let second_left = value_rect.right + px(NETWORK_VALUE_GAP_DIP, dpi);
+                rect(second_left, second_left + value_w, cell.top, cell.bottom)
+            } else {
+                RECT::default()
+            };
+            cells.push(HardwareCellLayout {
+                kind: *kind,
+                rect: cell,
+                label_rect,
+                value_rect,
+                value_rect2,
+            });
+            cursor = cell.right + px(TELEMETRY_GAP_DIP, dpi);
         }
-    };
-    let gaps_dip = CELL_GAP_DIP * (kinds.len() as i32 - 1).max(0);
-    let total_width_dip =
-        kinds.iter().map(|kind| cell_width_dip(*kind)).sum::<i32>() + gaps_dip;
-    let mut cursor_x = bar.right - edge_pad - px(total_width_dip, dpi);
-    let cell_pad = px(CELL_PAD_X_DIP, dpi);
-    let label_gap = px(LABEL_GAP_DIP, dpi);
-    let mut cells = Vec::with_capacity(kinds.len());
-    for kind in kinds {
-        let width = px(cell_width_dip(kind), dpi);
-        let cell_rect = rect_from(cursor_x, cursor_x + width, content_top, content_bottom);
-        let inner_left = cell_rect.left + cell_pad;
-        let inner_right = cell_rect.right - cell_pad;
-        let cell = match kind {
-            TopBarCellKind::Cpu => {
-                let label_right = inner_left + px(CPU_LABEL_W_DIP, dpi);
-                let value_left = (inner_right - px(CPU_VALUE_W_DIP, dpi)).max(label_right + label_gap);
-                CellLayout {
-                    kind,
-                    rect: cell_rect,
-                    label_rect: rect_from(inner_left, label_right, content_top, content_bottom),
-                    value_rect: rect_from(value_left, inner_right, content_top, content_bottom),
-                    sub_rect: RECT::default(),
-                }
-            }
-            TopBarCellKind::Memory => {
-                let label_right = inner_left + px(MEMORY_LABEL_W_DIP, dpi);
-                let value_left =
-                    (inner_right - px(MEMORY_VALUE_W_DIP, dpi)).max(label_right + label_gap);
-                CellLayout {
-                    kind,
-                    rect: cell_rect,
-                    label_rect: rect_from(inner_left, label_right, content_top, content_bottom),
-                    value_rect: rect_from(value_left, inner_right, content_top, content_bottom),
-                    sub_rect: RECT::default(),
-                }
-            }
-            TopBarCellKind::Gpu => {
-                let label_right = inner_left + px(GPU_LABEL_W_DIP, dpi);
-                let value_left =
-                    (inner_right - px(GPU_VALUE_W_DIP, dpi)).max(label_right + label_gap);
-                CellLayout {
-                    kind,
-                    rect: cell_rect,
-                    label_rect: rect_from(inner_left, label_right, content_top, content_bottom),
-                    value_rect: rect_from(value_left, inner_right, content_top, content_bottom),
-                    sub_rect: RECT::default(),
-                }
-            }
-            TopBarCellKind::Network => {
-                let label_right = inner_left + px(NETWORK_LABEL_W_DIP, dpi);
-                let value_left =
-                    (inner_right - px(NETWORK_VALUE_W_DIP, dpi)).max(label_right + label_gap);
-                CellLayout {
-                    kind,
-                    rect: cell_rect,
-                    label_rect: rect_from(inner_left, label_right, content_top, content_bottom),
-                    value_rect: rect_from(value_left, inner_right, content_top, content_bottom),
-                    sub_rect: RECT::default(),
-                }
-            }
-            TopBarCellKind::Volume => {
-                let label_right = inner_left + px(VOLUME_LABEL_W_DIP, dpi);
-                let value_left =
-                    (inner_right - px(VOLUME_VALUE_W_DIP, dpi)).max(label_right + label_gap);
-                CellLayout {
-                    kind,
-                    rect: cell_rect,
-                    label_rect: rect_from(inner_left, label_right, content_top, content_bottom),
-                    value_rect: rect_from(value_left, inner_right, content_top, content_bottom),
-                    sub_rect: RECT::default(),
-                }
-            }
-            TopBarCellKind::Battery => {
-                let label_right = inner_left + px(BATTERY_LABEL_W_DIP, dpi);
-                let value_left =
-                    (inner_right - px(BATTERY_VALUE_W_DIP, dpi)).max(label_right + label_gap);
-                CellLayout {
-                    kind,
-                    rect: cell_rect,
-                    label_rect: rect_from(inner_left, label_right, content_top, content_bottom),
-                    value_rect: rect_from(value_left, inner_right, content_top, content_bottom),
-                    sub_rect: RECT::default(),
-                }
-            }
-            TopBarCellKind::Ime => {
-                let label_right = inner_left + px(IME_LABEL_W_DIP, dpi);
-                let value_left =
-                    (inner_right - px(IME_VALUE_W_DIP, dpi)).max(label_right + label_gap);
-                CellLayout {
-                    kind,
-                    rect: cell_rect,
-                    label_rect: rect_from(inner_left, label_right, content_top, content_bottom),
-                    value_rect: rect_from(value_left, inner_right, content_top, content_bottom),
-                    sub_rect: RECT::default(),
-                }
-            }
-            TopBarCellKind::Clock => {
-                let date_left = inner_right - px(CLOCK_DATE_W_DIP, dpi);
-                let time_right = (date_left - label_gap).max(inner_left);
-                CellLayout {
-                    kind,
-                    rect: cell_rect,
-                    label_rect: RECT::default(),
-                    value_rect: rect_from(inner_left, time_right, content_top, content_bottom),
-                    sub_rect: rect_from(date_left, inner_right, content_top, content_bottom),
-                }
-            }
-        };
-        cells.push(cell);
-        cursor_x = cell_rect.right + px(CELL_GAP_DIP, dpi);
     }
-    let right_group_left = cells
-        .first()
-        .map(|cell| cell.rect.left)
-        .unwrap_or(bar.right - edge_pad);
-
-    // Pinned app strip after the brand entry, leaving room for the center
-    // title when it is enabled.
-    let pinned_limit = right_group_left
-        - px(TITLE_SIDE_MARGIN_DIP, dpi)
-        - if show_active_window {
-            px(TITLE_MIN_WIDTH_DIP, dpi)
-        } else {
-            0
-        };
-    let mut pinned_rects = Vec::new();
-    let mut pinned_x = brand_rect.right + px(PINNED_SIDE_GAP_DIP, dpi);
-    for _ in 0..pinned_count.min(PINNED_MAX_ITEMS) {
-        let rect = rect_from(
-            pinned_x,
-            pinned_x + px(PINNED_ITEM_W_DIP, dpi),
-            content_top,
-            content_bottom,
-        );
-        if rect.right > pinned_limit {
-            break;
-        }
-        pinned_rects.push(rect);
-        pinned_x = rect.right;
-    }
-
-    let title_left = pinned_rects
-        .last()
-        .map(|rect| rect.right + px(TITLE_SIDE_MARGIN_DIP / 2, dpi))
-        .unwrap_or(brand_rect.right + px(TITLE_SIDE_MARGIN_DIP, dpi));
-    let title_rect = if show_active_window {
-        let left = title_left;
-        let right = right_group_left - px(TITLE_SIDE_MARGIN_DIP, dpi);
-        if right - left >= px(TITLE_MIN_WIDTH_DIP, dpi) {
-            Some(rect_from(left, right, bar.top, bar.bottom))
-        } else {
-            None
-        }
+    let right_zone_left = if !cells.is_empty() {
+        telemetry_left
     } else {
-        None
+        status_left
     };
+
+    // ── Left zone ──────────────────────────────────────────────────────
+    let launcher_size = px(LAUNCHER_SIZE_DIP, dpi);
+    let launcher_rect = slot(bar.left + edge_pad, cy, launcher_size, launcher_size);
+    let icon_size = px(LAUNCHER_ICON_DIP, dpi);
+    let launcher_icon_rect = slot(
+        launcher_rect.left + (launcher_size - icon_size) / 2,
+        cy,
+        icon_size,
+        icon_size,
+    );
+    let left_divider_rect = divider_at(launcher_rect.right + px(LEFT_DIVIDER_GAP_DIP, dpi));
+    let mut cursor = left_divider_rect.right + px(LEFT_DIVIDER_GAP_DIP, dpi);
+    let app_size = px(PINNED_SIZE_DIP, dpi);
+    let app_gap = px(PINNED_GAP_DIP, dpi);
+    let left_limit = right_zone_left - edge_pad;
+    let mut pinned_rects = Vec::new();
+    let mut overflow_rect = None;
+    if show_pinned && pinned_count > 0 {
+        let icons_to_show = pinned_count.min(PINNED_MAX_ICONS);
+        for _ in 0..icons_to_show {
+            if cursor + app_size > left_limit {
+                break;
+            }
+            pinned_rects.push(slot(cursor, cy, app_size, app_size));
+            cursor += app_size + app_gap;
+        }
+        if pinned_count > PINNED_MAX_ICONS && cursor + app_size <= left_limit {
+            overflow_rect = Some(slot(cursor, cy, app_size, app_size));
+        }
+    }
+    let left_zone_right = overflow_rect
+        .map(|rect| rect.right)
+        .or_else(|| pinned_rects.last().map(|rect| rect.right))
+        .unwrap_or(left_divider_rect.right);
+
+    // ── Center zone ────────────────────────────────────────────────────
+    let center_left = left_zone_right + px(CENTER_BREATHING_DIP, dpi);
+    let center_right = right_zone_left - px(CENTER_BREATHING_DIP, dpi);
+    let center_text_rect = (center_right - center_left >= px(CENTER_MIN_W_DIP, dpi))
+        .then(|| rect(center_left, center_right, bar.top, bar.bottom));
+
+    let mut interactive_rects = Vec::new();
+    interactive_rects.push(launcher_rect);
+    interactive_rects.extend(pinned_rects.iter().copied());
+    if let Some(rect) = overflow_rect {
+        interactive_rects.push(rect);
+    }
+    interactive_rects.extend(cells.iter().map(|cell| cell.rect));
+    interactive_rects.extend(system_icons.iter().map(|icon| icon.rect));
+    if let Some(rect) = clock_rect {
+        interactive_rects.push(rect);
+    }
 
     TopBarLayout {
-        brand_rect,
-        brand_mark_rect,
-        brand_text_rect,
+        launcher_rect,
+        launcher_icon_rect,
+        left_divider_rect,
         pinned_rects,
-        title_rect,
+        overflow_rect,
+        center_text_rect,
         cells,
+        divider_after_telemetry,
+        system_icons,
+        divider_after_status,
+        clock_rect,
+        clock_time_rect,
+        clock_date_rect,
+        interactive_rects,
     }
 }
 
-/// Returns true when the point lies on an interactive element (brand entry
-/// or a telemetry cell). Blank/title areas stay click-through.
+/// Icon size for pinned app bitmaps (16 DIP, DPI-scaled).
+pub fn pinned_icon_size_px(dpi: u32) -> i32 {
+    px(PINNED_ICON_DIP, dpi)
+}
+
 pub fn is_interactive_point(layout: &TopBarLayout, point: POINT) -> bool {
     let contains = |rect: &RECT| {
         point.x >= rect.left && point.x < rect.right && point.y >= rect.top && point.y < rect.bottom
     };
-    contains(&layout.brand_rect)
-        || layout.pinned_rects.iter().any(contains)
-        || layout.cells.iter().any(|cell| contains(&cell.rect))
+    layout.interactive_rects.iter().any(contains)
 }
 
 #[cfg(test)]
@@ -369,145 +395,143 @@ mod tests {
         }
     }
 
+    fn default_order() -> Vec<String> {
+        order(&["cpu", "memory", "network", "volume", "ime", "clock"])
+    }
+
     #[test]
-    fn segments_do_not_overlap_on_full_width_bar() {
-        let bar_rect = bar(1920, 96);
-        let layout = layout_top_bar(bar_rect, 96, &order(&["cpu", "memory", "clock"]), true);
-        assert!(layout.brand_rect.left >= 0);
-        assert!(layout.brand_rect.right < layout.title_rect.unwrap().left);
+    fn geometry_matches_pixel_spec_at_100_percent() {
+        let layout = layout_top_bar(bar(1920, 96), 96, &default_order(), true, 2);
+        assert_eq!(layout.launcher_rect.left, 12);
+        assert_eq!(layout.launcher_rect.right - layout.launcher_rect.left, 24);
+        assert_eq!(layout.launcher_rect.top, 6);
+        assert_eq!(layout.launcher_rect.bottom, 30);
+        assert_eq!(layout.launcher_icon_rect.right - layout.launcher_icon_rect.left, 16);
+        assert_eq!(layout.left_divider_rect.left - layout.launcher_rect.right, 8);
+        assert_eq!(layout.left_divider_rect.right - layout.left_divider_rect.left, 1);
+        assert_eq!(layout.left_divider_rect.bottom - layout.left_divider_rect.top, 14);
+        assert_eq!(layout.pinned_rects.len(), 2);
+        assert_eq!(layout.pinned_rects[0].left - layout.left_divider_rect.right, 8);
+        assert_eq!(layout.pinned_rects[0].right - layout.pinned_rects[0].left, 22);
+        assert_eq!(layout.pinned_rects[1].left - layout.pinned_rects[0].right, 6);
         assert_eq!(layout.cells.len(), 3);
-        let title = layout.title_rect.unwrap();
-        assert!(title.right < layout.cells[0].rect.left);
         for pair in layout.cells.windows(2) {
-            assert!(pair[0].rect.right <= pair[1].rect.left);
+            assert_eq!(pair[1].rect.left - pair[0].rect.right, 12);
         }
-        let last = layout.cells.last().unwrap();
-        assert!(last.rect.right <= bar_rect.right - 10);
+        assert_eq!(layout.system_icons.len(), 4);
+        for pair in layout.system_icons.windows(2) {
+            assert_eq!(pair[1].rect.left - pair[0].rect.right, 8);
+        }
+        assert_eq!(layout.system_icons[0].rect.right - layout.system_icons[0].rect.left, 18);
+        assert_eq!(layout.system_icons[3].rect.right - layout.system_icons[3].rect.left, 22);
+        let clock = layout.clock_rect.unwrap();
+        assert_eq!(clock.right, 1920 - 12);
+        assert_eq!(clock.bottom - clock.top, 24);
+        assert_eq!(layout.clock_date_rect.right - layout.clock_date_rect.left, 32);
+        assert_eq!(layout.clock_time_rect.right - layout.clock_time_rect.left, 36);
+        assert_eq!(layout.clock_date_rect.left - layout.clock_time_rect.right, 6);
     }
 
     #[test]
-    fn value_slots_are_fixed_width_across_dpi() {
-        let at96 = layout_top_bar(bar(1280, 96), 96, &order(&["cpu", "memory", "clock"]), true);
-        assert_eq!(at96.cells[0].value_rect.right - at96.cells[0].value_rect.left, 34);
-        assert_eq!(at96.cells[1].value_rect.right - at96.cells[1].value_rect.left, 56);
-        assert_eq!(at96.cells[2].value_rect.right - at96.cells[2].value_rect.left, 38);
-        assert_eq!(at96.cells[2].sub_rect.right - at96.cells[2].sub_rect.left, 32);
-        let at144 = layout_top_bar(bar(1920, 144), 144, &order(&["cpu", "memory", "clock"]), true);
-        assert_eq!(at144.cells[0].value_rect.right - at144.cells[0].value_rect.left, 51);
-        assert_eq!(at144.cells[1].value_rect.right - at144.cells[1].value_rect.left, 84);
-        assert_eq!(at144.cells[2].sub_rect.right - at144.cells[2].sub_rect.left, 48);
+    fn segments_never_overlap_at_100_and_125_percent() {
+        for dpi in [96, 120] {
+            let layout = layout_top_bar(bar(1920, dpi), dpi, &default_order(), true, 9);
+            let center = layout.center_text_rect.unwrap();
+            let center_pad = px(CENTER_BREATHING_DIP, dpi);
+            let left_right = layout
+                .overflow_rect
+                .map(|r| r.right)
+                .or_else(|| layout.pinned_rects.last().map(|r| r.right))
+                .unwrap();
+            assert!(center.left >= left_right + center_pad);
+            let first_right = layout
+                .cells
+                .first()
+                .map(|c| c.rect.left)
+                .unwrap_or_else(|| layout.system_icons[0].rect.left);
+            assert!(center.right <= first_right - center_pad);
+            let mut prev = layout.left_divider_rect.right;
+            for rect in &layout.pinned_rects {
+                assert!(rect.left >= prev);
+                prev = rect.right;
+            }
+            if let Some(overflow) = layout.overflow_rect {
+                assert!(overflow.left >= prev);
+            }
+            for pair in layout.cells.windows(2) {
+                assert!(pair[0].rect.right <= pair[1].rect.left);
+            }
+            for pair in layout.system_icons.windows(2) {
+                assert!(pair[0].rect.right <= pair[1].rect.left);
+            }
+            assert!(layout.system_icons.last().unwrap().rect.right <= layout.clock_time_rect.left);
+        }
     }
 
     #[test]
-    fn narrow_bar_drops_title_and_negative_monitor_coords_work() {
-        let narrow = RECT {
-            left: -360,
-            top: 0,
-            right: 0,
-            bottom: 36,
-        };
-        let layout = layout_top_bar(narrow, 96, &order(&["cpu", "clock"]), true);
-        assert!(layout.title_rect.is_none());
-        assert!(layout.brand_rect.left >= -360);
-        assert!(layout.cells.last().unwrap().rect.right <= 0);
+    fn overflow_replaces_sixth_icon_and_never_overlaps() {
+        let layout = layout_top_bar(bar(1920, 96), 96, &default_order(), true, 8);
+        assert_eq!(layout.pinned_rects.len(), 5);
+        let overflow = layout.overflow_rect.unwrap();
+        assert_eq!(overflow.right - overflow.left, 22);
+        assert!(overflow.left > layout.pinned_rects.last().unwrap().right);
+        let no_overflow = layout_top_bar(bar(1920, 96), 96, &default_order(), true, 5);
+        assert_eq!(no_overflow.pinned_rects.len(), 5);
+        assert!(no_overflow.overflow_rect.is_none());
     }
 
     #[test]
-    fn hit_testing_only_marks_controls_interactive() {
-        let layout = layout_top_bar(bar(1920, 96), 96, &order(&["cpu", "memory", "clock"]), true);
-        let brand_center = POINT {
-            x: (layout.brand_rect.left + layout.brand_rect.right) / 2,
-            y: (layout.brand_rect.top + layout.brand_rect.bottom) / 2,
-        };
-        assert!(is_interactive_point(&layout, brand_center));
-        let title = layout.title_rect.unwrap();
-        let title_center = POINT {
-            x: (title.left + title.right) / 2,
-            y: (title.top + title.bottom) / 2,
-        };
-        assert!(!is_interactive_point(&layout, title_center));
-        let cell = layout.cells[1].rect;
+    fn dividers_sit_between_groups() {
+        let layout = layout_top_bar(bar(1920, 96), 96, &default_order(), true, 2);
+        let div1 = layout.divider_after_telemetry.unwrap();
+        assert_eq!(div1.right - div1.left, 1);
+        assert_eq!(div1.bottom - div1.top, 14);
+        assert_eq!(layout.cells.last().unwrap().rect.right + 10, div1.left);
+        assert_eq!(div1.right + 10, layout.system_icons[0].rect.left);
+        let div2 = layout.divider_after_status.unwrap();
+        assert_eq!(layout.system_icons.last().unwrap().rect.right + 10, div2.left);
+        assert_eq!(div2.right + 10, layout.clock_time_rect.left);
+    }
+
+    #[test]
+    fn hardware_group_defaults_to_cpu_mem_net_and_allows_gpu_battery() {
+        let default_layout = layout_top_bar(bar(1920, 96), 96, &default_order(), false, 0);
+        assert_eq!(default_layout.cells.len(), 3);
+        assert!(default_layout.cells.iter().all(|cell| matches!(
+            cell.kind,
+            TopBarCellKind::Cpu | TopBarCellKind::Memory | TopBarCellKind::Network
+        )));
+        let all = order(&[
+            "cpu", "memory", "gpu", "network", "battery", "volume", "ime", "clock",
+        ]);
+        let all_layout = layout_top_bar(bar(1920, 96), 96, &all, false, 0);
+        assert_eq!(all_layout.cells.len(), 5);
+    }
+
+    #[test]
+    fn narrow_bar_drops_center_and_keeps_right_groups() {
+        let layout = layout_top_bar(bar(560, 96), 96, &default_order(), true, 2);
+        assert!(layout.center_text_rect.is_none());
+        assert!(layout.pinned_rects.len() <= PINNED_MAX_ICONS);
+        assert_eq!(layout.cells.len(), 3);
+        assert_eq!(layout.system_icons.len(), 4);
+    }
+
+    #[test]
+    fn interactive_rects_cover_all_controls() {
+        let layout = layout_top_bar(bar(1920, 96), 96, &default_order(), true, 7);
+        assert!(is_interactive_point(&layout, POINT { x: 12, y: 18 }));
+        assert!(is_interactive_point(&layout, POINT { x: 60, y: 18 }));
+        // The left divider and the center breathing space are click-through.
+        assert!(!is_interactive_point(&layout, POINT { x: 44, y: 18 }));
+        assert!(!is_interactive_point(
+            &layout,
+            POINT { x: 900, y: 18 }
+        ));
+        let clock = layout.clock_rect.unwrap();
         assert!(is_interactive_point(
             &layout,
-            POINT {
-                x: (cell.left + cell.right) / 2,
-                y: (cell.top + cell.bottom) / 2,
-            }
+            POINT { x: clock.left + 1, y: 18 }
         ));
     }
-    #[test]
-    fn network_and_volume_cells_have_stable_slots() {
-        let layout = layout_top_bar(
-            bar(1920, 96),
-            96,
-            &order(&["cpu", "memory", "network", "volume", "clock"]),
-            true,
-        );
-        assert_eq!(layout.cells.len(), 5);
-        assert_eq!(layout.cells[2].kind, TopBarCellKind::Network);
-        assert_eq!(layout.cells[3].kind, TopBarCellKind::Volume);
-        assert_eq!(
-            layout.cells[2].value_rect.right - layout.cells[2].value_rect.left,
-            92
-        );
-        assert_eq!(
-            layout.cells[3].value_rect.right - layout.cells[3].value_rect.left,
-            40
-        );
-        for pair in layout.cells.windows(2) {
-            assert!(pair[0].rect.right <= pair[1].rect.left);
-        }
-    }
-
-    #[test]
-    fn pinned_strip_leaves_room_for_title_and_cells() {
-        let layout = layout_top_bar_with_apps(
-            bar(1920, 96),
-            96,
-            &order(&["cpu", "memory", "network", "volume", "clock"]),
-            true,
-            12,
-        );
-        assert!(!layout.pinned_rects.is_empty());
-        assert!(layout.pinned_rects.len() <= 12);
-        let first = layout.pinned_rects[0];
-        assert!(first.left >= layout.brand_rect.right);
-        for pair in layout.pinned_rects.windows(2) {
-            assert!(pair[0].right <= pair[1].left);
-        }
-        let title = layout.title_rect.unwrap();
-        assert!(title.left >= layout.pinned_rects.last().unwrap().right);
-        assert!(title.right < layout.cells[0].rect.left);
-        // Narrow bars drop pinned icons instead of overlapping the title.
-        let narrow = layout_top_bar_with_apps(
-            bar(520, 96),
-            96,
-            &order(&["cpu", "memory", "network", "volume", "clock"]),
-            true,
-            12,
-        );
-        assert!(narrow.pinned_rects.is_empty());
-    }
-
-    #[test]
-    fn battery_and_ime_cells_have_stable_slots() {
-        let layout = layout_top_bar(
-            bar(1920, 96),
-            96,
-            &order(&["cpu", "memory", "network", "volume", "battery", "ime", "clock"]),
-            true,
-        );
-        assert_eq!(layout.cells.len(), 7);
-        assert_eq!(layout.cells[4].kind, TopBarCellKind::Battery);
-        assert_eq!(layout.cells[5].kind, TopBarCellKind::Ime);
-        assert_eq!(
-            layout.cells[4].value_rect.right - layout.cells[4].value_rect.left,
-            36
-        );
-        assert_eq!(
-            layout.cells[5].value_rect.right - layout.cells[5].value_rect.left,
-            30
-        );
-    }
-
 }

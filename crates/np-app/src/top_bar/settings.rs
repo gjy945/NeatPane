@@ -24,6 +24,11 @@ pub const THEME_DARK: &str = "dark";
 pub const VALID_ITEMS: [&str; 8] = [
     "cpu", "memory", "gpu", "network", "volume", "battery", "ime", "clock",
 ];
+/// Default visible items: CPU/MEM/NET telemetry, volume + IME system status
+/// and the clock. GPU and battery are hidden unless the user enables them.
+pub const DEFAULT_ITEMS: [&str; 6] = ["cpu", "memory", "network", "volume", "ime", "clock"];
+/// Fixed docked bar height in DIP per the pixel spec (scaled by DPI).
+pub const BAR_HEIGHT_DIP: i32 = 36;
 
 pub const CPU_INTERVAL_MIN_MS: u64 = 500;
 pub const MEMORY_INTERVAL_MIN_MS: u64 = 500;
@@ -78,7 +83,7 @@ impl Default for TopBarProviders {
                 interval_ms: 2000,
             },
             gpu: ProviderSettings {
-                enabled: true,
+                enabled: false,
                 interval_ms: 2000,
             },
             network: ProviderSettings {
@@ -90,7 +95,7 @@ impl Default for TopBarProviders {
                 interval_ms: 1000,
             },
             battery: ProviderSettings {
-                enabled: true,
+                enabled: false,
                 interval_ms: 2000,
             },
             ime: ProviderSettings {
@@ -98,7 +103,7 @@ impl Default for TopBarProviders {
                 interval_ms: 500,
             },
             media: ProviderSettings {
-                enabled: true,
+                enabled: false,
                 interval_ms: 1000,
             },
             clock: ProviderSettings {
@@ -136,10 +141,10 @@ impl Default for TopBarSettings {
     fn default() -> Self {
         Self {
             enabled: false,
-            height_dip: 32,
+            height_dip: BAR_HEIGHT_DIP,
             monitor: MONITOR_PRIMARY.to_owned(),
             taskbar_mode: TASKBAR_MODE_RESERVE.to_owned(),
-            item_order: VALID_ITEMS.iter().map(|item| (*item).to_owned()).collect(),
+            item_order: DEFAULT_ITEMS.iter().map(|item| (*item).to_owned()).collect(),
             show_active_window: true,
             show_pinned_apps: true,
             show_media_center: true,
@@ -187,14 +192,13 @@ impl TopBarSettings {
                 .map(|v| v.clamp(i32::MIN as i64, i32::MAX as i64) as i32)
                 .unwrap_or(fallback)
         };
-        // Migration: older files predate the network/volume telemetry cells;
-        // enable them once so existing users see the new cells after upgrade.
+        // Migration: older files predate the network/volume/IME cells; add
+        // those once. GPU and battery deliberately stay hidden by default per
+        // the pixel spec unless the user explicitly enables them.
         let mut item_order = item_order;
         for (provider_key, item) in [
-            ("gpu", "gpu"),
             ("network", "network"),
             ("volume", "volume"),
-            ("battery", "battery"),
             ("ime", "ime"),
         ] {
             let provider_missing = providers
@@ -328,7 +332,8 @@ impl TopBarSettings {
         ) {
             self.theme = THEME_AUTO.to_owned();
         }
-        self.height_dip = self.height_dip.clamp(28, 34);
+        // Pixel spec: fixed 36 DIP docked bar height (scaled per monitor DPI).
+        self.height_dip = BAR_HEIGHT_DIP;
 
         let mut seen = Vec::new();
         for item in self.item_order.drain(..) {
@@ -338,7 +343,7 @@ impl TopBarSettings {
             }
         }
         if seen.is_empty() {
-            seen = VALID_ITEMS.iter().map(|item| (*item).to_owned()).collect();
+            seen = DEFAULT_ITEMS.iter().map(|item| (*item).to_owned()).collect();
         }
         self.item_order = seen;
 
@@ -501,12 +506,14 @@ mod tests {
         let mut settings = TopBarSettings::default();
         settings.normalize();
         assert!(!settings.enabled);
-        assert_eq!(settings.height_dip, 32);
+        assert_eq!(settings.height_dip, 36);
         assert_eq!(settings.taskbar_mode, TASKBAR_MODE_RESERVE);
         assert_eq!(
             settings.item_order,
-            vec!["cpu", "memory", "gpu", "network", "volume", "battery", "ime", "clock"]
+            vec!["cpu", "memory", "network", "volume", "ime", "clock"]
         );
+        assert!(!settings.item_visible("gpu"));
+        assert!(!settings.item_visible("battery"));
         assert!(settings.show_active_window);
         assert!(settings.show_media_center);
         assert_eq!(settings.providers.cpu.interval_ms, 1500);
@@ -575,10 +582,10 @@ mod tests {
         settings.normalize();
         assert_eq!(settings.monitor, MONITOR_PRIMARY);
         assert_eq!(settings.taskbar_mode, TASKBAR_MODE_RESERVE);
-        assert_eq!(settings.height_dip, 28);
+        assert_eq!(settings.height_dip, 36);
         settings.height_dip = 99;
         settings.normalize();
-        assert_eq!(settings.height_dip, 34);
+        assert_eq!(settings.height_dip, 36);
         assert_eq!(settings.item_order, vec!["clock", "cpu"]);
         assert_eq!(settings.theme, THEME_AUTO);
         assert_eq!(settings.providers.cpu.interval_ms, 500);
@@ -602,17 +609,17 @@ mod tests {
         assert!(settings.providers.network.enabled);
         assert_eq!(
             settings.item_order,
-            vec!["cpu", "memory", "gpu", "network", "volume", "battery", "ime", "clock"]
+            vec!["cpu", "memory", "network", "volume", "ime", "clock"]
         );
         settings.set_item_visible("clock", false);
         assert_eq!(
             settings.item_order,
-            vec!["cpu", "memory", "gpu", "network", "volume", "battery", "ime"]
+            vec!["cpu", "memory", "network", "volume", "ime"]
         );
         settings.set_item_visible("voltage", false);
         assert_eq!(
             settings.item_order,
-            vec!["cpu", "memory", "gpu", "network", "volume", "battery", "ime"]
+            vec!["cpu", "memory", "network", "volume", "ime"]
         );
     }
 
@@ -636,17 +643,17 @@ mod tests {
         let mut parsed = TopBarSettings::from_json(&legacy);
         parsed.normalize();
         assert!(parsed.enabled);
-        assert_eq!(parsed.height_dip, 34);
+        assert_eq!(parsed.height_dip, 36);
         assert_eq!(parsed.taskbar_mode, TASKBAR_MODE_RESERVE);
         assert_eq!(parsed.theme, THEME_AUTO);
-        assert!(parsed.item_visible("gpu"));
+        assert!(!parsed.item_visible("gpu"));
+        assert!(!parsed.item_visible("battery"));
         assert!(parsed.item_visible("network"));
         assert!(parsed.item_visible("volume"));
-        assert!(parsed.item_visible("battery"));
         assert!(parsed.item_visible("ime"));
         assert_eq!(
             parsed.item_order,
-            vec!["cpu", "memory", "gpu", "network", "volume", "battery", "ime", "clock"]
+            vec!["cpu", "memory", "network", "volume", "ime", "clock"]
         );
     }
 }

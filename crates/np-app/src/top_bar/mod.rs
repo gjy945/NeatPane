@@ -41,11 +41,21 @@ use crate::top_bar::theme::ThemeTokens;
 /// monitor DPI changes.
 pub struct TopBarTextFormats {
     pub brand: IDWriteTextFormat,
+    /// 11 px weak telemetry labels (CPU / MEM / NET).
     pub label: IDWriteTextFormat,
+    /// 12 px strong tabular telemetry values.
     pub value: IDWriteTextFormat,
+    /// 12 px SemiBold clock time.
     pub time: IDWriteTextFormat,
+    /// 11 px secondary date.
     pub date: IDWriteTextFormat,
     pub title: IDWriteTextFormat,
+    /// 12.5 px SemiBold single-line center weekday/date/time.
+    pub center: IDWriteTextFormat,
+    /// 12 px Segoe MDL2 Assets glyphs for system status icons.
+    pub glyph: IDWriteTextFormat,
+    /// 10 px SemiBold IME badge label (`中` / `EN`).
+    pub ime_badge: IDWriteTextFormat,
 }
 
 fn wide_z(text: &str) -> Vec<u16> {
@@ -103,13 +113,17 @@ impl TopBarTextFormats {
     pub fn create(factory: &IDWriteFactory, dpi: u32) -> Option<Self> {
         let scale = dpi.max(96) as f32 / 96.0;
         let family = wide_z("Segoe UI");
+        let glyph_family = wide_z("Segoe MDL2 Assets");
         Some(Self {
             brand: create_format(factory, &family, DWRITE_FONT_WEIGHT(600), 12.0 * scale)?,
-            label: create_format(factory, &family, DWRITE_FONT_WEIGHT(600), 9.5 * scale)?,
+            label: create_format(factory, &family, DWRITE_FONT_WEIGHT(600), 11.0 * scale)?,
             value: create_format(factory, &family, DWRITE_FONT_WEIGHT(600), 12.0 * scale)?,
-            time: create_format(factory, &family, DWRITE_FONT_WEIGHT(600), 12.5 * scale)?,
-            date: create_format(factory, &family, DWRITE_FONT_WEIGHT_NORMAL, 10.5 * scale)?,
-            title: create_format(factory, &family, DWRITE_FONT_WEIGHT_NORMAL, 11.5 * scale)?,
+            time: create_format(factory, &family, DWRITE_FONT_WEIGHT(600), 12.0 * scale)?,
+            date: create_format(factory, &family, DWRITE_FONT_WEIGHT_NORMAL, 11.0 * scale)?,
+            title: create_format(factory, &family, DWRITE_FONT_WEIGHT_NORMAL, 11.0 * scale)?,
+            center: create_format(factory, &family, DWRITE_FONT_WEIGHT(600), 12.5 * scale)?,
+            glyph: create_format(factory, &glyph_family, DWRITE_FONT_WEIGHT_NORMAL, 12.0 * scale)?,
+            ime_badge: create_format(factory, &family, DWRITE_FONT_WEIGHT(600), 10.0 * scale)?,
         })
     }
 }

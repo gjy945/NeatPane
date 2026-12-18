@@ -15,14 +15,29 @@ use crate::telemetry::{
 pub struct ClockSample {
     pub time_text: String,
     pub date_text: String,
+    /// Single-line center text, e.g. `Sun, Dec 18  21:56`.
+    pub center_text: String,
 }
+
+const WEEKDAY_ABBREV: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTH_ABBREV: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
 
 pub fn read_clock() -> ClockSample {
     // SAFETY: GetLocalTime returns a value struct.
     let now = unsafe { GetLocalTime() };
+    let weekday = WEEKDAY_ABBREV[(now.wDayOfWeek as usize) % 7];
+    let month = MONTH_ABBREV[((now.wMonth.max(1) - 1) as usize) % 12];
+    let time_text = format!("{:02}:{:02}", now.wHour, now.wMinute);
+    let date_text = format!("{:02}/{:02}", now.wMonth, now.wDay);
     ClockSample {
-        time_text: format!("{:02}:{:02}", now.wHour, now.wMinute),
-        date_text: format!("{:02}/{:02}", now.wMonth, now.wDay),
+        center_text: format!(
+            "{weekday}, {month} {}  {time_text}",
+            now.wDay
+        ),
+        time_text,
+        date_text,
     }
 }
 

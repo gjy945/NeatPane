@@ -40,16 +40,20 @@ impl ThemeTokens {
     pub fn light() -> Self {
         Self {
             light: true,
-            // Cool light gray #E8ECF2 at 44% — tint only, blur does the work.
-            surface_rgba: [0.910, 0.925, 0.950, 0.44],
-            divider_rgba: [0.0, 0.0, 0.0, 0.08],
-            text_rgba: [0.078, 0.102, 0.141, 0.96],
-            muted_rgba: [0.325, 0.369, 0.435, 0.92],
-            icon_rgba: [0.196, 0.235, 0.306, 0.90],
+            // #E8ECF2 at 72% over the DWM composition blur.
+            surface_rgba: [232.0 / 255.0, 236.0 / 255.0, 242.0 / 255.0, 0.72],
+            // rgba(15, 23, 42, 0.10)
+            divider_rgba: [15.0 / 255.0, 23.0 / 255.0, 42.0 / 255.0, 0.10],
+            // #1E293B
+            text_rgba: [30.0 / 255.0, 41.0 / 255.0, 59.0 / 255.0, 1.0],
+            // rgba(30, 41, 59, 0.52)
+            muted_rgba: [30.0 / 255.0, 41.0 / 255.0, 59.0 / 255.0, 0.52],
+            icon_rgba: [30.0 / 255.0, 41.0 / 255.0, 59.0 / 255.0, 1.0],
             accent_rgba: [0.235, 0.412, 0.788, 0.95],
-            brand_text_rgba: [0.118, 0.157, 0.220, 0.92],
-            hover_tint_rgba: [0.055, 0.086, 0.153, 0.09],
-            hover_stroke_rgba: [0.055, 0.086, 0.153, 0.10],
+            brand_text_rgba: [30.0 / 255.0, 41.0 / 255.0, 59.0 / 255.0, 1.0],
+            // rgba(15, 23, 42, 0.06)
+            hover_tint_rgba: [15.0 / 255.0, 23.0 / 255.0, 42.0 / 255.0, 0.06],
+            hover_stroke_rgba: [0.0, 0.0, 0.0, 0.0],
             blur_radius: 24.0,
             hover_ms: 140.0,
         }
@@ -58,16 +62,20 @@ impl ThemeTokens {
     pub fn dark() -> Self {
         Self {
             light: false,
-            // Deep blue-charcoal #161B23 at 62% over the blurred backdrop.
-            surface_rgba: [0.086, 0.106, 0.137, 0.62],
-            divider_rgba: [1.0, 1.0, 1.0, 0.08],
-            text_rgba: [0.929, 0.945, 0.965, 0.97],
-            muted_rgba: [0.635, 0.678, 0.737, 0.92],
-            icon_rgba: [0.855, 0.886, 0.937, 0.90],
+            // rgba(20, 24, 33, 0.74) over the DWM composition blur.
+            surface_rgba: [20.0 / 255.0, 24.0 / 255.0, 33.0 / 255.0, 0.74],
+            // rgba(255, 255, 255, 0.10)
+            divider_rgba: [1.0, 1.0, 1.0, 0.10],
+            // #F1F5F9
+            text_rgba: [241.0 / 255.0, 245.0 / 255.0, 249.0 / 255.0, 1.0],
+            // rgba(241, 245, 249, 0.56)
+            muted_rgba: [241.0 / 255.0, 245.0 / 255.0, 249.0 / 255.0, 0.56],
+            icon_rgba: [241.0 / 255.0, 245.0 / 255.0, 249.0 / 255.0, 1.0],
             accent_rgba: [0.451, 0.608, 0.929, 0.95],
-            brand_text_rgba: [0.878, 0.902, 0.937, 0.92],
-            hover_tint_rgba: [1.0, 1.0, 1.0, 0.10],
-            hover_stroke_rgba: [1.0, 1.0, 1.0, 0.12],
+            brand_text_rgba: [241.0 / 255.0, 245.0 / 255.0, 249.0 / 255.0, 1.0],
+            // rgba(255, 255, 255, 0.08)
+            hover_tint_rgba: [1.0, 1.0, 1.0, 0.08],
+            hover_stroke_rgba: [0.0, 0.0, 0.0, 0.0],
             blur_radius: 24.0,
             hover_ms: 140.0,
         }
@@ -130,19 +138,30 @@ mod tests {
     fn tokens_are_low_alpha_tints_without_milky_white_or_pure_black() {
         let light = ThemeTokens::light();
         let dark = ThemeTokens::dark();
-        // Light must stay a translucent cool gray, never a white slab.
-        assert!(light.surface_rgba[3] >= 0.35 && light.surface_rgba[3] <= 0.55);
-        assert!(light.surface_rgba[0] < 0.95);
-        assert!(light.surface_rgba[2] >= light.surface_rgba[0]);
-        // Dark is translucent slate, not pure black and not opaque.
-        assert!(dark.surface_rgba[0] > 0.05 && dark.surface_rgba[0] < 0.15);
-        assert!(dark.surface_rgba[3] >= 0.5 && dark.surface_rgba[3] <= 0.75);
-        // Text polarity is high contrast for each theme.
-        assert!(light.text_rgba[0] < 0.2);
-        assert!(dark.text_rgba[0] > 0.85);
-        assert!(light.divider_rgba == [0.0, 0.0, 0.0, 0.08]);
-        assert!(dark.divider_rgba == [1.0, 1.0, 1.0, 0.08]);
-        assert!(light.hover_ms >= 120.0 && light.hover_ms <= 180.0);
+        // Light surface: #E8ECF2 @ 72%, translucent and cool, never milky white.
+        assert!((light.surface_rgba[3] - 0.72).abs() < 1e-4);
+        assert!(light.surface_rgba[0] < 0.93);
+        assert!(light.surface_rgba[2] > light.surface_rgba[0]);
+        // Dark surface: rgba(20, 24, 33, 0.74), translucent slate not pure black.
+        assert!((dark.surface_rgba[0] - 20.0 / 255.0).abs() < 1e-4);
+        assert!((dark.surface_rgba[1] - 24.0 / 255.0).abs() < 1e-4);
+        assert!((dark.surface_rgba[2] - 33.0 / 255.0).abs() < 1e-4);
+        assert!((dark.surface_rgba[3] - 0.74).abs() < 1e-4);
+        // Text polarity: #1E293B on light, #F1F5F9 on dark.
+        assert!((light.text_rgba[0] - 30.0 / 255.0).abs() < 1e-4);
+        assert!((dark.text_rgba[0] - 241.0 / 255.0).abs() < 1e-4);
+        assert!((light.muted_rgba[3] - 0.52).abs() < 1e-4);
+        assert!((dark.muted_rgba[3] - 0.56).abs() < 1e-4);
+        // Divider rgba(15,23,42,0.10) / rgba(255,255,255,0.10).
+        assert!((light.divider_rgba[0] - 15.0 / 255.0).abs() < 1e-4);
+        assert!((light.divider_rgba[3] - 0.10).abs() < 1e-4);
+        assert!((dark.divider_rgba[0] - 1.0).abs() < 1e-4);
+        assert!((dark.divider_rgba[3] - 0.10).abs() < 1e-4);
+        // Hover tint rgba(15,23,42,0.06) / rgba(255,255,255,0.08), 140 ms.
+        assert!((light.hover_tint_rgba[3] - 0.06).abs() < 1e-4);
+        assert!((dark.hover_tint_rgba[3] - 0.08).abs() < 1e-4);
+        assert!((light.hover_ms - 140.0).abs() < 1e-4);
+        assert!((dark.hover_ms - 140.0).abs() < 1e-4);
         assert!(light.blur_radius >= 12.0 && dark.blur_radius >= 12.0);
     }
 }

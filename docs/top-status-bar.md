@@ -597,7 +597,7 @@ crates/np-app/src/
 - 主题联动：`auto` 默认模式在 top tick（250ms）与 `WM_SETTINGCHANGE` 时刷新。Light 需要「顶部壁纸亮度 ≥ 0.52」且 `AppsUseLightTheme = 1`；暗壁纸或深色系统任一成立即 Dark；壁纸采样失败回退系统设置。`system` 仅随系统；`light` / `dark` 手动锁死。采样每 20s 兜底刷新，`WM_SETTINGCHANGE` 立即强刷，切换只改 D2D tint 与 DWM 属性，不重建窗口/表面，无闪烁。
 - 配置热更新暂限于主题/数值签名重绘；窗口、AppBar 与任务栏模式在下次启动或托盘开关时生效。
 
-### 6.2 样式 Token 表
+### 6.2 样式 Token 表（旧版参数，已被 §8 像素级规范取代）
 
 | Token | Light（亮壁纸 + 浅色系统） | Dark（暗壁纸 / 深色系统） |
 | --- | --- | --- |
@@ -619,7 +619,7 @@ crates/np-app/src/
 
 弹层材质：`PopupMaterial::from_tokens` 复用同一套 Token（`light` / `surface_rgba` / `divider_rgba` / `text_rgba` / `muted_rgba` / `blur_radius`），`apply_material_attributes` 同步 DWM 极性，避免「顶栏变了、弹层没变」；当前已接入托盘/上下文菜单的明暗极性。
 
-### 6.3 视觉验收标准
+### 6.3 视觉验收标准（旧版，最新 5 条见 §8.7）
 
 1. **亮壁纸不发白**：亮色壁纸/浅色系统下顶栏呈冷灰微霜半透明质感，可透出模糊后的背景色块，底色 alpha ≤ 0.55，不是纯白乳白挡板，深色文字对比清晰。
 2. **暗壁纸通透不死黑**：暗色壁纸/深色系统下顶栏为低不透明深蓝炭灰（alpha 0.62，RGB 非纯黑），可透出模糊背景色影，浅色文字/图标锐利。
@@ -648,13 +648,15 @@ crates/np-app/src/
 
 | 单元 | 数据源 | 显示与行为 |
 | --- | --- | --- |
-| CPU / MEM | 既有 Provider | 固定宽度数值槽；点击打开任务管理器 |
-| GPU | PDH 英文计数器 `\GPU Engine(*)\Utilization Percentage`（2s） | 百分比，计数器不可用时显示占位；点击打开任务管理器 |
-| 网速 `NET` | `GetIfTable2` 累计字节差分 / 实际间隔（1s） | `↓下载 ↑上传` 紧凑单位（B/K/M/G）；离线显示「离线」；点击打开 `ms-settings:network-status` |
-| 音量 `VOL` | Core Audio 默认播放端点 `IAudioEndpointVolume` | 百分比或 `MUTE`；点击切换静音；Provider 1s 刷新 |
-| 电池 `BAT` | `GetSystemPowerStatus`（2s） | 百分比；无电池时显示 `AC`；点击打开 `ms-settings:batterysaver` |
-| 输入法 `IME` | 前台线程键盘布局 `GetKeyboardLayout`（500ms） | 紧凑语言标签（`中` / `EN` / `あ` / `한` 等）；点击打开 `ms-settings:regionlanguage` |
-| 时钟 | 整分边界唤醒 | 点击展开日历弹层 |
+| CPU / MEM | 既有 Provider | 11px 弱标签 + 12px 强数值（`8%` / `8.92G`）；默认显示；点击打开 NeatPane 设置 |
+| 网速 `NET` | `GetIfTable2` 累计字节差分 / 实际间隔（1s） | `↑上传 ↓下载` 双数值（6px 间隔），默认显示；点击打开 NeatPane 设置 |
+| GPU | PDH 英文计数器 `\GPU Engine(*)\Utilization Percentage`（2s） | 默认隐藏；用户在设置开启后作为遥测单元显示；点击打开 NeatPane 设置 |
+| 电池 `BAT` | `GetSystemPowerStatus`（2s） | 默认隐藏；无电池显示 `AC`；用户开启后显示；点击打开 NeatPane 设置 |
+| 音量图标 | Core Audio 默认播放端点 `IAudioEndpointVolume` | 18×18 系统状态图标（静音切换图标）；点击直接切换静音；不跳转 Windows 设置 |
+| 网络图标 | 与 NET Provider 共用连接状态 | 18×18 系统状态图标（Wi‑Fi / 地球）；点击打开 NeatPane 设置 |
+| 输入法徽标 `IME` | 前台线程键盘布局 `GetKeyboardLayout`（500ms） | 22×18 徽标（`中` / `EN` / `あ` / `한`）；点击打开 NeatPane 设置 |
+| 托盘折叠 | 托盘入口图标 | 18×18 `⌃` 图标；点击打开 NeatPane 设置 |
+| 时钟 | 整分边界唤醒 | 右侧 12px SemiBold 时间 + 6px + 11px 日期；点击展开日历弹层 |
 
 中段媒体播放：SMTC Provider（`GlobalSystemMediaTransportControlsSessionManager`，1s）读取当前会话的播放状态、标题与歌手；当「播放媒体时中段优先显示」开启且会话处于播放/暂停时，中段显示 `▶ 标题 — 歌手` 或 `⏸ 标题 — 歌手`，否则回退到活动窗口标题。
 
@@ -669,3 +671,81 @@ crates/np-app/src/
 - 独立无激活置顶弹窗（`NeatPaneTopBarCalendar`），复用 `DesktopBackdropCompositor` 真实背景模糊与同一套 Light/Dark Token、DWM 材质属性。
 - 304×296 DIP（随 DPI 缩放），周一为首列，6 周网格，当天使用强调色圆角块高亮；`‹` / `›` 切换月份，点击标题回到当前月。
 - 打开 `TopBar` 时会随主题切换同步重绘；全屏让出、紧急隐藏、退出时自动隐藏/析构；在 tick 中通过 `GetAsyncKeyState` 检测外部点击并自动关闭。
+
+
+---
+
+## 8. 像素级成品规范（v2，当前实现）
+
+> 重构目标：消除「元素堆叠、挤成一团、发白贴纸感」，所有点击动作留在 NeatPane 内部完成，不再跳转 `ms-settings:*` 或 `taskmgr.exe`。
+
+### 8.1 精确几何与网格（逻辑 DIP，按显示器 DPI 缩放）
+
+| 区域 | 元素 | 尺寸 / 间距（DIP） |
+| --- | --- | --- |
+| 外框 | 顶栏 | `left=0, top=0, width=100% monitor_width, height=36`，圆角 0、外边距 0、无阴影/调试框 |
+| 外框 | 底边分割线 | 贴底 1 px 物理像素，颜色取 `divider_rgba` |
+| 外框 | 左右内边距 | 12 |
+| 左区 | 启动器按钮 | 24×24（内部图标 16×16），点击打开 NeatPane 设置 |
+| 左区 | 竖分隔线 | 1×14，左右各 8 |
+| 左区 | 固定应用图标 | 22×22（内部位图 16×16），间距 6，最多 5 个；超出显示 22×22 `⋯` 溢出按钮 |
+| 中区 | 单行日期时间 | 例 `Fri, Dec 18  22:13`，12.5px SemiBold，可用宽度不足时整体省略；左右各保留 ≥48 呼吸留白，禁止放窗口/媒体标题 |
+| 右区 | 硬件遥测组 | 默认 `CPU` / `MEM` / `NET`；`GPU` / `BAT` 默认隐藏，可在设置中开启；组内间距 12 |
+| 右区 | 遥测单元 | 11px 弱标签 + 4 间距 + 12px 强数值（`tabular`）；NET 为 `↑上传` + 6 间距 + `↓下载`；CPU/MEM/NET 固定宽度槽防止抖动 |
+| 右区 | 竖分隔线 | 1×14，左右各 10 |
+| 右区 | 系统状态组 | 间距 8：托盘折叠 18×18、音量 18×18、网络 18×18、输入法徽标 22×18（`中` / `EN`） |
+| 右区 | 竖分隔线 | 1×14，左右各 10 |
+| 右区 | 时间日期组 | 时间 12px SemiBold（36 槽）+ 6 + 日期 11px 次级色（32 槽），右对齐至 12 内边距 |
+
+所有数值经 `MulDiv(value, dpi.max(96), 96)` 换算为物理像素；在 125% DPI（120 DPI）下 36 DIP = 45 px，已由 AppBar 工作区 `rcWork.top = 45` 实测验证。
+
+### 8.2 材质与双主题 Token
+
+| Token | Light | Dark |
+| --- | --- | --- |
+| `surface_rgba` | `rgba(232,236,242,0.72)`（#E8ECF2 @72%） | `rgba(20,24,33,0.74)` |
+| 背景合成 | DWM Acrylic/Mica 属性 + `DesktopBackdropCompositor` 真实高斯模糊（24 DIP） | 同左 |
+| `hover_tint_rgba` | `rgba(15,23,42,0.06)`，圆角 4，140 ms | `rgba(255,255,255,0.08)`，圆角 4，140 ms |
+| `text_rgba` / `icon_rgba` | `#1E293B` | `#F1F5F9` |
+| `muted_rgba` | `rgba(30,41,59,0.52)` | `rgba(241,245,249,0.56)` |
+| `divider_rgba` | `rgba(15,23,42,0.10)` | `rgba(255,255,255,0.10)` |
+| 弹层材质 | `PopupMaterial::from_tokens` 同步顶栏 token 与 DWM 极性 | 同左 |
+
+主题联动：`AppsUseLightTheme` + 顶部壁纸条平均亮度（阈值 0.52）自动判定；支持 `system` / `light` / `dark` 手动锁定；`WM_SETTINGCHANGE` 立即重刷顶栏、分割线、文字极性与日历/菜单等关联弹层。
+
+### 8.3 点击行为（全部在 NeatPane 内完成）
+
+- 启动器 / `⋯` 溢出按钮 / 托盘折叠 / 网络图标 / 输入法徽标 / 遥测单元（CPU、MEM、GPU、BAT、NET）→ 打开 NeatPane 自己的设置窗口；**已移除** `ms-settings:network-status`、`ms-settings:batterysaver`、`ms-settings:regionlanguage` 与 `taskmgr.exe` 跳转。
+- 音量图标 → 直接切换系统默认输出静音（Core Audio `IAudioEndpointVolume::SetMute`），立即刷新图标。
+- 固定应用图标 → 通过 `ShellExecuteW` 启动快捷方式。
+- 时间日期组 → 展开/收起 NeatPane 自绘日历弹层。
+- 空白与中区留白 → `WM_NCHITTEST` 返回 `HTTRANSPARENT`，不吞桌面点击。
+
+### 8.4 核心代码索引
+
+- Token 与主题解析：`crates/np-app/src/top_bar/theme.rs`
+- 像素布局与溢出计算：`crates/np-app/src/top_bar/layout.rs`
+- AppBar 注册/释放：`crates/np-app/src/top_bar/appbar.rs`
+- `WM_NCHITTEST` / 点击分发 / 全屏让出 / 主题重刷：`crates/np-app/src/app/app_top_bar.rs`
+- 真实背景模糊：`crates/np-app/src/app/desktop_backdrop_compositor.rs`
+- 系统状态图标与徽标文本格式：`crates/np-app/src/top_bar/mod.rs`（`TopBarTextFormats`）
+
+### 8.5 AppBar / 命中测试 / 防护约束（保持）
+
+1. `AppBarRegistration::register` 使用 `SHAppBarMessage(ABM_NEW)`；`reserve_top` 依次 `ABM_QUERYPOS` / `ABM_SETPOS`，采用系统回填矩形，退出必须 `ABM_REMOVE`。
+2. 全屏独占、锁屏或系统飞出菜单激活时隐藏并退出 TopMost；恢复后重新置顶；异常退出通过 `data/NeatPane.topbar-recovery.json` 下次自检恢复原生任务栏。
+3. `WM_NCHITTEST` 仅对命中控件矩形（`layout.interactive_rects`）返回 `HTCLIENT`，其余 `HTTRANSPARENT`。
+
+### 8.6 设置页同步
+
+- 顶部状态栏卡片移除高度滑块与中段窗口/媒体标题开关；`heightDip` 规范化为固定 36。
+- 默认 `itemOrder = ["cpu","memory","network","volume","ime","clock"]`；GPU 与电池 Provider 默认关闭且不进入默认 `itemOrder`，用户主动开启后插入相应顺序并启用 Provider。
+- 旧配置迁移仅自动补齐 `network` / `volume` / `ime`，不再自动加入 GPU/电池。
+
+### 8.7 像素级验收项（5 条）
+
+1. **无重叠、无截断**：在 1920×1080@125% 与 100% 下，启动器、固定应用、中区文本、遥测组、系统状态、时间日期各组矩形互不相交；窄屏时中区整行省略而非挤压控件，数值固定槽不跳动。
+2. **36 px 贴边无圆角**：顶栏窗口物理高度 = `round(36 × DPI / 96)`（125% 为 45 px），左右贴屏边、无圆角、无外边距；底部仅 1 px 分割线贴底。
+3. **最大化不盖标题栏**：AppBar 注册后主屏工作区 `rcWork.top` 等于顶栏物理高度（45 px@125%），普通窗口最大化从分割线下方开始；退出后工作区恢复。
+4. **亮壁纸不发白**：亮壁纸 + 浅色系统时底色为 #E8ECF2 @72% 叠加真实模糊，可透出背景色块且非乳白挡板；暗色主题为 rgba(20,24,33,0.74)，文字/图标极性随主题同步。
+5. **点击不跳 Windows 设置 + 强杀可恢复**：点击遥测/系统状态/启动器只打开 NeatPane 设置或直接切换静音，日志与源码中无 `ms-settings:` / `taskmgr.exe` 跳转；强杀进程后工作区与任务栏恢复，重新启动时自检清理 AppBar/任务栏租约。

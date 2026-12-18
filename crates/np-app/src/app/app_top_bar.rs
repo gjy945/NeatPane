@@ -50,9 +50,7 @@ use crate::constants::{
     TOP_BAR_REFRESH_INTERVAL_MS, TOP_BAR_REFRESH_MESSAGE, TOP_BAR_TIMER_ID,
     TOP_BAR_WINDOW_CLASS_NAME,
 };
-use crate::telemetry::format::{
-    format_bytes_compact, format_percent, format_rate_compact, PLACEHOLDER,
-};
+use crate::telemetry::format::{format_percent, format_rate_compact, PLACEHOLDER};
 use crate::telemetry::hub::{TelemetryConfig, TelemetryHub, TelemetrySnapshot};
 use crate::top_bar::appbar::AppBarRegistration;
 use crate::top_bar::geometry::{dip_to_px, point_in_rect, query_target_monitor};
@@ -60,7 +58,7 @@ use crate::top_bar::calendar::{
     layout_calendar, month_cells, month_title, next_month, prev_month, CALENDAR_HEIGHT_DIP,
     CALENDAR_WIDTH_DIP, WEEKDAY_LABELS,
 };
-use crate::top_bar::layout::{layout_top_bar_with_apps, TopBarCellKind};
+use crate::top_bar::layout::{layout_top_bar, SystemIconKind, TopBarCellKind};
 use crate::top_bar::pinned::PinnedApp;
 use crate::top_bar::backdrop::apply_material_attributes;
 use crate::top_bar::settings::{
@@ -197,13 +195,7 @@ fn telemetry_config_from(providers: &TopBarProviders) -> TelemetryConfig {
     }
 }
 
-const PINNED_HOVER_BASE: usize = 1000;
-
 impl DesktopApp {
-    fn top_bar_center_enabled(&self) -> bool {
-        self.top_bar.settings.show_active_window || self.top_bar.settings.show_media_center
-    }
-
     fn top_bar_pinned_count(&self) -> usize {
         if self.top_bar.settings.show_pinned_apps {
             self.top_bar.pinned_apps.len()
@@ -626,19 +618,17 @@ impl DesktopApp {
         let width = dip_to_px(CALENDAR_WIDTH_DIP, dpi);
         let height = dip_to_px(CALENDAR_HEIGHT_DIP, dpi);
         let bar_rect = self.top_bar.window_rect;
-        let layout = layout_top_bar_with_apps(
+        let layout = layout_top_bar(
             self.top_bar.bar_client_rect,
             self.top_bar.dpi,
             &self.top_bar.settings.item_order,
-            self.top_bar_center_enabled(),
+            self.top_bar.settings.show_pinned_apps,
             self.top_bar_pinned_count(),
         );
         let clock_right = layout
-            .cells
-            .iter()
-            .find(|cell| cell.kind == TopBarCellKind::Clock)
-            .map(|cell| cell.rect.right)
-            .unwrap_or(self.top_bar.bar_client_rect.right - dip_to_px(10, self.top_bar.dpi));
+            .clock_rect
+            .map(|rect| rect.right)
+            .unwrap_or(self.top_bar.bar_client_rect.right - dip_to_px(12, self.top_bar.dpi));
         let mut anchor = POINT {
             x: clock_right,
             y: self.top_bar.bar_client_rect.bottom,
@@ -974,9 +964,7 @@ impl DesktopApp {
         let hotkey_changed = new.emergency_hotkey != old.emergency_hotkey;
         let providers_changed = new.providers != old.providers;
         let theme_changed = new.theme != old.theme;
-        let layout_changed = new.show_active_window != old.show_active_window
-            || new.show_media_center != old.show_media_center
-            || new.show_pinned_apps != old.show_pinned_apps
+        let layout_changed = new.show_pinned_apps != old.show_pinned_apps
             || new.item_order != old.item_order;
         self.top_bar.settings = new;
         if hotkey_changed {
@@ -1292,16 +1280,18 @@ impl DesktopApp {
     }
 
     fn refresh_top_bar_hit_rects(&mut self) {
-        let layout = layout_top_bar_with_apps(
+        let layout = layout_top_bar(
             self.top_bar.bar_client_rect,
             self.top_bar.dpi,
             &self.top_bar.settings.item_order,
-            self.top_bar_center_enabled(),
+            self.top_bar.settings.show_pinned_apps,
             self.top_bar_pinned_count(),
         );
-        self.top_bar.brand_rect = layout.brand_rect;
+        self.top_bar.brand_rect = layout.launcher_rect;
         self.top_bar.pinned_rects = layout.pinned_rects;
-        self.top_bar.cell_rects = layout.cells.iter().map(|cell| cell.rect).collect();
+        // Unified interactive rects (launcher, pinned, overflow, telemetry,
+        // system status icons, clock) used by NCHITTEST and hover mapping.
+        self.top_bar.cell_rects = layout.interactive_rects;
     }
 
     /// Registers/updates the AppBar reservation and moves the window to the
@@ -1628,43 +1618,27 @@ impl DesktopApp {
             a: 0.0,
         };
 
-        // Full-width square tint over the blurred backdrop. When the native
-        // backdrop is unavailable fall back to a denser tint so text stays
-        // readable on any wallpaper.
+        // Full-width square tint (zero radius) over the composition blur.
         let mut surface = tokens.surface_rgba;
         if !self.top_bar.backdrop.is_available() {
-            let boost = if tokens.light { 0.34 } else { 0.24 };
+            let boost = if tokens.light { 0.24 } else { 0.18 };
             surface[3] = (surface[3] + boost).min(0.96);
         }
-        self.draw_d2d_rounded_rectangle_stroke_impl(
-            target,
-            bar,
-            0.0,
-            color(surface, 1.0),
-            transparent,
-            0.0,
-        );
-        // 1 px bottom divider separating the bar from the windows below.
+        self.draw_d2d_filled_rectangle(target, bar, color(surface, 1.0), transparent);
+        // 1 px bottom divider flush with the bar's bottom edge.
         let divider = RECT {
             left: bar.left,
             top: (bar.bottom - 1).max(bar.top),
             right: bar.right,
             bottom: bar.bottom,
         };
-        self.draw_d2d_rounded_rectangle_stroke_impl(
-            target,
-            divider,
-            0.0,
-            color(tokens.divider_rgba, 1.0),
-            transparent,
-            0.0,
-        );
+        self.draw_d2d_filled_rectangle(target, divider, color(tokens.divider_rgba, 1.0), transparent);
 
-        let layout = layout_top_bar_with_apps(
+        let layout = layout_top_bar(
             bar,
             dpi,
             &self.top_bar.settings.item_order,
-            self.top_bar_center_enabled(),
+            self.top_bar.settings.show_pinned_apps,
             self.top_bar_pinned_count(),
         );
         let Some(formats) = self.top_bar.formats.as_ref() else {
@@ -1676,42 +1650,30 @@ impl DesktopApp {
             .as_ref()
             .map(TelemetryHub::snapshot)
             .unwrap_or_default();
+
         let cpu_text = snapshot
             .cpu
             .map(|sample| format_percent(sample.usage_percent))
             .unwrap_or_else(|| PLACEHOLDER.to_owned());
         let memory_text = snapshot
             .memory
-            .map(|sample| format_bytes_compact(sample.used_bytes))
+            .map(|sample| format_memory_compact_bytes(sample.used_bytes))
             .unwrap_or_else(|| PLACEHOLDER.to_owned());
         let gpu_text = snapshot
             .gpu
             .map(|sample| format_percent(sample.usage_percent))
             .unwrap_or_else(|| PLACEHOLDER.to_owned());
-        let network_text = snapshot
-            .network
-            .map(|sample| {
-                if sample.connected {
-                    format!(
-                        "↓{} ↑{}",
-                        format_rate_compact(sample.download_bytes_per_sec),
-                        format_rate_compact(sample.upload_bytes_per_sec)
-                    )
-                } else {
-                    "离线".to_owned()
-                }
-            })
-            .unwrap_or_else(|| PLACEHOLDER.to_owned());
-        let volume_text = snapshot
-            .volume
-            .map(|sample| {
-                if sample.muted {
-                    "MUTE".to_owned()
-                } else {
-                    format_percent(sample.volume * 100.0)
-                }
-            })
-            .unwrap_or_else(|| PLACEHOLDER.to_owned());
+        let (network_up_text, network_down_text) = match snapshot.network.as_ref() {
+            Some(sample) if sample.connected => (
+                format!("↑{}", format_rate_compact(sample.upload_bytes_per_sec)),
+                format!("↓{}", format_rate_compact(sample.download_bytes_per_sec)),
+            ),
+            Some(_) => ("↑—".to_owned(), "↓—".to_owned()),
+            None => (
+                format!("↑{PLACEHOLDER}"),
+                format!("↓{PLACEHOLDER}"),
+            ),
+        };
         let battery_text = snapshot
             .battery
             .map(|sample| {
@@ -1727,60 +1689,66 @@ impl DesktopApp {
             .as_ref()
             .map(|sample| sample.label.clone())
             .unwrap_or_else(|| PLACEHOLDER.to_owned());
-        let (time_text, date_text) = match snapshot.clock.as_ref() {
-            Some(clock) => (clock.time_text.clone(), clock.date_text.clone()),
-            None => (PLACEHOLDER.to_owned(), PLACEHOLDER.to_owned()),
+        let (time_text, date_text, center_text) = match snapshot.clock.as_ref() {
+            Some(clock) => (
+                clock.time_text.clone(),
+                clock.date_text.clone(),
+                clock.center_text.clone(),
+            ),
+            None => (
+                PLACEHOLDER.to_owned(),
+                PLACEHOLDER.to_owned(),
+                String::new(),
+            ),
         };
+
         let cpu_placeholder = snapshot.cpu.is_none();
         let memory_placeholder = snapshot.memory.is_none();
         let gpu_placeholder = snapshot.gpu.is_none();
         let network_placeholder = snapshot.network.is_none();
-        let volume_placeholder = snapshot.volume.is_none();
         let battery_placeholder = snapshot.battery.is_none();
-        let ime_placeholder = snapshot.ime.is_none();
         let clock_placeholder = snapshot.clock.is_none();
 
-        // Hover micro-tint behind the active cell or pinned app.
+        let text_color = color(tokens.text_rgba, 1.0);
+        let muted_color = color(tokens.muted_rgba, 1.0);
+        let icon_color = color(tokens.icon_rgba, 0.92);
+
+        // Hover micro-tint: 4 DIP radius, 140 ms fade, no outline.
         if let Some(hover_index) = self.top_bar.hover_cell {
             if self.top_bar.hover_progress > 0.01 {
-                let hover_rect = if hover_index >= PINNED_HOVER_BASE {
-                    layout.pinned_rects.get(hover_index - PINNED_HOVER_BASE).copied()
-                } else {
-                    layout.cells.get(hover_index).map(|cell| cell.rect)
-                };
-                if let Some(rect) = hover_rect {
+                if let Some(rect) = self.top_bar.cell_rects.get(hover_index).copied() {
                     let progress = self.top_bar.hover_progress;
                     self.draw_d2d_rounded_rectangle_stroke_impl(
                         target,
                         rect,
                         dip_to_px(4, dpi) as f32,
                         color(tokens.hover_tint_rgba, progress),
-                        color(tokens.hover_stroke_rgba, progress),
-                        1.0,
+                        transparent,
+                        0.0,
                     );
                 }
             }
         }
 
-        // Brand mark + wordmark (launcher entry).
-        let mark = layout.brand_mark_rect;
+        // Left: 24x24 launcher button with a 16x16 icon (opens NeatPane settings).
+        let launch_icon = layout.launcher_icon_rect;
         self.draw_d2d_rounded_rectangle_stroke_impl(
             target,
-            mark,
-            dip_to_px(5, dpi) as f32,
-            color(tokens.accent_rgba, 1.0),
+            launch_icon,
+            dip_to_px(4, dpi) as f32,
+            color(tokens.accent_rgba, 0.96),
             transparent,
             0.0,
         );
         let dot = dip_to_px(3, dpi).max(2);
         let gap = dip_to_px(2, dpi).max(1);
-        let center_x = mark.left + (mark.right - mark.left - (dot * 2 + gap)) / 2;
-        let center_y = mark.top + (mark.bottom - mark.top - (dot * 2 + gap)) / 2;
+        let center_x = launch_icon.left + (launch_icon.right - launch_icon.left - (dot * 2 + gap)) / 2;
+        let center_y = launch_icon.top + (launch_icon.bottom - launch_icon.top - (dot * 2 + gap)) / 2;
         let dot_color = D2D1_COLOR_F {
             r: 0.98,
             g: 0.99,
             b: 1.0,
-            a: 0.95,
+            a: 0.96,
         };
         for row in 0..2 {
             for col in 0..2 {
@@ -1801,18 +1769,16 @@ impl DesktopApp {
                 );
             }
         }
-        self.draw_d2d_text_ellipsis(
+
+        // Left: 1x14 vertical divider (8 DIP gaps each side).
+        self.draw_d2d_filled_rectangle(
             target,
-            "NeatPane",
-            layout.brand_text_rect,
-            Some(&formats.brand),
-            color(tokens.brand_text_rgba, 1.0),
-            DWRITE_TEXT_ALIGNMENT_LEADING,
-            DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-            false,
+            layout.left_divider_rect,
+            color(tokens.divider_rgba, 1.0),
+            transparent,
         );
 
-        // Left pinned application strip (taskbar pinned shortcuts).
+        // Left: pinned app icons 22x22 with 16 DIP bitmaps.
         let icon_size = dip_to_px(16, dpi).max(8);
         for (index, rect) in layout.pinned_rects.iter().enumerate() {
             let Some(app) = self.top_bar.pinned_apps.get(index) else {
@@ -1840,273 +1806,178 @@ impl DesktopApp {
                 );
             }
         }
+        if let Some(overflow) = layout.overflow_rect {
+            self.draw_d2d_text_ellipsis(
+                target,
+                "⋯",
+                overflow,
+                Some(&formats.value),
+                icon_color,
+                DWRITE_TEXT_ALIGNMENT_CENTER,
+                DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                false,
+            );
+        }
 
-        // Center: playing media title takes priority, then active window title.
-        if let Some(title_rect) = layout.title_rect {
-            let media_center = if self.top_bar.settings.show_media_center {
-                snapshot
-                    .media
-                    .as_ref()
-                    .filter(|media| {
-                        media.has_session
-                            && !media.title.is_empty()
-                            && (media.playing || media.paused)
-                    })
-                    .map(|media| {
-                        let icon = if media.playing { "▶" } else { "⏸" };
-                        if media.artist.is_empty() {
-                            format!("{icon}  {}", media.title)
-                        } else {
-                            format!("{icon}  {} — {}", media.title, media.artist)
-                        }
-                    })
-            } else {
-                None
-            };
-            if let Some(text) = media_center {
+        // Center: single-line weekday/date/time only (no window/media title).
+        if let Some(center_rect) = layout.center_text_rect {
+            if !center_text.is_empty() {
                 self.draw_d2d_text_ellipsis(
                     target,
-                    &text,
-                    title_rect,
-                    Some(&formats.title),
-                    color(tokens.muted_rgba, 0.92),
+                    &center_text,
+                    center_rect,
+                    Some(&formats.center),
+                    color(tokens.text_rgba, 0.88),
                     DWRITE_TEXT_ALIGNMENT_CENTER,
                     DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-                    true,
+                    false,
                 );
-            } else if self.top_bar.settings.show_active_window {
-                if let Some(active) = snapshot.active_window.as_ref() {
-                    if !active.title.is_empty() {
-                        self.draw_d2d_text_ellipsis(
-                            target,
-                            &active.title,
-                            title_rect,
-                            Some(&formats.title),
-                            color(tokens.muted_rgba, 0.82),
-                            DWRITE_TEXT_ALIGNMENT_CENTER,
-                            DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-                            true,
-                        );
-                    }
-                }
             }
         }
 
-        // Right: telemetry micro-group with weak labels and strong values.
-        let text_color = color(tokens.text_rgba, 1.0);
-        let muted_color = color(tokens.muted_rgba, 1.0);
+        // Right: hardware telemetry cells (11 px weak label + 4 px + 12 px value).
         for cell in &layout.cells {
-            match cell.kind {
-                TopBarCellKind::Cpu => {
+            let (label, value, placeholder) = match cell.kind {
+                TopBarCellKind::Cpu => ("CPU", cpu_text.as_str(), cpu_placeholder),
+                TopBarCellKind::Memory => ("MEM", memory_text.as_str(), memory_placeholder),
+                TopBarCellKind::Gpu => ("GPU", gpu_text.as_str(), gpu_placeholder),
+                TopBarCellKind::Battery => ("BAT", battery_text.as_str(), battery_placeholder),
+                TopBarCellKind::Network => ("NET", network_up_text.as_str(), network_placeholder),
+            };
+            self.draw_d2d_text_ellipsis(
+                target,
+                label,
+                cell.label_rect,
+                Some(&formats.label),
+                muted_color,
+                DWRITE_TEXT_ALIGNMENT_LEADING,
+                DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                false,
+            );
+            let value_color = if placeholder { muted_color } else { text_color };
+            self.draw_d2d_text_ellipsis(
+                target,
+                value,
+                cell.value_rect,
+                Some(&formats.value),
+                value_color,
+                DWRITE_TEXT_ALIGNMENT_LEADING,
+                DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                false,
+            );
+            if cell.kind == TopBarCellKind::Network {
+                self.draw_d2d_text_ellipsis(
+                    target,
+                    &network_down_text,
+                    cell.value_rect2,
+                    Some(&formats.value),
+                    value_color,
+                    DWRITE_TEXT_ALIGNMENT_LEADING,
+                    DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                    false,
+                );
+            }
+        }
+
+        // Right: divider between telemetry and system status (1x14, 10 DIP gaps).
+        if let Some(divider) = layout.divider_after_telemetry {
+            self.draw_d2d_filled_rectangle(target, divider, color(tokens.divider_rgba, 1.0), transparent);
+        }
+
+        // Right: system status group (tray / volume / network 18x18, IME 22x18).
+        let volume_muted = snapshot.volume.map(|sample| sample.muted).unwrap_or(false);
+        let network_connected = snapshot.network.map(|sample| sample.connected).unwrap_or(true);
+        for icon in &layout.system_icons {
+            match icon.kind {
+                SystemIconKind::Tray => {
                     self.draw_d2d_text_ellipsis(
                         target,
-                        "CPU",
-                        cell.label_rect,
-                        Some(&formats.label),
-                        muted_color,
-                        DWRITE_TEXT_ALIGNMENT_LEADING,
-                        DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-                        false,
-                    );
-                    self.draw_d2d_text_ellipsis(
-                        target,
-                        &cpu_text,
-                        cell.value_rect,
-                        Some(&formats.value),
-                        if cpu_placeholder {
-                            muted_color
-                        } else {
-                            text_color
-                        },
-                        DWRITE_TEXT_ALIGNMENT_TRAILING,
-                        DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-                        false,
-                    );
-                }
-                TopBarCellKind::Memory => {
-                    self.draw_d2d_text_ellipsis(
-                        target,
-                        "MEM",
-                        cell.label_rect,
-                        Some(&formats.label),
-                        muted_color,
-                        DWRITE_TEXT_ALIGNMENT_LEADING,
-                        DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-                        false,
-                    );
-                    self.draw_d2d_text_ellipsis(
-                        target,
-                        &memory_text,
-                        cell.value_rect,
-                        Some(&formats.value),
-                        if memory_placeholder {
-                            muted_color
-                        } else {
-                            text_color
-                        },
-                        DWRITE_TEXT_ALIGNMENT_TRAILING,
-                        DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-                        false,
-                    );
-                }
-                TopBarCellKind::Gpu => {
-                    self.draw_d2d_text_ellipsis(
-                        target,
-                        "GPU",
-                        cell.label_rect,
-                        Some(&formats.label),
-                        muted_color,
-                        DWRITE_TEXT_ALIGNMENT_LEADING,
-                        DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-                        false,
-                    );
-                    self.draw_d2d_text_ellipsis(
-                        target,
-                        &gpu_text,
-                        cell.value_rect,
-                        Some(&formats.value),
-                        if gpu_placeholder {
-                            muted_color
-                        } else {
-                            text_color
-                        },
-                        DWRITE_TEXT_ALIGNMENT_TRAILING,
+                        "\u{E70E}",
+                        icon.rect,
+                        Some(&formats.glyph),
+                        icon_color,
+                        DWRITE_TEXT_ALIGNMENT_CENTER,
                         DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
                         false,
                     );
                 }
-                TopBarCellKind::Network => {
+                SystemIconKind::Volume => {
+                    let glyph = if volume_muted { "\u{E74F}" } else { "\u{E767}" };
                     self.draw_d2d_text_ellipsis(
                         target,
-                        "NET",
-                        cell.label_rect,
-                        Some(&formats.label),
-                        muted_color,
-                        DWRITE_TEXT_ALIGNMENT_LEADING,
-                        DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-                        false,
-                    );
-                    self.draw_d2d_text_ellipsis(
-                        target,
-                        &network_text,
-                        cell.value_rect,
-                        Some(&formats.value),
-                        if network_placeholder {
-                            muted_color
-                        } else {
-                            text_color
-                        },
-                        DWRITE_TEXT_ALIGNMENT_TRAILING,
+                        glyph,
+                        icon.rect,
+                        Some(&formats.glyph),
+                        icon_color,
+                        DWRITE_TEXT_ALIGNMENT_CENTER,
                         DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
                         false,
                     );
                 }
-                TopBarCellKind::Volume => {
+                SystemIconKind::Network => {
+                    let glyph = if network_connected { "\u{E701}" } else { "\u{E774}" };
                     self.draw_d2d_text_ellipsis(
                         target,
-                        "VOL",
-                        cell.label_rect,
-                        Some(&formats.label),
-                        muted_color,
-                        DWRITE_TEXT_ALIGNMENT_LEADING,
-                        DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-                        false,
-                    );
-                    self.draw_d2d_text_ellipsis(
-                        target,
-                        &volume_text,
-                        cell.value_rect,
-                        Some(&formats.value),
-                        if volume_placeholder {
-                            muted_color
-                        } else {
-                            text_color
-                        },
-                        DWRITE_TEXT_ALIGNMENT_TRAILING,
+                        glyph,
+                        icon.rect,
+                        Some(&formats.glyph),
+                        icon_color,
+                        DWRITE_TEXT_ALIGNMENT_CENTER,
                         DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
                         false,
                     );
                 }
-                TopBarCellKind::Battery => {
-                    self.draw_d2d_text_ellipsis(
+                SystemIconKind::Ime => {
+                    self.draw_d2d_rounded_rectangle_stroke_impl(
                         target,
-                        "BAT",
-                        cell.label_rect,
-                        Some(&formats.label),
-                        muted_color,
-                        DWRITE_TEXT_ALIGNMENT_LEADING,
-                        DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-                        false,
-                    );
-                    self.draw_d2d_text_ellipsis(
-                        target,
-                        &battery_text,
-                        cell.value_rect,
-                        Some(&formats.value),
-                        if battery_placeholder {
-                            muted_color
-                        } else {
-                            text_color
-                        },
-                        DWRITE_TEXT_ALIGNMENT_TRAILING,
-                        DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-                        false,
-                    );
-                }
-                TopBarCellKind::Ime => {
-                    self.draw_d2d_text_ellipsis(
-                        target,
-                        "IME",
-                        cell.label_rect,
-                        Some(&formats.label),
-                        muted_color,
-                        DWRITE_TEXT_ALIGNMENT_LEADING,
-                        DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-                        false,
+                        icon.rect,
+                        dip_to_px(4, dpi) as f32,
+                        color(tokens.hover_tint_rgba, 0.85),
+                        transparent,
+                        0.0,
                     );
                     self.draw_d2d_text_ellipsis(
                         target,
                         &ime_text,
-                        cell.value_rect,
-                        Some(&formats.value),
-                        if ime_placeholder {
-                            muted_color
-                        } else {
-                            text_color
-                        },
-                        DWRITE_TEXT_ALIGNMENT_TRAILING,
-                        DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-                        false,
-                    );
-                }
-                TopBarCellKind::Clock => {
-                    let value_color = if clock_placeholder {
-                        muted_color
-                    } else {
-                        text_color
-                    };
-                    self.draw_d2d_text_ellipsis(
-                        target,
-                        &time_text,
-                        cell.value_rect,
-                        Some(&formats.time),
-                        value_color,
-                        DWRITE_TEXT_ALIGNMENT_TRAILING,
-                        DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-                        false,
-                    );
-                    self.draw_d2d_text_ellipsis(
-                        target,
-                        &date_text,
-                        cell.sub_rect,
-                        Some(&formats.date),
-                        muted_color,
-                        DWRITE_TEXT_ALIGNMENT_TRAILING,
+                        icon.rect,
+                        Some(&formats.ime_badge),
+                        text_color,
+                        DWRITE_TEXT_ALIGNMENT_CENTER,
                         DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
                         false,
                     );
                 }
             }
+        }
+
+        // Right: divider before the clock group (1x14, 10 DIP gaps).
+        if let Some(divider) = layout.divider_after_status {
+            self.draw_d2d_filled_rectangle(target, divider, color(tokens.divider_rgba, 1.0), transparent);
+        }
+
+        // Right: clock group — 12 px SemiBold time, 6 DIP gap, 11 px date.
+        if layout.clock_rect.is_some() {
+            let value_color = if clock_placeholder { muted_color } else { text_color };
+            self.draw_d2d_text_ellipsis(
+                target,
+                &time_text,
+                layout.clock_time_rect,
+                Some(&formats.time),
+                value_color,
+                DWRITE_TEXT_ALIGNMENT_TRAILING,
+                DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                false,
+            );
+            self.draw_d2d_text_ellipsis(
+                target,
+                &date_text,
+                layout.clock_date_rect,
+                Some(&formats.date),
+                muted_color,
+                DWRITE_TEXT_ALIGNMENT_TRAILING,
+                DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                false,
+            );
         }
     }
 
@@ -2137,11 +2008,7 @@ impl DesktopApp {
             .as_ref()
             .map(TelemetryHub::snapshot)
             .unwrap_or_default();
-        let signature = top_bar_signature(
-            &snapshot,
-            self.top_bar.tokens.light,
-            self.top_bar_center_enabled(),
-        );
+        let signature = top_bar_signature(&snapshot, self.top_bar.tokens.light);
         if signature != self.top_bar.last_signature {
             self.top_bar.last_signature = signature;
             dirty = true;
@@ -2417,14 +2284,7 @@ impl DesktopApp {
                     .top_bar
                     .cell_rects
                     .iter()
-                    .position(|rect| point_in_rect(rect, point))
-                    .or_else(|| {
-                        self.top_bar
-                            .pinned_rects
-                            .iter()
-                            .position(|rect| point_in_rect(rect, point))
-                            .map(|index| PINNED_HOVER_BASE + index)
-                    });
+                    .position(|rect| point_in_rect(rect, point));
                 self.top_bar_set_hover(hovered);
                 LRESULT(0)
             }
@@ -2434,8 +2294,14 @@ impl DesktopApp {
             }
             WM_LBUTTONUP => {
                 let point = client_point_from_lparam(lparam);
-                if let Some(index) = self
-                    .top_bar
+                let layout = layout_top_bar(
+                    self.top_bar.bar_client_rect,
+                    self.top_bar.dpi,
+                    &self.top_bar.settings.item_order,
+                    self.top_bar.settings.show_pinned_apps,
+                    self.top_bar_pinned_count(),
+                );
+                if let Some(index) = layout
                     .pinned_rects
                     .iter()
                     .position(|rect| point_in_rect(rect, point))
@@ -2447,70 +2313,69 @@ impl DesktopApp {
                     }
                     return LRESULT(0);
                 }
-                if point_in_rect(&self.top_bar.brand_rect, point) {
-                    // Left entry opens NeatPane's own surface (settings).
+                if layout
+                    .overflow_rect
+                    .is_some_and(|rect| point_in_rect(&rect, point))
+                    || point_in_rect(&layout.launcher_rect, point)
+                {
                     self.top_bar_calendar_hide();
                     self.show_settings_window();
-                } else {
-                    let layout = layout_top_bar_with_apps(
-                        self.top_bar.bar_client_rect,
-                        self.top_bar.dpi,
-                        &self.top_bar.settings.item_order,
-                        self.top_bar_center_enabled(),
-                        self.top_bar_pinned_count(),
-                    );
-                    if let Some(cell) =
-                        layout.cells.iter().find(|cell| point_in_rect(&cell.rect, point))
-                    {
-                        if cell.kind != TopBarCellKind::Clock {
+                    return LRESULT(0);
+                }
+                if let Some(icon) = layout
+                    .system_icons
+                    .iter()
+                    .find(|icon| point_in_rect(&icon.rect, point))
+                {
+                    match icon.kind {
+                        SystemIconKind::Volume => {
                             self.top_bar_calendar_hide();
-                        }
-                        match cell.kind {
-                            TopBarCellKind::Clock => self.top_bar_calendar_toggle(),
-                            TopBarCellKind::Volume => {
-                                match crate::telemetry::providers::volume::toggle_default_mute() {
-                                    Ok(muted) => {
-                                        self.top_bar.last_signature.clear();
-                                        self.top_bar_invalidate();
-                                        write_diagnostic_log_entry(
-                                            &format!(
-                                                "TopBar mute toggled -> {}",
-                                                if muted { "muted" } else { "unmuted" }
-                                            ),
-                                            DiagnosticLogLevel::Info,
-                                        );
-                                    }
-                                    Err(error) => {
-                                        write_diagnostic_log_entry(
-                                            &format!("TopBar mute toggle failed: {error}"),
-                                            DiagnosticLogLevel::Warning,
-                                        );
-                                    }
+                            // Direct in-bar control: single click toggles mute.
+                            match crate::telemetry::providers::volume::toggle_default_mute() {
+                                Ok(muted) => {
+                                    self.top_bar.last_signature.clear();
+                                    self.top_bar_invalidate();
+                                    write_diagnostic_log_entry(
+                                        &format!(
+                                            "TopBar mute toggled -> {}",
+                                            if muted { "muted" } else { "unmuted" }
+                                        ),
+                                        DiagnosticLogLevel::Info,
+                                    );
+                                }
+                                Err(error) => {
+                                    write_diagnostic_log_entry(
+                                        &format!("TopBar mute toggle failed: {error}"),
+                                        DiagnosticLogLevel::Warning,
+                                    );
                                 }
                             }
-                            TopBarCellKind::Cpu | TopBarCellKind::Memory | TopBarCellKind::Gpu => {
-                                let _ = std::process::Command::new("taskmgr.exe").spawn();
-                            }
-                            TopBarCellKind::Network => {
-                                let _ = crate::shell_launch::open_shell_path(
-                                    hwnd,
-                                    "ms-settings:network-status",
-                                );
-                            }
-                            TopBarCellKind::Battery => {
-                                let _ = crate::shell_launch::open_shell_path(
-                                    hwnd,
-                                    "ms-settings:batterysaver",
-                                );
-                            }
-                            TopBarCellKind::Ime => {
-                                let _ = crate::shell_launch::open_shell_path(
-                                    hwnd,
-                                    "ms-settings:regionlanguage",
-                                );
-                            }
+                        }
+                        SystemIconKind::Tray | SystemIconKind::Network | SystemIconKind::Ime => {
+                            // NeatPane's own settings, never Windows Settings.
+                            self.top_bar_calendar_hide();
+                            self.show_settings_window();
                         }
                     }
+                    return LRESULT(0);
+                }
+                if layout
+                    .cells
+                    .iter()
+                    .any(|cell| point_in_rect(&cell.rect, point))
+                {
+                    // Telemetry cells open NeatPane's own settings instead of
+                    // jumping to taskmgr.exe or ms-settings pages.
+                    self.top_bar_calendar_hide();
+                    self.show_settings_window();
+                    return LRESULT(0);
+                }
+                if layout
+                    .clock_rect
+                    .is_some_and(|rect| point_in_rect(&rect, point))
+                {
+                    self.top_bar_calendar_toggle();
+                    return LRESULT(0);
                 }
                 LRESULT(0)
             }
@@ -2540,31 +2405,31 @@ impl DesktopApp {
     }
 }
 
-fn top_bar_signature(snapshot: &TelemetrySnapshot, light: bool, show_title: bool) -> String {
+fn top_bar_signature(snapshot: &TelemetrySnapshot, light: bool) -> String {
     let cpu = snapshot
         .cpu
         .map(|sample| format_percent(sample.usage_percent))
         .unwrap_or_else(|| PLACEHOLDER.to_owned());
     let memory = snapshot
         .memory
-        .map(|sample| format_bytes_compact(sample.used_bytes))
+        .map(|sample| format_memory_compact_bytes(sample.used_bytes))
         .unwrap_or_else(|| PLACEHOLDER.to_owned());
     let gpu = snapshot
         .gpu
-        .map(|sample| format!("{:.1}", sample.usage_percent))
+        .map(|sample| format_percent(sample.usage_percent))
         .unwrap_or_default();
     let network = snapshot
         .network
         .map(|sample| {
             format!(
-                "{}/{}",
-                sample.download_bytes_per_sec, sample.upload_bytes_per_sec
+                "{}|{}|{}",
+                sample.connected, sample.upload_bytes_per_sec, sample.download_bytes_per_sec
             )
         })
         .unwrap_or_default();
     let volume = snapshot
         .volume
-        .map(|sample| format!("{:.2}/{}", sample.volume, sample.muted))
+        .map(|sample| format!("{}", sample.muted))
         .unwrap_or_default();
     let battery = snapshot
         .battery
@@ -2575,25 +2440,25 @@ fn top_bar_signature(snapshot: &TelemetrySnapshot, light: bool, show_title: bool
         .as_ref()
         .map(|sample| sample.label.clone())
         .unwrap_or_default();
-    let media = snapshot
-        .media
-        .as_ref()
-        .map(|sample| format!("{}|{}|{}", sample.title, sample.artist, sample.playing))
-        .unwrap_or_default();
-    let (time, date) = match snapshot.clock.as_ref() {
-        Some(clock) => (clock.time_text.as_str(), clock.date_text.as_str()),
-        None => (PLACEHOLDER, PLACEHOLDER),
+    let (time, date, center) = match snapshot.clock.as_ref() {
+        Some(clock) => (
+            clock.time_text.as_str(),
+            clock.date_text.as_str(),
+            clock.center_text.as_str(),
+        ),
+        None => (PLACEHOLDER, PLACEHOLDER, ""),
     };
-    let title = if show_title {
-        snapshot
-            .active_window
-            .as_ref()
-            .map(|window| window.title.as_str())
-            .unwrap_or("")
+    format!("{cpu}|{memory}|{gpu}|{network}|{volume}|{battery}|{ime}|{time}|{date}|{center}|{light}")
+}
+
+/// Compact memory label for the bar value slot, e.g. `8.92G`.
+fn format_memory_compact_bytes(bytes: u64) -> String {
+    const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+    const MIB: f64 = 1024.0 * 1024.0;
+    let value = bytes as f64;
+    if value >= GIB {
+        format!("{:.2}G", value / GIB)
     } else {
-        ""
-    };
-    format!(
-        "{cpu}|{memory}|{gpu}|{network}|{volume}|{battery}|{ime}|{media}|{time}|{date}|{title}|{light}"
-    )
+        format!("{:.0}M", value / MIB)
+    }
 }

@@ -301,8 +301,9 @@ fn build_general(
         let height = topbar
             .find("heightDip")
             .map(|v| v.number)
-            .unwrap_or(32.0)
-            .clamp(28.0, 34.0) as f32;
+            .unwrap_or(36.0)
+            .clamp(36.0, 36.0) as f32;
+        let _ = height;
         let theme_index = match tstr("theme").as_str() {
             "system" => 1.0,
             "light" => 2.0,
@@ -327,16 +328,6 @@ fn build_general(
                 theme_index,
                 &["自动（壁纸 + 系统）", "跟随系统", "浅色", "深色"],
             ),
-            slider_with_reset(
-                "topbar.height",
-                "顶栏高度",
-                height,
-                28.0,
-                34.0,
-                1.0,
-                &format!("{height:.0} DIP"),
-                "topbar.reset.height",
-            ),
             select(
                 "topbar.monitor",
                 "显示屏幕",
@@ -350,28 +341,18 @@ fn build_general(
                 &["仅预留工作区", "接管（自动隐藏原生任务栏）", "恢复默认（关闭顶栏）"],
             ),
             switch(
-                "topbar.showActiveWindow",
-                "中段显示当前窗口标题",
-                tbool("showActiveWindow"),
-            ),
-            switch(
                 "topbar.showPinnedApps",
                 "左侧显示固定到任务栏的应用",
                 tbool("showPinnedApps"),
             ),
-            switch(
-                "topbar.showMediaCenter",
-                "播放媒体时中段优先显示歌曲/视频标题",
-                tbool("showMediaCenter"),
-            ),
-            switch("topbar.itemCpu", "显示 CPU 占用", item_on("cpu")),
-            switch("topbar.itemMemory", "显示内存占用", item_on("memory")),
-            switch("topbar.itemGpu", "显示 GPU 占用", item_on("gpu")),
-            switch("topbar.itemNetwork", "显示网速", item_on("network")),
-            switch("topbar.itemVolume", "显示音量（点击静音）", item_on("volume")),
-            switch("topbar.itemBattery", "显示电池/电源（点击电源设置）", item_on("battery")),
-            switch("topbar.itemIme", "显示输入法语言（点击语言设置）", item_on("ime")),
-            switch("topbar.itemClock", "显示时间日期（点击日历）", item_on("clock")),
+            switch("topbar.itemCpu", "硬件遥测：CPU 占用", item_on("cpu")),
+            switch("topbar.itemMemory", "硬件遥测：内存占用", item_on("memory")),
+            switch("topbar.itemNetwork", "硬件遥测：网速（↑上传 ↓下载）", item_on("network")),
+            switch("topbar.itemGpu", "硬件遥测：GPU 占用（默认隐藏）", item_on("gpu")),
+            switch("topbar.itemBattery", "硬件遥测：电池/电源（默认隐藏）", item_on("battery")),
+            switch("topbar.itemVolume", "系统状态：音量图标（点击静音）", item_on("volume")),
+            switch("topbar.itemIme", "系统状态：输入法徽标", item_on("ime")),
+            switch("topbar.itemClock", "右侧时间日期（点击展开日历）", item_on("clock")),
             switch(
                 "topbar.emergencyHotkey",
                 "启用紧急隐藏快捷键",
@@ -1620,7 +1601,7 @@ pub(crate) fn handle_item_click(ui: &MainWindow, ctx: &Rc<UiContext>, id: &str) 
             write_group(ui, ctx, "dock", "{\"thicknessScale\":1}", true)
         }
         "topbar.reset.height" => {
-            write_group(ui, ctx, "topbar", "{\"heightDip\":32}", true)
+            write_group(ui, ctx, "topbar", "{\"heightDip\":36}", true)
         }
         "about.open.github" => open_url(ui, ctx, "https://github.com/gjy945/"),
         "about.open.releases" => {
