@@ -14,6 +14,9 @@ pub const MONITOR_PRIMARY: &str = "primary";
 pub const MONITOR_ACTIVE_WINDOW: &str = "activeWindow";
 pub const MONITOR_CURSOR: &str = "cursor";
 pub const THEME_FOLLOW_PERSONALIZATION: &str = "followPersonalization";
+pub const THEME_AUTO: &str = "auto";
+/// Legacy value from the first MVP; mapped to `auto` during normalize.
+
 pub const THEME_SYSTEM: &str = "system";
 pub const THEME_LIGHT: &str = "light";
 pub const THEME_DARK: &str = "dark";
@@ -93,13 +96,13 @@ impl Default for TopBarSettings {
     fn default() -> Self {
         Self {
             enabled: false,
-            height_dip: 36,
+            height_dip: 32,
             monitor: MONITOR_PRIMARY.to_owned(),
             taskbar_mode: TASKBAR_MODE_RESERVE.to_owned(),
             item_order: VALID_ITEMS.iter().map(|item| (*item).to_owned()).collect(),
             show_active_window: true,
             emergency_hotkey: true,
-            theme: THEME_FOLLOW_PERSONALIZATION.to_owned(),
+            theme: THEME_AUTO.to_owned(),
             providers: TopBarProviders::default(),
         }
     }
@@ -221,13 +224,16 @@ impl TopBarSettings {
         ) {
             self.taskbar_mode = TASKBAR_MODE_RESERVE.to_owned();
         }
+        if self.theme == THEME_FOLLOW_PERSONALIZATION {
+            self.theme = THEME_AUTO.to_owned();
+        }
         if !matches!(
             self.theme.as_str(),
-            THEME_FOLLOW_PERSONALIZATION | THEME_SYSTEM | THEME_LIGHT | THEME_DARK
+            THEME_AUTO | THEME_SYSTEM | THEME_LIGHT | THEME_DARK
         ) {
-            self.theme = THEME_FOLLOW_PERSONALIZATION.to_owned();
+            self.theme = THEME_AUTO.to_owned();
         }
-        self.height_dip = self.height_dip.clamp(28, 56);
+        self.height_dip = self.height_dip.clamp(28, 34);
 
         let mut seen = Vec::new();
         for item in self.item_order.drain(..) {
@@ -323,7 +329,7 @@ mod tests {
         let mut settings = TopBarSettings::default();
         settings.normalize();
         assert!(!settings.enabled);
-        assert_eq!(settings.height_dip, 36);
+        assert_eq!(settings.height_dip, 32);
         assert_eq!(settings.taskbar_mode, TASKBAR_MODE_RESERVE);
         assert_eq!(settings.item_order, vec!["cpu", "memory", "clock"]);
         assert!(settings.show_active_window);
@@ -364,8 +370,11 @@ mod tests {
         assert_eq!(settings.monitor, MONITOR_PRIMARY);
         assert_eq!(settings.taskbar_mode, TASKBAR_MODE_RESERVE);
         assert_eq!(settings.height_dip, 28);
+        settings.height_dip = 99;
+        settings.normalize();
+        assert_eq!(settings.height_dip, 34);
         assert_eq!(settings.item_order, vec!["clock", "cpu"]);
-        assert_eq!(settings.theme, THEME_FOLLOW_PERSONALIZATION);
+        assert_eq!(settings.theme, THEME_AUTO);
         assert_eq!(settings.providers.cpu.interval_ms, 500);
         assert_eq!(
             settings.providers.memory.interval_ms,
@@ -390,7 +399,7 @@ mod tests {
         assert_eq!(parsed, settings);
         // Legacy MVP-0 files with floating-capsule fields still load.
         let legacy: serde_json::Value = serde_json::from_str(
-            "{\"enabled\":true,\"mode\":\"floatingCapsule\",\"capsuleWidthDip\":400,\"heightDip\":34}",
+            "{\"enabled\":true,\"mode\":\"floatingCapsule\",\"capsuleWidthDip\":400,\"heightDip\":34,\"theme\":\"followPersonalization\"}",
         )
         .unwrap();
         let mut parsed = TopBarSettings::from_json(&legacy);
@@ -398,5 +407,6 @@ mod tests {
         assert!(parsed.enabled);
         assert_eq!(parsed.height_dip, 34);
         assert_eq!(parsed.taskbar_mode, TASKBAR_MODE_RESERVE);
+        assert_eq!(parsed.theme, THEME_AUTO);
     }
 }

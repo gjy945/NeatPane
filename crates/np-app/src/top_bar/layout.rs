@@ -51,12 +51,12 @@ pub struct TopBarLayout {
 // DIP metrics (physical pixels = DIP * dpi / 96).
 const EDGE_PAD_DIP: i32 = 10;
 const BRAND_PAD_X_DIP: i32 = 8;
-const MARK_SIZE_DIP: i32 = 16;
-const MARK_GAP_DIP: i32 = 6;
-const BRAND_TEXT_WIDTH_DIP: i32 = 62;
+const MARK_SIZE_DIP: i32 = 15;
+const MARK_GAP_DIP: i32 = 5;
+const BRAND_TEXT_WIDTH_DIP: i32 = 58;
 const CELL_PAD_X_DIP: i32 = 8;
 const CELL_GAP_DIP: i32 = 2;
-const CELL_VERTICAL_INSET_DIP: i32 = 4;
+const CELL_VERTICAL_INSET_DIP: i32 = 3;
 const LABEL_GAP_DIP: i32 = 4;
 const CPU_CELL_W_DIP: i32 = 80;
 const CPU_LABEL_W_DIP: i32 = 26;
@@ -67,7 +67,7 @@ const MEMORY_VALUE_W_DIP: i32 = 56;
 const CLOCK_CELL_W_DIP: i32 = 90;
 const CLOCK_TIME_W_DIP: i32 = 38;
 const CLOCK_DATE_W_DIP: i32 = 32;
-const TITLE_SIDE_MARGIN_DIP: i32 = 24;
+const TITLE_SIDE_MARGIN_DIP: i32 = 20;
 const TITLE_MIN_WIDTH_DIP: i32 = 120;
 
 fn px(value: i32, dpi: u32) -> i32 {

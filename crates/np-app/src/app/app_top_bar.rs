@@ -3,6 +3,8 @@
 //! Owns the AppBar registration, full-width composition surface, rendering,
 //! hit testing, fullscreen avoidance, emergency hotkey and cleanup.
 
+use std::time::Instant;
+
 use windows::core::{Interface, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
@@ -13,7 +15,6 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
     DWRITE_TEXT_ALIGNMENT_TRAILING,
 };
-use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_TRANSITIONS_FORCEDISABLED};
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, EndPaint, GetMonitorInfoW, InvalidateRect, MonitorFromWindow,
@@ -48,8 +49,12 @@ use crate::telemetry::hub::{TelemetryConfig, TelemetryHub, TelemetrySnapshot};
 use crate::top_bar::appbar::AppBarRegistration;
 use crate::top_bar::geometry::{dip_to_px, point_in_rect, query_target_monitor};
 use crate::top_bar::layout::{layout_top_bar, TopBarCellKind};
-use crate::top_bar::settings::{TASKBAR_MODE_RESERVE, TASKBAR_MODE_RESTORE, TASKBAR_MODE_TAKEOVER};
+use crate::top_bar::backdrop::apply_material_attributes;
+use crate::top_bar::settings::{
+    TASKBAR_MODE_RESERVE, TASKBAR_MODE_RESTORE, TASKBAR_MODE_TAKEOVER, THEME_AUTO,
+};
 use crate::top_bar::theme::resolve_theme;
+use crate::top_bar::wallpaper::{light_theme_for_luminance, sample_top_wallpaper_luminance};
 use crate::top_bar::{color, notify_callback, TopBar, TopBarTextFormats};
 use crate::ui_animation_scheduler::{UiAnimationScheduler, UiAnimationSurface};
 use crate::utils::{write_diagnostic_log_entry, DiagnosticLogLevel};
@@ -319,19 +324,23 @@ impl DesktopApp {
             return;
         };
         self.top_bar.hwnd = hwnd;
-        let disable_transitions = windows::core::BOOL::from(true);
-        // SAFETY: plain DWM attribute update.
-        let _ = unsafe {
-            DwmSetWindowAttribute(
-                hwnd,
-                DWMWA_TRANSITIONS_FORCEDISABLED,
-                (&raw const disable_transitions).cast(),
-                std::mem::size_of::<windows::core::BOOL>() as u32,
-            )
-        };
+        // Real blurred backdrop behind the low-alpha tint (sibling WinComp
+        // helper window, clipped to the square full-width panel).
+        self.top_bar.backdrop = crate::app::desktop_backdrop_compositor::DesktopBackdropCompositor::new();
+        let backdrop_ready = self.top_bar.backdrop.initialize_popup(hwnd, true, true);
+        self.top_bar.backdrop_available = backdrop_ready;
+        if !backdrop_ready {
+            write_diagnostic_log_entry(
+                &format!(
+                    "TopBar native backdrop unavailable: {}",
+                    self.top_bar.backdrop.last_error()
+                ),
+                DiagnosticLogLevel::Warning,
+            );
+        }
 
         self.top_bar_register_hotkey();
-        self.top_bar_refresh_theme();
+        let _ = self.top_bar_refresh_theme(false);
         self.top_bar_apply_taskbar_mode();
         self.top_bar_reposition();
         self.ensure_top_bar_formats();
@@ -403,7 +412,9 @@ impl DesktopApp {
             appbar.release();
         }
         self.top_bar.taskbar_lease.restore();
-        // 3. Drop composition resources and destroy the window.
+        // 3. Drop composition/backdrop resources and destroy the window.
+        self.top_bar.backdrop.reset();
+        self.top_bar.backdrop_available = false;
         self.top_bar.surface = None;
         self.top_bar.visual = None;
         self.top_bar.target = None;
@@ -433,16 +444,54 @@ impl DesktopApp {
         self.top_bar.emergency_hidden = false;
         self.top_bar.monitor_check_counter = 0;
         self.top_bar.reposition_in_progress = false;
+        self.top_bar.wallpaper_light = None;
+        self.top_bar.wallpaper_luma = None;
+        self.top_bar.last_wallpaper_probe = None;
+        self.top_bar.last_material_light = None;
     }
 
-    fn top_bar_refresh_theme(&mut self) -> bool {
+    fn top_bar_refresh_theme(&mut self, force_wallpaper_probe: bool) -> bool {
+        let mode = self.top_bar.settings.theme.clone();
+        if mode == THEME_AUTO || mode == "followPersonalization" {
+            let stale = self
+                .top_bar
+                .last_wallpaper_probe
+                .map(|probe| probe.elapsed().as_secs() >= 20)
+                .unwrap_or(true);
+            if force_wallpaper_probe || stale {
+                self.top_bar.last_wallpaper_probe = Some(Instant::now());
+                let luma = sample_top_wallpaper_luminance();
+                self.top_bar.wallpaper_luma = luma;
+                self.top_bar.wallpaper_light = luma.map(light_theme_for_luminance);
+            }
+        }
         let follow_light = self.is_light_content_theme();
         let system_light = crate::app::app_context_commands::is_windows_app_light_theme_enabled();
-        let tokens = resolve_theme(&self.top_bar.settings.theme, follow_light, system_light);
+        let tokens = resolve_theme(
+            &mode,
+            follow_light,
+            system_light,
+            self.top_bar.wallpaper_light,
+        );
         let changed = tokens != self.top_bar.tokens;
         if changed {
             self.top_bar.tokens = tokens;
             self.top_bar.light_theme = tokens.light;
+            write_diagnostic_log_entry(
+                &format!(
+                    "TopBar theme -> {} (mode={} wallpaperLuma={:?} systemLight={})",
+                    if tokens.light { "light" } else { "dark" },
+                    mode,
+                    self.top_bar.wallpaper_luma,
+                    system_light
+                ),
+                DiagnosticLogLevel::Info,
+            );
+        }
+        let hwnd = self.top_bar.hwnd;
+        if window_valid(hwnd) && self.top_bar.last_material_light != Some(tokens.light) {
+            apply_material_attributes(hwnd, tokens.light);
+            self.top_bar.last_material_light = Some(tokens.light);
         }
         changed
     }
@@ -551,6 +600,12 @@ impl DesktopApp {
                     height,
                     SWP_NOACTIVATE,
                 );
+            }
+            if self.top_bar.backdrop.is_available() {
+                self.top_bar.backdrop.set_popup_topmost(
+                    !self.top_bar.fullscreen_hidden && !self.top_bar.emergency_hidden,
+                );
+                self.top_bar.backdrop.reattach(hwnd);
             }
         }
         // SAFETY: plain DPI query on the live bar window.
@@ -695,6 +750,20 @@ impl DesktopApp {
             return false;
         };
         self.top_bar.render_error_logged = false;
+        if self.top_bar.backdrop.is_available() {
+            let blur = (self.top_bar.tokens.blur_radius * self.top_bar.dpi.max(96) as f32 / 96.0)
+                .clamp(8.0, 48.0);
+            let frame = RECT {
+                left: 0,
+                top: 0,
+                right: self.top_bar.surface_width as i32,
+                bottom: self.top_bar.surface_height as i32,
+            };
+            let backdrop = &mut self.top_bar.backdrop;
+            backdrop.begin_frame(true);
+            backdrop.add_panel(frame, 0.0, blur);
+            backdrop.end_frame(true);
+        }
         let mut update_offset = POINT::default();
         // SAFETY: draws into the live composition surface.
         let context: windows::Win32::Graphics::Direct2D::ID2D1DeviceContext =
@@ -772,12 +841,19 @@ impl DesktopApp {
             a: 0.0,
         };
 
-        // Full-width square surface.
+        // Full-width square tint over the blurred backdrop. When the native
+        // backdrop is unavailable fall back to a denser tint so text stays
+        // readable on any wallpaper.
+        let mut surface = tokens.surface_rgba;
+        if !self.top_bar.backdrop.is_available() {
+            let boost = if tokens.light { 0.34 } else { 0.24 };
+            surface[3] = (surface[3] + boost).min(0.96);
+        }
         self.draw_d2d_rounded_rectangle_stroke_impl(
             target,
             bar,
             0.0,
-            color(tokens.surface_rgba, 1.0),
+            color(surface, 1.0),
             transparent,
             0.0,
         );
@@ -1012,7 +1088,7 @@ impl DesktopApp {
         if self.top_bar.emergency_hidden {
             return;
         }
-        let mut dirty = self.top_bar_refresh_theme();
+        let mut dirty = self.top_bar_refresh_theme(false);
         if self.ensure_top_bar_formats() {
             dirty = true;
         }
@@ -1069,6 +1145,8 @@ impl DesktopApp {
                 );
                 let _ = ShowWindow(hwnd, SW_HIDE);
             }
+            self.top_bar.backdrop.set_visible(false);
+            self.top_bar.backdrop.set_popup_topmost(false);
             write_diagnostic_log_entry(
                 "TopBar yielded to fullscreen app",
                 DiagnosticLogLevel::Info,
@@ -1078,6 +1156,9 @@ impl DesktopApp {
             unsafe {
                 let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             }
+            self.top_bar.backdrop.set_popup_topmost(true);
+            self.top_bar.backdrop.reattach(hwnd);
+            self.top_bar.backdrop.set_visible(true);
             let _ = self.top_bar_reposition();
             // SAFETY: re-assert topmost after leaving fullscreen.
             unsafe {
@@ -1117,6 +1198,9 @@ impl DesktopApp {
             unsafe {
                 let _ = ShowWindow(self.top_bar.hwnd, SW_SHOWNOACTIVATE);
             }
+            self.top_bar.backdrop.set_popup_topmost(true);
+            self.top_bar.backdrop.reattach(self.top_bar.hwnd);
+            self.top_bar.backdrop.set_visible(true);
             self.top_bar_invalidate();
             write_diagnostic_log_entry("TopBar emergency restore", DiagnosticLogLevel::Info);
         } else {
@@ -1129,6 +1213,7 @@ impl DesktopApp {
             if let Some(mut appbar) = self.top_bar.appbar.take() {
                 appbar.release();
             }
+            self.top_bar.backdrop.set_visible(false);
             self.top_bar.taskbar_lease.restore();
             write_diagnostic_log_entry("TopBar emergency hide", DiagnosticLogLevel::Info);
         }
@@ -1150,6 +1235,9 @@ impl DesktopApp {
             unsafe {
                 let _ = ShowWindow(self.top_bar.hwnd, SW_SHOWNOACTIVATE);
             }
+            self.top_bar.backdrop.set_popup_topmost(true);
+            self.top_bar.backdrop.reattach(self.top_bar.hwnd);
+            self.top_bar.backdrop.set_visible(true);
         }
         self.top_bar_invalidate();
         write_diagnostic_log_entry(
@@ -1307,6 +1395,12 @@ impl DesktopApp {
                 LRESULT(0)
             }
             WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_RBUTTONUP => LRESULT(0),
+            0x001A => {
+                // WM_SETTINGCHANGE: AppsUseLightTheme / wallpaper changed.
+                let _ = self.top_bar_refresh_theme(true);
+                self.top_bar_invalidate();
+                LRESULT(0)
+            }
             WM_DISPLAYCHANGE | WM_DPICHANGED => {
                 let _ = self.top_bar_reposition();
                 self.top_bar.formats = None;

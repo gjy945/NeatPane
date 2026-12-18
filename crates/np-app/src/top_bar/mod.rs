@@ -5,13 +5,16 @@
 //! integration lives in `app/app_top_bar.rs`.
 
 pub mod appbar;
+pub mod backdrop;
 pub mod geometry;
 pub mod layout;
 pub mod settings;
 pub mod taskbar;
 pub mod theme;
+pub mod wallpaper;
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Direct2D::{
@@ -78,12 +81,12 @@ impl TopBarTextFormats {
         let scale = dpi.max(96) as f32 / 96.0;
         let family = wide_z("Segoe UI");
         Some(Self {
-            brand: create_format(factory, &family, DWRITE_FONT_WEIGHT(600), 12.5 * scale)?,
-            label: create_format(factory, &family, DWRITE_FONT_WEIGHT(600), 10.0 * scale)?,
-            value: create_format(factory, &family, DWRITE_FONT_WEIGHT(600), 12.5 * scale)?,
-            time: create_format(factory, &family, DWRITE_FONT_WEIGHT(600), 13.0 * scale)?,
-            date: create_format(factory, &family, DWRITE_FONT_WEIGHT_NORMAL, 11.0 * scale)?,
-            title: create_format(factory, &family, DWRITE_FONT_WEIGHT_NORMAL, 12.0 * scale)?,
+            brand: create_format(factory, &family, DWRITE_FONT_WEIGHT(600), 12.0 * scale)?,
+            label: create_format(factory, &family, DWRITE_FONT_WEIGHT(600), 9.5 * scale)?,
+            value: create_format(factory, &family, DWRITE_FONT_WEIGHT(600), 12.0 * scale)?,
+            time: create_format(factory, &family, DWRITE_FONT_WEIGHT(600), 12.5 * scale)?,
+            date: create_format(factory, &family, DWRITE_FONT_WEIGHT_NORMAL, 10.5 * scale)?,
+            title: create_format(factory, &family, DWRITE_FONT_WEIGHT_NORMAL, 11.5 * scale)?,
         })
     }
 }
@@ -135,6 +138,15 @@ pub struct TopBar {
     pub last_fullscreen_check_ms: u64,
     /// Reentrancy guard for `SHAppBarMessage` callbacks arriving synchronously.
     pub reposition_in_progress: bool,
+    /// Windows composition backdrop blur helper behind the bar surface.
+    pub(crate) backdrop: crate::app::desktop_backdrop_compositor::DesktopBackdropCompositor,
+    pub backdrop_available: bool,
+    /// Cached wallpaper top-strip brightness decision for `auto` theme mode.
+    pub wallpaper_light: Option<bool>,
+    pub wallpaper_luma: Option<f32>,
+    pub last_wallpaper_probe: Option<Instant>,
+    /// Last light/dark polarity applied to DWM window attributes.
+    pub last_material_light: Option<bool>,
 }
 
 impl Default for TopBar {
@@ -174,6 +186,12 @@ impl Default for TopBar {
             hotkey_registered: false,
             last_fullscreen_check_ms: 0,
             reposition_in_progress: false,
+            backdrop: crate::app::desktop_backdrop_compositor::DesktopBackdropCompositor::new(),
+            backdrop_available: false,
+            wallpaper_light: None,
+            wallpaper_luma: None,
+            last_wallpaper_probe: None,
+            last_material_light: None,
         }
     }
 }

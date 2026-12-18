@@ -39,7 +39,15 @@ impl DesktopApp {
         self.menu_light_theme = match self.menu_appearance_style {
             1 | 3 => true,
             2 | 4 => false,
-            _ => crate::app::app_context_commands::is_windows_app_light_theme_enabled(),
+            _ => {
+                // Keep the tray/context menus in the same polarity as the
+                // docked Shell Bar when it is active.
+                if self.top_bar.settings.enabled && !self.top_bar.hwnd.0.is_null() {
+                    self.top_bar.tokens.light
+                } else {
+                    crate::app::app_context_commands::is_windows_app_light_theme_enabled()
+                }
+            }
         };
     }
 

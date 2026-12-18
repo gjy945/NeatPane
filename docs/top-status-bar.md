@@ -574,42 +574,58 @@ pub fn apply_settings_diff(&mut self, next: TopBarSettings) {
 ```text
 crates/np-app/src/
 ├─ top_bar/
-│  ├─ mod.rs         TopBar 运行时状态、文本格式、通知回调
+│  ├─ mod.rs         TopBar 运行时状态、文本格式、通知回调、backdrop 句柄
 │  ├─ settings.rs    NeatPane.topbar.json（enabled / heightDip / taskbarMode / theme / providers）
 │  ├─ appbar.rs      AppBarRegistration：ABM_NEW / ABM_QUERYPOS / ABM_SETPOS / ABM_REMOVE
 │  ├─ taskbar.rs     TaskbarLease：接管模式 ABS_AUTOHIDE 租约 + 崩溃恢复标记
 │  ├─ geometry.rs    目标显示器与 DPI 解析（primary / activeWindow / cursor）
 │  ├─ layout.rs      三段式通栏布局（品牌入口 / 活动窗口标题 / 遥测组）与命中区域
-│  └─ theme.rs       浅色 / 深色 Token
+│  ├─ theme.rs       浅色 / 深色 Token 与 resolve_theme（auto / system / light / dark）
+│  ├─ wallpaper.rs   顶部壁纸条亮度采样（WIC 64x64 + 顶部 1/6 区域）
+│  └─ backdrop.rs    DWM 材质属性（极性 / 禁用圆角 / 无边框 / 禁用过渡）与弹层材质策略
 ├─ telemetry/
 │  ├─ mod.rs         Provider 线程框架（隔离、退避、过期占位）
 │  ├─ hub.rs         CPU / 内存 / 时钟 / 活动窗口快照聚合
 │  └─ providers/     cpu.rs · memory.rs · clock.rs · active_window.rs
-└─ app/app_top_bar.rs  DComp+D2D 全宽渲染、WM_NCHITTEST、全屏让出、紧急快捷键、TaskbarCreated 重注册
+└─ app/app_top_bar.rs  DComp+D2D 全宽渲染、backdrop 刷新、WM_NCHITTEST、全屏让出、紧急快捷键、TaskbarCreated 重注册
 ```
 
-- 生命周期顺序固定为：**停 Provider 线程 → `ABM_REMOVE` 释放工作区 → 恢复原生任务栏 auto-hide → 删除恢复标记 → 销毁窗口**。
+- 生命周期顺序固定为：**停 Provider 线程 → `ABM_REMOVE` 释放工作区 → 恢复原生任务栏 auto-hide → 删除恢复标记 → 释放 backdrop → 销毁窗口**。
+- 背景材质：`DesktopBackdropCompositor`（系统 `CompositionBackdropBrush` + `GaussianBlurEffect`，真实模糊窗口后方内容）作为同级 helper 窗口位于顶栏之后，按全宽零圆角区域裁剪；D2D 只在其上叠一层低 Alpha Tint。DWM 侧同步 `DWMWA_USE_IMMERSIVE_DARK_MODE`、`DWMWA_WINDOW_CORNER_PREFERENCE = DONOTROUND`、`DWMWA_BORDER_COLOR = NONE`、`DWMWA_TRANSITIONS_FORCEDISABLED`；若系统 backdrop 不可用，自动提高 tint alpha 兜底（不再出现纯色挡板）。
+- 主题联动：`auto` 默认模式在 top tick（250ms）与 `WM_SETTINGCHANGE` 时刷新。Light 需要「顶部壁纸亮度 ≥ 0.52」且 `AppsUseLightTheme = 1`；暗壁纸或深色系统任一成立即 Dark；壁纸采样失败回退系统设置。`system` 仅随系统；`light` / `dark` 手动锁死。采样每 20s 兜底刷新，`WM_SETTINGCHANGE` 立即强刷，切换只改 D2D tint 与 DWM 属性，不重建窗口/表面，无闪烁。
 - 配置热更新暂限于主题/数值签名重绘；窗口、AppBar 与任务栏模式在下次启动或托盘开关时生效。
 
 ### 6.2 样式 Token 表
 
-| Token | 浅色 | 深色 |
+| Token | Light（亮壁纸 + 浅色系统） | Dark（暗壁纸 / 深色系统） |
 | --- | --- | --- |
-| 底色 `surface_rgba` | `rgba(246,248,252,0.80)` | `rgba(24,27,33,0.86)` |
-| 底部分割线 `divider_rgba`（1px） | `rgba(15,23,41,0.14)` | `rgba(255,255,255,0.09)` |
-| 强数值 / 时间 `text_rgba` | `rgba(28,37,51,0.95)` | `rgba(233,237,244,0.95)` |
-| 弱标签 / 日期 / 标题 `muted_rgba` | `rgba(101,114,131,0.92)` | `rgba(156,167,184,0.92)` |
-| 品牌强调色 `accent_rgba` | `rgba(76,118,221,0.95)` | `rgba(125,158,240,0.95)` |
-| 悬停底色 `hover_tint_rgba` | `rgba(26,41,71,0.08)` | `rgba(255,255,255,0.09)` |
-| 悬停描边 `hover_stroke_rgba` | `rgba(26,41,71,0.10)` | `rgba(255,255,255,0.12)` |
+| 底色 Tint `surface_rgba` | `#E8ECF2` @ 44%（冷浅灰微霜） | `#161B23` @ 62%（低不透明深蓝炭灰） |
+| 模糊 / Backdrop 策略 | `CompositionBackdropBrush` + Gaussian `24 DIP`（随 DPI 缩放，钳制 8–48）；圆角 0 | 同左 |
+| 底部分割线 `divider_rgba`（1px） | `rgba(0,0,0,0.08)` | `rgba(255,255,255,0.08)` |
+| 主文字 / 时间 `text_rgba` | `rgba(20,26,36,0.96)` | `rgba(237,241,246,0.97)` |
+| 次文字 / 日期 / 标题 `muted_rgba` | `rgba(83,94,111,0.92)` | `rgba(162,173,188,0.92)` |
+| 图标 `icon_rgba` | `rgba(50,60,78,0.90)` | `rgba(218,226,239,0.90)` |
+| 品牌文字 `brand_text_rgba` | `rgba(30,40,56,0.92)` | `rgba(224,230,239,0.92)` |
+| 品牌强调色 `accent_rgba` | `rgba(60,105,201,0.95)` | `rgba(115,155,237,0.95)` |
+| 悬停底色 `hover_tint_rgba` | `rgba(14,22,39,0.09)` | `rgba(255,255,255,0.10)` |
+| 悬停描边 `hover_stroke_rgba` | `rgba(14,22,39,0.10)` | `rgba(255,255,255,0.12)` |
 | 圆角 / 外边距 / 阴影 | 0 / 0 / 无 | 0 / 0 / 无 |
 | Hover 过渡 `hover_ms` | 140 ms | 140 ms |
-| 逻辑高度 / 分割线 | 36 DIP（随 DPI 缩放）/ 1 px 物理像素 | 同左 |
-| 字号（逻辑 px） | 品牌 12.5 SemiBold · 弱标签 10.0 SemiBold · 数值 12.5 SemiBold · 时间 13.0 SemiBold · 日期 11.0 Regular · 窗口标题 12.0 Regular | 同左 |
-| 间距 | 左右边距 10 DIP · 品牌图标 16 DIP · 品牌与标题 24 DIP · 单元格内边距 8 DIP · 数值槽位固定宽（CPU 34 / MEM 56 / 时间 38 / 日期 32 DIP） | 同左 |
+| 逻辑高度 / 分割线 | 28–34 DIP（默认 32，随 DPI 缩放）/ 1 px 物理像素 | 同左 |
+| 字号（逻辑 px） | 品牌 12.0 SemiBold · 弱标签 9.5 SemiBold · 数值 12.0 SemiBold · 时间 12.5 SemiBold · 日期 10.5 Regular · 窗口标题 11.5 Regular | 同左 |
+| 间距 | 左右边距 10 DIP · 品牌图标 15 DIP · 品牌与标题 20 DIP · 数值槽位固定宽 + tabular-nums | 同左 |
 
-### 6.3 已实现与待后续阶段
+弹层材质：`PopupMaterial::from_tokens` 复用同一套 Token（`light` / `surface_rgba` / `divider_rgba` / `text_rgba` / `muted_rgba` / `blur_radius`），`apply_material_attributes` 同步 DWM 极性，避免「顶栏变了、弹层没变」；当前已接入托盘/上下文菜单的明暗极性。
 
-已实现：贴边全宽无圆角通栏、正式 AppBar 工作区预留（`rcWork.top = 高度`）、Click-through 命中测试（仅品牌入口与遥测单元可点击）、全屏前台窗口自动隐藏并退出 TopMost、紧急快捷键 `Ctrl+Alt+Shift+F12`、三种任务栏模式（`reserve` / `takeover` / `restore`）、接管模式 `ABN_SETSTATE` 租约与崩溃恢复标记、`TaskbarCreated` 重注册、活动窗口短标题、CPU/内存/时钟/活动窗口独立 Provider、托盘开关与 10 语言文案、正常退出恢复。
+### 6.3 视觉验收标准
 
-待后续阶段：应用图标带（窗口枚举/分组/溢出）、系统托盘图标桥接、输入法状态与音量/网络/电池快捷入口、日历/日程浮层、设置页热更新、多显示器多实例通栏。
+1. **亮壁纸不发白**：亮色壁纸/浅色系统下顶栏呈冷灰微霜半透明质感，可透出模糊后的背景色块，底色 alpha ≤ 0.55，不是纯白乳白挡板，深色文字对比清晰。
+2. **暗壁纸通透不死黑**：暗色壁纸/深色系统下顶栏为低不透明深蓝炭灰（alpha 0.62，RGB 非纯黑），可透出模糊背景色影，浅色文字/图标锐利。
+3. **文字图标对比度稳定**：主文字、弱标签、图标在对应主题下保持高对比（浅色深字 / 深色浅字），切换后极性、1px 底边线、悬停 tint 同步变化，不出现「深底深字」。
+4. **顶栏与弹层材质统一**：主题切换时顶栏、DWM 属性、菜单/弹层极性在同一刷新周期内同步；1 秒内完成无闪烁切换，AppBar 工作区预留、零圆角贴边、全屏避让行为保持不变。
+
+### 6.4 已实现与待后续阶段
+
+已实现：贴边全宽无圆角通栏、真实背景模糊 + 低 Alpha Tint、Light/Dark 双套 Token 与自动/系统/手动主题联动、顶部壁纸亮度采样、DWM 材质属性同步与弹层材质策略、紧凑 32 DIP 高度（28–34 可配）、正式 AppBar 工作区预留（`rcWork.top = 高度`）、Click-through 命中测试（仅品牌入口与遥测单元可点击）、全屏前台窗口自动隐藏并退出 TopMost、紧急快捷键 `Ctrl+Alt+Shift+F12`、三种任务栏模式（`reserve` / `takeover` / `restore`）、接管模式租约与崩溃恢复标记、`TaskbarCreated` 重注册、活动窗口短标题、CPU/内存/时钟/活动窗口独立 Provider、托盘开关与 10 语言文案、正常退出恢复。
+
+待后续阶段：应用图标带（窗口枚举/分组/溢出）、系统托盘图标桥接、输入法状态与音量/网络/电池快捷入口、日历/日程浮层（含独立 backdrop popup 窗口）、设置页热更新、多显示器多实例通栏。
