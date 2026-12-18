@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use crate::telemetry::providers::active_window::{ActiveWindowSample, ActiveWindowSampler};
 use crate::telemetry::providers::clock::{spawn_clock_provider, ClockSample};
 use crate::telemetry::providers::cpu::{CpuSample, CpuSampler};
 use crate::telemetry::providers::memory::{MemorySample, MemorySampler};
@@ -17,6 +18,8 @@ pub struct TelemetryConfig {
     pub memory_interval_ms: u64,
     pub clock_enabled: bool,
     pub clock_interval_ms: u64,
+    pub active_window_enabled: bool,
+    pub active_window_interval_ms: u64,
 }
 
 impl Default for TelemetryConfig {
@@ -28,6 +31,8 @@ impl Default for TelemetryConfig {
             memory_interval_ms: 2000,
             clock_enabled: true,
             clock_interval_ms: 1000,
+            active_window_enabled: true,
+            active_window_interval_ms: 400,
         }
     }
 }
@@ -38,18 +43,22 @@ pub struct TelemetrySnapshot {
     pub cpu: Option<CpuSample>,
     pub memory: Option<MemorySample>,
     pub clock: Option<ClockSample>,
+    pub active_window: Option<ActiveWindowSample>,
 }
 
 pub struct TelemetryHub {
     cpu_cell: Arc<ProviderCell<CpuSample>>,
     memory_cell: Arc<ProviderCell<MemorySample>>,
     clock_cell: Arc<ProviderCell<ClockSample>>,
+    active_window_cell: Arc<ProviderCell<ActiveWindowSample>>,
     cpu_control: Option<ProviderControl>,
     memory_control: Option<ProviderControl>,
     clock_control: Option<ProviderControl>,
+    active_window_control: Option<ProviderControl>,
     cpu_interval_ms: u64,
     memory_interval_ms: u64,
     clock_interval_ms: u64,
+    active_window_interval_ms: u64,
 }
 
 impl TelemetryHub {
@@ -59,7 +68,8 @@ impl TelemetryHub {
     ) -> Self {
         let cpu_cell = Arc::new(ProviderCell::new(Arc::clone(&on_dirty)));
         let memory_cell = Arc::new(ProviderCell::new(Arc::clone(&on_dirty)));
-        let clock_cell = Arc::new(ProviderCell::new(on_dirty));
+        let clock_cell = Arc::new(ProviderCell::new(Arc::clone(&on_dirty)));
+        let active_window_cell = Arc::new(ProviderCell::new(on_dirty));
 
         let cpu_control = config.cpu_enabled.then(|| {
             let mut sampler = CpuSampler::new();
@@ -82,17 +92,29 @@ impl TelemetryHub {
         let clock_control = config
             .clock_enabled
             .then(|| spawn_clock_provider(Arc::clone(&clock_cell), config.clock_interval_ms));
+        let active_window_control = config.active_window_enabled.then(|| {
+            let mut sampler = ActiveWindowSampler::new();
+            crate::telemetry::spawn_provider(
+                "active-window",
+                config.active_window_interval_ms,
+                Arc::clone(&active_window_cell),
+                move || sampler.sample(),
+            )
+        });
 
         Self {
             cpu_cell,
             memory_cell,
             clock_cell,
+            active_window_cell,
             cpu_control,
             memory_control,
             clock_control,
+            active_window_control,
             cpu_interval_ms: config.cpu_interval_ms,
             memory_interval_ms: config.memory_interval_ms,
             clock_interval_ms: config.clock_interval_ms,
+            active_window_interval_ms: config.active_window_interval_ms,
         }
     }
 
@@ -112,13 +134,23 @@ impl TelemetryHub {
                 .clock_control
                 .as_ref()
                 .and_then(|_| read_fresh(&self.clock_cell, self.clock_interval_ms.max(75_000))),
+            active_window: self.active_window_control.as_ref().and_then(|_| {
+                read_fresh(&self.active_window_cell, self.active_window_interval_ms)
+            }),
         }
     }
 
-    pub fn set_intervals(&mut self, cpu_ms: u64, memory_ms: u64, clock_ms: u64) {
+    pub fn set_intervals(
+        &mut self,
+        cpu_ms: u64,
+        memory_ms: u64,
+        clock_ms: u64,
+        active_window_ms: u64,
+    ) {
         self.cpu_interval_ms = cpu_ms;
         self.memory_interval_ms = memory_ms;
         self.clock_interval_ms = clock_ms;
+        self.active_window_interval_ms = active_window_ms;
         if let Some(control) = self.cpu_control.as_ref() {
             control.set_interval_ms(cpu_ms);
         }
@@ -127,6 +159,9 @@ impl TelemetryHub {
         }
         if let Some(control) = self.clock_control.as_ref() {
             control.set_interval_ms(clock_ms);
+        }
+        if let Some(control) = self.active_window_control.as_ref() {
+            control.set_interval_ms(active_window_ms);
         }
     }
 
@@ -138,6 +173,9 @@ impl TelemetryHub {
             control.stop();
         }
         if let Some(mut control) = self.clock_control.take() {
+            control.stop();
+        }
+        if let Some(mut control) = self.active_window_control.take() {
             control.stop();
         }
     }

@@ -564,3 +564,52 @@ pub fn apply_settings_diff(&mut self, next: TopBarSettings) {
 - 接入点：`DesktopApp.top_bar` 字段、`TOP_BAR_TIMER_ID` / `TOP_BAR_REFRESH_MESSAGE`、托盘菜单「顶部状态栏」开关（10 种语言）、启动初始化与 `reset_desktop_window_resources` 清理。
 
 尚未实现（后续阶段）：AppBar 预留模式、全屏避让、网络与活动窗口 Provider、任务栏联动、GPU、设置页热更新。
+
+---
+
+## 6. 贴边全宽顶部 Shell Bar（MVP-1，替换悬浮胶囊形态）
+
+### 6.1 架构与目录拆分
+
+```text
+crates/np-app/src/
+├─ top_bar/
+│  ├─ mod.rs         TopBar 运行时状态、文本格式、通知回调
+│  ├─ settings.rs    NeatPane.topbar.json（enabled / heightDip / taskbarMode / theme / providers）
+│  ├─ appbar.rs      AppBarRegistration：ABM_NEW / ABM_QUERYPOS / ABM_SETPOS / ABM_REMOVE
+│  ├─ taskbar.rs     TaskbarLease：接管模式 ABS_AUTOHIDE 租约 + 崩溃恢复标记
+│  ├─ geometry.rs    目标显示器与 DPI 解析（primary / activeWindow / cursor）
+│  ├─ layout.rs      三段式通栏布局（品牌入口 / 活动窗口标题 / 遥测组）与命中区域
+│  └─ theme.rs       浅色 / 深色 Token
+├─ telemetry/
+│  ├─ mod.rs         Provider 线程框架（隔离、退避、过期占位）
+│  ├─ hub.rs         CPU / 内存 / 时钟 / 活动窗口快照聚合
+│  └─ providers/     cpu.rs · memory.rs · clock.rs · active_window.rs
+└─ app/app_top_bar.rs  DComp+D2D 全宽渲染、WM_NCHITTEST、全屏让出、紧急快捷键、TaskbarCreated 重注册
+```
+
+- 生命周期顺序固定为：**停 Provider 线程 → `ABM_REMOVE` 释放工作区 → 恢复原生任务栏 auto-hide → 删除恢复标记 → 销毁窗口**。
+- 配置热更新暂限于主题/数值签名重绘；窗口、AppBar 与任务栏模式在下次启动或托盘开关时生效。
+
+### 6.2 样式 Token 表
+
+| Token | 浅色 | 深色 |
+| --- | --- | --- |
+| 底色 `surface_rgba` | `rgba(246,248,252,0.80)` | `rgba(24,27,33,0.86)` |
+| 底部分割线 `divider_rgba`（1px） | `rgba(15,23,41,0.14)` | `rgba(255,255,255,0.09)` |
+| 强数值 / 时间 `text_rgba` | `rgba(28,37,51,0.95)` | `rgba(233,237,244,0.95)` |
+| 弱标签 / 日期 / 标题 `muted_rgba` | `rgba(101,114,131,0.92)` | `rgba(156,167,184,0.92)` |
+| 品牌强调色 `accent_rgba` | `rgba(76,118,221,0.95)` | `rgba(125,158,240,0.95)` |
+| 悬停底色 `hover_tint_rgba` | `rgba(26,41,71,0.08)` | `rgba(255,255,255,0.09)` |
+| 悬停描边 `hover_stroke_rgba` | `rgba(26,41,71,0.10)` | `rgba(255,255,255,0.12)` |
+| 圆角 / 外边距 / 阴影 | 0 / 0 / 无 | 0 / 0 / 无 |
+| Hover 过渡 `hover_ms` | 140 ms | 140 ms |
+| 逻辑高度 / 分割线 | 36 DIP（随 DPI 缩放）/ 1 px 物理像素 | 同左 |
+| 字号（逻辑 px） | 品牌 12.5 SemiBold · 弱标签 10.0 SemiBold · 数值 12.5 SemiBold · 时间 13.0 SemiBold · 日期 11.0 Regular · 窗口标题 12.0 Regular | 同左 |
+| 间距 | 左右边距 10 DIP · 品牌图标 16 DIP · 品牌与标题 24 DIP · 单元格内边距 8 DIP · 数值槽位固定宽（CPU 34 / MEM 56 / 时间 38 / 日期 32 DIP） | 同左 |
+
+### 6.3 已实现与待后续阶段
+
+已实现：贴边全宽无圆角通栏、正式 AppBar 工作区预留（`rcWork.top = 高度`）、Click-through 命中测试（仅品牌入口与遥测单元可点击）、全屏前台窗口自动隐藏并退出 TopMost、紧急快捷键 `Ctrl+Alt+Shift+F12`、三种任务栏模式（`reserve` / `takeover` / `restore`）、接管模式 `ABN_SETSTATE` 租约与崩溃恢复标记、`TaskbarCreated` 重注册、活动窗口短标题、CPU/内存/时钟/活动窗口独立 Provider、托盘开关与 10 语言文案、正常退出恢复。
+
+待后续阶段：应用图标带（窗口枚举/分组/溢出）、系统托盘图标桥接、输入法状态与音量/网络/电池快捷入口、日历/日程浮层、设置页热更新、多显示器多实例通栏。

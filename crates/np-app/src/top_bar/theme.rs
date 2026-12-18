@@ -1,20 +1,31 @@
-//! Theme tokens for the top status bar: low-saturation frosted light surface
-//! and a matching dark variant. No pure black blocks or neon accents.
+//! Theme tokens for the docked full-width Shell Bar.
+//!
+//! Light: translucent frosted cool-white surface. Dark: translucent slate.
+//! No pure black, no saturated neon accents, square edges and a single 1 px
+//! bottom divider instead of floating shadows.
 
 use crate::top_bar::settings::{THEME_DARK, THEME_LIGHT, THEME_SYSTEM};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ThemeTokens {
     pub light: bool,
+    /// Full-width bar background (RGBA, premultiplied by Direct2D at draw).
     pub surface_rgba: [f32; 4],
-    pub stroke_rgba: [f32; 4],
+    /// 1 px bottom divider separating the bar from windows below.
+    pub divider_rgba: [f32; 4],
+    /// Primary value / time text.
     pub text_rgba: [f32; 4],
+    /// Weak labels and secondary text (dates, active title).
     pub muted_rgba: [f32; 4],
+    /// Brand mark accent (low saturation).
     pub accent_rgba: [f32; 4],
+    /// Brand wordmark color.
     pub brand_text_rgba: [f32; 4],
+    /// Hover/selected micro tint behind an interactive cell.
     pub hover_tint_rgba: [f32; 4],
+    /// Subtle hover outline (very low alpha).
     pub hover_stroke_rgba: [f32; 4],
-    pub shadow_rgba: [f32; 4],
+    /// Hover transition duration in milliseconds (120–180 ms).
     pub hover_ms: f32,
 }
 
@@ -22,16 +33,14 @@ impl ThemeTokens {
     pub fn light() -> Self {
         Self {
             light: true,
-            // Soft cool-white frosted glass.
-            surface_rgba: [0.965, 0.975, 0.992, 0.78],
-            stroke_rgba: [1.0, 1.0, 1.0, 0.78],
-            text_rgba: [0.118, 0.153, 0.208, 0.94],
-            muted_rgba: [0.42, 0.47, 0.54, 0.92],
+            surface_rgba: [0.965, 0.972, 0.988, 0.80],
+            divider_rgba: [0.06, 0.09, 0.16, 0.14],
+            text_rgba: [0.110, 0.145, 0.200, 0.95],
+            muted_rgba: [0.395, 0.445, 0.515, 0.92],
             accent_rgba: [0.298, 0.463, 0.867, 0.95],
-            brand_text_rgba: [0.20, 0.25, 0.34, 0.88],
-            hover_tint_rgba: [0.14, 0.24, 0.42, 0.12],
-            hover_stroke_rgba: [1.0, 1.0, 1.0, 0.85],
-            shadow_rgba: [0.07, 0.11, 0.19, 0.20],
+            brand_text_rgba: [0.185, 0.235, 0.320, 0.90],
+            hover_tint_rgba: [0.10, 0.16, 0.28, 0.08],
+            hover_stroke_rgba: [0.10, 0.16, 0.28, 0.10],
             hover_ms: 140.0,
         }
     }
@@ -39,16 +48,14 @@ impl ThemeTokens {
     pub fn dark() -> Self {
         Self {
             light: false,
-            // Translucent slate instead of pure black.
-            surface_rgba: [0.110, 0.125, 0.153, 0.80],
-            stroke_rgba: [1.0, 1.0, 1.0, 0.10],
-            text_rgba: [0.91, 0.925, 0.95, 0.94],
-            muted_rgba: [0.61, 0.65, 0.71, 0.92],
-            accent_rgba: [0.49, 0.62, 0.94, 0.95],
-            brand_text_rgba: [0.82, 0.85, 0.90, 0.88],
-            hover_tint_rgba: [1.0, 1.0, 1.0, 0.12],
-            hover_stroke_rgba: [1.0, 1.0, 1.0, 0.22],
-            shadow_rgba: [0.0, 0.0, 0.0, 0.30],
+            surface_rgba: [0.095, 0.105, 0.128, 0.86],
+            divider_rgba: [1.0, 1.0, 1.0, 0.09],
+            text_rgba: [0.915, 0.930, 0.955, 0.95],
+            muted_rgba: [0.610, 0.655, 0.720, 0.92],
+            accent_rgba: [0.490, 0.620, 0.940, 0.95],
+            brand_text_rgba: [0.820, 0.855, 0.905, 0.90],
+            hover_tint_rgba: [1.0, 1.0, 1.0, 0.09],
+            hover_stroke_rgba: [1.0, 1.0, 1.0, 0.12],
             hover_ms: 140.0,
         }
     }
@@ -94,5 +101,7 @@ mod tests {
         let light = ThemeTokens::light();
         assert!(light.surface_rgba[3] < 0.95 && light.surface_rgba[3] > 0.5);
         assert!(dark.surface_rgba[3] < 0.95 && dark.surface_rgba[3] > 0.5);
+        assert!(light.hover_ms >= 120.0 && light.hover_ms <= 180.0);
+        assert!(dark.divider_rgba[3] > 0.0 && dark.divider_rgba[3] < 0.3);
     }
 }

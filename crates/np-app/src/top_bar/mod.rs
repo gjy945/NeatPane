@@ -4,9 +4,11 @@
 //! and Direct2D. Telemetry comes from `crate::telemetry`; all window/message
 //! integration lives in `app/app_top_bar.rs`.
 
+pub mod appbar;
 pub mod geometry;
 pub mod layout;
 pub mod settings;
+pub mod taskbar;
 pub mod theme;
 
 use std::sync::Arc;
@@ -25,7 +27,9 @@ use windows::Win32::Graphics::DirectWrite::{
 use windows::core::PCWSTR;
 
 use crate::telemetry::hub::TelemetryHub;
+use crate::top_bar::appbar::AppBarRegistration;
 use crate::top_bar::settings::TopBarSettings;
+use crate::top_bar::taskbar::TaskbarLease;
 use crate::top_bar::theme::ThemeTokens;
 
 /// Fixed text formats the top bar uses at one scale. Rebuilt only when the
@@ -36,6 +40,7 @@ pub struct TopBarTextFormats {
     pub value: IDWriteTextFormat,
     pub time: IDWriteTextFormat,
     pub date: IDWriteTextFormat,
+    pub title: IDWriteTextFormat,
 }
 
 fn wide_z(text: &str) -> Vec<u16> {
@@ -78,11 +83,12 @@ impl TopBarTextFormats {
             value: create_format(factory, &family, DWRITE_FONT_WEIGHT(600), 12.5 * scale)?,
             time: create_format(factory, &family, DWRITE_FONT_WEIGHT(600), 13.0 * scale)?,
             date: create_format(factory, &family, DWRITE_FONT_WEIGHT_NORMAL, 11.0 * scale)?,
+            title: create_format(factory, &family, DWRITE_FONT_WEIGHT_NORMAL, 12.0 * scale)?,
         })
     }
 }
 
-/// Mutable runtime state of the top bar owned by `DesktopApp`.
+/// Mutable runtime state of the Shell Bar owned by `DesktopApp`.
 pub struct TopBar {
     pub settings: TopBarSettings,
     pub hub: Option<TelemetryHub>,
@@ -92,10 +98,10 @@ pub struct TopBar {
     pub surface: Option<IDCompositionSurface>,
     pub surface_width: u32,
     pub surface_height: u32,
-    /// Screen-space window rect (capsule inflated by the shadow padding).
+    /// Screen-space bar rect negotiated with the AppBar manager.
     pub window_rect: RECT,
-    /// Capsule rect in client pixels.
-    pub capsule_client_rect: RECT,
+    /// Bar rect in client pixels (0,0,width,height).
+    pub bar_client_rect: RECT,
     pub dpi: u32,
     pub visible: bool,
     pub hover_cell: Option<usize>,
@@ -111,8 +117,24 @@ pub struct TopBar {
     pub formats_dpi: u32,
     pub monitor_check_counter: u32,
     pub render_error_logged: bool,
-    /// Client-pixel hit rects for the hoverable cells from the last layout.
+    pub appbar_warning_logged: bool,
+    /// Interactive brand/launcher hit rect in client pixels.
+    pub brand_rect: RECT,
+    /// Client-pixel hit rects for the telemetry cells from the last layout.
     pub cell_rects: Vec<RECT>,
+    /// AppBar registration and reserved work area.
+    pub appbar: Option<AppBarRegistration>,
+    /// Native taskbar auto-hide lease (takeover mode).
+    pub taskbar_lease: TaskbarLease,
+    /// True while hidden because a fullscreen app covers the bar monitor.
+    pub fullscreen_hidden: bool,
+    /// True while the emergency hotkey hid the bar and restored taskbar.
+    pub emergency_hidden: bool,
+    pub hotkey_registered: bool,
+    /// Last fullscreen state signature to avoid redundant show/hide calls.
+    pub last_fullscreen_check_ms: u64,
+    /// Reentrancy guard for `SHAppBarMessage` callbacks arriving synchronously.
+    pub reposition_in_progress: bool,
 }
 
 impl Default for TopBar {
@@ -127,7 +149,7 @@ impl Default for TopBar {
             surface_width: 0,
             surface_height: 0,
             window_rect: RECT::default(),
-            capsule_client_rect: RECT::default(),
+            bar_client_rect: RECT::default(),
             dpi: 96,
             visible: false,
             hover_cell: None,
@@ -142,7 +164,16 @@ impl Default for TopBar {
             formats_dpi: 0,
             monitor_check_counter: 0,
             render_error_logged: false,
+            appbar_warning_logged: false,
+            brand_rect: RECT::default(),
             cell_rects: Vec::new(),
+            appbar: None,
+            taskbar_lease: TaskbarLease::default(),
+            fullscreen_hidden: false,
+            emergency_hidden: false,
+            hotkey_registered: false,
+            last_fullscreen_check_ms: 0,
+            reposition_in_progress: false,
         }
     }
 }

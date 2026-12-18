@@ -183,6 +183,7 @@ impl DesktopApp {
         self.virtual_width = unsafe { GetSystemMetrics(SM_CXVIRTUALSCREEN) };
         self.virtual_height = unsafe { GetSystemMetrics(SM_CYVIRTUALSCREEN) };
         self.begin_icon_load_generation();
+        crate::top_bar::taskbar::recover_stale_lease_at_startup();
         unsafe { self.load_dock_settings_and_apply(true) };
         self.load_layout_slots();
         self.update_layout_work_area(true);

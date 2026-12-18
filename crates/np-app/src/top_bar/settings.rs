@@ -1,12 +1,15 @@
-//! Persistent configuration for the top status bar (`data/NeatPane.topbar.json`).
+//! Persistent configuration for the docked top Shell Bar
+//! (`data/NeatPane.topbar.json`).
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::data_paths::get_data_file_path;
 use crate::utils::{write_diagnostic_log_entry, DiagnosticLogLevel};
 
 pub const SETTINGS_FILE_NAME: &str = "NeatPane.topbar.json";
-pub const MODE_FLOATING_CAPSULE: &str = "floatingCapsule";
+pub const TASKBAR_MODE_RESERVE: &str = "reserve";
+pub const TASKBAR_MODE_TAKEOVER: &str = "takeover";
+pub const TASKBAR_MODE_RESTORE: &str = "restore";
 pub const MONITOR_PRIMARY: &str = "primary";
 pub const MONITOR_ACTIVE_WINDOW: &str = "activeWindow";
 pub const MONITOR_CURSOR: &str = "cursor";
@@ -20,6 +23,7 @@ pub const VALID_ITEMS: [&str; 3] = ["cpu", "memory", "clock"];
 pub const CPU_INTERVAL_MIN_MS: u64 = 500;
 pub const MEMORY_INTERVAL_MIN_MS: u64 = 500;
 pub const CLOCK_INTERVAL_MIN_MS: u64 = 500;
+pub const ACTIVE_WINDOW_INTERVAL_MIN_MS: u64 = 150;
 pub const PROVIDER_INTERVAL_MAX_MS: u64 = 60_000;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -42,6 +46,7 @@ pub struct TopBarProviders {
     pub cpu: ProviderSettings,
     pub memory: ProviderSettings,
     pub clock: ProviderSettings,
+    pub active_window: ProviderSettings,
 }
 
 impl Default for TopBarProviders {
@@ -59,6 +64,10 @@ impl Default for TopBarProviders {
                 enabled: true,
                 interval_ms: 1000,
             },
+            active_window: ProviderSettings {
+                enabled: true,
+                interval_ms: 400,
+            },
         }
     }
 }
@@ -66,12 +75,16 @@ impl Default for TopBarProviders {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TopBarSettings {
     pub enabled: bool,
-    pub mode: String,
-    pub monitor: String,
+    /// Docked full-width bar height in DIP (scaled per monitor DPI).
     pub height_dip: i32,
-    pub capsule_width_dip: i32,
-    pub top_gap_dip: i32,
+    /// Target monitor policy: primary / activeWindow / cursor.
+    pub monitor: String,
+    /// Native taskbar handling: reserve (only reserve work area) /
+    /// takeover (auto-hide native taskbar + reserve) / restore.
+    pub taskbar_mode: String,
     pub item_order: Vec<String>,
+    pub show_active_window: bool,
+    pub emergency_hotkey: bool,
     pub theme: String,
     pub providers: TopBarProviders,
 }
@@ -80,12 +93,12 @@ impl Default for TopBarSettings {
     fn default() -> Self {
         Self {
             enabled: false,
-            mode: MODE_FLOATING_CAPSULE.to_owned(),
+            height_dip: 36,
             monitor: MONITOR_PRIMARY.to_owned(),
-            height_dip: 34,
-            capsule_width_dip: 430,
-            top_gap_dip: 8,
+            taskbar_mode: TASKBAR_MODE_RESERVE.to_owned(),
             item_order: VALID_ITEMS.iter().map(|item| (*item).to_owned()).collect(),
+            show_active_window: true,
+            emergency_hotkey: true,
             theme: THEME_FOLLOW_PERSONALIZATION.to_owned(),
             providers: TopBarProviders::default(),
         }
@@ -122,37 +135,38 @@ impl TopBarSettings {
                     .collect::<Vec<_>>()
             })
             .unwrap_or(defaults.item_order.clone());
+        let read_i32 = |key: &str, fallback: i32| -> i32 {
+            value
+                .get(key)
+                .and_then(serde_json::Value::as_i64)
+                .map(|v| v.clamp(i32::MIN as i64, i32::MAX as i64) as i32)
+                .unwrap_or(fallback)
+        };
         Self {
             enabled: value
                 .get("enabled")
                 .and_then(serde_json::Value::as_bool)
                 .unwrap_or(defaults.enabled),
-            mode: value
-                .get("mode")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or(&defaults.mode)
-                .to_owned(),
+            height_dip: read_i32("heightDip", defaults.height_dip),
             monitor: value
                 .get("monitor")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or(&defaults.monitor)
                 .to_owned(),
-            height_dip: value
-                .get("heightDip")
-                .and_then(serde_json::Value::as_i64)
-                .map(|v| v.clamp(i32::MIN as i64, i32::MAX as i64) as i32)
-                .unwrap_or(defaults.height_dip),
-            capsule_width_dip: value
-                .get("capsuleWidthDip")
-                .and_then(serde_json::Value::as_i64)
-                .map(|v| v.clamp(i32::MIN as i64, i32::MAX as i64) as i32)
-                .unwrap_or(defaults.capsule_width_dip),
-            top_gap_dip: value
-                .get("topGapDip")
-                .and_then(serde_json::Value::as_i64)
-                .map(|v| v.clamp(i32::MIN as i64, i32::MAX as i64) as i32)
-                .unwrap_or(defaults.top_gap_dip),
+            taskbar_mode: value
+                .get("taskbarMode")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or(&defaults.taskbar_mode)
+                .to_owned(),
             item_order,
+            show_active_window: value
+                .get("showActiveWindow")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(defaults.show_active_window),
+            emergency_hotkey: value
+                .get("emergencyHotkey")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(defaults.emergency_hotkey),
             theme: value
                 .get("theme")
                 .and_then(serde_json::Value::as_str)
@@ -162,6 +176,7 @@ impl TopBarSettings {
                 cpu: read_provider("cpu", &defaults.providers.cpu),
                 memory: read_provider("memory", &defaults.providers.memory),
                 clock: read_provider("clock", &defaults.providers.clock),
+                active_window: read_provider("activeWindow", &defaults.providers.active_window),
             },
         }
     }
@@ -175,17 +190,18 @@ impl TopBarSettings {
         };
         serde_json::json!({
             "enabled": self.enabled,
-            "mode": self.mode,
-            "monitor": self.monitor,
             "heightDip": self.height_dip,
-            "capsuleWidthDip": self.capsule_width_dip,
-            "topGapDip": self.top_gap_dip,
+            "monitor": self.monitor,
+            "taskbarMode": self.taskbar_mode,
             "itemOrder": self.item_order,
+            "showActiveWindow": self.show_active_window,
+            "emergencyHotkey": self.emergency_hotkey,
             "theme": self.theme,
             "providers": {
                 "cpu": provider_json(&self.providers.cpu),
                 "memory": provider_json(&self.providers.memory),
                 "clock": provider_json(&self.providers.clock),
+                "activeWindow": provider_json(&self.providers.active_window),
             },
         })
     }
@@ -193,9 +209,6 @@ impl TopBarSettings {
     /// Clamps numeric ranges, removes unknown/duplicate items and normalizes
     /// enum-like strings so external edits can never break the renderer.
     pub fn normalize(&mut self) {
-        if self.mode != MODE_FLOATING_CAPSULE {
-            self.mode = MODE_FLOATING_CAPSULE.to_owned();
-        }
         if !matches!(
             self.monitor.as_str(),
             MONITOR_PRIMARY | MONITOR_ACTIVE_WINDOW | MONITOR_CURSOR
@@ -203,14 +216,18 @@ impl TopBarSettings {
             self.monitor = MONITOR_PRIMARY.to_owned();
         }
         if !matches!(
+            self.taskbar_mode.as_str(),
+            TASKBAR_MODE_RESERVE | TASKBAR_MODE_TAKEOVER | TASKBAR_MODE_RESTORE
+        ) {
+            self.taskbar_mode = TASKBAR_MODE_RESERVE.to_owned();
+        }
+        if !matches!(
             self.theme.as_str(),
             THEME_FOLLOW_PERSONALIZATION | THEME_SYSTEM | THEME_LIGHT | THEME_DARK
         ) {
             self.theme = THEME_FOLLOW_PERSONALIZATION.to_owned();
         }
-        self.height_dip = self.height_dip.clamp(28, 48);
-        self.capsule_width_dip = self.capsule_width_dip.clamp(260, 640);
-        self.top_gap_dip = self.top_gap_dip.clamp(0, 48);
+        self.height_dip = self.height_dip.clamp(28, 56);
 
         let mut seen = Vec::new();
         for item in self.item_order.drain(..) {
@@ -224,9 +241,26 @@ impl TopBarSettings {
         }
         self.item_order = seen;
 
-        normalize_provider(&mut self.providers.cpu, CPU_INTERVAL_MIN_MS);
-        normalize_provider(&mut self.providers.memory, MEMORY_INTERVAL_MIN_MS);
-        normalize_provider(&mut self.providers.clock, CLOCK_INTERVAL_MIN_MS);
+        normalize_provider(
+            &mut self.providers.cpu,
+            CPU_INTERVAL_MIN_MS,
+            PROVIDER_INTERVAL_MAX_MS,
+        );
+        normalize_provider(
+            &mut self.providers.memory,
+            MEMORY_INTERVAL_MIN_MS,
+            PROVIDER_INTERVAL_MAX_MS,
+        );
+        normalize_provider(
+            &mut self.providers.clock,
+            CLOCK_INTERVAL_MIN_MS,
+            PROVIDER_INTERVAL_MAX_MS,
+        );
+        normalize_provider(
+            &mut self.providers.active_window,
+            ACTIVE_WINDOW_INTERVAL_MIN_MS,
+            5_000,
+        );
     }
 
     pub fn load() -> Self {
@@ -274,15 +308,10 @@ impl TopBarSettings {
     }
 }
 
-fn normalize_provider(provider: &mut ProviderSettings, min_interval_ms: u64) {
+fn normalize_provider(provider: &mut ProviderSettings, min_interval_ms: u64, max_interval_ms: u64) {
     provider.interval_ms = provider
         .interval_ms
-        .clamp(min_interval_ms, PROVIDER_INTERVAL_MAX_MS);
-}
-
-/// Default settings path helper for diagnostics/tests.
-pub fn settings_path() -> PathBuf {
-    get_data_file_path(SETTINGS_FILE_NAME)
+        .clamp(min_interval_ms, max_interval_ms);
 }
 
 #[cfg(test)]
@@ -294,20 +323,21 @@ mod tests {
         let mut settings = TopBarSettings::default();
         settings.normalize();
         assert!(!settings.enabled);
-        assert_eq!(settings.mode, MODE_FLOATING_CAPSULE);
+        assert_eq!(settings.height_dip, 36);
+        assert_eq!(settings.taskbar_mode, TASKBAR_MODE_RESERVE);
         assert_eq!(settings.item_order, vec!["cpu", "memory", "clock"]);
+        assert!(settings.show_active_window);
         assert_eq!(settings.providers.cpu.interval_ms, 1500);
         assert_eq!(settings.providers.memory.interval_ms, 2000);
+        assert_eq!(settings.providers.active_window.interval_ms, 400);
     }
 
     #[test]
     fn normalize_clamps_and_deduplicates() {
         let mut settings = TopBarSettings {
-            mode: "nonsense".into(),
             monitor: "nope".into(),
+            taskbar_mode: "destroy-explorer".into(),
             height_dip: 5,
-            capsule_width_dip: 9999,
-            top_gap_dip: -4,
             item_order: vec!["CLOCK".into(), "clock".into(), "bogus".into(), "cpu".into()],
             theme: "neon".into(),
             providers: TopBarProviders {
@@ -323,15 +353,17 @@ mod tests {
                     enabled: false,
                     interval_ms: 100,
                 },
+                active_window: ProviderSettings {
+                    enabled: true,
+                    interval_ms: 10,
+                },
             },
             ..Default::default()
         };
         settings.normalize();
-        assert_eq!(settings.mode, MODE_FLOATING_CAPSULE);
         assert_eq!(settings.monitor, MONITOR_PRIMARY);
+        assert_eq!(settings.taskbar_mode, TASKBAR_MODE_RESERVE);
         assert_eq!(settings.height_dip, 28);
-        assert_eq!(settings.capsule_width_dip, 640);
-        assert_eq!(settings.top_gap_dip, 0);
         assert_eq!(settings.item_order, vec!["clock", "cpu"]);
         assert_eq!(settings.theme, THEME_FOLLOW_PERSONALIZATION);
         assert_eq!(settings.providers.cpu.interval_ms, 500);
@@ -340,13 +372,15 @@ mod tests {
             PROVIDER_INTERVAL_MAX_MS
         );
         assert_eq!(settings.providers.clock.interval_ms, 500);
+        assert_eq!(settings.providers.active_window.interval_ms, 150);
         assert!(!settings.providers.clock.enabled);
     }
 
     #[test]
-    fn roundtrip_json_in_memory() {
+    fn roundtrip_json_in_memory_and_ignores_legacy_fields() {
         let mut settings = TopBarSettings::default();
         settings.enabled = true;
+        settings.taskbar_mode = TASKBAR_MODE_TAKEOVER.to_owned();
         settings.item_order = vec!["memory".into(), "clock".into()];
         settings.theme = THEME_LIGHT.to_owned();
         let json = serde_json::to_string(&settings.to_json()).unwrap();
@@ -354,11 +388,15 @@ mod tests {
         let mut parsed = TopBarSettings::from_json(&value);
         parsed.normalize();
         assert_eq!(parsed, settings);
-        // Missing fields fall back to defaults.
-        let partial = TopBarSettings::from_json(
-            &serde_json::from_str("{\"enabled\":true}").unwrap(),
-        );
-        assert!(partial.enabled);
-        assert_eq!(partial.height_dip, 34);
+        // Legacy MVP-0 files with floating-capsule fields still load.
+        let legacy: serde_json::Value = serde_json::from_str(
+            "{\"enabled\":true,\"mode\":\"floatingCapsule\",\"capsuleWidthDip\":400,\"heightDip\":34}",
+        )
+        .unwrap();
+        let mut parsed = TopBarSettings::from_json(&legacy);
+        parsed.normalize();
+        assert!(parsed.enabled);
+        assert_eq!(parsed.height_dip, 34);
+        assert_eq!(parsed.taskbar_mode, TASKBAR_MODE_RESERVE);
     }
 }
