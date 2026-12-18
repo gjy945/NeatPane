@@ -1,12 +1,11 @@
 //! Port of the legacy `app_widget_context_menu.cpp` module: the widget
 //! editor host, group-tab rename menus and the generic widget context menu.
 
-use windows::core::PCWSTR;
 use windows::Win32::Foundation::{POINT, RECT};
 use windows::Win32::Graphics::Gdi::{InvalidateRect, ScreenToClient};
 use windows::Win32::System::Diagnostics::Debug::MessageBeep;
-use windows::Win32::UI::Shell::{ShellExecuteW, SHGetSpecialFolderPathW, CSIDL_DESKTOPDIRECTORY};
-use windows::Win32::UI::WindowsAndMessaging::{MB_ICONINFORMATION, SW_SHOWNORMAL};
+use windows::Win32::UI::Shell::{SHGetSpecialFolderPathW, CSIDL_DESKTOPDIRECTORY};
+use windows::Win32::UI::WindowsAndMessaging::MB_ICONINFORMATION;
 
 use crate::app::app_context_commands::{
     menu_row, menu_separator, CONTEXT_LUA_WIDGET_MENU_FIRST, CONTEXT_LUA_WIDGET_MENU_LAST,
@@ -23,7 +22,7 @@ use crate::app::app_context_commands::{
     CONTEXT_WIDGET_TOGGLE_FILE_CATEGORIES, CONTEXT_WIDGET_TOGGLE_LIST_MODE,
     CONTEXT_WIDGET_TOGGLE_SEARCH_BOX, CONTEXT_WIDGET_TOGGLE_TITLE,
 };
-use crate::app::desktop_app::{wide_z, DesktopApp};
+use crate::app::desktop_app::DesktopApp;
 use crate::menu_fluent_glyphs;
 use crate::modern_menu::{self, Appearance, IconFont, MenuItem, MenuOptions};
 use crate::types::DesktopWidgetType;
@@ -840,19 +839,7 @@ impl DesktopApp {
                     let path = self.widgets[effective_source_index]
                         .source_folder_path
                         .clone();
-                    let operation = wide_z("open");
-                    let path_wide = wide_z(&path);
-                    // SAFETY: plain shell open of the mapped folder.
-                    unsafe {
-                        ShellExecuteW(
-                            Some(self.hwnd),
-                            PCWSTR(operation.as_ptr()),
-                            PCWSTR(path_wide.as_ptr()),
-                            PCWSTR::null(),
-                            PCWSTR::null(),
-                            SW_SHOWNORMAL,
-                        );
-                    }
+                    self.open_shell_path(&path);
                 }
             }
             CONTEXT_WIDGET_TOGGLE_LIST_MODE => {

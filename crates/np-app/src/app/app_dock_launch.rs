@@ -9,11 +9,11 @@ use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC
 use windows::Win32::Storage::EnhancedStorage::{PKEY_AppUserModel_ID, PKEY_Link_TargetParsingPath};
 use windows::Win32::UI::Shell::{
     ILFree, IShellItem2, IShellLinkW, SHCreateItemFromParsingName, SHGetFileInfoW,
-    SHGetNameFromIDList, ShellExecuteW, SHFILEINFOW, SHGFI_PIDL, SHGFI_TYPENAME,
+    SHGetNameFromIDList, SHFILEINFOW, SHGFI_PIDL, SHGFI_TYPENAME,
     SIGDN_DESKTOPABSOLUTEPARSING, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetAncestor, GetForegroundWindow, IsWindow, GA_ROOT, SW_SHOWNORMAL,
+    GetAncestor, GetForegroundWindow, IsWindow, GA_ROOT,
 };
 use windows::Win32::System::Com::IPersistFile;
 use windows::Win32::System::Com::STGM_READ;
@@ -392,7 +392,10 @@ impl DesktopApp {
         let Some(item) = self.items.get(item_index) else {
             return false;
         };
-        if item.parsing_name.is_empty() {
+        let desktop_icon_clsid = item.desktop_icon_clsid.clone();
+        let parsing_name = item.parsing_name.clone();
+        let pidl = item.absolute_pidl.get() as *const std::ffi::c_void;
+        if parsing_name.is_empty() && pidl.is_null() && desktop_icon_clsid.is_empty() {
             return false;
         }
         if animate_dock_launch {
@@ -413,20 +416,13 @@ impl DesktopApp {
         }
         let was_closed =
             self.get_dock_window_visual_state(item_index) == DockWindowVisualState::Closed;
-        let parsing_name = wide_z(&self.items[item_index].parsing_name);
-        let operation = wide_z("open");
-        // SAFETY: the strings are NUL-terminated and the owner window may be null.
-        let result = unsafe {
-            ShellExecuteW(
-                Some(self.hwnd),
-                PCWSTR(operation.as_ptr()),
-                PCWSTR(parsing_name.as_ptr()),
-                PCWSTR::null(),
-                PCWSTR::null(),
-                SW_SHOWNORMAL,
-            )
-        };
-        if result.0 as isize <= 32 {
+        let owner = self.shell_dialog_owner_hwnd();
+        if !crate::shell_launch::launch_shell_item(
+            owner,
+            &parsing_name,
+            &desktop_icon_clsid,
+            pidl,
+        ) {
             return false;
         }
         self.record_dock_item_usage(item_index);
@@ -434,6 +430,11 @@ impl DesktopApp {
             self.start_dock_launch_bounce(item_index);
         }
         true
+    }
+
+    /// Opens a plain file-system path with the app's Shell launch fallbacks.
+    pub(crate) fn open_shell_path(&self, path: &str) -> bool {
+        crate::shell_launch::open_shell_path(self.shell_dialog_owner_hwnd(), path)
     }
 
     /// Legacy `ResolveDockAppIdentity`.

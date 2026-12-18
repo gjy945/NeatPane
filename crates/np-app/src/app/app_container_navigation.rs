@@ -1,34 +1,12 @@
 //! Port of the legacy `src/app/app_container_navigation.cpp`.
 
-use windows::core::PCWSTR;
 use windows::Win32::Foundation::POINT;
-use windows::Win32::UI::Shell::ShellExecuteW;
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 use crate::app::desktop_app::DesktopApp;
 use crate::core::item::{Item, ItemKind};
 use crate::types::DesktopWidgetType;
 use crate::widgets::file_group::HostedSource;
 use crate::widgets::widget_base::WidgetInstance;
-
-fn shell_open_path(path: &str) {
-    if path.is_empty() {
-        return;
-    }
-    let path_wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
-    let operation: Vec<u16> = "open".encode_utf16().chain(std::iter::once(0)).collect();
-    // SAFETY: the strings are NUL-terminated.
-    unsafe {
-        ShellExecuteW(
-            None,
-            PCWSTR(operation.as_ptr()),
-            PCWSTR(path_wide.as_ptr()),
-            PCWSTR::null(),
-            PCWSTR::null(),
-            SW_SHOWNORMAL,
-        );
-    }
-}
 
 impl DesktopApp {
     fn invalidate_container_navigation_window(&self) {
@@ -377,7 +355,9 @@ impl DesktopApp {
                         }
                     }
                 }
-                Some(FileGroupTarget::Path(path)) => shell_open_path(&path),
+                Some(FileGroupTarget::Path(path)) => {
+                    self.open_shell_path(&path);
+                }
                 Some(FileGroupTarget::SearchItem(item)) => {
                     // SAFETY: the member item lives in the group's caches.
                     let kind = unsafe { (*item).kind() };
@@ -398,7 +378,7 @@ impl DesktopApp {
                         // SAFETY: the item pointer is valid for the call.
                         let path = unsafe { (*item).path() };
                         if !path.is_empty() {
-                            shell_open_path(&path);
+                            self.open_shell_path(&path);
                         }
                     }
                 }
@@ -408,7 +388,7 @@ impl DesktopApp {
             if let Some(entry) = self.widgets[widget_index].folder_entries.get(member_index) {
                 if !entry.full_path.is_empty() {
                     let path = entry.full_path.clone();
-                    shell_open_path(&path);
+                    self.open_shell_path(&path);
                 }
             }
         } else {

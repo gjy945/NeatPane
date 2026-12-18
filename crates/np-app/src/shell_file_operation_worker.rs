@@ -34,6 +34,8 @@ pub type Completion = Box<dyn FnOnce(bool) + Send + 'static>;
 struct Task {
     request: ShellFileOperationRequest,
     completion: Option<Completion>,
+    /// Hidden app helper window that owns Shell progress/confirmation UI.
+    owner: isize,
 }
 
 #[derive(Default)]
@@ -51,9 +53,11 @@ struct Inner {
 /// Serial STA worker for Shell copy, move, and delete operations.
 ///
 /// `SHFileOperationW` owns and pumps its progress UI on this worker thread.
-/// It is deliberately called without a desktop-window owner so a modal
-/// progress or confirmation window cannot disable the full-screen input
-/// surface.
+/// Callers pass the hidden control window (not the full-screen desktop
+/// surface) as the dialog owner, so modal progress/confirmation windows stay
+/// associated with the app's hidden helper window instead of appearing as a
+/// separate top-level taskbar/Alt-Tab window, and cannot disable the
+/// full-screen input surface.
 pub struct ShellFileOperationWorker {
     inner: Arc<Inner>,
     thread: Option<JoinHandle<()>>,
@@ -82,6 +86,16 @@ impl ShellFileOperationWorker {
         request: ShellFileOperationRequest,
         completion: Option<Completion>,
     ) -> bool {
+        self.enqueue_with_owner(request, completion, HWND::default())
+    }
+
+    /// Enqueues a request whose Shell UI is owned by `owner`.
+    pub fn enqueue_with_owner(
+        &mut self,
+        request: ShellFileOperationRequest,
+        completion: Option<Completion>,
+        owner: HWND,
+    ) -> bool {
         if request.steps.is_empty() {
             return false;
         }
@@ -93,6 +107,7 @@ impl ShellFileOperationWorker {
             state.tasks.push_back(Task {
                 request,
                 completion,
+                owner: owner.0 as isize,
             });
             if !state.started {
                 let inner = Arc::clone(&self.inner);
@@ -135,6 +150,11 @@ impl ShellFileOperationWorker {
 
     /// Execute a request synchronously on the calling STA.
     pub fn execute(request: &ShellFileOperationRequest) -> bool {
+        Self::execute_with_owner(request, HWND::default())
+    }
+
+    /// Executes a request with an explicit owner window for Shell UI.
+    pub fn execute_with_owner(request: &ShellFileOperationRequest, owner: HWND) -> bool {
         let mut any_succeeded = false;
         for step in &request.steps {
             if step.function == 0 || step.sources.is_empty() {
@@ -143,7 +163,7 @@ impl ShellFileOperationWorker {
             let sources = build_path_list(&step.sources);
             let destination = build_destination(&step.destination);
             let mut operation = SHFILEOPSTRUCTW {
-                hwnd: HWND::default(),
+                hwnd: owner,
                 wFunc: step.function,
                 pFrom: PCWSTR(sources.as_ptr()),
                 pTo: match destination {
@@ -186,7 +206,10 @@ impl ShellFileOperationWorker {
             let Some(task) = task else {
                 break;
             };
-            let succeeded = Self::execute(&task.request);
+            let succeeded = Self::execute_with_owner(
+                &task.request,
+                HWND(task.owner as *mut core::ffi::c_void),
+            );
             if let Some(completion) = task.completion {
                 completion(succeeded);
             }
@@ -236,6 +259,24 @@ mod tests {
     fn empty_request_is_rejected_and_not_started() {
         let mut worker = ShellFileOperationWorker::new();
         assert!(!worker.enqueue(ShellFileOperationRequest::default(), None));
+    }
+
+    #[test]
+    fn enqueue_with_owner_runs_completion() {
+        let mut worker = ShellFileOperationWorker::new();
+        let completed = Arc::new(Mutex::new(None));
+        let completed_clone = Arc::clone(&completed);
+        assert!(worker.enqueue_with_owner(
+            ShellFileOperationRequest {
+                steps: vec![ShellFileOperationStep::default()],
+            },
+            Some(Box::new(move |ok| {
+                *completed_clone.lock().unwrap() = Some(ok);
+            })),
+            HWND::default(),
+        ));
+        worker.stop();
+        assert_eq!(*completed.lock().unwrap(), Some(false));
     }
 
     #[test]

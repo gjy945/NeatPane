@@ -158,7 +158,7 @@ impl DesktopApp {
         let info = windows::Win32::UI::Shell::CMINVOKECOMMANDINFOEX {
             cbSize: std::mem::size_of::<windows::Win32::UI::Shell::CMINVOKECOMMANDINFOEX>()
                 as u32,
-            fMask: 0x0000_4000, // CMIC_MASK_UNICODE
+            fMask: 0x0000_4000 | 0x0000_0002, // CMIC_MASK_UNICODE | CMIC_MASK_HWND
             hwnd: self.shell_dialog_owner_hwnd(),
             lpVerb: windows::core::PCSTR(verb_ansi.as_ptr()),
             lpVerbW: windows::core::PCWSTR(verb_wide.as_ptr()),

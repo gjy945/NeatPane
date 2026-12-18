@@ -797,18 +797,7 @@ impl DesktopApp {
                 self.close_collection_popup(true);
                 self.clear_selection();
                 if target.available {
-                    let wide = wide_z(&target.path);
-                    // SAFETY: opens the folder path with the default shell verb.
-                    let _ = unsafe {
-                        windows::Win32::UI::Shell::ShellExecuteW(
-                            Some(self.hwnd),
-                            windows::core::w!("open"),
-                            PCWSTR(wide.as_ptr()),
-                            PCWSTR::null(),
-                            PCWSTR::null(),
-                            windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
-                        )
-                    };
+                    self.open_shell_path(&target.path);
                 }
                 if !self.hwnd.0.is_null() {
                     // SAFETY: plain invalidation of the dock bounds.
@@ -1547,6 +1536,29 @@ impl DesktopApp {
                                     let key = unsafe { (*item_ptr).layout_key.clone() };
                                     if let Some(index) = self.find_item_index_by_key(&key) {
                                         launch_item_index = Some(index);
+                                    } else if let Some(index) = self.items.iter().position(|item| {
+                                        std::ptr::eq(item as *const _, item_ptr.cast_const())
+                                    }) {
+                                        launch_item_index = Some(index);
+                                    } else {
+                                        // SAFETY: the slot item is owned by the desktop model.
+                                        let item = unsafe { &*item_ptr };
+                                        let launched =
+                                            crate::shell_launch::launch_shell_item(
+                                                self.shell_dialog_owner_hwnd(),
+                                                &item.parsing_name,
+                                                &item.desktop_icon_clsid,
+                                                item.absolute_pidl.get() as *const std::ffi::c_void,
+                                            );
+                                        write_diagnostic_log_entry(
+                                            &format!(
+                                                "Double-click widget item key not found: '{key}' (direct launch={launched})"
+                                            ),
+                                            DiagnosticLogLevel::Warning,
+                                        );
+                                        if launched {
+                                            return LRESULT(0);
+                                        }
                                     }
                                 }
                             }
@@ -1589,19 +1601,7 @@ impl DesktopApp {
                     return LRESULT(0);
                 }
                 if !open_folder_path.is_empty() {
-                    let operation = wide_z("open");
-                    let path_wide = wide_z(&open_folder_path);
-                    // SAFETY: the strings are NUL-terminated; the overlay may be null.
-                    let _ = unsafe {
-                        windows::Win32::UI::Shell::ShellExecuteW(
-                            Some(self.hwnd),
-                            PCWSTR(operation.as_ptr()),
-                            PCWSTR(path_wide.as_ptr()),
-                            PCWSTR::null(),
-                            PCWSTR::null(),
-                            windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
-                        )
-                    };
+                    self.open_shell_path(&open_folder_path);
                     return LRESULT(0);
                 }
 

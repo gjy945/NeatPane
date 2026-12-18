@@ -69,6 +69,7 @@ pub mod shell_context_menu_invoke;
 pub mod shell_context_menu_site;
 pub mod shell_file_operation_worker;
 pub mod shell_item_visibility;
+pub mod shell_launch;
 pub mod shortcut_application_rules;
 pub mod single_instance;
 pub mod steam_workshop_source;

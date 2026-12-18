@@ -209,7 +209,7 @@ impl DesktopApp {
             let mut directory_storage = ShellInvocationDirectoryStorage::new("");
             let mut invoke = CMINVOKECOMMANDINFOEX {
                 cbSize: std::mem::size_of::<CMINVOKECOMMANDINFOEX>() as u32,
-                fMask: 0x0000_4000 | 0x0000_2000,
+                fMask: 0x0000_4000 | 0x0000_2000 | 0x0000_0002, // UNICODE | PTINVOKE | HWND
                 hwnd: self.shell_dialog_owner_hwnd(),
                 lpVerb: windows::core::PCSTR(command_offset as usize as *const u8),
                 lpVerbW: PCWSTR(command_offset as usize as *const u16),
@@ -305,7 +305,7 @@ impl DesktopApp {
             let mut directory_storage = ShellInvocationDirectoryStorage::new("");
             let mut invoke = CMINVOKECOMMANDINFOEX {
                 cbSize: std::mem::size_of::<CMINVOKECOMMANDINFOEX>() as u32,
-                fMask: 0x0000_4000 | 0x0000_2000,
+                fMask: 0x0000_4000 | 0x0000_2000 | 0x0000_0002, // UNICODE | PTINVOKE | HWND
                 hwnd: self.shell_dialog_owner_hwnd(),
                 lpVerb: windows::core::PCSTR(command_offset as usize as *const u8),
                 lpVerbW: PCWSTR(command_offset as usize as *const u16),
@@ -409,7 +409,7 @@ impl DesktopApp {
             let mut directory_storage = ShellInvocationDirectoryStorage::new("");
             let mut invoke = CMINVOKECOMMANDINFOEX {
                 cbSize: std::mem::size_of::<CMINVOKECOMMANDINFOEX>() as u32,
-                fMask: 0x0000_4000 | 0x0000_2000,
+                fMask: 0x0000_4000 | 0x0000_2000 | 0x0000_0002, // UNICODE | PTINVOKE | HWND
                 hwnd: self.shell_dialog_owner_hwnd(),
                 lpVerb: windows::core::PCSTR(command_offset as usize as *const u8),
                 lpVerbW: PCWSTR(command_offset as usize as *const u16),
@@ -518,7 +518,7 @@ impl DesktopApp {
             let mut directory_storage = ShellInvocationDirectoryStorage::new("");
             let mut invoke = CMINVOKECOMMANDINFOEX {
                 cbSize: std::mem::size_of::<CMINVOKECOMMANDINFOEX>() as u32,
-                fMask: 0x0000_4000,
+                fMask: 0x0000_4000 | 0x0000_0002, // UNICODE | HWND
                 hwnd: self.shell_dialog_owner_hwnd(),
                 lpVerb: windows::core::PCSTR((command - 1) as usize as *const u8),
                 lpVerbW: PCWSTR((command - 1) as usize as *const u16),

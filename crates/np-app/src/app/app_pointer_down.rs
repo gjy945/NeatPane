@@ -1,18 +1,15 @@
 //! Port of the legacy `src/app/app_pointer_down.cpp`: desktop, widget and dock
 //! press handling, including popup and Lua layers.
 
-use windows::core::PCWSTR;
 use windows::Win32::Foundation::{LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::SetCapture;
-use windows::Win32::UI::Shell::ShellExecuteW;
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 use crate::app::app_pointer_context::{
     widget_instance_scrolling_mut, widget_instance_search_box_rect,
 };
 use crate::app::app_widget_context_menu::WidgetInvalidation;
 use crate::app::desktop_app::{
-    wide_z, DesktopApp, DockWindowVisualState, FloatingDockCloseFocusPolicy, WidgetAction,
+    DesktopApp, DockWindowVisualState, FloatingDockCloseFocusPolicy, WidgetAction,
 };
 use crate::core::item::Item;
 use crate::dock_window_rules::{resolve_dock_click_action, DockClickAction};
@@ -801,19 +798,7 @@ impl DesktopApp {
                             && !self.widgets[index].source_folder_path.is_empty()
                         {
                             let path = self.widgets[index].source_folder_path.clone();
-                            let operation = wide_z("open");
-                            let path_wide = wide_z(&path);
-                            // SAFETY: plain shell open of the mapped folder.
-                            unsafe {
-                                ShellExecuteW(
-                                    Some(self.hwnd),
-                                    PCWSTR(operation.as_ptr()),
-                                    PCWSTR(path_wide.as_ptr()),
-                                    PCWSTR::null(),
-                                    PCWSTR::null(),
-                                    SW_SHOWNORMAL,
-                                );
-                            }
+                            self.open_shell_path(&path);
                         }
                     }
                     return;

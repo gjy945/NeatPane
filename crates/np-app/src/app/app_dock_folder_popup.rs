@@ -4,8 +4,7 @@
 
 use windows::Win32::Foundation::{POINT, RECT};
 use windows::Win32::Graphics::Gdi::InvalidateRect;
-use windows::Win32::UI::Shell::ShellExecuteW;
-use windows::Win32::UI::WindowsAndMessaging::{IsWindow, SW_SHOWNORMAL};
+use windows::Win32::UI::WindowsAndMessaging::IsWindow;
 
 use crate::app::app_context_commands::{
     copy_paths_to_clipboard, is_administrator_runnable_path, menu_row, menu_separator,
@@ -18,7 +17,7 @@ use crate::app::app_context_commands::{
     CONTEXT_WIDGET_SORT_BY_NAME_DESC, CONTEXT_WIDGET_SORT_BY_TYPE,
     CONTEXT_WIDGET_SORT_BY_TYPE_DESC,
 };
-use crate::app::desktop_app::{wide_z, DesktopApp};
+use crate::app::desktop_app::DesktopApp;
 use crate::constants::DOCK_FOLDER_POPUP_WIDGET_ID;
 use crate::core::container::ContainerPtr;
 use crate::core::item::{FolderEntryIcon, Item, ItemRenderHost, ItemPtr};
@@ -731,20 +730,8 @@ impl DesktopApp {
         let mut inline_editor_started = false;
         match command {
             CONTEXT_OPEN_COMMAND => {
-                let operation = wide_z("open");
                 for path in &selected_paths {
-                    let path_wide = wide_z(path);
-                    // SAFETY: both strings are NUL-terminated.
-                    unsafe {
-                        ShellExecuteW(
-                            Some(self.hwnd),
-                            windows::core::PCWSTR(operation.as_ptr()),
-                            windows::core::PCWSTR(path_wide.as_ptr()),
-                            windows::core::PCWSTR::null(),
-                            windows::core::PCWSTR::null(),
-                            SW_SHOWNORMAL,
-                        );
-                    }
+                    self.open_shell_path(path);
                 }
             }
             CONTEXT_REVEAL_LOCATION_COMMAND => {

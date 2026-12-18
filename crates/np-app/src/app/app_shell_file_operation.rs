@@ -45,7 +45,12 @@ impl DesktopApp {
         let result_address = result as usize;
         let request = ShellFileOperationRequest { steps };
         let completion_window_address = completion_window.0 as isize;
-        let queued = self.shell_file_operation_worker.enqueue(
+        // Own Shell progress/confirmation dialogs with the hidden helper
+        // window instead of leaving them unowned top-level windows of this
+        // process. The owner is not the desktop surface, so modal UI does not
+        // disable desktop input.
+        let dialog_owner = self.shell_dialog_owner_hwnd();
+        let queued = self.shell_file_operation_worker.enqueue_with_owner(
             request,
             Some(Box::new(move |succeeded| {
                 let pointer = result_address as *mut ShellFileOperationUiCompletion;
@@ -68,6 +73,7 @@ impl DesktopApp {
                     }
                 }
             })),
+            dialog_owner,
         );
         if !queued {
             // SAFETY: the completion never ran, so this box is still owned here.

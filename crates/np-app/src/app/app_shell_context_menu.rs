@@ -4,12 +4,13 @@ use windows::core::{Interface, PCSTR, PCWSTR, PSTR};
 use windows::Win32::Foundation::{LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{CreatePopupMenu, DestroyMenu};
 use windows::Win32::UI::Shell::{
-    IContextMenu, IContextMenu2, IContextMenu3, ShellExecuteW, CMF_CANRENAME,
+    IContextMenu, IContextMenu2, IContextMenu3, CMF_CANRENAME,
     CMF_NORMAL, CMF_SYNCCASCADEMENU, CMINVOKECOMMANDINFOEX, FOF_ALLOWUNDO, FOF_NOCONFIRMATION,
-    FO_DELETE, SHGetPathFromIDListW,
+    FO_DELETE, SHGetPathFromIDListW, SHEmptyRecycleBinW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetMenuStringW, TrackPopupMenuEx, MF_BYCOMMAND, SW_SHOWNORMAL, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+    GetMenuStringW, SetForegroundWindow, TrackPopupMenuEx, MF_BYCOMMAND, SW_SHOWNORMAL,
+    TPM_RETURNCMD, TPM_RIGHTBUTTON,
 };
 
 use crate::app::app_context_commands::{
@@ -19,7 +20,7 @@ use crate::app::app_context_commands::{
     CONTEXT_OPEN_COMMAND, CONTEXT_PROPERTIES_COMMAND, CONTEXT_RENAME_COMMAND,
     CONTEXT_REVEAL_LOCATION_COMMAND, CONTEXT_RUN_AS_ADMINISTRATOR_COMMAND,
 };
-use crate::app::desktop_app::{wide_z, DesktopApp};
+use crate::app::desktop_app::DesktopApp;
 use crate::menu_fluent_glyphs;
 use crate::menu_quick_icon::MenuQuickIcon;
 use crate::modern_menu::{IconFont, MenuItem};
@@ -43,6 +44,72 @@ const WM_MENUCHAR: u32 = 0x0120;
 
 const GCS_VERBW: u32 = 4;
 const GCS_VERBA: u32 = 0;
+const CMIC_MASK_HWND: u32 = 0x0000_0002;
+
+/// Returns the canonical verb string for a shell menu command, if exposed.
+fn shell_command_verb(context_menu: &IContextMenu, command_offset: u32) -> String {
+    let mut verb_wide = [0u16; 128];
+    // SAFETY: the buffer matches the legacy command-string size.
+    if unsafe {
+        context_menu.GetCommandString(
+            command_offset as usize,
+            GCS_VERBW,
+            None,
+            PSTR(verb_wide.as_mut_ptr().cast()),
+            verb_wide.len() as u32,
+        )
+    }
+    .is_ok()
+    {
+        let length = verb_wide
+            .iter()
+            .position(|unit| *unit == 0)
+            .unwrap_or(verb_wide.len());
+        return String::from_utf16_lossy(&verb_wide[..length]);
+    }
+    let mut verb_ansi = [0u8; 128];
+    // SAFETY: the buffer matches the legacy command-string size.
+    if unsafe {
+        context_menu.GetCommandString(
+            command_offset as usize,
+            GCS_VERBA,
+            None,
+            PSTR(verb_ansi.as_mut_ptr()),
+            verb_ansi.len() as u32,
+        )
+    }
+    .is_ok()
+    {
+        let length = verb_ansi
+            .iter()
+            .position(|unit| *unit == 0)
+            .unwrap_or(verb_ansi.len());
+        if let Ok(verb) = std::str::from_utf8(&verb_ansi[..length]) {
+            return verb.to_owned();
+        }
+    }
+    String::new()
+}
+
+/// Strips zero-width characters Windows 11 injects into some shell labels.
+fn normalized_menu_text(text: &str) -> String {
+    text.chars()
+        .filter(|character| {
+            !matches!(
+                *character,
+                '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{FEFF}'
+            )
+        })
+        .collect::<String>()
+        .to_lowercase()
+}
+
+fn is_empty_recycle_bin_menu_text(text: &str) -> bool {
+    let normalized = normalized_menu_text(text);
+    normalized.contains("清空回收站")
+        || normalized.starts_with("清空")
+        || normalized.contains("empty recycle bin")
+}
 
 /// Reads the filesystem path of a desktop item through its absolute PIDL.
 fn desktop_item_path(item: &crate::types::DesktopItem) -> Option<String> {
@@ -347,20 +414,8 @@ impl DesktopApp {
 
         match command {
             CONTEXT_OPEN_COMMAND => {
-                let operation = wide_z("open");
                 for path in &selected_paths {
-                    let path_wide = wide_z(path);
-                    // SAFETY: the strings are NUL-terminated.
-                    unsafe {
-                        ShellExecuteW(
-                            Some(self.hwnd),
-                            PCWSTR(operation.as_ptr()),
-                            PCWSTR(path_wide.as_ptr()),
-                            PCWSTR::null(),
-                            PCWSTR::null(),
-                            SW_SHOWNORMAL,
-                        );
-                    }
+                    self.open_shell_path(path);
                 }
             }
             CONTEXT_REVEAL_LOCATION_COMMAND => {
@@ -487,6 +542,12 @@ impl DesktopApp {
         self.active_context_menu2 = context_menu.cast::<IContextMenu2>().ok();
         self.active_context_menu3 = context_menu.cast::<IContextMenu3>().ok();
 
+        // SAFETY: plain foreground activation for the popup owner (mirrors
+        // legacy `ShowShellContextMenu`).
+        unsafe {
+            let _ = SetForegroundWindow(menu_owner);
+        }
+
         // SAFETY: the owner window is valid for this thread.
         let command = unsafe {
             TrackPopupMenuEx(
@@ -505,9 +566,11 @@ impl DesktopApp {
 
         if command != 0 {
             let command_offset = command - FIRST_COMMAND;
+            let verb = shell_command_verb(&context_menu, command_offset);
             let mut rename_command = self.is_shell_rename_command(&context_menu, command_offset);
             let mut delete_command = self.is_shell_delete_command(&context_menu, command_offset);
-            if !rename_command {
+            let mut empty_recycle_bin_command = verb.eq_ignore_ascii_case("empty");
+            if !rename_command || !empty_recycle_bin_command {
                 let mut menu_text = [0u16; 128];
                 // SAFETY: the menu is live and the buffer is writable.
                 if unsafe {
@@ -524,7 +587,30 @@ impl DesktopApp {
                     delete_command = delete_command
                         || text_lower.contains("删除")
                         || text_lower.contains("delete");
+                    empty_recycle_bin_command =
+                        empty_recycle_bin_command || is_empty_recycle_bin_menu_text(&text);
                 }
+            }
+
+            if empty_recycle_bin_command {
+                // SAFETY: the menu was created above.
+                let _ = unsafe { DestroyMenu(menu) };
+                self.restore_desktop_window_layer();
+                let owner = self.shell_dialog_owner_hwnd();
+                // The Recycle Bin shell verb fails to show UI when invoked
+                // through our hidden context-menu site; use the dedicated
+                // Shell API so the standard confirmation/progress UI runs.
+                // SAFETY: flags 0 request the normal confirmation dialog.
+                if let Err(error) =
+                    unsafe { SHEmptyRecycleBinW(Some(owner), PCWSTR::null(), 0) }
+                {
+                    crate::utils::write_diagnostic_log_entry(
+                        &format!("SHEmptyRecycleBinW failed: {error}"),
+                        crate::utils::DiagnosticLogLevel::Warning,
+                    );
+                }
+                self.reload_items();
+                return;
             }
 
             if rename_command {
@@ -537,7 +623,7 @@ impl DesktopApp {
                 let mut directory_storage = ShellInvocationDirectoryStorage::new("");
                 let mut invoke = CMINVOKECOMMANDINFOEX {
                     cbSize: std::mem::size_of::<CMINVOKECOMMANDINFOEX>() as u32,
-                    fMask: 0x0000_4000 | 0x0000_2000, // UNICODE | PTINVOKE
+                    fMask: 0x0000_4000 | 0x0000_2000 | CMIC_MASK_HWND, // UNICODE | PTINVOKE | HWND
                     hwnd: self.shell_dialog_owner_hwnd(),
                     lpVerb: PCSTR(command_offset as usize as *const u8),
                     lpVerbW: PCWSTR(command_offset as usize as *const u16),
@@ -550,7 +636,14 @@ impl DesktopApp {
                     &invocation_directory,
                     &mut directory_storage,
                 );
-                crate::crashlog::safe_invoke_command(&context_menu, &invoke);
+                if !crate::crashlog::safe_invoke_command(&context_menu, &invoke) {
+                    crate::utils::write_diagnostic_log_entry(
+                        &format!(
+                            "Shell InvokeCommand failed for verb='{verb}' offset={command_offset}"
+                        ),
+                        crate::utils::DiagnosticLogLevel::Warning,
+                    );
+                }
                 self.reload_items();
             }
         }
@@ -558,5 +651,19 @@ impl DesktopApp {
         // SAFETY: the menu was created above.
         let _ = unsafe { DestroyMenu(menu) };
         self.restore_desktop_window_layer();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_recycle_bin_label_is_detected_with_zero_width_characters() {
+        assert!(is_empty_recycle_bin_menu_text("清空\u{200B}\u{200B}回收站"));
+        assert!(is_empty_recycle_bin_menu_text("清空回收站(&B)"));
+        assert!(is_empty_recycle_bin_menu_text("Empty Recycle Bin"));
+        assert!(!is_empty_recycle_bin_menu_text("重命名"));
+        assert!(!is_empty_recycle_bin_menu_text("删除"));
     }
 }

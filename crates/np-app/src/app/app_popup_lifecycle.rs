@@ -3,8 +3,7 @@
 
 use windows::Win32::Foundation::{LPARAM, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::InvalidateRect;
-use windows::Win32::UI::Shell::ShellExecuteW;
-use windows::Win32::UI::WindowsAndMessaging::{EndMenu, IsWindow, SW_SHOWNORMAL};
+use windows::Win32::UI::WindowsAndMessaging::{EndMenu, IsWindow};
 
 use crate::app::app_rename_editor::inflate_rect;
 use crate::app::desktop_app::DesktopApp;
@@ -149,13 +148,11 @@ impl DesktopApp {
                 if instance.widget_data() != Some(data_ptr) {
                     continue;
                 }
-                if let Some(container) = instance.widget_container_ref() {
-                    if container.hit_test_widget(point)
-                        == crate::widgets::widget_base::WidgetHit::CollectionOpenBtn
-                    {
-                        collection_open_button_hit = true;
-                        break;
-                    }
+                if crate::app::app_pointer_context::widget_instance_hit_test(instance, point)
+                    == crate::widgets::widget_base::WidgetHit::CollectionOpenBtn
+                {
+                    collection_open_button_hit = true;
+                    break;
                 }
             }
             if collection_open_button_hit {
@@ -214,18 +211,7 @@ impl DesktopApp {
                     let path = self.dock_folder_popup_widget.folder_entries[index]
                         .full_path
                         .clone();
-                    let wide = crate::app::desktop_app::wide_z(&path);
-                    // SAFETY: opens the entry path with the default shell verb.
-                    let _ = unsafe {
-                        ShellExecuteW(
-                            Some(self.hwnd),
-                            windows::core::w!("open"),
-                            windows::core::PCWSTR(wide.as_ptr()),
-                            windows::core::PCWSTR::null(),
-                            windows::core::PCWSTR::null(),
-                            SW_SHOWNORMAL,
-                        )
-                    };
+                    self.open_shell_path(&path);
                     self.close_collection_popup(true);
                     return true;
                 }
