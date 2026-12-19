@@ -103,6 +103,43 @@ impl IslandTextFormats {
     }
 }
 
+/// Lightweight frame-timing diagnostics for the island. Always updated (a
+/// handful of integer ops per frame); read by tests and debug log summaries.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct IslandFrameMetrics {
+    /// CPU draw time of the D2D surface (BeginDraw..EndDraw).
+    pub draw_ms: f32,
+    /// Backdrop sync + DComp commit time.
+    pub present_ms: f32,
+    /// now_ms - last completed frame timestamp.
+    pub frame_gap_ms: u64,
+    /// Click/event expand request -> first completed expanded frame.
+    pub expand_first_frame_ms: f32,
+    /// Tick signature changes that forced a repaint.
+    pub signature_rebuilds: u64,
+    /// GDI `SetWindowRgn` calls on the island host window.
+    pub region_rebuilds: u64,
+    /// Backdrop helper `SetWindowPos` calls.
+    pub backdrop_placement_syncs: u64,
+    /// Backdrop panels updated without recreating the SpriteVisual.
+    pub backdrop_panel_reuses: u64,
+    pub frames: u64,
+    pub last_present_ms: u64,
+    pub last_timer_interval_ms: u32,
+    pub max_frame_gap_ms: u64,
+    pub max_draw_ms: f32,
+    pub max_present_ms: f32,
+}
+
+impl IslandHost {
+    /// Marks the start of an expand/collapse request for first-frame timing.
+    pub(crate) fn note_expand_request(&mut self) {
+        if self.expand_requested_at.is_none() {
+            self.expand_requested_at = Some(Instant::now());
+        }
+    }
+}
+
 /// Mutable runtime state of the standalone island owned by `DesktopApp`.
 pub(crate) struct IslandHost {
     pub settings: IslandSettings,
@@ -178,6 +215,15 @@ pub(crate) struct IslandHost {
     /// Last visible island body rectangles applied to the host window region.
     pub input_region_main: RECT,
     pub input_region_second: RECT,
+    /// Last region rectangle / corner actually applied via SetWindowRgn.
+    pub applied_region_rect: RECT,
+    pub applied_region_corner: i32,
+    /// Frame diagnostics (see `IslandFrameMetrics`).
+    pub frame_metrics: IslandFrameMetrics,
+    /// Instant of an expand request awaiting its first completed frame.
+    pub expand_requested_at: Option<Instant>,
+    /// Throttle for snapshotting telemetry media on every tick.
+    pub last_media_poll_ms: u64,
     pub spring: IslandSpringsShim,
 }
 
@@ -252,6 +298,11 @@ impl Default for IslandHost {
             timer_interval_ms: 0,
             input_region_main: RECT::default(),
             input_region_second: RECT::default(),
+            applied_region_rect: RECT::default(),
+            applied_region_corner: 0,
+            frame_metrics: IslandFrameMetrics::default(),
+            expand_requested_at: None,
+            last_media_poll_ms: 0,
             spring: IslandSpringsShim::default(),
         }
     }

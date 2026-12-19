@@ -565,3 +565,34 @@ let rect = island_window_rect_docked(&monitor, max_width, edge, offset);
 - `app::app_island::tests::region_backdrop_shell_and_hittest_share_one_geometry` / `shell_geometry_stays_clamped_for_wide_dpi_and_docked_edges`：96–192 DPI 下 Region/backdrop/壳/命中同几何，多边停靠与 DPI 下限钳制。
 - `app::app_island::tests::resident_clamp_keeps_cool_amber_and_pink_distinguishable`：保留冷青/琥珀/柔粉辨识度。
 - `island::settings::tests::legacy_aliases_load_without_reintroducing_removed_fields` / `app::app_island::tests::island_telemetry_config_only_enables_media`：配置迁移与遥测单源。
+
+### 10.5 v5.9 流畅度与边缘抗锯齿治理
+
+**根因结论**
+1. 展开/收口期间每帧弹簧数值变化导致 `island_sync_input_region` 每帧 `SetWindowRgn(..., true)` 重建（并触发同步重绘），同时 backdrop `add_panel` 按精确矩形匹配，动画期间每帧新建/销毁 SpriteVisual 并重复 `SetWindowPos`；点击展开首帧因此叠加了多次 HWND/Composition 重建。
+2. 低功耗/Idle 档位（33ms/200ms）在 overlay 活跃或弹簧未收敛时仍被使用，造成“顿一拍”；媒体 `snapshot` 每 16ms tick 都克隆字符串。
+3. backdrop helper 窗口 Region 使用 `right/bottom + 1` 比 D2D 壳体多出 1px，圆角处形成残影/白边；非 Idle 表情仍叠加残余 gaze follow 偏移。
+
+**帧时序诊断指标（`IslandHost.frame_metrics`，debug/测试可读，debug 构建在展开首帧写诊断日志）**
+
+| 字段 | 含义 |
+| --- | --- |
+| `draw_ms` | D2D `BeginDraw..EndDraw` CPU 耗时 |
+| `present_ms` | backdrop 面板同步 + DComp `Commit` 耗时 |
+| `frame_gap_ms` | `now_ms - last_present_ms`（并记录 `max_frame_gap_ms`） |
+| `expand_first_frame_ms` | 点击展开请求（`note_expand_request`）到首帧完成耗时 |
+| `signature_rebuilds` | `island_signature` 变化触发重绘次数 |
+| `region_rebuilds` | 宿主窗口 `SetWindowRgn` 实际调用次数 |
+| `backdrop_panel_reuses` / `backdrop_placement_syncs` | backdrop SpriteVisual 原地复用次数 / helper 窗口 `SetWindowPos` 实际次数 |
+
+**治理措施**
+- **统一刷新档位**：`IslandModel::needs_high_rate(now)` = overlay 活跃 ∪ 壳体/悬停/expand 过渡弹簧（`IslandSprings::shell_is_settled`，不含 Idle 呼吸的 eye_* 通道）未收敛 ∪ gaze 移动 ∪ echo 存活 ∪ 拖拽；为真强制 16ms，否则按低功耗 33ms / Idle 33ms / 静止 200ms 回落（`island_target_interval_ms`，单测覆盖）。点击 Idle 问候与点击展开入口立即切 16ms。
+- **展开/收口去抖**：`arbitrate_collapse` 继续作为唯一收口仲裁；媒体/动作 `defer_stage1_collapse` 只续期不重置不增 revision；同一时间窗内重复 defer/update 不抖动（单测 `expand_and_defer_in_same_window_do_not_rebuild_or_flap`）。
+- **首帧减负**：展开首帧不再重建 DirectWrite 格式（DPI 不变时复用）或同步重绘 Region；`interval` 立即切 16ms；backdrop 单面板原地 `sync_single_panel` 复用 SpriteVisual/clip/brush，`sync_window_placement` 位置/尺寸/可见性未变时跳过 `SetWindowPos`。
+- **Region 过渡包络**：`island_shell_geometry` 仍为 SSOT；`next_applied_region` 在弹簧未收敛时按 8px 网格向外取包络、只扩不缩且始终包含可见壳体，收敛后一次性对齐精确几何；`SetWindowRgn(..., false)` 去掉冗余同步重绘。视觉轮廓（D2D 抗锯齿圆角）与 Region 容错（3 DIP pad + 过渡包络）明确分离。
+- **Backdrop/DComp 同步**：同帧顺序为“D2D surface 绘完 → backdrop 面板原地同步（end_frame 同步 helper region 栅栏 + RequestCommitAsync）→ DComp Commit”，避免先出框后出模糊；helper Region 去掉 `+1`，圆角裁剪与 D2D 壳体共享 `unified_island_body` 与同一 radius。
+- **抗锯齿**：`SetAntialiasMode(PER_PRIMITIVE)` + 新增 `SetTextAntialiasMode(GRAYSCALE)`，无彩色文字边；外壳/描边保持整数边界一次性舍入，眼球/视线坐标用连续 `dip_to_px_f32`（DPI 下限 96），减少小幅移动跳格。
+- **眼部降抖**：非 Idle 表情不再叠加 gaze follow 位移（模型清目标 + 绘制层仅 Idle 叠加），Surprised/Happy/Focus/驻留过渡眼位稳定。
+- **媒体轮询节流**：`island_poll_media` 的 UI 侧 snapshot 评估节流到 80ms（遥测源仍 300ms），避免 16ms tick 每帧格式化媒体 key。
+
+**回归测试**：`refresh_cadence_prefers_high_rate_while_animating`、`frame_metrics_track_gap_draw_present_and_expand_first_frame`、`transition_region_envelope_never_shrinks_mid_animation`、`dip_to_px_f32_matches_integer_rounding_baseline`、`needs_high_rate_covers_overlay_springs_gaze_and_echo`、`non_idle_expression_clears_gaze_follow_target`、`expand_and_defer_in_same_window_do_not_rebuild_or_flap`、`panel_slot_selection_prefers_exact_frame_then_in_place_reuse`。

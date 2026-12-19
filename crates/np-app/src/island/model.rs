@@ -723,6 +723,28 @@ impl IslandSprings {
         moved
     }
 
+    /// Shell/transition channels only (excludes eye_* breathing/wave targets
+    /// that pulse continuously in Idle). Used by the 16 ms cadence gate and
+    /// the GDI region envelope so Idle breathing does not pin the high-rate
+    /// timer or rebuild the window region forever.
+    pub fn shell_is_settled(&self) -> bool {
+        self.main_width.is_settled()
+            && self.second_width.is_settled()
+            && self.gap.is_settled()
+            && self.height.is_settled()
+            && self.radius.is_settled()
+            && self.pad_x.is_settled()
+            && self.pad_y.is_settled()
+            && self.alpha.is_settled()
+            && self.content_alpha.is_settled()
+            && self.glow.is_settled()
+            && self.progress.is_settled()
+            && self.expanded_mix.is_settled()
+            && self.hover_mix.is_settled()
+            && self.press_mix.is_settled()
+            && self.dodge_x.is_settled()
+    }
+
     pub fn is_settled(&self) -> bool {
         self.main_width.is_settled()
             && self.second_width.is_settled()
@@ -1800,6 +1822,21 @@ impl IslandModel {
             || self.expression.is_animating()
     }
 
+    /// Unified high-rate (16 ms) cadence gate: true while an expression
+    /// overlay is active, any shell/eye/hover spring is still converging,
+    /// gaze follow is moving, the trigger echo is alive, or the island is
+    /// mid expand/collapse. When false the tick may fall back to the
+    /// low-power / idle / sleep interval.
+    pub fn needs_high_rate(&self, now_ms: u64) -> bool {
+        self.expression
+            .overlay
+            .is_some_and(|state| now_ms < state.expires_at_ms)
+            || !self.springs.shell_is_settled()
+            || !self.gaze.is_settled()
+            || self.echo_active(now_ms)
+            || self.dragging
+    }
+
     pub fn current_phase_layout(&self) -> IslandLayout {
         layout_for_docked(
             self.current.as_ref(),
@@ -2626,5 +2663,92 @@ mod tests {
         assert!(!model.arbitrate_collapse(deadline + 1000, CollapseReason::Stage1Timeout));
         model.end_drag(deadline + 1000);
         assert!(model.arbitrate_collapse(model.stage1_until_ms, CollapseReason::Stage1Timeout));
+    }
+
+    #[test]
+    fn needs_high_rate_covers_overlay_springs_gaze_and_echo() {
+        let mut model = IslandModel::default();
+        assert!(!model.needs_high_rate(1000));
+        // Active overlay keeps the 16 ms cadence until its expiry.
+        assert!(model.trigger_expression_overlay(
+            EyeExpression::Happy,
+            1000,
+            1300,
+            EyeExpression::Happy.priority()
+        ));
+        assert!(model.needs_high_rate(1000));
+        assert!(model.needs_high_rate(2299));
+        model.expression.overlay = None;
+        assert!(!model.needs_high_rate(2300));
+        // Hover spring motion requests high rate until it converges.
+        model.set_idle_hover(true);
+        model.update(3000, 0.016, 380.0, false);
+        assert!(model.needs_high_rate(3000));
+        for step in 1..=240 {
+            model.update(3000 + step * 16, 0.016, 380.0, false);
+        }
+        assert!(!model.needs_high_rate(3000 + 240 * 16));
+        // Gaze follow motion requests high rate.
+        model.gaze.update_cursor(8000, Some((96, 0)), Some((0, 0)), 1.0);
+        assert!(model.needs_high_rate(8000));
+        // Trigger echo requests high rate for its 560 ms lifetime.
+        let mut echo_model = IslandModel::default();
+        echo_model.trigger_echo(9000);
+        assert!(echo_model.needs_high_rate(9000));
+        assert!(echo_model.needs_high_rate(9200));
+        assert!(!echo_model.needs_high_rate(9561));
+    }
+
+    #[test]
+    fn non_idle_expression_clears_gaze_follow_target() {
+        let mut model = IslandModel::default();
+        model.gaze.update_cursor(1000, Some((120, 14)), Some((0, 0)), 1.0);
+        assert!(model.gaze.x.target.abs() > 0.1);
+        assert!(model.trigger_expression_overlay(
+            EyeExpression::Surprised,
+            1000,
+            1100,
+            EyeExpression::Surprised.priority()
+        ));
+        model.update(1016, 0.016, 380.0, false);
+        assert_eq!(model.expression.current, EyeExpression::Surprised);
+        assert_eq!(model.gaze.x.target, 0.0);
+        assert_eq!(model.gaze.y.target, 0.0);
+    }
+
+    #[test]
+    fn expand_and_defer_in_same_window_do_not_rebuild_or_flap() {
+        let mut model = IslandModel::default();
+        let media = IslandEvent::new(EventKind::Media, "Song", "Artist");
+        model.enqueue(media, 1000);
+        assert!(model.expanded);
+        let revision = model.revision;
+        // Action holds during the same window extend the deadline without a
+        // revision bump, and arbitration refuses premature collapse.
+        assert!(model.defer_stage1_collapse(1100, 8000));
+        assert!(!model.defer_stage1_collapse(1200, 7900));
+        assert_eq!(model.revision, revision);
+        for t in [1200u64, 1300, 1400, 2000] {
+            model.update(t, 0.016, 380.0, false);
+            assert!(model.expanded, "must not flap closed at {t}");
+            assert_eq!(model.revision, revision);
+        }
+        // Manual collapse still works at once.
+        assert!(model.arbitrate_collapse(2000, CollapseReason::Manual));
+        assert!(!model.expanded);
+    }
+
+    #[test]
+    fn shell_settled_ignores_idle_eye_breathing() {
+        let mut model = IslandModel::default();
+        assert!(model.springs.shell_is_settled());
+        model.springs.eye_width.set_target(model.springs.eye_width.value + 0.2);
+        assert!(!model.springs.is_settled());
+        assert!(model.springs.shell_is_settled());
+        assert!(!model.needs_high_rate(1000));
+        // A real shell transition keeps the high-rate gate on.
+        model.set_idle_hover(true);
+        model.update(1000, 0.016, 380.0, false);
+        assert!(model.needs_high_rate(1000));
     }
 }

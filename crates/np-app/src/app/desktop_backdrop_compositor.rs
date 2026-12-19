@@ -220,6 +220,25 @@ thread_local! {
         RefCell::new(SharedBackdropCompositionContext::default());
 }
 
+/// Chooses how `add_panel_inner` should resolve a panel slot: an exact-frame
+/// match (unchanged geometry), an in-place reuse of a retiring single panel
+/// during animation, or a fresh SpriteVisual. Returns `(index, reused)`.
+fn select_panel_slot(
+    frames: &[RECT],
+    frame: RECT,
+    reuse_index: Option<usize>,
+) -> (Option<usize>, bool) {
+    if let Some(index) = frames.iter().position(|existing| *existing == frame) {
+        return (Some(index), false);
+    }
+    if let Some(index) = reuse_index {
+        if index < frames.len() {
+            return (Some(index), true);
+        }
+    }
+    (None, false)
+}
+
 struct PanelVisual {
     frame: RECT,
     corner_radius: i32,
@@ -247,6 +266,12 @@ pub(crate) struct DesktopBackdropCompositor {
     popup_topmost: bool,
     visible: bool,
     animation_path_region_expanded: bool,
+    /// Cached last helper-window placement (origin, size, visible) so the
+    /// per-frame backdrop sync skips redundant SetWindowPos calls.
+    cached_placement: Option<(i32, i32, i32, i32, bool)>,
+    /// Lightweight diagnostics counters (read by island frame metrics).
+    pub(crate) placement_syncs: u64,
+    pub(crate) panel_reuses: u64,
 }
 
 impl Default for DesktopBackdropCompositor {
@@ -267,6 +292,9 @@ impl Default for DesktopBackdropCompositor {
             popup_topmost: false,
             visible: true,
             animation_path_region_expanded: false,
+            cached_placement: None,
+            placement_syncs: 0,
+            panel_reuses: 0,
         }
     }
 }
@@ -394,6 +422,10 @@ impl DesktopBackdropCompositor {
         let Some((origin, size)) = self.query_content_placement(parent) else {
             return false;
         };
+        let placement = (origin.x, origin.y, size.cx, size.cy, self.visible);
+        if self.cached_placement == Some(placement) {
+            return true;
+        }
         let flags = SWP_NOACTIVATE
             | if self.visible {
                 SWP_SHOWWINDOW
@@ -412,6 +444,8 @@ impl DesktopBackdropCompositor {
                 flags,
             )
         };
+        self.cached_placement = Some(placement);
+        self.placement_syncs = self.placement_syncs.saturating_add(1);
         true
     }
 
@@ -433,8 +467,8 @@ impl DesktopBackdropCompositor {
                 CreateRoundRectRgn(
                     panel.frame.left,
                     panel.frame.top,
-                    panel.frame.right + 1,
-                    panel.frame.bottom + 1,
+                    panel.frame.right,
+                    panel.frame.bottom,
                     corner_diameter,
                     corner_diameter,
                 )
@@ -618,9 +652,14 @@ impl DesktopBackdropCompositor {
         frame: RECT,
         corner_key: i32,
         blur_key: i32,
+        reuse_index: Option<usize>,
     ) -> windows::core::Result<()> {
         let compositor = self.compositor.as_ref().ok_or(E_BOUNDS)?;
-        let mut existing_index = self.panels.iter().position(|panel| panel.frame == frame);
+        let frames: Vec<RECT> = self.panels.iter().map(|panel| panel.frame).collect();
+        let (mut existing_index, reused_slot) = select_panel_slot(&frames, frame, reuse_index);
+        if reused_slot {
+            self.panel_reuses = self.panel_reuses.saturating_add(1);
+        }
         if existing_index.is_none() {
             let visual = compositor.CreateSpriteVisual()?;
             let geometry = compositor.CreateRoundedRectangleGeometry()?;
@@ -649,6 +688,7 @@ impl DesktopBackdropCompositor {
             self.panels[index].visual.SetBrush(&brush)?;
         }
         let panel = &mut self.panels[index];
+        panel.frame = frame;
         panel.corner_radius = corner_key;
         panel.visual.SetOffset(Vector3 {
             X: frame.left as f32,
@@ -708,6 +748,7 @@ impl DesktopBackdropCompositor {
 
     fn reset_inner(&mut self) {
         self.available = false;
+        self.cached_placement = None;
         self.panels.clear();
         self.blur_factories.clear();
         if let Some(target) = self.target.as_ref() {
@@ -927,6 +968,7 @@ impl DesktopBackdropCompositor {
         }
 
         self.popup_topmost = topmost;
+        self.cached_placement = None;
         // SAFETY: plain Z-order update.
         let _ = unsafe {
             SetWindowPos(
@@ -949,6 +991,7 @@ impl DesktopBackdropCompositor {
             return;
         }
         self.content_window = content_window;
+        self.cached_placement = None;
         self.sync_window_placement();
     }
 
@@ -958,6 +1001,7 @@ impl DesktopBackdropCompositor {
             return;
         }
         self.visible = visible;
+        self.cached_placement = None;
         if !self.available || !window_valid(self.backdrop_window) {
             return;
         }
@@ -1026,6 +1070,43 @@ impl DesktopBackdropCompositor {
         self.sync_window_placement();
     }
 
+    /// Updates the single panel owned by a dedicated popup compositor in
+    /// place (reusing its SpriteVisual/clip/brush) and commits once. Used by
+    /// the island so spring morphing never allocates a new composition tree
+    /// per frame and blur never lags the shell by a frame.
+    pub(crate) fn sync_single_panel(
+        &mut self,
+        frame: RECT,
+        corner_radius: f32,
+        blur_radius: f32,
+    ) -> bool {
+        if !self.available || frame.right <= frame.left || frame.bottom <= frame.top {
+            return false;
+        }
+        let corner_key = corner_radius.round().max(0.0) as i32;
+        let blur_key = (blur_radius.round() as i32).clamp(0, 48);
+        self.complete_collection = true;
+        for panel in &mut self.panels {
+            panel.seen = false;
+        }
+        self.sync_window_placement();
+        let reuse = if self.panels.len() == 1 { Some(0) } else { None };
+        let result = match self.add_panel_inner(frame, corner_key, blur_key, reuse) {
+            Ok(()) => self.end_frame_inner(),
+            Err(error) => Err(error),
+        };
+        match result {
+            Ok(()) => {
+                self.request_commit();
+                true
+            }
+            Err(error) => {
+                self.set_error("backdrop.update_panel", error.code().0);
+                false
+            }
+        }
+    }
+
     /// Registers or updates one rounded glass panel.
     pub(crate) fn add_panel(&mut self, frame: RECT, corner_radius: f32, blur_radius: f32) -> bool {
         if !self.available || frame.right <= frame.left || frame.bottom <= frame.top {
@@ -1033,7 +1114,7 @@ impl DesktopBackdropCompositor {
         }
         let corner_key = corner_radius.round().max(0.0) as i32;
         let blur_key = (blur_radius.round() as i32).clamp(0, 48);
-        match self.add_panel_inner(frame, corner_key, blur_key) {
+        match self.add_panel_inner(frame, corner_key, blur_key, None) {
             Ok(()) => true,
             Err(error) => {
                 self.set_error("backdrop.update_panel", error.code().0);
@@ -1152,5 +1233,25 @@ impl DesktopBackdropCompositor {
 
     pub(crate) fn last_error(&self) -> &str {
         &self.last_error
+    }
+
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn panel_slot_selection_prefers_exact_frame_then_in_place_reuse() {
+        let a = RECT { left: 0, top: 0, right: 100, bottom: 30 };
+        let b = RECT { left: 0, top: 0, right: 140, bottom: 30 };
+        // Exact geometry match: no recreate, no reuse count.
+        assert_eq!(select_panel_slot(&[a], a, None), (Some(0), false));
+        // Animation moved the frame: reuse the single retiring panel in place.
+        assert_eq!(select_panel_slot(&[a], b, Some(0)), (Some(0), true));
+        // No panels yet: allocate a new SpriteVisual.
+        assert_eq!(select_panel_slot(&[], b, None), (None, false));
+        // Stale reuse index falls back to a fresh panel.
+        assert_eq!(select_panel_slot(&[a], b, Some(3)), (None, false));
     }
 }

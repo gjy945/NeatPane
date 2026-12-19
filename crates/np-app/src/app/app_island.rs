@@ -20,7 +20,7 @@ use windows::Win32::Graphics::Direct2D::{
     ID2D1Brush, ID2D1Geometry, ID2D1LinearGradientBrush, ID2D1PathGeometry, ID2D1RenderTarget,
     D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_EXTEND_MODE_CLAMP,
     D2D1_GAMMA_2_2, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_ROUNDED_RECT,
-    D2D1_UNIT_MODE_PIXELS,
+    D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, D2D1_UNIT_MODE_PIXELS,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FONT_FEATURE, DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, DWRITE_PARAGRAPH_ALIGNMENT,
@@ -75,8 +75,9 @@ use crate::island::expression::{
 };
 use crate::island::face::{self, AccentKind, BrowKind, CheekKind, EyeKind, FaceId};
 use crate::island::geometry::{
-    dip_to_px, island_shell_geometry, point_in_rect, query_monitor_at_point, query_monitor_by_key,
-    query_target_monitor, rect_height, rect_width, unified_island_body, MonitorRect,
+    dip_to_px, dip_to_px_f32, island_shell_geometry, next_applied_region, point_in_rect,
+    query_monitor_at_point, query_monitor_by_key, query_target_monitor, rect_height, rect_width,
+    unified_island_body, MonitorRect,
 };
 use crate::island::model::{
     event_actions, ActionButton, EventKind, IslandAction, IslandEvent, IslandPhase, IslandSprings, CollapseReason,
@@ -88,7 +89,9 @@ use crate::island::model::{
 use crate::island::settings::IslandSettings;
 use crate::island::theme::resolve_theme;
 use crate::island::wallpaper::{light_theme_for_luminance, sample_top_wallpaper_tone};
-use crate::island::{color, notify_callback, IslandHost, IslandTextFormats};
+use crate::island::{
+    color, notify_callback, IslandFrameMetrics, IslandHost, IslandTextFormats,
+};
 use crate::telemetry::hub::{TelemetryConfig, TelemetryHub};
 use crate::utils::{write_diagnostic_log_entry, DiagnosticLogLevel};
 
@@ -98,6 +101,11 @@ const ISLAND_STATUS_INTERVAL_MS: u32 = 200;
 const ISLAND_ANIM_INTERVAL_MS: u32 = 16;
 const ISLAND_IDLE_ANIM_INTERVAL_MS: u32 = 33;
 const ISLAND_LOW_POWER_INTERVAL_MS: u32 = 33;
+/// Media telemetry snapshot evaluation cadence on the UI thread (avoid
+/// cloning/cloning media strings on every 16 ms animation tick).
+const MEDIA_POLL_EVAL_MS: u64 = 80;
+/// Outward quantization grid (physical px) for the transition region envelope.
+const ISLAND_REGION_QUANTUM_PX: i32 = 8;
 
 fn island_text_rgba(alpha: f32) -> D2D1_COLOR_F {
     D2D1_COLOR_F {
@@ -792,6 +800,61 @@ fn media_control(action: IslandAction) {
 /// Host window rectangle (physical pixels) centered on the monitor work area.
 /// Top is 2 DIP below the work-area top; the island draws at `ISLAND_TOP_DIP`
 /// inside the client so it floats 8 DIP below the work-area edge.
+/// Folds one completed frame into the lightweight diagnostics record.
+/// Returns true when this frame completed the first frame of an expand
+/// request (caller logs it in debug builds).
+fn record_frame_metrics(
+    metrics: &mut IslandFrameMetrics,
+    now_ms: u64,
+    draw_ms: f32,
+    present_ms: f32,
+    expand_elapsed_ms: Option<f32>,
+    timer_interval_ms: u32,
+) -> bool {
+    if metrics.last_present_ms != 0 {
+        let gap = now_ms.saturating_sub(metrics.last_present_ms);
+        metrics.frame_gap_ms = gap;
+        metrics.max_frame_gap_ms = metrics.max_frame_gap_ms.max(gap);
+    }
+    metrics.last_present_ms = now_ms;
+    metrics.draw_ms = draw_ms;
+    metrics.max_draw_ms = metrics.max_draw_ms.max(draw_ms);
+    metrics.present_ms = present_ms;
+    metrics.max_present_ms = metrics.max_present_ms.max(present_ms);
+    metrics.frames = metrics.frames.saturating_add(1);
+    metrics.last_timer_interval_ms = timer_interval_ms;
+    if let Some(ms) = expand_elapsed_ms {
+        metrics.expand_first_frame_ms = ms;
+        true
+    } else {
+        false
+    }
+}
+
+/// Unified refresh cadence (ms). High rate (16 ms) wins whenever an overlay
+/// is active, a spring/gaze/echo is moving or the shell is mid expand/collapse;
+/// once settled the tick falls back to low-power / idle-animation / status.
+fn island_target_interval_ms(
+    high_rate: bool,
+    animating: bool,
+    low_power: bool,
+    idle_idle: bool,
+) -> u32 {
+    if high_rate {
+        ISLAND_ANIM_INTERVAL_MS
+    } else if low_power {
+        ISLAND_LOW_POWER_INTERVAL_MS
+    } else if animating {
+        if idle_idle {
+            ISLAND_IDLE_ANIM_INTERVAL_MS
+        } else {
+            ISLAND_ANIM_INTERVAL_MS
+        }
+    } else {
+        ISLAND_STATUS_INTERVAL_MS
+    }
+}
+
 fn island_host_size_dip(max_width_dip: f32) -> (f32, f32) {
     ((max_width_dip + 120.0).clamp(300.0, 520.0), ISLAND_WINDOW_HEIGHT_DIP)
 }
@@ -1538,21 +1601,47 @@ impl DesktopApp {
             return;
         }
         let (main, second) = self.island_content_rects();
-        if rects_equal(&main, &self.island.input_region_main)
-            && rects_equal(&second, &self.island.input_region_second)
-        {
-            return;
-        }
         self.island.input_region_main = main;
         self.island.input_region_second = second;
+        // Visual outline and hit/Region tolerance are separated:
+        // - visual silhouette = unified_island_body + D2D antialiased shell;
+        // - region envelope = island_shell_geometry exact rect once springs
+        //   settle, or a quantized outward envelope while morphing (always
+        //   covers the visible body, rebuilt at most every 8 px of growth and
+        //   never shrunk mid-animation).
         let geometry = island_shell_geometry(
             main,
             second,
             self.island.model.springs.radius.value,
             self.island.dpi.max(96),
         );
-        let corner = (geometry.corner_radius_px * 2.0).round() as i32;
-        let body = geometry.region_rect;
+        let settled = self.island.model.springs.shell_is_settled();
+        let applied = self.island.applied_region_rect;
+        let Some(body) = next_applied_region(
+            geometry.region_rect,
+            applied,
+            settled,
+            ISLAND_REGION_QUANTUM_PX,
+        ) else {
+            return;
+        };
+        let extra = if settled {
+            0.0_f32
+        } else {
+            [
+                (geometry.region_rect.left - body.left) as f32,
+                (geometry.region_rect.top - body.top) as f32,
+                (body.right - geometry.region_rect.right) as f32,
+                (body.bottom - geometry.region_rect.bottom) as f32,
+            ]
+            .into_iter()
+            .fold(0.0_f32, f32::max)
+            .max(0.0)
+        };
+        let corner = ((geometry.corner_radius_px + extra) * 2.0).round() as i32;
+        if rects_equal(&body, &applied) && corner == self.island.applied_region_corner {
+            return;
+        }
         // SAFETY: creates a GDI region for the unified island body.
         let region = unsafe {
             CreateRoundRectRgn(
@@ -1567,13 +1656,19 @@ impl DesktopApp {
         if region.0.is_null() {
             return;
         }
-        // SAFETY: on success the system owns the region.
-        if unsafe { SetWindowRgn(hwnd, Some(region), true) } == 0 {
+        // SAFETY: on success the system owns the region. `false` avoids a
+        // redundant synchronous redraw; DComp presents the frame itself.
+        if unsafe { SetWindowRgn(hwnd, Some(region), false) } == 0 {
             // SAFETY: the system rejected the region, so it is still ours.
             unsafe {
                 let _ = DeleteObject(region.into());
             }
+            return;
         }
+        self.island.applied_region_rect = body;
+        self.island.applied_region_corner = corner;
+        self.island.frame_metrics.region_rebuilds =
+            self.island.frame_metrics.region_rebuilds.saturating_add(1);
     }
 
     fn island_content_rects(&self) -> (RECT, RECT) {
@@ -1644,31 +1739,6 @@ impl DesktopApp {
         let scale = dpi as f32 / 96.0;
         let radius = (self.island.model.springs.radius.value.max(0.0) * scale).max(0.0);
 
-        if self.island.backdrop.is_available() {
-            if self.island.settings.low_power
-                || self.island.settings.mute
-                || self.island.model.current.is_none()
-            {
-                // Low-power fallback, do-not-disturb or Idle: keep the blur
-                // helper hidden so its own topmost window cannot form a tiny
-                // drag dead zone.
-                self.island.backdrop.set_visible(false);
-            } else if !self.island.fullscreen_hidden {
-                let blur = (self.island.tokens.blur_radius * scale).clamp(8.0, 48.0);
-                let draw_panel = !self.island_alpha_hidden() && rect_width(&main) > 1;
-                let backdrop = &mut self.island.backdrop;
-                backdrop.set_visible(true);
-                backdrop.begin_frame(true);
-                if draw_panel {
-                    // One unified backdrop panel for the whole island body:
-                    // never two separate blurred cabins/panels.
-                    let panel = unified_island_body(main, second);
-                    backdrop.add_panel(panel, radius, blur);
-                }
-                backdrop.end_frame(true);
-            }
-        }
-
         let mut update_offset = POINT::default();
         // SAFETY: draws into the live composition surface.
         let context: windows::Win32::Graphics::Direct2D::ID2D1DeviceContext =
@@ -1683,6 +1753,7 @@ impl DesktopApp {
                 }
             };
         let now_ms = IslandHost::now_ms();
+        let draw_started = Instant::now();
         let result = (|| -> windows::core::Result<()> {
             // SAFETY: configuring the draw context for physical pixels.
             unsafe {
@@ -1692,7 +1763,10 @@ impl DesktopApp {
                     update_offset.x as f32,
                     update_offset.y as f32,
                 ));
+                // Per-primitive AA for the rounded shell/strokes + grayscale
+                // text AA keeps sub-pixel edges clean without colored fringes.
                 context.SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                context.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
                 context.Clear(Some(&D2D1_COLOR_F {
                     r: 0.0,
                     g: 0.0,
@@ -1725,6 +1799,12 @@ impl DesktopApp {
             );
             return false;
         }
+        let draw_ms = draw_started.elapsed().as_secs_f32() * 1000.0;
+        let present_started = Instant::now();
+        // Same-present ordering: surface is drawn, backdrop panel is updated
+        // in place (reusing its SpriteVisual, no per-frame recreate), then the
+        // DComp visual is committed, so blur and shell never lag each other.
+        self.island_sync_backdrop_panel(main, second, radius, scale);
         // SAFETY: commits the composition frame.
         if let Err(error) = unsafe { self.commit_composition_frame() } {
             write_diagnostic_log_entry(
@@ -1733,8 +1813,84 @@ impl DesktopApp {
             );
             return false;
         }
+        let present_ms = present_started.elapsed().as_secs_f32() * 1000.0;
         self.island.last_render_ms = now_ms;
+        let expand_elapsed = self
+            .island
+            .expand_requested_at
+            .take()
+            .map(|started| started.elapsed().as_secs_f32() * 1000.0);
+        self.island.frame_metrics.backdrop_placement_syncs =
+            self.island.backdrop.placement_syncs;
+        self.island.frame_metrics.backdrop_panel_reuses = self.island.backdrop.panel_reuses;
+        let completed_expand = record_frame_metrics(
+            &mut self.island.frame_metrics,
+            now_ms,
+            draw_ms,
+            present_ms,
+            expand_elapsed,
+            self.island.timer_interval_ms,
+        );
+        let metrics = &self.island.frame_metrics;
+        if completed_expand {
+            if cfg!(debug_assertions) {
+                write_diagnostic_log_entry(
+                    &format!(
+                        "Island perf expand_first_frame_ms={:.2} draw_ms={:.2} present_ms={:.2} gap_ms={} sig_rebuilds={} region_rebuilds={} backdrop_reuse={} interval_ms={}",
+                        metrics.expand_first_frame_ms,
+                        metrics.draw_ms,
+                        metrics.present_ms,
+                        metrics.frame_gap_ms,
+                        metrics.signature_rebuilds,
+                        metrics.region_rebuilds,
+                        metrics.backdrop_panel_reuses,
+                        metrics.last_timer_interval_ms
+                    ),
+                    DiagnosticLogLevel::Info,
+                );
+            }
+        }
         true
+    }
+
+    /// Keeps the native blur helper in lock-step with the drawn DComp shell.
+    /// Called after the surface has been drawn and before the DComp commit.
+    fn island_sync_backdrop_panel(
+        &mut self,
+        main: RECT,
+        second: RECT,
+        radius: f32,
+        scale: f32,
+    ) {
+        if !self.island.backdrop.is_available() {
+            return;
+        }
+        if self.island.settings.low_power
+            || self.island.settings.mute
+            || self.island.model.current.is_none()
+        {
+            // Low-power fallback, do-not-disturb or Idle: keep the blur
+            // helper hidden so its own topmost window cannot form a tiny
+            // drag dead zone.
+            self.island.backdrop.set_visible(false);
+            return;
+        }
+        if self.island.fullscreen_hidden {
+            return;
+        }
+        let blur = (self.island.tokens.blur_radius * scale).clamp(8.0, 48.0);
+        let draw_panel = !self.island_alpha_hidden() && rect_width(&main) > 1;
+        let backdrop = &mut self.island.backdrop;
+        backdrop.set_visible(true);
+        if draw_panel {
+            // One unified backdrop panel for the whole island body; updated
+            // in place so the SpriteVisual is reused across spring frames.
+            let panel = unified_island_body(main, second);
+            backdrop.sync_single_panel(panel, radius, blur);
+        } else {
+            backdrop.begin_frame(true);
+            backdrop.end_frame(true);
+        }
     }
 
     fn island_is_low_power_blur_disabled(&self) -> bool {
@@ -2185,8 +2341,8 @@ impl DesktopApp {
         if alpha <= 0.01 {
             return;
         }
-        let scale = (dpi.max(96) as f32 / 96.0) * size_scale * EYE_VECTOR_SCALE;
-        let dpi_scale = dpi.max(96) as f32 / 96.0;
+        let dpi_scale = dip_to_px_f32(1.0, dpi);
+        let scale = dpi_scale * size_scale * EYE_VECTOR_SCALE;
         let springs = &self.island.model.springs;
         let width = springs.eye_width.value.max(0.08);
         let height = springs.eye_height.value.max(0.04);
@@ -2245,8 +2401,14 @@ impl DesktopApp {
             0.0
         };
         let open = (1.0 - blink * 0.55).clamp(0.45, 1.0);
-        let cx = center_x + gaze * scale + follow_x * dpi_scale;
-        let cy = center_y + y_offset * scale + follow_y * dpi_scale;
+        // Gaze follow is an Idle-only additive offset: non-Idle overlays
+        // (Surprised / Happy / Focus or resident transitions) stay rock
+        // steady even while the gaze spring is still gliding back to center.
+        let follow_active = expression == EyeExpression::Idle;
+        let follow_dx = if follow_active { follow_x * dpi_scale } else { 0.0 };
+        let follow_dy = if follow_active { follow_y * dpi_scale } else { 0.0 };
+        let cx = center_x + gaze * scale + follow_dx;
+        let cy = center_y + y_offset * scale + follow_dy;
         // Drowsy standby dims the eyes without touching the cross-background
         // brightness clamp (which protects minimum foreground luminance).
         let drowsy_dim = if face_id == FaceId::DrowsyNap { 0.78 } else { 1.0 };
@@ -2922,11 +3084,7 @@ impl DesktopApp {
         } else {
             (main.top + main.bottom) as f32 * 0.5
         };
-        let expanded_icon = if dual_expanded {
-            dip_to_px(20, dpi) as f32
-        } else {
-            dip_to_px(20, dpi) as f32
-        };
+        let expanded_icon = dip_to_px_f32(20.0, dpi);
         let expanded_cx = main.left as f32 + pad_x + expanded_icon * 0.5;
         let expanded_cy = if dual_expanded {
             // Row 1 is 24 DIP tall: its center sits 12 DIP below inner.top,
@@ -4271,6 +4429,9 @@ impl DesktopApp {
                         if hit && self.island.visible && !self.island.fullscreen_hidden {
                             self.island.model.trigger_idle_click(now);
                             self.island.last_interaction_ms = now;
+                            // Click greeting overlay is active: enter the high
+                            // rate 16 ms cadence immediately (no 33 ms beat).
+                            self.island_ensure_timer(ISLAND_ANIM_INTERVAL_MS);
                         }
                         self.island_invalidate();
                     }
@@ -4449,7 +4610,13 @@ impl DesktopApp {
             self.island.last_interaction_ms = now;
         } else {
             self.island.foreground_at_expand = unsafe { GetForegroundWindow() };
-            self.island.model.expand(now, true);
+            if self.island.model.expand(now, true) {
+                // Expand entry: timestamp the request for first-frame timing
+                // and switch to the 16 ms cadence right away. Formats/surface
+                // are already prepared; the next paint only advances springs.
+                self.island.note_expand_request();
+                self.island_ensure_timer(ISLAND_ANIM_INTERVAL_MS);
+            }
             self.island.last_interaction_ms = now;
         }
         self.island_invalidate();
@@ -4743,7 +4910,12 @@ impl DesktopApp {
         // Reset idle timer interval so the animation loop only runs while
         // something is moving.
         self.island_poll_clipboard(now);
-        self.island_poll_media(now);
+        if self.island.last_media_poll_ms == 0
+            || now.saturating_sub(self.island.last_media_poll_ms) >= MEDIA_POLL_EVAL_MS
+        {
+            self.island.last_media_poll_ms = now;
+            self.island_poll_media(now);
+        }
         self.island_poll_keys(now);
 
         // Foreground loss and outside click collapse the expanded card.
@@ -4815,7 +4987,11 @@ impl DesktopApp {
             .map(|monitor| self.island_allowed_width_dip(monitor))
             .unwrap_or_else(|| self.island.settings.max_width_dip as f32);
         let allow_hover = self.island.settings.hover_expand && !self.island.settings.low_power;
+        let was_expanded = self.island.model.expanded;
         let mut dirty = self.island.model.update(now, dt, max_width, allow_hover);
+        if !was_expanded && self.island.model.expanded {
+            self.island.note_expand_request();
+        }
         if self.island_ensure_formats() {
             dirty = true;
         }
@@ -4824,22 +5000,24 @@ impl DesktopApp {
         let signature = self.island_signature(now);
         if signature != self.island.last_signature {
             self.island.last_signature = signature;
+            self.island.frame_metrics.signature_rebuilds = self
+                .island
+                .frame_metrics
+                .signature_rebuilds
+                .saturating_add(1);
             dirty = true;
         }
-        let target_interval = if animating {
-            if self.island.settings.low_power {
-                ISLAND_LOW_POWER_INTERVAL_MS
-            } else if self.island.model.current.is_none()
-                && self.island.model.expression.current == EyeExpression::Idle
-            {
-                ISLAND_IDLE_ANIM_INTERVAL_MS
-            } else {
-                ISLAND_ANIM_INTERVAL_MS
-            }
-        } else {
-            ISLAND_STATUS_INTERVAL_MS
-        };
+        let idle_idle = self.island.model.current.is_none()
+            && self.island.model.expression.current == EyeExpression::Idle;
+        let high_rate = self.island.model.needs_high_rate(now);
+        let target_interval = island_target_interval_ms(
+            high_rate,
+            animating,
+            self.island.settings.low_power,
+            idle_idle,
+        );
         self.island_ensure_timer(target_interval);
+        self.island.frame_metrics.last_timer_interval_ms = target_interval;
         if dirty || animating {
             self.island.last_render_ms = 0;
             self.island_invalidate();
@@ -5926,5 +6104,84 @@ mod tests {
                 ));
             }
         }
+    }
+
+    #[test]
+    fn refresh_cadence_prefers_high_rate_while_animating() {
+        // Overlay / spring / hover transitions always force 16 ms, even in
+        // low-power mode; settled idle falls back to the slow tiers.
+        assert_eq!(island_target_interval_ms(true, true, true, false), ISLAND_ANIM_INTERVAL_MS);
+        assert_eq!(island_target_interval_ms(true, false, true, true), ISLAND_ANIM_INTERVAL_MS);
+        assert_eq!(island_target_interval_ms(false, true, true, false), ISLAND_LOW_POWER_INTERVAL_MS);
+        assert_eq!(island_target_interval_ms(false, true, false, true), ISLAND_IDLE_ANIM_INTERVAL_MS);
+        assert_eq!(island_target_interval_ms(false, true, false, false), ISLAND_ANIM_INTERVAL_MS);
+        assert_eq!(island_target_interval_ms(false, false, false, true), ISLAND_STATUS_INTERVAL_MS);
+        assert_eq!(island_target_interval_ms(false, false, true, false), ISLAND_LOW_POWER_INTERVAL_MS);
+    }
+
+    #[test]
+    fn frame_metrics_track_gap_draw_present_and_expand_first_frame() {
+        let mut metrics = IslandFrameMetrics::default();
+        assert!(!record_frame_metrics(&mut metrics, 1000, 1.5, 0.4, None, 16));
+        assert_eq!(metrics.frame_gap_ms, 0);
+        assert!(!record_frame_metrics(&mut metrics, 1016, 2.0, 0.6, None, 16));
+        assert_eq!(metrics.frame_gap_ms, 16);
+        // An expand request completes on the next frame: first-frame latency
+        // is recorded and the worst-case counters keep the max.
+        assert!(record_frame_metrics(&mut metrics, 1032, 4.5, 1.2, Some(7.25), 16));
+        assert_eq!(metrics.frame_gap_ms, 16);
+        assert!((metrics.expand_first_frame_ms - 7.25).abs() < 1e-4);
+        assert_eq!(metrics.max_frame_gap_ms, 16);
+        assert!((metrics.max_draw_ms - 4.5).abs() < 1e-4);
+        assert!((metrics.max_present_ms - 1.2).abs() < 1e-4);
+        assert_eq!(metrics.frames, 3);
+        assert_eq!(metrics.last_timer_interval_ms, 16);
+        // A long stall is captured as the new max gap.
+        assert!(!record_frame_metrics(&mut metrics, 1232, 1.0, 0.2, None, 200));
+        assert_eq!(metrics.frame_gap_ms, 200);
+        assert_eq!(metrics.max_frame_gap_ms, 200);
+    }
+
+    #[test]
+    fn transition_region_envelope_never_shrinks_mid_animation() {
+        let desired = RECT { left: 100, top: 20, right: 200, bottom: 48 };
+        let applied_none = RECT::default();
+        // Growing from Idle: first update returns a quantized outward envelope
+        // that fully contains the exact geometry.
+        let env = next_applied_region(desired, applied_none, false, 8).expect("initial envelope");
+        assert!(env.left <= desired.left && env.top <= desired.top);
+        assert!(env.right >= desired.right && env.bottom >= desired.bottom);
+        // Motion inside the same 8 px quantum does not rebuild.
+        let slightly_bigger = RECT { left: 98, top: 20, right: 199, bottom: 48 };
+        assert_eq!(next_applied_region(slightly_bigger, env, false, 8), None);
+        // Larger growth expands immediately and contains the visual body.
+        let grown = RECT { left: 60, top: 20, right: 300, bottom: 60 };
+        let env2 = next_applied_region(grown, env, false, 8).expect("grown envelope");
+        assert!(env2.left <= grown.left && env2.right >= grown.right);
+        assert!(env2.left <= env.left && env2.right >= env.right);
+        // Collapsing while unsettled keeps the larger region (no mid-animation
+        // shrink that would clip the still-animated shell).
+        assert_eq!(next_applied_region(slightly_bigger, env2, false, 8), None);
+        // Once settled it snaps to the exact shared geometry.
+        assert_eq!(next_applied_region(slightly_bigger, env2, true, 8), Some(slightly_bigger));
+        assert_eq!(next_applied_region(slightly_bigger, slightly_bigger, true, 8), None);
+    }
+
+    #[test]
+    fn dip_to_px_f32_matches_integer_rounding_baseline() {
+        for dpi in [72u32, 96, 120, 144, 192] {
+            for dip in [1, 3, 12, 20, 42, 88, 116, 160] {
+                let rounded = dip_to_px(dip, dpi);
+                let continuous = dip_to_px_f32(dip as f32, dpi);
+                assert!(
+                    (rounded as f32 - continuous).abs() <= 1.0,
+                    "dip={dip} dpi={dpi}: rounded={rounded} continuous={continuous}"
+                );
+            }
+        }
+        // Consistency spot checks at the 96 DPI baseline and 125% scale.
+        assert!((dip_to_px_f32(88.0, 96) - 88.0).abs() < 1e-4);
+        assert!((dip_to_px_f32(88.0, 120) - 110.0).abs() < 1e-4);
+        assert!((dip_to_px_f32(1.0, 48) - 1.0).abs() < 1e-4);
     }
 }

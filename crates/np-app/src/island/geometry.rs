@@ -27,6 +27,14 @@ pub fn dip_to_px(value: i32, dpi: u32) -> i32 {
     scaled.max(1)
 }
 
+/// Continuous DIP -> physical pixels at the floored 96 DPI baseline. Used
+/// for sub-pixel-anchored eye/gaze coordinates so small spring motion does
+/// not snap between integer pixels; integer rectangles still go through
+/// `dip_to_px` (MulDiv round) or `.round()` exactly once at their edges.
+pub fn dip_to_px_f32(value: f32, dpi: u32) -> f32 {
+    value * (dpi.max(96) as f32) / 96.0
+}
+
 pub fn rect_width(rect: &RECT) -> i32 {
     (rect.right - rect.left).max(0)
 }
@@ -86,6 +94,59 @@ pub fn unified_island_body(main: RECT, second: RECT) -> RECT {
         }
     } else {
         main
+    }
+}
+
+/// Union of two rectangles (used by the transition region envelope).
+pub fn union_rect(a: RECT, b: RECT) -> RECT {
+    RECT {
+        left: a.left.min(b.left),
+        top: a.top.min(b.top),
+        right: a.right.max(b.right),
+        bottom: a.bottom.max(b.bottom),
+    }
+}
+
+/// Decides whether the GDI window region should be rebuilt this frame.
+/// - While springs animate (`settled == false`): grow immediately to an
+///   outward, quantized envelope (`quantum_px` grid) and never shrink, so the
+///   region always covers the visible body without calling `SetWindowRgn`
+///   on every animation frame.
+/// - Once settled: snap to the exact shared shell geometry (or return None
+///   when unchanged).
+pub fn next_applied_region(
+    desired: RECT,
+    applied: RECT,
+    settled: bool,
+    quantum_px: i32,
+) -> Option<RECT> {
+    let applied_valid = rect_width(&applied) > 0 && rect_height(&applied) > 0;
+    if settled {
+        if applied_valid && applied == desired {
+            None
+        } else {
+            Some(desired)
+        }
+    } else {
+        let q = quantum_px.max(1);
+        let envelope = RECT {
+            left: desired.left.div_euclid(q) * q,
+            top: desired.top.div_euclid(q) * q,
+            right: (desired.right + q - 1).div_euclid(q) * q,
+            bottom: (desired.bottom + q - 1).div_euclid(q) * q,
+        };
+        if applied_valid
+            && applied.left <= envelope.left
+            && applied.top <= envelope.top
+            && applied.right >= envelope.right
+            && applied.bottom >= envelope.bottom
+        {
+            None
+        } else if applied_valid {
+            Some(union_rect(applied, envelope))
+        } else {
+            Some(envelope)
+        }
     }
 }
 
