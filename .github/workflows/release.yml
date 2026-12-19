@@ -26,15 +26,20 @@ jobs:
         with:
           name: NeatPane-portable
           path: |
-            artifacts/*.zip
-            artifacts/*.sha256
+            artifacts/v*/*.zip
+            artifacts/v*/*.sha256
+            artifacts/v*/SHA256SUMS.txt
       - name: Publish release
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $tag = $env:GITHUB_REF_NAME
-          $files = @(Get-ChildItem artifacts -File | ForEach-Object { $_.FullName })
+          $versionDir = Join-Path "artifacts" "v$($tag.TrimStart('v'))"
+          $files = @(Get-ChildItem $versionDir -File | Where-Object {
+            $_.Name -match '\.(zip|msix|sha256)$' -or $_.Name -eq 'SHA256SUMS.txt'
+          } | ForEach-Object { $_.FullName })
+          if ($files.Count -eq 0) { throw "No release artifacts found under $versionDir" }
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag @files --clobber

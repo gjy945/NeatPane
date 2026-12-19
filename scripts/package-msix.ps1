@@ -9,7 +9,8 @@
     signtool before distribution.
 
 .PARAMETER Version
-    Four-part package version. Defaults to the Cargo version plus ".0".
+    Four-part package version. Defaults to version.json (falling back to the
+    Cargo version plus ".0").
 
 .PARAMETER SkipBuild
     Reuses an existing release build.
@@ -29,16 +30,27 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "release build failed" }
     }
     if (-not $Version) {
-        $metadata = cargo metadata --no-deps --format-version 1 | ConvertFrom-Json
-        $package = $metadata.packages | Where-Object { $_.name -eq "np-app" } | Select-Object -First 1
-        $Version = "$($package.version).0"
+        $versionJson = Join-Path $root "version.json"
+        if (Test-Path -LiteralPath $versionJson -PathType Leaf) {
+            $Version = (Get-Content -LiteralPath $versionJson -Encoding UTF8 -Raw |
+                ConvertFrom-Json).version
+        }
+        else {
+            $metadata = cargo metadata --no-deps --format-version 1 | ConvertFrom-Json
+            $package = $metadata.packages | Where-Object { $_.name -eq "np-app" } | Select-Object -First 1
+            $Version = "$($package.version).0"
+        }
+    }
+    if ($Version -notmatch '^\d+\.\d+\.\d+\.\d+$') {
+        throw "version must use A.B.C.D format, got '$Version'"
     }
 
     Add-Type -AssemblyName System.Drawing
-    $out = Join-Path $root "artifacts"
-    $stage = Join-Path $out "msix\NeatPane"
+    $out = Join-Path $root "artifacts\v$Version"
+    $staging = Join-Path $out "staging"
+    $stage = Join-Path $staging "msix\NeatPane"
     $msix = Join-Path $out "NeatPane-$Version-x64.msix"
-    if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+    if (Test-Path $staging) { Remove-Item -Recurse -Force $staging }
     New-Item -ItemType Directory -Force -Path (Join-Path $stage "Assets") | Out-Null
     New-Item -ItemType Directory -Force -Path $out | Out-Null
 
@@ -119,6 +131,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "MakeAppx failed" }
     $hash = (Get-FileHash $msix -Algorithm SHA256).Hash.ToLowerInvariant()
     [IO.File]::WriteAllText("$msix.sha256", "$hash  $(Split-Path -Leaf $msix)", (New-Object System.Text.UTF8Encoding($false)))
+    Remove-Item -LiteralPath $staging -Recurse -Force
     Write-Host "msix:   $msix"
     Write-Host "sha256: $hash"
 }

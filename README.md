@@ -15,7 +15,7 @@ libmpv 动态壁纸、在线壁纸库、完整数据备份与迁移能力。
 本项目是旧版 C++ 桌面整理软件（TidyDesktop，最初源自 SnowDesktop）的从零 Rust 逐文件移植版本，
 当前活动实现位于 `crates/np-app`，构建产物为 `neatpane-next.exe`（便携包中重命名为 `NeatPane.exe`）。
 
-> 当前版本：`1.3.12.0`（以 [`version.json`](version.json) 为准）。
+> 当前版本：`1.3.13.0`（以 [`version.json`](version.json) 为准）。
 > 主体功能已经可用，旧版核对清单中的占位分支已基本补齐；仅剩少量非功能性差异与性能优化项，详见
 > [已知限制](#已知限制与待移植项)和 [`docs/placeholder-audit.md`](docs/placeholder-audit.md)。
 
@@ -331,7 +331,7 @@ my-widget/
 ./scripts/package.ps1 -SkipBuild
 
 # 指定版本（默认读取 version.json）
-./scripts/package.ps1 -Version 1.3.12.0
+./scripts/package.ps1 -Version 1.3.13.0
 
 # 指定 mpv-2.dll 路径（默认查找 mpv_dev\mpv-2.dll 或 mpv_dev\libmpv-2.dll）
 ./scripts/package.ps1 -MpvDll E:\path\to\mpv-2.dll
@@ -350,7 +350,7 @@ my-widget/
 ### MSIX
 
 [`scripts/package-msix.ps1`](scripts/package-msix.ps1) 可生成未签名的 MSIX 包（需要 Windows SDK `MakeAppx.exe`，
-分发前需自行签名/配置证书）。脚本当前按 Cargo 包版本拼接四段版本号，使用前请核对与 `version.json` 一致。
+分发前需自行签名/配置证书）。脚本默认读取 `version.json` 的四段版本号，产物输出到 `artifacts\v<version>\`。
 
 ### CI / Release
 
