@@ -52,7 +52,7 @@
 | 状态 | 主宽 | 高 | 圆角 | 右区/频谱宽 | 间距 | 内边距 X/Y | 眼部总缩放* | 说明 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `Idle` 常态 | 76 | 24 | 12 | 0 | 0 | 0 / 0 | 1.24 | 双圆点呼吸眼；`alpha=0.94`，`content_alpha=0`；悬停 1.08×、按压 0.94× |
-| `Resident` 驻留（Stage 2） | Media 72 / Progress 76 / Alert 68 / 默认 68（竖向 52–96×30–45 侧胶囊：宽 `0.62w` 钳 48–72、高 `2.6h` 钳 52–96） | 28 | 14 | 0（指示器画在右侧内容槽） | 0 | 12 / 4 | 1.24 | 高 28、圆角 14、`alpha=0.90`；纯情绪表情双眼居中 |
+| `Resident` 驻留（Stage 2） | **76（全事件类型与 Idle 常态等长）**（竖向 52–96×30–45 侧胶囊：宽 `0.62w` 钳 48–72、高 `2.6h` 钳 52–96） | 28 | 14 | 0（指示器画在右侧内容槽） | 0 | 12 / 4 | 1.24 | 高 28、圆角 14、`alpha=0.90`；纯情绪表情双眼居中 |
 | `Expanded-Single` | 376（≤ 安全宽） | 60 | 30 | 0 | 0 | 18 / 10 | 1.0→0.94 | 短提示/状态；右侧 62×28 按钮（间距 6、右距 16、垂直居中） |
 | `Expanded-Dual`（单岛合并） | `380 - 64 = 316`（`total=min(380, allowed)`；右宽 `min(64, max(72, .36·total), max(64, total-96))`） | 76 | 22 | **64（占总宽 16.8% ≤ 18%）** | 0 | 14 / 8 | 1.0→0.94 | 单一圆角岛体：DComp 壳、backdrop 面板、GDI Region、命中检测全部使用 `unified_island_body` + `island_shell_geometry`；右区无独立外壳 |
 
@@ -528,7 +528,7 @@ let rect = island_window_rect_docked(&monitor, max_width, edge, offset);
 | 项目 | 当前生效值 | 代码真源 |
 | --- | --- | --- |
 | Idle | 76×24，r12，pad 0/0，alpha 0.94 | `IDLE_*_DIP` |
-| Resident 水平 | Media 72 / Progress 76 / Alert 68 / 默认 68，h28，r14，pad 12/4，alpha 0.90 | `RESIDENT_*_DIP`, `RESIDENT_PAD_*` |
+| Resident 水平 | **76（= `IDLE_WIDTH_DIP`，Media/Progress/Alert/默认统一）**，h28，r14，pad 12/4，alpha 0.90 | `RESIDENT_*_DIP`, `RESIDENT_PAD_*` |
 | Resident 竖向 | w `(main_width·0.62).clamp(48,72)`，h `(28·2.6).clamp(52,96)`，r `min(main_w,26)`；Idle 26×56 | `layout_for_docked` |
 | Expanded-Dual | 380×76（主 316 + 频谱 64，0 缝），r22，pad 14/8 | `EXPANDED_DUAL_*` |
 | Expanded-Single | 376×60，r30，pad 18/10 | `EXPANDED_SINGLE_*` |

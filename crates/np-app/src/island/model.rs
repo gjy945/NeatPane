@@ -84,12 +84,13 @@ pub const MAX_QUEUE_LEN: usize = 8;
 /// captions or tabs underneath.
 pub const RESIDENT_HEIGHT_DIP: f32 = 28.0;
 pub const RESIDENT_RADIUS_DIP: f32 = 14.0;
-// Content-fit resident widths: no hollow gradient band between the eye slot
-// and the right indicator. Even DIP values keep DPI-scaled centering exact.
-pub const RESIDENT_MEDIA_WIDTH_DIP: f32 = 72.0;
-pub const RESIDENT_TASK_WIDTH_DIP: f32 = 76.0;
-pub const RESIDENT_ALERT_WIDTH_DIP: f32 = 68.0;
-pub const RESIDENT_DEFAULT_WIDTH_DIP: f32 = 68.0;
+// v5.8: every resident session shares the exact Idle capsule length (76 DIP)
+// so the island never visibly breathes in/out its length between Idle and
+// Stage 2 Resident. Content still fits without a hollow band (12 DIP pads).
+pub const RESIDENT_MEDIA_WIDTH_DIP: f32 = IDLE_WIDTH_DIP;
+pub const RESIDENT_TASK_WIDTH_DIP: f32 = IDLE_WIDTH_DIP;
+pub const RESIDENT_ALERT_WIDTH_DIP: f32 = IDLE_WIDTH_DIP;
+pub const RESIDENT_DEFAULT_WIDTH_DIP: f32 = IDLE_WIDTH_DIP;
 /// Vertical (left/right edge) Idle anchor: a slim side pill.
 pub const IDLE_VERTICAL_WIDTH_DIP: f32 = 26.0;
 pub const IDLE_VERTICAL_HEIGHT_DIP: f32 = 56.0;
@@ -2317,10 +2318,13 @@ mod tests {
                 "content span too hollow for {kind:?}"
             );
         }
-        assert_eq!(RESIDENT_MEDIA_WIDTH_DIP, 72.0);
-        assert_eq!(RESIDENT_TASK_WIDTH_DIP, 76.0);
-        assert_eq!(RESIDENT_ALERT_WIDTH_DIP, 68.0);
-        assert_eq!(RESIDENT_DEFAULT_WIDTH_DIP, 68.0);
+        // Resident keeps the same capsule length as Idle (no width change on
+        // Stage 1 -> Stage 2 collapse or Idle -> Resident).
+        assert_eq!(RESIDENT_MEDIA_WIDTH_DIP, IDLE_WIDTH_DIP);
+        assert_eq!(RESIDENT_TASK_WIDTH_DIP, IDLE_WIDTH_DIP);
+        assert_eq!(RESIDENT_ALERT_WIDTH_DIP, IDLE_WIDTH_DIP);
+        assert_eq!(RESIDENT_DEFAULT_WIDTH_DIP, IDLE_WIDTH_DIP);
+        assert_eq!(layout_for(None, false, 380.0).main_width, IDLE_WIDTH_DIP);
     }
 
     #[test]
