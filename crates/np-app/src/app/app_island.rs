@@ -69,7 +69,10 @@ use windows_numerics::{Matrix3x2, Vector2};
 use crate::app::desktop_app::DesktopApp;
 use crate::constants::{ISLAND_REFRESH_MESSAGE, ISLAND_TIMER_ID, ISLAND_WINDOW_CLASS_NAME};
 use crate::island::dock::{self, DockEdge};
-use crate::island::expression::{EyeExpression, EYE_VECTOR_SCALE};
+use crate::island::expression::{
+    hover_greeting_ready, EyeExpression, EXPRESSION_ACTION_HOLD_MS,
+    EXPRESSION_RIGHT_CLICK_GLOW_MS, EYE_VECTOR_SCALE,
+};
 use crate::island::face::{self, AccentKind, BrowKind, CheekKind, EyeKind, FaceId};
 use crate::island::geometry::{
     dip_to_px, point_in_rect, query_monitor_at_point, query_monitor_by_key, query_target_monitor,
@@ -77,7 +80,6 @@ use crate::island::geometry::{
 };
 use crate::island::model::{
     event_actions, ActionButton, EventKind, IslandAction, IslandEvent, IslandPhase, IslandSprings,
-    Priority,
     COMPACT_HEIGHT_DIP, DODGE_SHIFT_DIP, DODGE_TRIGGER_DISTANCE_DIP, EXPANDED_HEIGHT_DIP,
     IDLE_HOVER_TOLERANCE_DIP, MEDIA_PLAYING_KEEPALIVE_MS, resident_has_indicator,
 };
@@ -182,18 +184,24 @@ fn island_resident_accent_rgba(alpha: f32) -> D2D1_COLOR_F {
 /// the familiar cyan for Idle/Media/Focus and shifts subtly for emotional,
 /// warning or easter-egg overlays.
 fn expression_accent_rgb(expression: EyeExpression) -> [f32; 3] {
+    // Unified cold cyan-white palette: emotion is carried by shape tension
+    // and tiny color-temperature shifts. Amber is reserved for Warning /
+    // Surprised; a pale soft pink only appears during the short Happy peak;
+    // everything else stays in low-saturation cyan / silver / grey.
     match expression {
-        EyeExpression::Idle | EyeExpression::Loading => [0.20, 0.80, 1.0],
-        EyeExpression::Focus => [0.24, 0.72, 1.0],
-        EyeExpression::Happy | EyeExpression::Done => [0.30, 0.96, 0.80],
-        EyeExpression::Surprised => [1.0, 0.68, 0.30],
-        EyeExpression::Sleep => [0.28, 0.44, 0.72],
-        EyeExpression::Listening => [0.26, 0.90, 0.86],
-        EyeExpression::Warning => [1.0, 0.72, 0.28],
-        EyeExpression::Peek => [0.56, 0.72, 1.0],
-        EyeExpression::Dizzy => [0.78, 0.58, 1.0],
-        EyeExpression::Smug => [1.0, 0.84, 0.48],
-        EyeExpression::Pocket => [0.44, 0.86, 0.96],
+        EyeExpression::Idle => [0.60, 0.82, 0.98],
+        EyeExpression::Loading => [0.58, 0.76, 0.92],
+        EyeExpression::Focus => [0.66, 0.86, 1.00],
+        EyeExpression::Happy => [0.95, 0.80, 0.88],
+        EyeExpression::Done => [0.80, 0.93, 1.00],
+        EyeExpression::Surprised => [1.00, 0.72, 0.34],
+        EyeExpression::Sleep => [0.50, 0.62, 0.78],
+        EyeExpression::Listening => [0.62, 0.86, 0.98],
+        EyeExpression::Warning => [1.00, 0.74, 0.36],
+        EyeExpression::Peek => [0.70, 0.84, 0.96],
+        EyeExpression::Dizzy => [0.66, 0.78, 0.92],
+        EyeExpression::Smug => [0.74, 0.84, 0.95],
+        EyeExpression::Pocket => [0.68, 0.84, 0.98],
     }
 }
 
@@ -2153,7 +2161,10 @@ impl DesktopApp {
         // the expression state machine. Drag/press locks squint_grip; quiet
         // resident media drifts into daydream_drift; easter eggs follow the
         // global personality switch.
-        let dragging_or_pressed = self.island.drag_active || self.island.model.idle_pressed;
+        let dragging_or_pressed = self.island.model.squint_locked(
+            now_ms,
+            self.island.drag_active || self.island.model.idle_pressed,
+        );
         let daydream_media = self.island.model.phase() == IslandPhase::Resident
             && self.island.media_playing
             && self
@@ -2162,11 +2173,20 @@ impl DesktopApp {
                 .current
                 .as_ref()
                 .is_some_and(|event| event.kind == EventKind::Media);
-        let face_id = face::resolve_visual_face(
+        let idle_standby = if expression == EyeExpression::Idle
+            && self.island.model.current.is_none()
+            && !self.island.model.expression_dormant
+        {
+            face::idle_stage_for(now_ms.saturating_sub(self.island.last_interaction_ms))
+        } else {
+            face::IdleStage::Active
+        };
+        let face_id = face::resolve_visual_face_with_stage(
             expression,
             dragging_or_pressed,
             daydream_media,
             self.island.settings.easter_eggs,
+            idle_standby,
         );
         let spec = face::spec_for_id(face_id);
         let squint = face_id == FaceId::SquintGrip;
@@ -2183,11 +2203,14 @@ impl DesktopApp {
         let open = (1.0 - blink * 0.55).clamp(0.45, 1.0);
         let cx = center_x + gaze * scale + follow_x * dpi_scale;
         let cy = center_y + y_offset * scale + follow_y * dpi_scale;
+        // Drowsy standby dims the eyes without touching the cross-background
+        // brightness clamp (which protects minimum foreground luminance).
+        let drowsy_dim = if face_id == FaceId::DrowsyNap { 0.78 } else { 1.0 };
         let bright = D2D1_COLOR_F {
             r: 0.97,
             g: 1.0,
             b: 1.0,
-            a: alpha.clamp(0.0, 1.0),
+            a: (alpha * drowsy_dim).clamp(0.0, 1.0),
         };
         let clear = D2D1_COLOR_F {
             r: 0.0,
@@ -2244,22 +2267,30 @@ impl DesktopApp {
                         radius,
                         clear,
                         bright,
-                        (1.35 * scale).max(1.0),
+                        (1.25 * scale).max(1.0),
                     );
                 }
                 EyeKind::Spiral => {
-                    let r_max = (half_w.max(half_h) * 2.0).max(3.4 * scale);
-                    let spin = now_ms as f32 * 0.004;
-                    let points: Vec<(f32, f32)> = (0..=22)
+                    // Single-layer, slow, low-contrast micro-spin: avoids moire
+                    // and never reads as a tangled ball at small sizes.
+                    let r_max = (half_w.max(half_h) * 1.65).max(2.8 * scale);
+                    let spin = now_ms as f32 * 0.0016;
+                    let points: Vec<(f32, f32)> = (0..=18)
                         .map(|step| {
-                            let t = step as f32 / 22.0;
-                            let angle = spin + t * std::f32::consts::TAU * 1.55;
-                            let radius = r_max * (0.22 + 0.78 * t);
+                            let t = step as f32 / 18.0;
+                            let angle = spin + t * std::f32::consts::TAU * 0.90;
+                            let radius = r_max * (0.26 + 0.74 * t);
                             (eye_cx + angle.cos() * radius, eye_cy + angle.sin() * radius)
                         })
                         .collect();
+                    let dim = D2D1_COLOR_F {
+                        r: bright.r,
+                        g: bright.g,
+                        b: bright.b,
+                        a: (bright.a * 0.62).clamp(0.0, 1.0),
+                    };
                     if let Some(path) = build_polyline_path(target, &points, false) {
-                        self.stroke_island_geometry(target, path, bright, (1.1 * scale).max(0.8));
+                        self.stroke_island_geometry(target, path, dim, (0.95 * scale).max(0.7));
                     }
                 }
                 EyeKind::WinkBar => {
@@ -2310,12 +2341,22 @@ impl DesktopApp {
                 }
             }
         }
+        // Local safe box: every accent/sparkle point is clamped inside it so
+        // nothing can touch or bleed past the capsule's rounded inner edge.
+        let compact = !self.island.model.expanded;
+        let safe_x = if compact { 11.0 } else { 46.0 } * scale;
+        let safe_y = if compact { 9.0 } else { 15.0 } * scale;
+        let clamp_x = |x: f32| x.clamp(cx - safe_x, cx + safe_x);
+        let clamp_y = |y: f32| y.clamp(cy - safe_y, cy + safe_y);
+        let clamp_point = |x: f32, y: f32| (clamp_x(x), clamp_y(y));
+
+        // Sparkle is transient only (SurprisedPing peak in the first 300ms).
         if sparkle > 0.05 && !vertical {
             let twinkle = 0.55 + 0.45 * ((now_ms as f32 * 0.009).sin() * 0.5 + 0.5);
             let outer = (2.7 * sparkle * twinkle).max(0.8) * scale;
             let inner = outer * 0.34;
             for side in [-1.0_f32, 1.0_f32] {
-                let (sx, sy) = (
+                let (sx, sy) = clamp_point(
                     cx + side * (spacing_eff * scale + width * scale + 3.4 * scale),
                     cy - 3.4 * scale,
                 );
@@ -2324,121 +2365,121 @@ impl DesktopApp {
                         target,
                         path,
                         D2D1_COLOR_F {
-                            r: 0.80,
-                            g: 0.97,
+                            r: 0.86,
+                            g: 0.96,
                             b: 1.0,
-                            a: (alpha * 0.90 * sparkle * twinkle).clamp(0.0, 1.0),
+                            a: (alpha * 0.75 * sparkle * twinkle).clamp(0.0, 1.0),
                         },
                     );
                 }
             }
         }
 
-        // Decorative primitives (brows / cheeks / accents) are skipped in the
-        // stacked vertical side pill to keep it calm and readable.
+        // Vertical side pill keeps only the stacked eyes.
         if vertical {
             return;
         }
-        // Brows.
-        let brow_y = cy - half_h_eff * 1.8 - 3.1 * scale;
-        let brow_half_w = (half_w_eff * 1.9).max(2.4 * scale);
-        let brow_color = D2D1_COLOR_F {
-            r: 0.94,
-            g: 0.98,
-            b: 1.0,
-            a: (alpha * 0.72).clamp(0.0, 1.0),
-        };
-        for (index, side) in [-1.0_f32, 1.0_f32].into_iter().enumerate() {
-            let brow = if side < 0.0 {
-                spec.left_brow
-            } else {
-                spec.right_brow
+
+        // Expanded only: subtle brows. Resident/small slots stay clean (eyes +
+        // at most one minimal accent), no brow/cheek clutter.
+        if !compact {
+            let brow_y = clamp_y(cy - half_h_eff * 1.8 - 3.1 * scale);
+            let brow_half_w = (half_w_eff * 1.9).min(safe_x * 0.42).max(2.4 * scale);
+            let brow_color = D2D1_COLOR_F {
+                r: 0.90,
+                g: 0.97,
+                b: 1.0,
+                a: (alpha * 0.62).clamp(0.0, 1.0),
             };
-            if brow == BrowKind::None {
-                continue;
-            }
-            let (ecx, _) = eye_centers[index];
-            let outer_x = ecx + side * brow_half_w;
-            let inner_x = ecx - side * brow_half_w;
-            let s = scale;
-            let points: Vec<(f32, f32)> = match brow {
-                BrowKind::None => Vec::new(),
-                BrowKind::Flat => vec![(outer_x, brow_y), (inner_x, brow_y)],
-                BrowKind::Arch => vec![
-                    (outer_x, brow_y + 0.7 * s),
-                    (ecx - side * brow_half_w * 0.5, brow_y - 0.9 * s),
-                    (ecx, brow_y - 1.4 * s),
-                    (ecx + side * brow_half_w * 0.5, brow_y - 0.9 * s),
-                    (inner_x, brow_y + 0.7 * s),
-                ],
-                BrowKind::Furrow => vec![(outer_x, brow_y + 1.0 * s), (inner_x, brow_y - 0.8 * s)],
-                BrowKind::SlantIn => vec![(outer_x, brow_y - 0.9 * s), (inner_x, brow_y + 0.9 * s)],
-            };
-            if let Some(path) = build_polyline_path(target, &points, false) {
-                self.stroke_island_geometry(target, path, brow_color, (1.05 * s).max(0.8));
-            }
-        }
-        // Cheeks.
-        if spec.cheek != CheekKind::None {
-            let warm = clamp_resident_foreground([1.0, 0.58, 0.66], alpha);
-            let cheek_y = cy + half_h_eff * 1.2 + 2.2 * scale;
-            for side in [-1.0_f32, 1.0_f32] {
-                let cheek_x = cx + side * (spacing_eff * scale + half_w_eff * 2.2 + 3.2 * scale);
-                match spec.cheek {
-                    CheekKind::None => {}
-                    CheekKind::SoftGlow => {
-                        let r = 2.8 * scale;
-                        let rect = RECT {
-                            left: (cheek_x - r).round() as i32,
-                            top: (cheek_y - r * 0.72).round() as i32,
-                            right: (cheek_x + r).round() as i32,
-                            bottom: (cheek_y + r * 0.72).round() as i32,
-                        };
-                        self.draw_d2d_rounded_rectangle_stroke_impl(
-                            target,
-                            rect,
-                            r,
-                            D2D1_COLOR_F {
-                                r: warm.r,
-                                g: warm.g,
-                                b: warm.b,
-                                a: (alpha * 0.16).clamp(0.0, 1.0),
-                            },
-                            clear,
-                            0.0,
-                        );
-                    }
-                    CheekKind::DoubleDash => {
-                        for offset in [-1.5_f32, 1.5] {
-                            let r = RECT {
-                                left: (cheek_x - 1.8 * scale).round() as i32,
-                                top: (cheek_y + offset * scale - 0.55 * scale).round() as i32,
-                                right: (cheek_x + 1.8 * scale).round() as i32,
-                                bottom: (cheek_y + offset * scale + 0.55 * scale).round() as i32,
-                            };
-                            self.draw_d2d_rounded_rectangle_stroke_impl(
-                                target,
-                                r,
-                                0.55 * scale,
-                                D2D1_COLOR_F {
-                                    r: warm.r,
-                                    g: warm.g,
-                                    b: warm.b,
-                                    a: (alpha * 0.28).clamp(0.0, 1.0),
-                                },
-                                clear,
-                                0.0,
-                            );
-                        }
-                    }
+            for (index, side) in [-1.0_f32, 1.0_f32].into_iter().enumerate() {
+                let brow = if side < 0.0 {
+                    spec.left_brow
+                } else {
+                    spec.right_brow
+                };
+                if brow == BrowKind::None {
+                    continue;
+                }
+                let (ecx, _) = eye_centers[index];
+                let outer_x = clamp_x(ecx + side * brow_half_w);
+                let inner_x = clamp_x(ecx - side * brow_half_w);
+                let s = scale;
+                let points: Vec<(f32, f32)> = match brow {
+                    BrowKind::None => Vec::new(),
+                    BrowKind::Flat => vec![(outer_x, brow_y), (inner_x, brow_y)],
+                    BrowKind::Arch => vec![
+                        clamp_point(outer_x, brow_y + 0.7 * s),
+                        clamp_point(ecx - side * brow_half_w * 0.5, brow_y - 0.9 * s),
+                        clamp_point(ecx, brow_y - 1.4 * s),
+                        clamp_point(ecx + side * brow_half_w * 0.5, brow_y - 0.9 * s),
+                        clamp_point(inner_x, brow_y + 0.7 * s),
+                    ],
+                    BrowKind::Furrow => vec![
+                        clamp_point(outer_x, brow_y + 1.0 * s),
+                        clamp_point(inner_x, brow_y - 0.8 * s),
+                    ],
+                    BrowKind::SlantIn => vec![
+                        clamp_point(outer_x, brow_y - 0.9 * s),
+                        clamp_point(inner_x, brow_y + 0.9 * s),
+                    ],
+                };
+                if let Some(path) = build_polyline_path(target, &points, false) {
+                    self.stroke_island_geometry(target, path, brow_color, (0.95 * s).max(0.8));
                 }
             }
         }
-        // Accent micro-symbol.
-        if spec.accent != AccentKind::None {
+
+        // Cheeks: demoted to an extremely faint edge warm glow, only in the
+        // expanded HappyChime / DoneTick peak when content alpha is high.
+        let cheek_allowed = !compact
+            && alpha > 0.70
+            && matches!(face_id, FaceId::HappyChime | FaceId::DoneTick)
+            && spec.cheek == CheekKind::SoftGlow;
+        if cheek_allowed {
+            let warm = clamp_resident_foreground([0.96, 0.72, 0.78], alpha);
+            let cheek_y = clamp_y(cy + half_h_eff * 1.2 + 2.2 * scale);
+            for side in [-1.0_f32, 1.0_f32] {
+                let cheek_x = clamp_x(
+                    cx + side * (spacing_eff * scale + half_w_eff * 2.2 + 3.2 * scale),
+                );
+                let r = 2.6 * scale;
+                let rect = RECT {
+                    left: (cheek_x - r).round() as i32,
+                    top: (cheek_y - r * 0.72).round() as i32,
+                    right: (cheek_x + r).round() as i32,
+                    bottom: (cheek_y + r * 0.72).round() as i32,
+                };
+                self.draw_d2d_rounded_rectangle_stroke_impl(
+                    target,
+                    rect,
+                    r,
+                    D2D1_COLOR_F {
+                        r: warm.r,
+                        g: warm.g,
+                        b: warm.b,
+                        a: (alpha * 0.09).clamp(0.0, 1.0),
+                    },
+                    clear,
+                    0.0,
+                );
+            }
+        }
+
+        // Accent micro-symbol: resident/small slots allow at most one minimal
+        // dot/badge; OrbitRing / PulseWave / CheckTick / SleepZzz are expanded
+        // only so no stray lines can touch the capsule edge.
+        let accent_allowed = if compact {
+            matches!(
+                spec.accent,
+                AccentKind::ScanDot | AccentKind::WarnPip | AccentKind::PocketBadge
+            )
+        } else {
+            spec.accent != AccentKind::None
+        };
+        if accent_allowed {
             let accent_rgb = match spec.accent {
-                AccentKind::WarnPip => [1.0, 0.72, 0.36],
-                _ => [0.60, 0.92, 1.0],
+                AccentKind::WarnPip => [1.0, 0.74, 0.36],
+                _ => [0.62, 0.88, 1.0],
             };
             let pulse = 0.72 + 0.28 * ((now_ms as f32 * 0.0045).sin() * 0.5 + 0.5);
             let fg = clamp_resident_foreground(accent_rgb, (alpha * pulse).clamp(0.0, 1.0));
@@ -2448,12 +2489,14 @@ impl DesktopApp {
                     let sweep = (now_ms as f32 / 6500.0 * std::f32::consts::TAU).sin()
                         * 3.0
                         * scale;
-                    let r = 1.15 * scale;
+                    let r = 1.10 * scale;
+                    let (px, py) =
+                        clamp_point(cx + sweep, cy - half_h_eff - 4.4 * scale);
                     let rect = RECT {
-                        left: (cx + sweep - r).round() as i32,
-                        top: (cy - half_h_eff - 4.4 * scale - r).round() as i32,
-                        right: (cx + sweep + r).round() as i32,
-                        bottom: (cy - half_h_eff - 4.4 * scale + r).round() as i32,
+                        left: (px - r).round() as i32,
+                        top: (py - r).round() as i32,
+                        right: (px + r).round() as i32,
+                        bottom: (py + r).round() as i32,
                     };
                     self.draw_d2d_rounded_rectangle_stroke_impl(
                         target,
@@ -2470,41 +2513,45 @@ impl DesktopApp {
                     );
                 }
                 AccentKind::OrbitRing => {
-                    let rx = spacing_eff * scale + half_w_eff * 2.2 + 4.5 * scale;
-                    let ry = half_h_eff * 1.8 + 3.5 * scale;
+                    let rx = (spacing_eff * scale + half_w_eff * 2.2 + 4.5 * scale)
+                        .min(safe_x * 0.86);
+                    let ry = (half_h_eff * 1.8 + 3.5 * scale).min(safe_y * 0.86);
                     let start = now_ms as f32 * 0.0011;
-                    let points = arc_points(cx, cy, rx, ry, start, std::f32::consts::TAU * 0.72, 20);
+                    let points: Vec<(f32, f32)> =
+                        arc_points(cx, cy, rx, ry, start, std::f32::consts::TAU * 0.72, 20)
+                            .into_iter()
+                            .map(|(x, y)| clamp_point(x, y))
+                            .collect();
                     if let Some(path) = build_polyline_path(target, &points, false) {
                         let stroke = clamp_resident_foreground(
                             accent_rgb,
-                            (alpha * 0.30).clamp(0.0, 1.0),
+                            (alpha * 0.26).clamp(0.0, 1.0),
                         );
-                        self.stroke_island_geometry(target, path, stroke, (0.9 * scale).max(0.7));
+                        self.stroke_island_geometry(target, path, stroke, (0.85 * scale).max(0.7));
                     }
                 }
                 AccentKind::PulseWave => {
-                    let wave_x =
-                        cx + spacing_eff * scale + half_w_eff * 2.0 + 4.4 * scale;
-                    let points = arc_points(
-                        wave_x,
-                        cy,
-                        2.2 * scale,
-                        4.0 * scale,
-                        -0.7,
-                        1.4,
-                        8,
+                    let wave_x = clamp_x(
+                        cx + spacing_eff * scale + half_w_eff * 2.0 + 4.4 * scale,
                     );
+                    let points: Vec<(f32, f32)> =
+                        arc_points(wave_x, cy, 2.2 * scale, 4.0 * scale, -0.7, 1.4, 8)
+                            .into_iter()
+                            .map(|(x, y)| clamp_point(x, y))
+                            .collect();
                     if let Some(path) = build_polyline_path(target, &points, false) {
-                        self.stroke_island_geometry(target, path, fg, (1.0 * scale).max(0.8));
+                        self.stroke_island_geometry(target, path, fg, (0.95 * scale).max(0.8));
                     }
                 }
                 AccentKind::CheckTick => {
-                    let bx = cx + spacing_eff * scale + half_w_eff * 2.2 + 2.2 * scale;
-                    let by = cy - half_h_eff * 2.2 - 1.6 * scale;
-                    let points = vec![
-                        (bx - 2.2 * scale, by + 0.2 * scale),
-                        (bx - 0.5 * scale, by + 1.8 * scale),
-                        (bx + 2.4 * scale, by - 1.6 * scale),
+                    let (bx, by) = clamp_point(
+                        cx + spacing_eff * scale + half_w_eff * 2.2 + 2.2 * scale,
+                        cy - half_h_eff * 2.2 - 1.6 * scale,
+                    );
+                    let points: Vec<(f32, f32)> = vec![
+                        clamp_point(bx - 2.2 * scale, by + 0.2 * scale),
+                        clamp_point(bx - 0.5 * scale, by + 1.8 * scale),
+                        clamp_point(bx + 2.4 * scale, by - 1.6 * scale),
                     ];
                     if let Some(path) = build_polyline_path(target, &points, false) {
                         self.stroke_island_geometry(
@@ -2516,14 +2563,16 @@ impl DesktopApp {
                                 b: fg.b,
                                 a: (alpha * 0.90).clamp(0.0, 1.0),
                             },
-                            (1.4 * scale).max(0.9),
+                            (1.2 * scale).max(0.9),
                         );
                     }
                 }
                 AccentKind::WarnPip => {
-                    let r = 1.7 * scale;
-                    let px = cx + spacing_eff * scale + half_w_eff * 2.2 + 2.2 * scale;
-                    let py = cy - half_h_eff * 2.2 - 1.8 * scale;
+                    let r = 1.65 * scale;
+                    let (px, py) = clamp_point(
+                        cx + spacing_eff * scale + half_w_eff * 2.2 + 2.2 * scale,
+                        cy - half_h_eff * 2.2 - 1.8 * scale,
+                    );
                     let rect = RECT {
                         left: (px - r).round() as i32,
                         top: (py - r).round() as i32,
@@ -2545,9 +2594,11 @@ impl DesktopApp {
                     );
                 }
                 AccentKind::PocketBadge => {
-                    let px = cx + spacing_eff * scale + half_w_eff * 2.2 + 2.4 * scale;
-                    let py = cy - half_h_eff * 2.2 - 1.6 * scale;
-                    let r = 2.4 * scale;
+                    let r = 2.2 * scale;
+                    let (px, py) = clamp_point(
+                        cx + spacing_eff * scale + half_w_eff * 2.2 + 2.4 * scale,
+                        cy - half_h_eff * 2.2 - 1.6 * scale,
+                    );
                     let ring = RECT {
                         left: (px - r).round() as i32,
                         top: (py - r).round() as i32,
@@ -2560,9 +2611,9 @@ impl DesktopApp {
                         r,
                         clear,
                         fg,
-                        (1.0 * scale).max(0.8),
+                        (0.95 * scale).max(0.8),
                     );
-                    let dot_r = 0.85 * scale;
+                    let dot_r = 0.8 * scale;
                     let dot = RECT {
                         left: (px - dot_r).round() as i32,
                         top: (py - dot_r).round() as i32,
@@ -2580,29 +2631,35 @@ impl DesktopApp {
                 }
                 AccentKind::SleepZzz => {
                     if let Some(formats) = self.island.formats.as_ref() {
-                        let px = cx + spacing_eff * scale + half_w_eff * 2.2 + 2.8 * scale;
-                        let py = cy - half_h_eff * 2.2 - 4.8 * scale;
+                        let (px, py) = clamp_point(
+                            cx + spacing_eff * scale + half_w_eff * 2.2 + 2.8 * scale,
+                            cy - half_h_eff * 2.2 - 4.8 * scale,
+                        );
+                        let right = (px + 12.0 * scale).min(cx + safe_x);
+                        let bottom = (py + 12.0 * scale).min(cy + safe_y);
                         let rect = RECT {
                             left: px.round() as i32,
                             top: py.round() as i32,
-                            right: (px + 12.0 * scale).round() as i32,
-                            bottom: (py + 12.0 * scale).round() as i32,
+                            right: right.round() as i32,
+                            bottom: bottom.round() as i32,
                         };
-                        self.draw_d2d_text_ellipsis(
-                            target,
-                            "z",
-                            rect,
-                            Some(&formats.detail),
-                            D2D1_COLOR_F {
-                                r: fg.r,
-                                g: fg.g,
-                                b: fg.b,
-                                a: (alpha * 0.60).clamp(0.0, 1.0),
-                            },
-                            DWRITE_TEXT_ALIGNMENT_LEADING,
-                            DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-                            false,
-                        );
+                        if rect_width(&rect) > 2 && rect_height(&rect) > 2 {
+                            self.draw_d2d_text_ellipsis(
+                                target,
+                                "z",
+                                rect,
+                                Some(&formats.detail),
+                                D2D1_COLOR_F {
+                                    r: fg.r,
+                                    g: fg.g,
+                                    b: fg.b,
+                                    a: (alpha * 0.42).clamp(0.0, 1.0),
+                                },
+                                DWRITE_TEXT_ALIGNMENT_LEADING,
+                                DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                                false,
+                            );
+                        }
                     }
                 }
             }
@@ -2841,7 +2898,10 @@ impl DesktopApp {
         };
         let eye_cx = capsule_cx + (expanded_cx - capsule_cx) * expanded_mix;
         let eye_cy = capsule_cy + (expanded_cy - capsule_cy) * expanded_mix;
-        let eye_scale = 1.0 + 0.06 * expanded_mix;
+        // Expanded top-left eyes use only a mild scale-down (0.94) instead
+        // of an extra enlargement so they sit centered on the title baseline
+        // without pushing row height.
+        let eye_scale = 1.0 - 0.06 * expanded_mix;
         let eye_alpha = alpha * springs.eye_alpha.value.clamp(0.0, 1.0);
         let vertical_eyes = vertical_shell && expanded_mix < 0.5;
         self.draw_island_eyes(
@@ -4139,6 +4199,7 @@ impl DesktopApp {
                 // WM_MOUSELEAVE
                 self.island.hovered = false;
                 self.island.hover_action = None;
+                self.island.hover_enter_ms = 0;
                 self.island.model.set_idle_hover(false);
                 self.island_invalidate();
                 return LRESULT(0);
@@ -4164,6 +4225,7 @@ impl DesktopApp {
                         self.island.model.set_idle_pressed(false);
                         if hit && self.island.visible && !self.island.fullscreen_hidden {
                             self.island.model.trigger_idle_click(now);
+                            self.island.last_interaction_ms = now;
                         }
                         self.island_invalidate();
                     }
@@ -4329,17 +4391,28 @@ impl DesktopApp {
             self.island.model.collapse();
         } else if right_button {
             // Right-click on a resident capsule manually clears the session
-            // (alert "已读/手动清除" path) instead of re-expanding it.
+            // (alert "已读/手动清除" path) instead of re-expanding it, and
+            // pops a short 600 ms confirmation glow on the independent
+            // overlay lane so the clear is acknowledged.
             self.island.model.dismiss_current(now);
+            let _ = self.island.model.trigger_expression_overlay(
+                EyeExpression::Done,
+                now,
+                EXPRESSION_RIGHT_CLICK_GLOW_MS,
+                EyeExpression::Done.priority(),
+            );
+            self.island.last_interaction_ms = now;
         } else {
             self.island.foreground_at_expand = unsafe { GetForegroundWindow() };
             self.island.model.expand(now, true);
+            self.island.last_interaction_ms = now;
         }
         self.island_invalidate();
     }
 
     fn island_begin_drag(&mut self) {
         let now = IslandHost::now_ms();
+        self.island.last_interaction_ms = now;
         self.island.drag_pending = false;
         self.island.drag_active = true;
         self.island.hovered = false;
@@ -4427,6 +4500,7 @@ impl DesktopApp {
         }
         if was_active {
             let now = IslandHost::now_ms();
+            self.island.last_interaction_ms = now;
             self.island.model.end_drag(now);
             self.island.settings.save();
             let _ = self.island_reposition();
@@ -4493,6 +4567,15 @@ impl DesktopApp {
             IslandAction::NextTrack => {
                 media_control(IslandAction::NextTrack);
                 self.island.last_media_toggle_ms = now_ms;
+                self.island.last_interaction_ms = now_ms;
+                // Independent overlay lane: feedback never rebuilds or
+                // collapses the card; holds at least 1200 ms.
+                let _ = self.island.model.trigger_expression_overlay(
+                    EyeExpression::Happy,
+                    now_ms,
+                    EXPRESSION_ACTION_HOLD_MS.max(EyeExpression::Happy.dwell_ms()),
+                    EyeExpression::Happy.priority(),
+                );
                 if self.island.model.expanded {
                     self.island
                         .model
@@ -4517,13 +4600,15 @@ impl DesktopApp {
                     // SAFETY: plain clipboard sequence query.
                     self.island.last_clipboard_seq = unsafe { GetClipboardSequenceNumber() };
                     self.island.last_clipboard_text = text.clone();
-                    let preview = clipboard_preview(&text, 28);
-                    self.island.model.enqueue(
-                        IslandEvent::new(EventKind::Status, "已复制", preview)
-                            .with_priority(Priority::Normal)
-                            .with_source_key("island-copy")
-                            .with_lifetime_ms(1800),
+                    self.island.last_interaction_ms = now_ms;
+                    // "已复制" feedback lives on the independent overlay lane:
+                    // DoneTick holds >= 1200 ms and never shakes/re-expands
+                    // the shell or replaces the base session.
+                    let _ = self.island.model.trigger_expression_overlay(
+                        EyeExpression::Done,
                         now_ms,
+                        EXPRESSION_ACTION_HOLD_MS.max(EyeExpression::Done.dwell_ms()),
+                        EyeExpression::Done.priority(),
                     );
                 }
             }
@@ -4566,6 +4651,9 @@ impl DesktopApp {
             now.saturating_sub(self.island.last_tick_ms).clamp(1, 80)
         };
         self.island.last_tick_ms = now;
+        if self.island.last_interaction_ms == 0 {
+            self.island.last_interaction_ms = now;
+        }
         let dt = dt_ms as f32 / 1000.0;
 
         self.island
@@ -4729,8 +4817,22 @@ impl DesktopApp {
             0
         };
         let expression = self.island.model.expression.current;
+        let overlay = self
+            .island
+            .model
+            .expression_overlay(now)
+            .map(|e| format!("{e:?}"))
+            .unwrap_or_default();
+        let idle_standby = if expression == EyeExpression::Idle
+            && self.island.model.current.is_none()
+            && !self.island.model.expression_dormant
+        {
+            face::idle_stage_for(now.saturating_sub(self.island.last_interaction_ms))
+        } else {
+            face::IdleStage::Active
+        };
         format!(
-            "{phase:?}|{expanded}|{playing}|{hover_action}|{echo}|{wave_phase}|{}|{}|{}|{:?}|{}|{expression:?}",
+            "{phase:?}|{expanded}|{playing}|{hover_action}|{echo}|{wave_phase}|{}|{}|{}|{:?}|{}|{expression:?}|{overlay}|{idle_standby:?}",
             self.island.tokens.light,
             event.map(|e| e.title.as_str()).unwrap_or(""),
             event.map(|e| e.detail.as_str()).unwrap_or(""),
@@ -4891,12 +4993,6 @@ impl DesktopApp {
                 }
             }
         }
-        if !self.island.settings.hover_expand {
-            self.island.model.set_idle_hover(false);
-            self.island.model.set_idle_pressed(false);
-            self.island.model.gaze.clear_target();
-            return;
-        }
         let tolerance = (IDLE_HOVER_TOLERANCE_DIP * scale).round() as i32;
         let hover_rect = RECT {
             left: main.left - tolerance,
@@ -4905,14 +5001,31 @@ impl DesktopApp {
             bottom: main.bottom + tolerance,
         };
         let hovered = point_in_rect(&hover_rect, local);
-        self.island.model.set_idle_hover(hovered);
+        // Hover enter is debounced 80 ms so grazing the edge never pops the
+        // greeting; leaving is immediate and the spring glides back.
+        if hovered {
+            if self.island.hover_enter_ms == 0 {
+                self.island.hover_enter_ms = now.max(1);
+            }
+            self.island.last_interaction_ms = now;
+        } else {
+            self.island.hover_enter_ms = 0;
+        }
+        let hover_ready =
+            hover_greeting_ready(hovered, self.island.hover_enter_ms, now);
+        self.island.model.set_idle_hover(hover_ready);
         let center = (center_x, (main.top + main.bottom) / 2);
         // Both cursor and center use client physical pixels here; GazeFollow
-        // converts the offset to DIP with `scale`.
-        self.island
-            .model
-            .gaze
-            .update_cursor(now, Some((local.x, local.y)), Some(center), scale);
+        // converts the offset to DIP with `scale` (amplitude is clamped to
+        // +/- GAZE_MAX_OFFSET_DIP, inside the eye safe box).
+        if hover_ready {
+            self.island
+                .model
+                .gaze
+                .update_cursor(now, Some((local.x, local.y)), Some(center), scale);
+        } else {
+            self.island.model.gaze.clear_target();
+        }
     }
 
     fn island_poll_clipboard(&mut self, now: u64) {

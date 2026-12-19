@@ -4,7 +4,9 @@
 //! can be unit-tested without a window. The window/render integration lives in
 //! `app/app_island.rs`.
 
-use super::expression::{ExpressionMachine, EyeExpression, EyeMorph};
+use super::expression::{
+    ExpressionMachine, EyeExpression, EyeMorph, EXPRESSION_SQUINT_RELEASE_BUFFER_MS,
+};
 
 /// Unified spring stiffness (`k`) shared by width, height, radius, padding,
 /// content opacity, progress fill and highlight glow.
@@ -925,6 +927,9 @@ pub struct IslandModel {
     /// frozen and restored on release.
     pub dragging: bool,
     pub drag_paused_stage1_remaining_ms: Option<u64>,
+    /// SquintGrip stays locked through a press/drag and for a short buffer
+    /// (350 ms) after release so the release does not flicker back to Idle.
+    pub squint_until_ms: u64,
     pub revision: u64,
     pub last_update_ms: u64,
 }
@@ -959,6 +964,7 @@ impl Default for IslandModel {
             dock_vertical: false,
             dragging: false,
             drag_paused_stage1_remaining_ms: None,
+            squint_until_ms: 0,
             revision: 0,
             last_update_ms: 0,
         }
@@ -1340,11 +1346,28 @@ impl IslandModel {
         self.idle_pressed = pressed;
     }
 
-    /// Triggers the click/tap eye blink accent on the resting island.
+    /// Triggers the click/tap greeting on the resting island: blink accent,
+    /// burst detection (Dizzy at the threshold) and a HappyChime overlay held
+    /// for at least `EXPRESSION_CLICK_MIN_HOLD_MS`. Rapid clicks renew the
+    /// overlay's `expires_at_ms` without restarting its start time.
     pub fn trigger_idle_click(&mut self, now_ms: u64) {
         self.idle_pressed = false;
+        self.squint_until_ms = now_ms.saturating_add(EXPRESSION_SQUINT_RELEASE_BUFFER_MS);
         self.expression.trigger_blink(now_ms);
         self.note_trigger(now_ms);
+        let _ = self.expression.trigger_click_overlay(now_ms);
+    }
+
+    /// True while SquintGrip should stay locked: an active press/drag or the
+    /// short release buffer after letting go.
+    pub fn squint_locked(&self, now_ms: u64, dragging_or_pressed: bool) -> bool {
+        dragging_or_pressed || now_ms < self.squint_until_ms
+    }
+
+    /// Marks the press/drag release buffer start (keeps SquintGrip for
+    /// `EXPRESSION_SQUINT_RELEASE_BUFFER_MS`).
+    pub fn note_press_release(&mut self, now_ms: u64) {
+        self.squint_until_ms = now_ms.saturating_add(EXPRESSION_SQUINT_RELEASE_BUFFER_MS);
     }
 
     /// Stops gaze/hover/press work immediately (fullscreen avoidance / mute).
@@ -1522,7 +1545,7 @@ impl IslandModel {
             && !self.expression_dormant
         {
             eye_target.y_offset -= 0.62 * hover_target;
-            eye_target.height *= (1.0 + 0.05 * hover_target) * (1.0 - 0.10 * press_target);
+            eye_target.height *= (1.0 + 0.08 * hover_target) * (1.0 - 0.10 * press_target);
             eye_target.width *= 1.0 + 0.02 * hover_target;
         }
         self.springs.set_eye_morph(&eye_target);
@@ -1658,6 +1681,7 @@ impl IslandModel {
             return;
         }
         self.dragging = false;
+        self.squint_until_ms = now_ms.saturating_add(EXPRESSION_SQUINT_RELEASE_BUFFER_MS);
         if let Some(remaining) = self.drag_paused_stage1_remaining_ms.take() {
             if self.expanded {
                 self.stage1_until_ms = now_ms.saturating_add(remaining);
@@ -2368,5 +2392,59 @@ mod tests {
         model.update(1300, 0.016, 380.0, false);
         assert_eq!(model.phase(), IslandPhase::Idle);
         assert_eq!(model.expression.current, EyeExpression::Idle);
+    }
+
+    #[test]
+    fn idle_click_greeting_never_flashes_for_one_frame() {
+        use crate::island::expression::EXPRESSION_CLICK_MIN_HOLD_MS;
+        let mut model = IslandModel::default();
+        model.trigger_idle_click(1000);
+        let expires = model.expression.overlay.expect("click overlay").expires_at_ms;
+        assert!(expires >= 1000 + EXPRESSION_CLICK_MIN_HOLD_MS);
+        let mut saw_any = false;
+        for now in (1000..1000 + 1100).step_by(16) {
+            model.update(now, 0.016, 380.0, false);
+            assert_eq!(model.expression_overlay(now), Some(EyeExpression::Happy));
+            assert_eq!(model.expression.current, EyeExpression::Happy);
+            saw_any = true;
+        }
+        assert!(saw_any);
+        // Rapid clicks renew the expiry without restarting the start stamp.
+        let started = model.expression.overlay.unwrap().started_at_ms;
+        model.trigger_idle_click(1400);
+        model.trigger_idle_click(1800);
+        let renewed = model.expression.overlay.unwrap();
+        assert_eq!(renewed.started_at_ms, started);
+        assert!(renewed.expires_at_ms >= 1800 + EXPRESSION_CLICK_MIN_HOLD_MS);
+    }
+
+    #[test]
+    fn squint_grip_stays_locked_350ms_after_drag_release() {
+        use crate::island::expression::EXPRESSION_SQUINT_RELEASE_BUFFER_MS;
+        let mut model = IslandModel::default();
+        model.begin_drag(1000);
+        assert!(model.squint_locked(1050, true));
+        model.end_drag(1200);
+        assert!(model.squint_locked(1200, false));
+        assert!(model.squint_locked(1200 + EXPRESSION_SQUINT_RELEASE_BUFFER_MS - 1, false));
+        assert!(!model.squint_locked(1200 + EXPRESSION_SQUINT_RELEASE_BUFFER_MS, false));
+    }
+
+    #[test]
+    fn right_click_clear_glow_holds_600ms() {
+        use crate::island::expression::EXPRESSION_RIGHT_CLICK_GLOW_MS;
+        let mut model = IslandModel::default();
+        model.enqueue(event(EventKind::Alert, "alert"), 100);
+        model.update(150, 0.016, 380.0, false);
+        model.dismiss_current(1000);
+        assert!(model.current.is_none());
+        assert!(model.trigger_expression_overlay(
+            EyeExpression::Done,
+            1000,
+            EXPRESSION_RIGHT_CLICK_GLOW_MS,
+            EyeExpression::Done.priority()
+        ));
+        assert_eq!(model.expression_overlay(1500), Some(EyeExpression::Done));
+        assert_eq!(model.expression_overlay(1600), None);
     }
 }

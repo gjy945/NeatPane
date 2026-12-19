@@ -728,3 +728,78 @@ Side（Left/Right）竖向驻留：宽度 = 水平宽度 × 0.62（48~72 DIP）�
 - 节奏手感：线程内快攻慢放（attack 0.62 / release 0.84+0.16），约 125 Hz 更新；静音连续 6 帧后收敛到 0.02 底噪；无音频设备/端点失败时每 1.5s 静默重试并回退到原有程序化律动。
 - 渲染：`draw_island_waveform_with_bars` 播放态优先读取 `SpectrumTap::snapshot()` 的 7 频段能量映射到柱高（0.10 + 0.90·energy，最低 6% 高度）；暂停态仍使用低亮度不等高静态轮廓，不读取实时频谱。驻留态与展开态共用同一套实时数据。
 - 测试：`island::spectrum` 单测覆盖 FFT 频段边界、静音底噪、1 kHz 正弦落在第 4 频段、低频/高频激励及快攻慢放包络。
+
+### 9.10 v5.6：表情视觉审美收敛（冷青白调 + 张力分组 + 安全框）
+
+**统一调色板**（`expression_accent_rgb`，冷青白为主；琥珀仅告警/惊讶；柔粉仅 Happy 峰值）
+
+| 表情 | RGB | 说明 |
+|---|---|---|
+| Idle | 0.60, 0.82, 0.98 | 冰蓝双点 |
+| Loading | 0.58, 0.76, 0.92 | 低饱和银青 |
+| Focus | 0.66, 0.86, 1.00 | 冷青锁定 |
+| Happy | 0.95, 0.80, 0.88 | 唯一柔粉（短促峰值） |
+| Done | 0.80, 0.93, 1.00 | 冰白确认 |
+| Surprised | 1.00, 0.72, 0.34 | 琥珀（短弹 + 300ms 星光） |
+| Sleep | 0.50, 0.62, 0.78 | 灰蓝 |
+| Listening | 0.62, 0.86, 0.98 | 冷青 |
+| Warning | 1.00, 0.74, 0.36 | 琥珀 |
+| Peek / Dizzy / Smug / Pocket | 0.70/0.66/0.74/0.68, 0.84/0.78/0.84/0.84, 0.96/0.92/0.95/0.98 | 低饱和青银 |
+
+**EyeMorph 张力分组关键值（旧 → 新）**
+
+| 组 | 表情 | width | height | arch | slant | spacing | y | glow | 其他 |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---|
+| calm | Idle | 2.05→2.10 | 2.35→2.20 | 0 | 0 | 5.75→6.00 | 0 | 0.72→0.60 | flow 0.10 |
+| joy | Happy | 2.85→3.15 | 1.15→0.82 | 2.95→3.35 | 0 | 5.90→6.15 | -0.35 | 1.0→0.95 | 大幅上弯笑眼 |
+| focus | Focus | 2.40→2.65 | 1.20→0.92 | 0 | 0.95→1.35 | 5.20→4.55 | 0.05 | 0.82 | flow 1.0，双眉内收 |
+| alert | Surprised | 2.20→2.75 | 3.60→4.15 | 0 | 0 | 6.40→6.75 | -0.55 | 1.0 | base sparkle 1.0→0；仅前 300ms 峰值 0.85 |
+| sleep | Sleep | 2.20→2.80 | 0.36→0.22 | -0.40→-0.25 | 0 | 5.10 | 0.52 | 0.12→0.08 | alpha 0.30，无高光 |
+| focus | Listening | 2.35→2.20 | 2.05→1.95 | 0.15 | 0.65 | 5.05 | -0.10 | 0.85 | gaze 0.95 |
+| focus | Loading | 2.55→2.45 | 1.65→1.55 | 0.25 | 0.50 | 5.45→5.15 | 0.08 | 0.78 | — |
+| joy | Done | — | 0.95 | 2.90 | 0 | 5.95 | -0.22 | 0.95 | base sparkle 0 |
+| alert | Warning | — | 0.72 | 0.20 | 0.55 | 5.35 | 0.18 | 0.80 | height < Idle/2，半眯琥珀 |
+| egg | Dizzy | 2.05 | 2.05 | 0.55 | 0.50 | 5.35 | — | 0.78 | 单层微旋（gaze 0.70·sin 5.5s / y 0.45·cos 4.2s），移除 OrbitRing |
+| egg | Peek/Smug/Pocket | 2.05/2.50/2.35 | 2.45/1.15/1.85 | 0.35/1.05/0.45 | — | 6.15/6.00/4.15 | — | 0.85/0.74/0.84 | Pocket 间距 4.15 内收 |
+
+**FaceSpec 精简**：DrowsyNap / SmugVibe / DaydreamDrift / DizzyOverload / PocketCatch / SparkCelebrate 腮红全部 `None`（`DoubleDash` 不再绘制）；HappyChime / DoneTick 移除冗余 CheckTick 微标，仅保留极弱暖边光；驻留态只允许 `ScanDot | WarnPip | PocketBadge` 三类极小结构锚点，`OrbitRing / SleepZzz / PulseWave / CheckTick` 仅在展开态出现。
+
+**渲染细节**
+- 展开态眼缩放 `eye_scale = 1.0 - 0.06 * expanded_mix`（不再额外放大），与标题基线对齐；驻留态保持 1.0。
+- `draw_island_eyes` 局部安全框：`safe_x = (compact ? 11.0 : 46.0) * scale`、`safe_y = (compact ? 9.0 : 15.0) * scale`；所有微标与星光坐标经 `clamp_point` 钳制，杜绝触边/裁切圆角。
+- Ring 统一线宽 `(1.25*scale).max(1.0)` 圆帽；Spiral 圈数降到 0.90、低速 0.0016、alpha 0.62；腮红仅在展开态 `HappyChime/DoneTick` 且 `alpha > 0.70` 时以 0.09 不透明度绘制。
+- **自检**：浅色插画背景 IdleScan/DaydreamDrift 无眉/腮红/外环噪音，仅眼部 + 呼吸；深色背景 WarningAmber/FocusLock 琥珀与冷青对比清晰；关闭性格彩蛋后 Peek/Dizzy/Smug/Pocket 回退 IdleScan，SquintGrip 拖拽结构优先级不受开关影响。
+
+### 9.11 v5.7：交互表情时序、驻留（Dwell）与退场衔接
+
+**常量（`expression.rs`）**
+
+| 常量 | 值 | 用途 |
+|---|---:|---|
+| `EXPRESSION_CLICK_MIN_HOLD_MS` | 1300 | 点击 Idle 问候 HappyChime 最短保持（≥1.1s） |
+| `EXPRESSION_ACTION_HOLD_MS` | 1200 | 动作按钮反馈叠加层最短保持（已复制 / 下一首） |
+| `EXPRESSION_RIGHT_CLICK_GLOW_MS` | 600 | 驻留态右键清除确认微光 |
+| `EXPRESSION_DIZZY_HOLD_MS` | 900 | 连击过载 Dizzy 最短保持后平滑退出 |
+| `EXPRESSION_SQUINT_RELEASE_BUFFER_MS` | 350 | 按下/拖拽松手后 SquintGrip 缓冲 |
+| `EXPRESSION_HOVER_ENTER_MS` | 80 | Hover 进入去抖 |
+| `IDLE_DAYDREAM_AFTER_MS` / `IDLE_DROWSY_AFTER_MS` | 15000 / 60000 | 待机 15s 漂移 / 60s 困倦降档 |
+
+**Overlay 与 Base 解耦（防一帧消失）**
+- `trigger_overlay`：Happy 强制下限 1300ms、Dizzy 900ms；同表情未过期或在 1s 窗口内只把 `expires_at_ms = max(existing, now + dwell)` 续期，**不重置 `started_at_ms`**；不同表情且旧叠加层未过期时，同/低优先级直接忽略，只有更高优先级（如 Surprised P0）可抢占。
+- `sync`：先按 `now_ms >= expires_at_ms` 判定过期（唯一清除路径），再计算 base；base 的 `transient_consumed` 翻转不会清除/覆盖未过期叠加层，且 `effective_new` 在叠加层活跃时只认叠加层自身起始帧，避免重启动画。
+- 统一时钟：`trigger_overlay` / `sync` / `eye_target` / `blink_at` / `island_signature` 均使用同一 `IslandHost::now_ms()`（tick 传入 `now`）。
+- `island_signature` 新增 `overlay`（`expression_overlay(now)`）与 `idle_standby` 字段，叠加层启停/待机降档必触发重绘，不会漏帧或多余重启。
+
+**交互片段**
+- Hover（`island_poll_pointer`）：进入时记录 `hover_enter_ms`，`hover_greeting_ready()` 连续 80ms 才 `set_idle_hover(true)`；离开立即 `set_idle_hover(false)`、`hover_enter_ms = 0`，模型弹簧平滑回到当前基础表情。模型 `update` 中 Idle 悬停眼高 ×`1.08`（`1 + 0.08·hover`），前导点来自 IdleScan `ScanDot`；不强制展开大卡片（`hover_expand` 不再阻断问候，仅保留既有设置语义）。
+- Click（`WM_LBUTTONUP` → `model.trigger_idle_click(now)`）：眨眼 + `note_trigger`（1s 内 4 次触发 Dizzy 900ms + 输入节流）+ `trigger_click_overlay`（Happy 1300ms 叠加层）。叠加层持续期间 `update/sync` 不会清空；连点只续期 `expires_at_ms`；不拖动才会触发 Dizzy，拖拽中由 SquintGrip 屏蔽。
+- 动作按钮（`island_perform_action`）：Copy 不再入队 Status 事件，改为叠加 DoneTick ≥1300ms（"已复制"反馈不重建壳体）；NextTrack 叠加 Happy ≥1500ms；展开态由既有 `defer_stage1_collapse` 保持不抖动。
+- 拖拽/按压：`IslandModel::squint_locked(now, dragging_or_pressed)` 在拖拽中锁定 SquintGrip，`end_drag` / 点击松手写入 `squint_until_ms = now + 350`，松手 350ms 后才恢复常规表情。
+- 右键驻留态：`dismiss_current` 清除会话并叠加 Done 600ms 轻确认光。
+- 待机降档：`idle_stage_for(now - last_interaction_ms)` → `0..15s Active(IdleScan)`、`15..60s Drift(DaydreamDrift，媒体播放时保留)`、`>=60s Drowsy(DrowsyNap，眼亮 ×0.78，无持续高光)`；`last_interaction_ms` 在 tick 初始化，Hover/点击/拖拽/按键交互时刷新；DND/全屏仍走 `Sleep` 休眠路径。
+
+**4 条自检用例**
+1. 待机 60s 降档：`face::tests::standby_downgrades_active_drift_drowsy_at_15s_and_60s`（14.999s Active → 15s Drift → 59.999s Drift → 60s Drowsy）。
+2. Hover 进出不抖动：`expression::tests::hover_greeting_is_debounced_80ms_and_releases_immediately`（79ms 不触发、80ms 触发、离开立即释放，弹簧平滑）。
+3. 单次点击保持 ≥1.1s：`expression::tests::click_greeting_holds_at_least_1_1s_through_sync_and_event_refresh` + `model::tests::idle_click_greeting_never_flashes_for_one_frame`（1000..2100ms 逐帧 update 均为 Happy，事件刷新注入不清除）。
+4. 1s 内连点 3 次续命不闪退：`expression::tests::three_clicks_within_one_second_renew_without_restarting` + model 同逻辑断言（`started_at_ms` 保持首次，`expires_at_ms` 递增到第 3 次 +1300ms）。

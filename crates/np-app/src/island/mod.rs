@@ -126,6 +126,12 @@ pub(crate) struct IslandHost {
     pub fullscreen_hidden: bool,
     pub hovered: bool,
     pub hover_action: Option<usize>,
+    /// Timestamp when the cursor first entered the Idle hover zone; hover
+    /// greeting/set_idle_hover activates after EXPRESSION_HOVER_ENTER_MS.
+    pub hover_enter_ms: u64,
+    /// Last user interaction timestamp driving Idle standby downgrade
+    /// (0..15 s Active -> 15..60 s Drift -> >=60 s Drowsy).
+    pub last_interaction_ms: u64,
     /// Action button rects in client physical pixels, in button order.
     pub action_rects: Vec<RECT>,
     /// Currently interactive rects in client physical pixels (empty = full
@@ -206,6 +212,8 @@ impl Default for IslandHost {
             fullscreen_hidden: false,
             hovered: false,
             hover_action: None,
+            hover_enter_ms: 0,
+            last_interaction_ms: 0,
             action_rects: Vec::new(),
             hit_rects: Vec::new(),
             last_foreground_hwnd: HWND::default(),

@@ -114,7 +114,7 @@ pub const FACE_SPECS: &[FaceSpec] = &[
         right_eye: EyeKind::WinkBar,
         left_brow: BrowKind::None,
         right_brow: BrowKind::None,
-        cheek: CheekKind::SoftGlow,
+        cheek: CheekKind::None,
         accent: AccentKind::SleepZzz,
         ttl_ms: 0,
         priority: 7,
@@ -142,7 +142,7 @@ pub const FACE_SPECS: &[FaceSpec] = &[
         right_eye: EyeKind::ArcUp,
         left_brow: BrowKind::Arch,
         right_brow: BrowKind::Arch,
-        cheek: CheekKind::SoftGlow,
+        cheek: CheekKind::None,
         accent: AccentKind::None,
         ttl_ms: 1600,
         priority: 1,
@@ -156,7 +156,7 @@ pub const FACE_SPECS: &[FaceSpec] = &[
         right_eye: EyeKind::Ring,
         left_brow: BrowKind::None,
         right_brow: BrowKind::None,
-        cheek: CheekKind::DoubleDash,
+        cheek: CheekKind::None,
         accent: AccentKind::OrbitRing,
         ttl_ms: 0,
         priority: 0,
@@ -184,8 +184,8 @@ pub const FACE_SPECS: &[FaceSpec] = &[
         right_eye: EyeKind::Spiral,
         left_brow: BrowKind::None,
         right_brow: BrowKind::None,
-        cheek: CheekKind::DoubleDash,
-        accent: AccentKind::OrbitRing,
+        cheek: CheekKind::None,
+        accent: AccentKind::None,
         ttl_ms: 900,
         priority: 5,
         allow_during_drag: false,
@@ -227,7 +227,7 @@ pub const FACE_SPECS: &[FaceSpec] = &[
         left_brow: BrowKind::None,
         right_brow: BrowKind::None,
         cheek: CheekKind::SoftGlow,
-        accent: AccentKind::CheckTick,
+        accent: AccentKind::None,
         ttl_ms: 1500,
         priority: 2,
         allow_during_drag: false,
@@ -269,7 +269,7 @@ pub const FACE_SPECS: &[FaceSpec] = &[
         left_brow: BrowKind::None,
         right_brow: BrowKind::None,
         cheek: CheekKind::SoftGlow,
-        accent: AccentKind::CheckTick,
+        accent: AccentKind::None,
         ttl_ms: 1300,
         priority: 3,
         allow_during_drag: false,
@@ -296,7 +296,7 @@ pub const FACE_SPECS: &[FaceSpec] = &[
         right_eye: EyeKind::Pill,
         left_brow: BrowKind::None,
         right_brow: BrowKind::None,
-        cheek: CheekKind::SoftGlow,
+        cheek: CheekKind::None,
         accent: AccentKind::PocketBadge,
         ttl_ms: 1200,
         priority: 2,
@@ -310,8 +310,8 @@ pub const FACE_SPECS: &[FaceSpec] = &[
         right_eye: EyeKind::StarSpark,
         left_brow: BrowKind::Arch,
         right_brow: BrowKind::None,
-        cheek: CheekKind::SoftGlow,
-        accent: AccentKind::CheckTick,
+        cheek: CheekKind::None,
+        accent: AccentKind::None,
         ttl_ms: 900,
         priority: 2,
         allow_during_drag: false,
@@ -350,17 +350,60 @@ pub fn id_for_expression(expression: EyeExpression) -> FaceId {
 ///   dizzy/peek etc.);
 /// - quiet resident media playback drifts into `daydream_drift`;
 /// - personality eggs are suppressed when the global switch is off.
+/// Idle standby stage derived from time since the last user interaction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IdleStage {
+    /// 0..15 s: crisp double-dot IdleScan.
+    Active,
+    /// 15..60 s: soft DaydreamDrift (or subtle scan drift without media).
+    Drift,
+    /// >= 60 s / DND / fullscreen: flatter, dimmer DrowsyNap.
+    Drowsy,
+}
+
+/// Standby stage for an Idle island from `now - last_interaction_ms`.
+pub fn idle_stage_for(elapsed_since_interaction_ms: u64) -> IdleStage {
+    if elapsed_since_interaction_ms >= super::expression::IDLE_DROWSY_AFTER_MS {
+        IdleStage::Drowsy
+    } else if elapsed_since_interaction_ms >= super::expression::IDLE_DAYDREAM_AFTER_MS {
+        IdleStage::Drift
+    } else {
+        IdleStage::Active
+    }
+}
+
 pub fn resolve_visual_face(
     expression: EyeExpression,
     dragging_or_pressed: bool,
     daydream_media: bool,
     easter_eggs_enabled: bool,
 ) -> FaceId {
+    resolve_visual_face_with_stage(
+        expression,
+        dragging_or_pressed,
+        daydream_media,
+        easter_eggs_enabled,
+        IdleStage::Active,
+    )
+}
+
+pub fn resolve_visual_face_with_stage(
+    expression: EyeExpression,
+    dragging_or_pressed: bool,
+    daydream_media: bool,
+    easter_eggs_enabled: bool,
+    idle_stage: IdleStage,
+) -> FaceId {
     if dragging_or_pressed {
         return FaceId::SquintGrip;
     }
-    let mut id = if daydream_media && expression == EyeExpression::Idle {
-        FaceId::DaydreamDrift
+    let mut id = if expression == EyeExpression::Idle {
+        match idle_stage {
+            IdleStage::Drowsy => FaceId::DrowsyNap,
+            IdleStage::Drift => FaceId::DaydreamDrift,
+            IdleStage::Active if daydream_media => FaceId::DaydreamDrift,
+            IdleStage::Active => FaceId::IdleScan,
+        }
     } else {
         id_for_expression(expression)
     };
@@ -457,6 +500,54 @@ mod tests {
         assert_eq!(
             resolve_visual_face(Dizzy, false, false, true),
             FaceId::DizzyOverload
+        );
+    }
+
+    #[test]
+    fn standby_downgrades_active_drift_drowsy_at_15s_and_60s() {
+        assert_eq!(idle_stage_for(0), IdleStage::Active);
+        assert_eq!(idle_stage_for(14_999), IdleStage::Active);
+        assert_eq!(idle_stage_for(15_000), IdleStage::Drift);
+        assert_eq!(idle_stage_for(59_999), IdleStage::Drift);
+        assert_eq!(idle_stage_for(60_000), IdleStage::Drowsy);
+        assert_eq!(
+            resolve_visual_face_with_stage(Idle, false, false, true, IdleStage::Active),
+            FaceId::IdleScan
+        );
+        assert_eq!(
+            resolve_visual_face_with_stage(Idle, false, false, true, IdleStage::Drift),
+            FaceId::DaydreamDrift
+        );
+        assert_eq!(
+            resolve_visual_face_with_stage(Idle, false, false, true, IdleStage::Drowsy),
+            FaceId::DrowsyNap
+        );
+        // Drowsy flattens even when a different expression would be Drowsy.
+        assert_eq!(
+            resolve_visual_face_with_stage(Sleep, false, false, true, IdleStage::Active),
+            FaceId::DrowsyNap
+        );
+    }
+
+    #[test]
+    fn easter_egg_switch_off_falls_back_to_idle_scan() {
+        // DaydreamDrift / DrowsyNap are built-in standby stages, not eggs.
+        assert_eq!(
+            resolve_visual_face_with_stage(Idle, false, false, false, IdleStage::Drift),
+            FaceId::DaydreamDrift
+        );
+        assert_eq!(
+            resolve_visual_face_with_stage(Idle, false, false, false, IdleStage::Drowsy),
+            FaceId::DrowsyNap
+        );
+        assert_eq!(
+            resolve_visual_face(Peek, false, false, false),
+            FaceId::IdleScan
+        );
+        // Drag still outranks the switch: SquintGrip is structural.
+        assert_eq!(
+            resolve_visual_face(Idle, true, false, false),
+            FaceId::SquintGrip
         );
     }
 }

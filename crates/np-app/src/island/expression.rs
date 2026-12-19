@@ -49,6 +49,29 @@ pub const EXPRESSION_HAPPY_BOUNCE_MS: f32 = 26.0;
 pub const EYE_VECTOR_SCALE: f32 = 1.24;
 /// Short closed-eye accent triggered by an Idle click/tap.
 pub const EXPRESSION_CLICK_BLINK_MS: u64 = 180;
+/// Forced minimum hold for a click/tap greeting overlay (HappyChime /
+/// DoneTick). `expires_at_ms` is always `>= now + this` for click overlays, so
+/// a click can never flash for a single frame.
+pub const EXPRESSION_CLICK_MIN_HOLD_MS: u64 = 1300;
+/// Forced minimum hold for action-button feedback (copy / next track).
+pub const EXPRESSION_ACTION_HOLD_MS: u64 = 1200;
+/// Light confirmation glow after right-click on a resident capsule.
+pub const EXPRESSION_RIGHT_CLICK_GLOW_MS: u64 = 600;
+/// Dizzy overload holds at least this long before smoothly returning.
+pub const EXPRESSION_DIZZY_HOLD_MS: u64 = 900;
+/// Buffer after releasing a press/drag before normal expressions resume.
+pub const EXPRESSION_SQUINT_RELEASE_BUFFER_MS: u64 = 350;
+/// Hover must stay inside the capsule this long before greeting starts.
+pub const EXPRESSION_HOVER_ENTER_MS: u64 = 80;
+/// Idle standby downgrade thresholds: 15 s -> DaydreamDrift, 60 s -> DrowsyNap.
+pub const IDLE_DAYDREAM_AFTER_MS: u64 = 15_000;
+pub const IDLE_DROWSY_AFTER_MS: u64 = 60_000;
+
+/// Hover greeting gate shared by pointer polling and tests: hover must be
+/// continuously inside for `EXPRESSION_HOVER_ENTER_MS`; leaving is immediate.
+pub fn hover_greeting_ready(hovered: bool, enter_ms: u64, now_ms: u64) -> bool {
+    hovered && enter_ms != 0 && now_ms.saturating_sub(enter_ms) >= EXPRESSION_HOVER_ENTER_MS
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum EyeExpression {
@@ -256,175 +279,178 @@ pub struct EyeMorph {
 
 impl EyeMorph {
     pub fn for_expression(expression: EyeExpression) -> Self {
+        // Tension groups instead of subtle micro-differences:
+        // calm (Idle), focus (tight slash), joy (wide arc), alert (tall ring /
+        // flat half-squint), sleep (hairline), easter eggs (personality).
         match expression {
             EyeExpression::Idle => Self {
-                width: 2.05,
-                height: 2.35,
+                width: 2.10,
+                height: 2.20,
                 arch: 0.0,
                 slant: 0.0,
-                spacing: 5.75,
+                spacing: 6.00,
                 y_offset: 0.0,
                 gaze_x: 0.0,
-                glow: 0.72,
+                glow: 0.60,
                 sparkle: 0.0,
                 alpha: 1.0,
-                border_flow: 0.12,
+                border_flow: 0.10,
             },
             EyeExpression::Happy => Self {
-                width: 2.85,
-                height: 1.15,
-                arch: 2.95,
+                width: 3.15,
+                height: 0.82,
+                arch: 3.35,
                 slant: 0.0,
-                spacing: 5.90,
-                y_offset: -0.28,
+                spacing: 6.15,
+                y_offset: -0.35,
                 gaze_x: 0.0,
-                glow: 1.0,
+                glow: 0.95,
                 sparkle: 0.0,
                 alpha: 1.0,
-                border_flow: 0.35,
+                border_flow: 0.32,
             },
             EyeExpression::Focus => Self {
-                width: 2.40,
-                height: 1.20,
+                width: 2.65,
+                height: 0.92,
                 arch: 0.0,
-                slant: 0.95,
-                spacing: 5.20,
-                y_offset: 0.12,
+                slant: 1.35,
+                spacing: 4.55,
+                y_offset: 0.05,
                 gaze_x: 0.0,
-                glow: 0.86,
+                glow: 0.82,
                 sparkle: 0.0,
                 alpha: 1.0,
                 border_flow: 1.0,
             },
             EyeExpression::Surprised => Self {
-                width: 2.20,
-                height: 3.60,
+                width: 2.75,
+                height: 4.15,
                 arch: 0.0,
                 slant: 0.0,
-                spacing: 6.40,
-                y_offset: -0.45,
+                spacing: 6.75,
+                y_offset: -0.55,
                 gaze_x: 0.0,
                 glow: 1.0,
-                sparkle: 1.0,
+                sparkle: 0.0,
                 alpha: 1.0,
-                border_flow: 0.45,
+                border_flow: 0.40,
             },
             EyeExpression::Sleep => Self {
-                width: 2.20,
-                height: 0.36,
-                arch: -0.40,
+                width: 2.80,
+                height: 0.22,
+                arch: -0.25,
                 slant: 0.0,
-                spacing: 5.00,
-                y_offset: 0.45,
+                spacing: 5.10,
+                y_offset: 0.52,
                 gaze_x: 0.0,
-                glow: 0.12,
+                glow: 0.08,
                 sparkle: 0.0,
-                alpha: 0.34,
+                alpha: 0.30,
                 border_flow: 0.0,
             },
             EyeExpression::Listening => Self {
-                width: 2.35,
-                height: 2.05,
-                arch: 0.25,
-                slant: 0.35,
-                spacing: 5.55,
-                y_offset: -0.12,
-                gaze_x: 0.85,
-                glow: 0.9,
+                width: 2.20,
+                height: 1.95,
+                arch: 0.15,
+                slant: 0.65,
+                spacing: 5.05,
+                y_offset: -0.10,
+                gaze_x: 0.95,
+                glow: 0.85,
                 sparkle: 0.0,
                 alpha: 1.0,
                 border_flow: 0.55,
             },
             EyeExpression::Loading => Self {
-                width: 2.55,
-                height: 1.65,
-                arch: 0.35,
-                slant: 0.45,
-                spacing: 5.45,
+                width: 2.45,
+                height: 1.55,
+                arch: 0.25,
+                slant: 0.50,
+                spacing: 5.15,
                 y_offset: 0.08,
                 gaze_x: 1.35,
-                glow: 0.82,
-                sparkle: 0.0,
-                alpha: 1.0,
-                border_flow: 0.72,
-            },
-            EyeExpression::Done => Self {
-                width: 2.65,
-                height: 1.50,
-                arch: 1.75,
-                slant: 0.0,
-                spacing: 5.80,
-                y_offset: -0.15,
-                gaze_x: 0.0,
-                glow: 1.0,
-                sparkle: 0.35,
-                alpha: 1.0,
-                border_flow: 0.60,
-            },
-            EyeExpression::Warning => Self {
-                width: 2.70,
-                height: 0.98,
-                arch: 0.35,
-                slant: 0.30,
-                spacing: 5.55,
-                y_offset: 0.16,
-                gaze_x: 0.0,
                 glow: 0.78,
                 sparkle: 0.0,
                 alpha: 1.0,
-                border_flow: 0.48,
+                border_flow: 0.70,
             },
-            EyeExpression::Peek => Self {
-                width: 2.30,
-                height: 2.65,
-                arch: 0.55,
+            EyeExpression::Done => Self {
+                width: 3.00,
+                height: 0.95,
+                arch: 2.90,
                 slant: 0.0,
-                spacing: 6.05,
-                y_offset: -0.35,
-                gaze_x: 2.15,
-                glow: 0.92,
-                sparkle: 0.0,
-                alpha: 1.0,
-                border_flow: 0.22,
-            },
-            EyeExpression::Dizzy => Self {
-                width: 1.85,
-                height: 1.85,
-                arch: 0.80,
-                slant: 0.70,
-                spacing: 5.55,
-                y_offset: 0.0,
+                spacing: 5.95,
+                y_offset: -0.22,
                 gaze_x: 0.0,
                 glow: 0.95,
                 sparkle: 0.0,
                 alpha: 1.0,
-                border_flow: 0.65,
+                border_flow: 0.50,
+            },
+            EyeExpression::Warning => Self {
+                width: 2.80,
+                height: 0.72,
+                arch: 0.20,
+                slant: 0.55,
+                spacing: 5.35,
+                y_offset: 0.18,
+                gaze_x: 0.0,
+                glow: 0.80,
+                sparkle: 0.0,
+                alpha: 1.0,
+                border_flow: 0.45,
+            },
+            EyeExpression::Peek => Self {
+                width: 2.05,
+                height: 2.45,
+                arch: 0.35,
+                slant: 0.0,
+                spacing: 6.15,
+                y_offset: -0.35,
+                gaze_x: 2.35,
+                glow: 0.85,
+                sparkle: 0.0,
+                alpha: 1.0,
+                border_flow: 0.18,
+            },
+            EyeExpression::Dizzy => Self {
+                width: 2.05,
+                height: 2.05,
+                arch: 0.55,
+                slant: 0.50,
+                spacing: 5.35,
+                y_offset: 0.0,
+                gaze_x: 0.0,
+                glow: 0.78,
+                sparkle: 0.0,
+                alpha: 1.0,
+                border_flow: 0.45,
             },
             EyeExpression::Smug => Self {
-                width: 2.65,
-                height: 1.32,
-                arch: 1.20,
-                slant: 0.55,
-                spacing: 5.95,
-                y_offset: -0.08,
-                gaze_x: 0.65,
-                glow: 0.86,
+                width: 2.50,
+                height: 1.15,
+                arch: 1.05,
+                slant: 0.40,
+                spacing: 6.00,
+                y_offset: -0.05,
+                gaze_x: 0.50,
+                glow: 0.74,
                 sparkle: 0.0,
                 alpha: 1.0,
-                border_flow: 0.25,
+                border_flow: 0.22,
             },
             EyeExpression::Pocket => Self {
-                width: 2.30,
-                height: 2.20,
-                arch: 0.40,
+                width: 2.35,
+                height: 1.85,
+                arch: 0.45,
                 slant: 0.0,
-                spacing: 4.35,
-                y_offset: 0.25,
+                spacing: 4.15,
+                y_offset: 0.22,
                 gaze_x: 0.0,
-                glow: 0.92,
+                glow: 0.84,
                 sparkle: 0.0,
                 alpha: 1.0,
-                border_flow: 0.30,
+                border_flow: 0.28,
             },
         }
     }
@@ -588,11 +614,21 @@ impl ExpressionMachine {
         } else {
             dwell_ms
         };
+        // Forced minimum holds: a click greeting / Dizzy overload can never
+        // be configured shorter than its guaranteed dwell.
+        let min_hold = match expression {
+            EyeExpression::Happy => EXPRESSION_CLICK_MIN_HOLD_MS,
+            EyeExpression::Dizzy => EXPRESSION_DIZZY_HOLD_MS,
+            _ => 0,
+        };
+        let dwell = dwell.max(min_hold);
         let expires = now_ms.saturating_add(dwell);
         if let Some(existing) = self.overlay.as_mut() {
             if existing.expression == expression {
                 // 1 s burst coalescing: keep the accent full and extend its
                 // dwell instead of restarting / jittering the eye path.
+                // `started_at_ms` is NEVER reset, so renewed clicks extend the
+                // same smile without a restart flash.
                 if now_ms < existing.expires_at_ms
                     || now_ms.saturating_sub(existing.started_at_ms) < 1000
                 {
@@ -600,10 +636,13 @@ impl ExpressionMachine {
                     existing.priority = existing.priority.max(priority);
                     return false;
                 }
-            } else if existing.expression.priority() > expression.priority()
-                && now_ms < existing.expires_at_ms
-            {
-                return false;
+            } else if now_ms < existing.expires_at_ms {
+                // While an unexpired overlay is held, a same/lower priority
+                // trigger is ignored; only a strictly higher priority may
+                // preempt it early (e.g. Surprised alert over Happy).
+                if existing.priority >= priority {
+                    return false;
+                }
             }
         }
         self.overlay = Some(ExpressionOverlayState {
@@ -621,6 +660,27 @@ impl ExpressionMachine {
         self.overlay
             .filter(|state| now_ms < state.expires_at_ms)
             .map(|state| state.expression)
+    }
+
+    /// Triggers the Idle click/tap greeting overlay: HappyChime held for at
+    /// least `EXPRESSION_CLICK_MIN_HOLD_MS` (>=1.1 s). Repeated clicks within
+    /// the burst window renew `expires_at_ms` without resetting `started_at_ms`.
+    pub fn trigger_click_overlay(&mut self, now_ms: u64) -> bool {
+        let dwell = EXPRESSION_CLICK_MIN_HOLD_MS.max(EyeExpression::Happy.dwell_ms());
+        self.trigger_overlay(
+            EyeExpression::Happy,
+            now_ms,
+            dwell,
+            EyeExpression::Happy.priority(),
+        )
+    }
+
+    /// Remaining hold of the active overlay in ms (0 when none).
+    pub fn overlay_remaining_ms(&self, now_ms: u64) -> u64 {
+        self.overlay
+            .map(|state| state.expires_at_ms.saturating_sub(now_ms))
+            .filter(|remaining| *remaining > 0)
+            .unwrap_or(0)
     }
 
     /// Base expression derived from the current event, including its own
@@ -680,19 +740,26 @@ impl ExpressionMachine {
                 false
             }
         };
+        // Base session refresh runs independently; it may flip
+        // `transient_consumed` for its own event, but it can NEVER clear or
+        // overwrite an unexpired overlay (only `expires_at_ms` does that).
         let base = self.base_desired(event, now_ms);
-        let desired = if let Some(overlay) = self.active_overlay(now_ms) {
+        let active_overlay = self.active_overlay(now_ms);
+        let desired = match active_overlay {
             // An overlay sits above the session base unless the base is a P0
             // Surprised alert and the overlay is lower priority.
-            if base == EyeExpression::Surprised && overlay != EyeExpression::Surprised {
-                base
-            } else {
+            Some(overlay) if !(base == EyeExpression::Surprised && overlay != EyeExpression::Surprised) => {
                 overlay
             }
-        } else {
-            base
+            _ => base,
         };
-        let effective_new = new_event || self.overlay.is_some_and(|s| s.started_at_ms == now_ms);
+        let effective_new = if active_overlay.is_some() {
+            // Event refreshes / transient_consumed flips must not restart the
+            // held overlay; only its own start frame does.
+            self.overlay.is_some_and(|s| s.started_at_ms == now_ms)
+        } else {
+            new_event
+        };
         let switched = self.request(desired, now_ms, effective_new);
         changed || switched
     }
@@ -762,10 +829,12 @@ impl ExpressionMachine {
                 morph.gaze_x += 0.45 * (seconds * 3.0).sin();
             }
             EyeExpression::Dizzy => {
-                morph.gaze_x = 1.25 * (seconds * 15.0).sin();
-                morph.y_offset = 0.85 * (seconds * 12.0).cos();
-                morph.slant = 0.55 + 0.45 * (seconds * 11.0).sin();
-                morph.arch = 0.85 + 0.45 * (seconds * 9.0).sin();
+                // Single-layer slow micro-spin: low frequency avoids moire and
+                // keeps the dots readable instead of a blurred ball.
+                morph.gaze_x = 0.70 * (seconds * 5.5).sin();
+                morph.y_offset = 0.45 * (seconds * 4.2).cos();
+                morph.slant = 0.50 + 0.22 * (seconds * 4.8).sin();
+                morph.arch = 0.55 + 0.18 * (seconds * 3.6).sin();
             }
             EyeExpression::Smug => {
                 let breathe = 1.0 + 0.035 * (seconds * 1.7).sin();
@@ -784,7 +853,15 @@ impl ExpressionMachine {
             EyeExpression::Listening => {
                 morph.gaze_x += 0.30 * (seconds * 2.2).sin();
             }
-            EyeExpression::Focus | EyeExpression::Surprised | EyeExpression::Sleep => {}
+            EyeExpression::Surprised => {
+                // Short 300ms peak: slight pop + transient sparkle, then settle.
+                let peak = (1.0 - elapsed / 0.30).clamp(0.0, 1.0);
+                let eased = peak * peak;
+                morph.width *= 1.0 + 0.14 * eased;
+                morph.height *= 1.0 + 0.14 * eased;
+                morph.sparkle = 0.85 * eased;
+            }
+            EyeExpression::Focus | EyeExpression::Sleep => {}
         }
         morph
     }
@@ -1056,13 +1133,15 @@ mod tests {
         assert!(happy.arch > idle.arch + 1.5);
         assert!(happy.height < idle.height);
         assert!(focus.slant > 0.4 && focus.border_flow > 0.8);
-        assert!(surprised.height > idle.height * 1.4 && surprised.sparkle > 0.8);
+        assert!(surprised.height > idle.height * 1.4);
+        assert_eq!(surprised.sparkle, 0.0, "sparkle is a transient peak only");
         assert!(sleep.alpha > 0.0 && sleep.alpha < 0.5);
         assert!(sleep.height < idle.height * 0.4);
         assert!(listening.gaze_x > 0.5);
         assert!(loading.slant > 0.2);
-        assert!(done.arch > 1.0 && done.sparkle > 0.2);
-        assert!(warning.height < idle.height * 0.6);
+        assert!(done.arch > 1.0);
+        assert_eq!(done.sparkle, 0.0, "done keeps a clean arc without stickers");
+        assert!(warning.height < idle.height * 0.5);
         assert!(peek.gaze_x > 1.5);
         assert!(dizzy.width < idle.width);
         assert!(smug.arch > 0.8);
@@ -1100,7 +1179,7 @@ mod tests {
         let pair_width = 2.0 * (idle.spacing + idle.width);
         let pair_height = 2.0 * idle.height;
         assert!(pair_width / IDLE_WIDTH_DIP > 12.0 / 60.0);
-        assert!(pair_height / IDLE_HEIGHT_DIP > 3.7 / 20.0);
+        assert!(pair_height / IDLE_HEIGHT_DIP > 3.4 / 20.0);
         assert!((1.2..=1.3).contains(&EYE_VECTOR_SCALE));
     }
 
@@ -1118,5 +1197,94 @@ mod tests {
         assert_eq!(machine.blink_at(2000 + EXPRESSION_CLICK_BLINK_MS / 2), 0.0);
         machine.current = EyeExpression::Sleep;
         assert_eq!(machine.blink_at(2000 + EXPRESSION_CLICK_BLINK_MS / 2), 1.0);
+    }
+
+    #[test]
+    fn click_greeting_holds_at_least_1_1s_through_sync_and_event_refresh() {
+        let mut machine = ExpressionMachine::default();
+        machine.sync(1000, None, false);
+        assert!(machine.trigger_click_overlay(1000));
+        let state = machine.overlay.expect("click overlay");
+        assert!(state.expires_at_ms >= 1000 + 1100);
+        assert_eq!(state.started_at_ms, 1000);
+        // Ticking with no event, or with an event whose transient accent is
+        // already consumed, must never clear the held overlay.
+        let refresh = event(EventKind::Status, "已复制");
+        for now in (1000..1000 + 1100).step_by(16) {
+            machine.sync(now, None, false);
+            assert_eq!(
+                machine.active_overlay(now),
+                Some(EyeExpression::Happy),
+                "overlay cleared early at {now}"
+            );
+            if now >= 1200 {
+                machine.retrigger_event_accent(1200);
+                machine.sync(now, Some(&refresh), false);
+                assert_eq!(machine.active_overlay(now), Some(EyeExpression::Happy));
+            }
+        }
+        let expires = state.expires_at_ms;
+        machine.sync(expires, None, false);
+        assert!(machine.active_overlay(expires).is_none());
+        assert_eq!(machine.current, EyeExpression::Idle);
+        assert!(!machine.eye_target(expires).width.is_nan());
+    }
+
+    #[test]
+    fn three_clicks_within_one_second_renew_without_restarting() {
+        let mut machine = ExpressionMachine::default();
+        assert!(machine.trigger_click_overlay(1000));
+        let first = machine.overlay.unwrap();
+        assert_eq!(first.started_at_ms, 1000);
+        // Second/third clicks inside 1 s renew only the expiry; start stays.
+        assert!(!machine.trigger_click_overlay(1400));
+        assert!(!machine.trigger_click_overlay(1800));
+        let renewed = machine.overlay.unwrap();
+        assert_eq!(renewed.started_at_ms, first.started_at_ms);
+        assert!(renewed.expires_at_ms >= 1800 + EXPRESSION_CLICK_MIN_HOLD_MS);
+        assert!(renewed.expires_at_ms > first.expires_at_ms);
+        // Still fully held through the original expiry.
+        assert_eq!(
+            machine.active_overlay(first.expires_at_ms + 100),
+            Some(EyeExpression::Happy)
+        );
+        // Between clicks the eye bounce timeline never restarted.
+        let before = machine.eye_target(1500).y_offset;
+        let after = machine.eye_target(2300).y_offset;
+        assert!(before.is_finite() && after.is_finite());
+    }
+
+    #[test]
+    fn dizzy_overload_holds_900ms_and_same_priority_cannot_override() {
+        let mut machine = ExpressionMachine::default();
+        assert!(machine.trigger_overlay(
+            EyeExpression::Dizzy,
+            2000,
+            0,
+            EyeExpression::Dizzy.priority()
+        ));
+        let state = machine.overlay.unwrap();
+        assert_eq!(state.expires_at_ms, 2000 + 900);
+        // Same-priority overlay during the hold is ignored.
+        assert!(!machine.trigger_overlay(
+            EyeExpression::Warning,
+            2200,
+            800,
+            EyeExpression::Dizzy.priority()
+        ));
+        assert_eq!(machine.active_overlay(2500), Some(EyeExpression::Dizzy));
+        machine.sync(2899, None, false);
+        assert_eq!(machine.active_overlay(2899), Some(EyeExpression::Dizzy));
+        machine.sync(2900, None, false);
+        assert!(machine.active_overlay(2900).is_none());
+    }
+
+    #[test]
+    fn hover_greeting_is_debounced_80ms_and_releases_immediately() {
+        assert!(!hover_greeting_ready(false, 1000, 1100));
+        assert!(!hover_greeting_ready(true, 1000, 1079));
+        assert!(hover_greeting_ready(true, 1000, 1080));
+        // Leaving drops the greeting at once (the spring handles smoothing).
+        assert!(!hover_greeting_ready(false, 1000, 1081));
     }
 }
