@@ -574,7 +574,7 @@ let rect = island_window_rect_docked(&monitor, max_width, edge, offset);
 2. 低功耗/Idle 档位（33ms/200ms）在 overlay 活跃或弹簧未收敛时仍被使用，造成“顿一拍”；媒体 `snapshot` 每 16ms tick 都克隆字符串。
 3. backdrop helper 窗口 Region 使用 `right/bottom + 1` 比 D2D 壳体多出 1px，圆角处形成残影/白边；非 Idle 表情仍叠加残余 gaze follow 偏移。
 
-**帧时序诊断指标（`IslandHost.frame_metrics`，debug/测试可读，debug 构建在展开首帧写诊断日志）**
+**帧时序诊断指标（`IslandHost.frame_metrics`，debug/测试可读，展开首帧诊断日志受 `island_diag_log_enabled()` 控制：debug 构建默认开启，release 构建需 `NEATPANE_ISLAND_DIAG=1`）**
 
 | 字段 | 含义 |
 | --- | --- |
@@ -613,7 +613,7 @@ let rect = island_window_rect_docked(&monitor, max_width, edge, offset);
 - **MediaSampler 容错**（`telemetry/providers/media.rs`）：播放信息与媒体属性分别 match 降级，属性失败时仍返回 `has_session=true`、空标题/歌手由 `MediaGate` 回退 `媒体播放 / 正在播放|已暂停`。
 - **右键模型出口**：`IslandModel::handle_right_click(now) -> RightClickOutcome { Ignored, Collapsed{reason, remaining}, Cleared{cleared, landed_phase, landed_base} }`；窗口 `island_handle_click` 仅在 `Cleared` 且原会话为 Media 时调用 `media.on_dismissed()`，随后触发 600ms Done 叠层；所有收口走 `island_arbitrate_collapse` 并写诊断字段/日志。
 - **Idle 头顶小白点（方案 A 默认隐藏）**：`IDLE_SCAN_DOT_DEBUG=false`，`should_draw_scan_dot(face_id)` 仅对特定态 `FaceId::FocusLock` 或显式调试开关绘制 `AccentKind::ScanDot`；IdleScan / DaydreamDrift 不再绘制头顶单点，Idle 巡航反馈保留眼睛低幅自主微偏（`eye_gaze`）且受既有亮度钳制。每帧 `context.Clear` 全表面重绘，`island_signature` 已包含 `expression / overlay / idle_standby / tokens.light`，待机 15s/60s 档位变化会触发重绘，无旧帧白点残留。
-- **诊断指标**：`IslandInteractionDiag`（`media_poll_ticks`, `media_smtc_valid`, `media_smtc_playing`, `media_last_decision`, `media_last_block`, `media_last_toggle_ms`, `media_promotions`, `media_re_promotions`, `media_toggle_guard_blocks`, `media_base_session`, `media_resident_until_ms`, `right_click_action`, `collapse_reason`, `collapse_guard_until_ms`, `collapse_landed_expanded`, `collapse_landed_phase`），`summary()` 输出单行快照；debug 构建在媒体决策/阻断/base_session 变化时写 `Island media tick ...`，展开首帧写 `Island perf ...`，右键与收口仲裁写 `Island right-click ...` / `Island collapse arbitration ...`。
+- **诊断指标**：`IslandInteractionDiag`（`media_poll_ticks`, `media_smtc_valid`, `media_smtc_playing`, `media_last_decision`, `media_last_block`, `media_last_toggle_ms`, `media_promotions`, `media_re_promotions`, `media_toggle_guard_blocks`, `media_base_session`, `media_resident_until_ms`, `right_click_action`, `collapse_reason`, `collapse_guard_until_ms`, `collapse_landed_expanded`, `collapse_landed_phase`），`summary()` 输出单行快照；这些高频明细日志统一由 `island_diag_log_enabled()` 开关（debug 构建默认开启，release 构建设置 `NEATPANE_ISLAND_DIAG=1` 才开启），开启时在媒体决策/阻断/base_session 变化时写 `Island media tick ...`，展开首帧写 `Island perf ...`，右键结果与收口仲裁写 `Island right-click outcome ...` / `Island collapse arbitration ...`；稀疏状态变化（`Island media promoted/re-promoted ...`、右键动作 `Island right-click action ...`、停靠持久化 `Island docked ...`）始终记录。
 
 **回归测试（`cargo test -p np-app --lib` 共 577 项通过）**
 - 媒体链路：`idle_to_media_promotion_and_right_click_replay_recovery_end_to_end`、`first_session_promotes_immediately_even_with_incomplete_metadata`、`local_toggle_guard_suppresses_readback_then_debounces`、`right_click_dismiss_clears_on_pause_or_track_change_not_stuck`、`paused_dismiss_promotes_on_play_and_new_track_promotes_after_debounce`、`mute_or_hidden_recovery_repromotes_same_key`、`short_smtc_dropout_uses_grace_window`、`key_ping_pong_before_debounce_is_discarded`。
@@ -644,3 +644,9 @@ let rect = island_window_rect_docked(&monitor, max_width, edge, offset);
 - `docked_client_rects_hug_each_edge_and_stay_inside_the_surface`（更新）：125% DPI 真实宿主物理尺寸下侧边展开按 18 DIP inset 对称内收。
 - `media_recall_retriggers_happy_accent_then_settles_to_idle`、`side_docked_layout_switches_resident_to_vertical_pill`（更新）：表达式映射与侧边布局常量回归。
 - **顶部↔侧边拖拽过渡（v5.9 修复）**：旧实现切边瞬间 `dock_vertical` 变真而壳体弹簧仍为水平宽高，渲染器立即按竖向摆放内容；且 `island_sync_input_region` 在过渡包络跨锚点时把 `corner_radius_px + extra` 作为圆角直径，巨大的圆角 Region 把移动胶囊裁成楔形/椭圆残片。现新增 `IslandSprings::vertical_mix` 弹簧（与宽高同一曲线，`expanded` 时目标 0，侧边驻留目标 1），顶部↔侧边拖拽时宽高与眼对朝向同步平滑旋转 90°，过渡中段内容按 `orientation_clarity = |2v-1|` 淡出再以旋转布局淡入；切边时清空 `applied_region_rect` 缓存，`region_corner_diameter_px` 始终取 `island_shell_geometry.corner_radius_px × 2`，不再随包络外扩。侧边长度恒等于对应顶部档位宽度（Idle 88 / Media 116 / Progress·Done 100 / Alert 92），不会变长。
+
+### 10.8 v5.9 拖拽切边滞回与诊断日志开关
+
+- **切边滞回**：`dock::snap_edge_hysteretic(monitor, point, current, hysteresis_px)` 在角部不再用裸最近边判定——新边必须比当前边近超过 `hysteresis_px` 才允许切换，否则保持当前 `DockEdge`。`island_update_drag` 以当前 `settings.dock_edge` 为基准，滞回量 `ISLAND_EDGE_SNAP_HYSTERESIS_DIP=24 DIP × max(dpi,96)/96`，光标在顶边/侧边角部来回抖动时不会逐帧翻转 `dock_vertical`、`vertical_mix` 与展开内收方向；明确拖入另一条边后才切边并重置 Region 缓存。零/负滞回等价于原 `snap_edge`。
+- **高频诊断日志可开关**：`island_diag_log_enabled()` 用 `OnceLock` 缓存判定，debug 构建默认开启；release 构建默认关闭，设置环境变量 `NEATPANE_ISLAND_DIAG=1`（或 `true/on/yes`，大小写不敏感）后启用 `Island perf ...`、`Island media tick ...`、`Island right-click outcome ...`、`Island collapse arbitration ...` 等逐帧/逐次明细。`Island media promoted/re-promoted ...`、右键动作、拖拽开始/停靠落盘等稀疏状态日志保持常开，正式版默认日志量受控。
+- **回归测试**：`drag_hysteresis_keeps_current_edge_near_corners_until_clearly_closer`、`hysteresis_works_on_bottom_left_corner_and_negative_margins`、`island_diag_flag_accepts_explicit_boolean_values`（`cargo test -p np-app --lib` 585 项通过）。

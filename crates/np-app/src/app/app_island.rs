@@ -6,6 +6,7 @@
 //! tool window.
 
 use std::path::PathBuf;
+use std::sync::OnceLock;
 use std::time::{Instant, SystemTime};
 
 use windows::core::{Interface, PCWSTR};
@@ -104,6 +105,9 @@ const ISLAND_STATUS_INTERVAL_MS: u32 = 200;
 const ISLAND_ANIM_INTERVAL_MS: u32 = 16;
 const ISLAND_IDLE_ANIM_INTERVAL_MS: u32 = 33;
 const ISLAND_LOW_POWER_INTERVAL_MS: u32 = 33;
+/// Extra distance (px at 96 DPI) the cursor must move past the corner
+/// bisector before a drag flips between the current edge and a new edge.
+const ISLAND_EDGE_SNAP_HYSTERESIS_DIP: f32 = 24.0;
 /// Media telemetry snapshot evaluation cadence on the UI thread (avoid
 /// cloning/cloning media strings on every 16 ms animation tick).
 const MEDIA_POLL_EVAL_MS: u64 = 80;
@@ -131,6 +135,30 @@ fn should_draw_scan_dot(face_id: FaceId) -> bool {
 fn island_idle_hit_tolerance_px(dpi: u32) -> i32 {
     let scale = dpi.max(96) as f32 / 96.0;
     (IDLE_HOVER_TOLERANCE_DIP * scale).round() as i32
+}
+
+fn parse_island_diag_flag(value: Option<&str>) -> bool {
+    matches!(
+        value.map(str::trim),
+        Some(flag)
+            if flag.eq_ignore_ascii_case("1")
+                || flag.eq_ignore_ascii_case("true")
+                || flag.eq_ignore_ascii_case("on")
+                || flag.eq_ignore_ascii_case("yes")
+    )
+}
+
+/// Verbose island diagnostics (`Island perf ...`, `Island media tick ...`,
+/// collapse arbitration, right-click outcome) are opt-in: enabled in debug
+/// builds, and in release builds by setting `NEATPANE_ISLAND_DIAG=1`.
+/// Sparse state transitions (media promoted/re-promoted, right-click action,
+/// dock persistence) are always logged.
+fn island_diag_log_enabled() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        cfg!(debug_assertions)
+            || parse_island_diag_flag(std::env::var("NEATPANE_ISLAND_DIAG").ok().as_deref())
+    })
 }
 
 fn island_text_rgba(alpha: f32) -> D2D1_COLOR_F {
@@ -1857,7 +1885,7 @@ impl DesktopApp {
         );
         let metrics = &self.island.frame_metrics;
         if completed_expand {
-            if cfg!(debug_assertions) {
+            if island_diag_log_enabled() {
                 write_diagnostic_log_entry(
                     &format!(
                         "Island perf expand_first_frame_ms={:.2} draw_ms={:.2} present_ms={:.2} gap_ms={} sig_rebuilds={} region_rebuilds={} backdrop_reuse={} interval_ms={}",
@@ -4781,7 +4809,7 @@ impl DesktopApp {
         self.island.diag.collapse_guard_until_ms = self.island.model.collapse_guard_until_ms;
         self.island.diag.collapse_landed_expanded = self.island.model.expanded;
         self.island.diag.collapse_landed_phase = island_phase_label(self.island.model.phase());
-        if cfg!(debug_assertions) {
+        if island_diag_log_enabled() {
             write_diagnostic_log_entry(
                 &format!(
                     "Island collapse arbitration reason={:?} collapsed={} guard_before={} guard_until_ms={} landed_phase={} base_session={:?}",
@@ -4887,7 +4915,7 @@ impl DesktopApp {
                     self.island.diag.right_click_action = "ignored";
                 }
             }
-            if cfg!(debug_assertions) {
+            if island_diag_log_enabled() {
                 write_diagnostic_log_entry(
                     &format!(
                         "Island right-click outcome={:?} expanded={} phase={} guard_until_ms={}",
@@ -4937,9 +4965,12 @@ impl DesktopApp {
             return;
         };
         let max_width = self.island_allowed_width_dip(&monitor);
-        let edge = dock::snap_edge(&monitor, cursor);
-        let edge_changed = self.island.settings.dock_edge != edge.as_str();
         let scale = monitor.dpi.max(96) as f32 / 96.0;
+        let current_edge =
+            DockEdge::from_str(&self.island.settings.dock_edge).unwrap_or(DockEdge::Top);
+        let hysteresis_px = (ISLAND_EDGE_SNAP_HYSTERESIS_DIP * scale).round() as i32;
+        let edge = dock::snap_edge_hysteretic(&monitor, cursor, current_edge, hysteresis_px);
+        let edge_changed = self.island.settings.dock_edge != edge.as_str();
         // Half of the anchor length along the edge keeps the pill inside
         // the work area at the two ends of every edge.
         let half_span_dip = if edge.is_vertical() { 46.0 } else { 70.0 };
@@ -5718,7 +5749,7 @@ impl DesktopApp {
             .as_ref()
             .map(|event| event.resident_until_ms)
             .unwrap_or(0);
-        if cfg!(debug_assertions)
+        if island_diag_log_enabled()
             && (prev_decision != self.island.diag.media_last_decision
                 || prev_block != self.island.diag.media_last_block
                 || prev_base != self.island.diag.media_base_session)
@@ -6534,6 +6565,17 @@ mod tests {
         assert!(!record_frame_metrics(&mut metrics, 1232, 1.0, 0.2, None, 200));
         assert_eq!(metrics.frame_gap_ms, 200);
         assert_eq!(metrics.max_frame_gap_ms, 200);
+    }
+
+    #[test]
+    fn island_diag_flag_accepts_explicit_boolean_values() {
+        for flag in ["1", "true", "TRUE", " on ", "Yes"] {
+            assert!(parse_island_diag_flag(Some(flag)), "expected {flag:?} to enable");
+        }
+        for flag in ["", "0", "false", "off", "no", "2", "enabled"] {
+            assert!(!parse_island_diag_flag(Some(flag)), "expected {flag:?} to stay off");
+        }
+        assert!(!parse_island_diag_flag(None));
     }
 
     #[test]

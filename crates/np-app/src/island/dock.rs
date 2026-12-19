@@ -62,21 +62,47 @@ pub fn clamp_offset(offset: f32) -> f32 {
     }
 }
 
+fn edge_distance(monitor: &MonitorRect, edge: DockEdge, point: POINT) -> i64 {
+    let work = &monitor.work;
+    match edge {
+        DockEdge::Top => (point.y - work.top).abs() as i64,
+        DockEdge::Bottom => (work.bottom - point.y).abs() as i64,
+        DockEdge::Left => (point.x - work.left).abs() as i64,
+        DockEdge::Right => (work.right - point.x).abs() as i64,
+    }
+}
+
 /// Nearest monitor edge to `point`, measured to the work area. Used on drop:
 /// the capsule always snaps to one edge, never stays free-floating.
 pub fn snap_edge(monitor: &MonitorRect, point: POINT) -> DockEdge {
-    let work = &monitor.work;
-    let distances = [
-        (DockEdge::Top, (point.y - work.top).abs() as i64),
-        (DockEdge::Bottom, (work.bottom - point.y).abs() as i64),
-        (DockEdge::Left, (point.x - work.left).abs() as i64),
-        (DockEdge::Right, (work.right - point.x).abs() as i64),
-    ];
-    distances
+    DockEdge::ALL
         .into_iter()
-        .min_by_key(|(_, distance)| *distance)
-        .map(|(edge, _)| edge)
+        .min_by_key(|edge| edge_distance(monitor, *edge, point))
         .unwrap_or(DockEdge::Top)
+}
+
+/// Hysteretic edge pick used continuously while dragging. Near a monitor
+/// corner the top and side edges are almost equidistant; without a margin
+/// hand jitter flips the capsule orientation back and forth every frame.
+/// Keep `current` until another edge is closer by more than
+/// `hysteresis_px`, then switch to the nearest edge.
+pub fn snap_edge_hysteretic(
+    monitor: &MonitorRect,
+    point: POINT,
+    current: DockEdge,
+    hysteresis_px: i32,
+) -> DockEdge {
+    let nearest = snap_edge(monitor, point);
+    if nearest == current {
+        return current;
+    }
+    let current_distance = edge_distance(monitor, current, point);
+    let nearest_distance = edge_distance(monitor, nearest, point);
+    if current_distance - nearest_distance <= hysteresis_px.max(0) as i64 {
+        current
+    } else {
+        nearest
+    }
 }
 
 /// Normalized offset of `point` along `edge`, clamped so the capsule body
@@ -196,6 +222,61 @@ mod tests {
         assert_eq!(snap_edge(&mon, POINT { x: 1912, y: 540 }), DockEdge::Right);
         // Even a drop in the middle resolves to the nearest edge.
         assert_eq!(snap_edge(&mon, POINT { x: 960, y: 500 }), DockEdge::Top);
+    }
+
+    #[test]
+    fn drag_hysteresis_keeps_current_edge_near_corners_until_clearly_closer() {
+        let mon = monitor(0, 0, 1000, 800, 96);
+        // Cursor moved from the top edge toward the top-right corner: the
+        // right edge is closer (10 px vs 25 px) but within the 30 px margin,
+        // so the top orientation is kept instead of flapping.
+        let corner = POINT { x: 990, y: 25 };
+        assert_eq!(snap_edge(&mon, corner), DockEdge::Right);
+        assert_eq!(
+            snap_edge_hysteretic(&mon, corner, DockEdge::Top, 30),
+            DockEdge::Top
+        );
+        // Once the cursor is clearly down the side, the switch happens.
+        let side = POINT { x: 990, y: 60 };
+        assert_eq!(
+            snap_edge_hysteretic(&mon, side, DockEdge::Top, 30),
+            DockEdge::Right
+        );
+        // And symmetrically while pulling back toward the top.
+        let near_top = POINT { x: 970, y: 8 };
+        assert_eq!(snap_edge(&mon, near_top), DockEdge::Top);
+        assert_eq!(
+            snap_edge_hysteretic(&mon, near_top, DockEdge::Right, 30),
+            DockEdge::Right
+        );
+        let back_top = POINT { x: 900, y: 10 };
+        assert_eq!(
+            snap_edge_hysteretic(&mon, back_top, DockEdge::Right, 30),
+            DockEdge::Top
+        );
+        // With zero hysteresis it degrades to the plain nearest edge.
+        assert_eq!(snap_edge_hysteretic(&mon, corner, DockEdge::Top, 0), DockEdge::Right);
+    }
+
+    #[test]
+    fn hysteresis_works_on_bottom_left_corner_and_negative_margins() {
+        let mon = monitor(-1920, 0, 0, 1080, 120);
+        let corner = POINT { x: -1905, y: 1070 };
+        assert_eq!(snap_edge(&mon, corner), DockEdge::Bottom);
+        assert_eq!(
+            snap_edge_hysteretic(&mon, corner, DockEdge::Left, 36),
+            DockEdge::Left
+        );
+        let far_side = POINT { x: -1870, y: 1070 };
+        assert_eq!(
+            snap_edge_hysteretic(&mon, far_side, DockEdge::Left, 36),
+            DockEdge::Bottom
+        );
+        // Clamp negative margin to zero so it still behaves like snap_edge.
+        assert_eq!(
+            snap_edge_hysteretic(&mon, corner, DockEdge::Left, -10),
+            DockEdge::Bottom
+        );
     }
 
     #[test]
