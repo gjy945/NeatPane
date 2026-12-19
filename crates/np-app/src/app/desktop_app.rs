@@ -397,6 +397,7 @@ pub struct DesktopApp {
     pub(crate) recycle_bin_watcher_stop_event: HANDLE,
     pub(crate) recycle_bin_watcher_thread: Option<std::thread::JoinHandle<()>>,
     pub(crate) reloading: bool,
+    pub(crate) shell_change_deferred: bool,
     pub(crate) items: Vec<DesktopItem>,
     pub(crate) grid_pages: Vec<GridPage>,
     pub(crate) widgets: Vec<DesktopWidget>,
@@ -962,6 +963,7 @@ impl DesktopApp {
             recycle_bin_watcher_stop_event: HANDLE::default(),
             recycle_bin_watcher_thread: None,
             reloading: false,
+            shell_change_deferred: false,
             items: Vec::new(),
             grid_pages: Vec::new(),
             widgets: Vec::new(),
@@ -1787,14 +1789,22 @@ impl DesktopApp {
                 LRESULT(0)
             }
             crate::constants::SHELL_CHANGE_MESSAGE => {
-                // SAFETY: debounce timer owned by the overlay window.
-                unsafe {
-                    let _ = windows::Win32::UI::WindowsAndMessaging::SetTimer(
-                        Some(hwnd),
-                        crate::constants::SHELL_CHANGE_TIMER_ID,
-                        crate::constants::SHELL_CHANGE_DEBOUNCE_MS,
-                        None,
-                    );
+                if self.shell_file_operation_in_flight > 0 {
+                    // Shell copy/move/delete progress dialogs are owned by the
+                    // control window and can emit WM_TIMER ids of their own.
+                    // Defer desktop refreshes until the operation finishes so
+                    // the overlay UI thread stays responsive during the copy.
+                    self.shell_change_deferred = true;
+                } else {
+                    // SAFETY: debounce timer owned by the overlay window.
+                    unsafe {
+                        let _ = windows::Win32::UI::WindowsAndMessaging::SetTimer(
+                            Some(hwnd),
+                            crate::constants::SHELL_CHANGE_TIMER_ID,
+                            crate::constants::SHELL_CHANGE_DEBOUNCE_MS,
+                            None,
+                        );
+                    }
                 }
                 LRESULT(0)
             }

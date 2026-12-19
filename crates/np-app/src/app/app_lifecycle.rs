@@ -60,6 +60,7 @@ impl DesktopApp {
             self.lua_widget_panel_animation.reset_hidden();
         }
         self.desktop_backdrop_compositor.borrow_mut().reset();
+        self.shell_change_deferred = false;
         if !self.hwnd.0.is_null() && unsafe { IsWindow(Some(self.hwnd)).as_bool() } {
             unsafe {
                 KillTimer(Some(self.hwnd), SHELL_CHANGE_TIMER_ID).ok();

@@ -1,7 +1,9 @@
 //! Port of the legacy `src/app/app_shell_file_operation.cpp`.
 
 use windows::Win32::Foundation::{LPARAM, WPARAM};
-use windows::Win32::UI::WindowsAndMessaging::{IsWindow, PeekMessageW, PostMessageW, MSG, PM_REMOVE};
+use windows::Win32::UI::WindowsAndMessaging::{
+    IsWindow, PeekMessageW, PostMessageW, SetTimer, MSG, PM_REMOVE,
+};
 
 use crate::app::desktop_app::DesktopApp;
 use crate::shell_file_operation_worker::{ShellFileOperationRequest, ShellFileOperationStep};
@@ -100,6 +102,21 @@ impl DesktopApp {
         }
         if self.shell_file_operation_in_flight > 0 {
             self.shell_file_operation_in_flight -= 1;
+        }
+        if self.shell_change_deferred && self.shell_file_operation_in_flight == 0 {
+            // One coalesced refresh after the copy/move/delete finishes.
+            self.shell_change_deferred = false;
+            if !self.hwnd.0.is_null() && unsafe { IsWindow(Some(self.hwnd)).as_bool() } {
+                // SAFETY: debounce timer owned by the overlay window.
+                unsafe {
+                    let _ = SetTimer(
+                        Some(self.hwnd),
+                        crate::constants::SHELL_CHANGE_TIMER_ID,
+                        120,
+                        None,
+                    );
+                }
+            }
         }
         let now = crate::island::IslandHost::now_ms();
         let event = if result.succeeded {

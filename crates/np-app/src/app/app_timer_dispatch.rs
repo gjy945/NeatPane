@@ -17,6 +17,13 @@ use crate::constants::{
 impl DesktopApp {
     /// Legacy `OnTimer`.
     pub(crate) unsafe fn on_timer(&mut self, timer_id: usize, hwnd: HWND) {
+        // The overlay, control and input windows share this dispatcher, but
+        // timer ids are per-window. Shell progress dialogs owned by the
+        // control window also use low timer ids (notably id 2), so overlay
+        // timers must never be handled for messages delivered to another
+        // window. Otherwise a WM_TIMER(2) from a copy dialog is mistaken for
+        // SHELL_CHANGE_TIMER_ID and reloads the whole desktop in a tight loop.
+        let overlay_window = hwnd == self.hwnd;
         if timer_id == DISPLAY_TOPOLOGY_REFRESH_TIMER_ID {
             if !self.control_hwnd.0.is_null() {
                 // SAFETY: kills the debounce timer owned by the app.
@@ -31,15 +38,17 @@ impl DesktopApp {
                 }
             }
             self.refresh_display_topology_if_changed();
-        } else if timer_id == SHELL_CHANGE_TIMER_ID {
+        } else if timer_id == SHELL_CHANGE_TIMER_ID && overlay_window {
             // SAFETY: kills the debounce timer owned by the overlay.
             unsafe {
                 let _ = KillTimer(Some(hwnd), SHELL_CHANGE_TIMER_ID);
             }
-            if !self.mouse_down && !self.reloading {
+            if self.shell_file_operation_in_flight > 0 || self.reloading {
+                self.shell_change_deferred = true;
+            } else if !self.mouse_down {
                 self.reload_items_with_layout(false);
             }
-        } else if timer_id == crate::constants::RECYCLE_BIN_POLL_TIMER_ID {
+        } else if timer_id == crate::constants::RECYCLE_BIN_POLL_TIMER_ID && overlay_window {
             let duration = self
                 .recycle_bin_poll_state
                 .last_query_duration_ms
@@ -85,7 +94,7 @@ impl DesktopApp {
             {
                 self.refresh_system_taskbar_appearance(true, false);
             }
-        } else if timer_id == crate::constants::WIDGET_REFRESH_TIMER_ID {
+        } else if timer_id == crate::constants::WIDGET_REFRESH_TIMER_ID && overlay_window {
             if let Some(engine) = self.widget_engine.as_mut() {
                 engine.tick_runtime();
             }
@@ -110,7 +119,7 @@ impl DesktopApp {
             self.island_tick();
         } else if timer_id == crate::constants::FLOATING_DOCK_EDGE_SWIPE_TIMER_ID {
             unsafe { self.update_floating_dock_edge_swipe() };
-        } else if timer_id == crate::constants::TASKBAR_REVEAL_GUARD_TIMER_ID {
+        } else if timer_id == crate::constants::TASKBAR_REVEAL_GUARD_TIMER_ID && overlay_window {
             self.update_system_taskbar_reveal_guard();
             // SAFETY: reads the system tick counter.
             let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount() };
@@ -150,7 +159,7 @@ impl DesktopApp {
                     }
                 }
             }
-        } else if timer_id == HIDDEN_HINT_TIMER_ID {
+        } else if timer_id == HIDDEN_HINT_TIMER_ID && overlay_window {
             // SAFETY: reads the system tick counter.
             let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount() };
             if now.wrapping_sub(self.hidden_hint_start_tick) >= HIDDEN_HINT_VISIBLE_MS {
@@ -163,7 +172,7 @@ impl DesktopApp {
                     }
                 }
             }
-        } else if timer_id == WIDGET_ADDED_HINT_TIMER_ID {
+        } else if timer_id == WIDGET_ADDED_HINT_TIMER_ID && overlay_window {
             // SAFETY: reads the system tick counter.
             let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount() };
             if now.wrapping_sub(self.widget_added_hint_start_tick) >= WIDGET_ADDED_HINT_VISIBLE_MS
@@ -177,7 +186,7 @@ impl DesktopApp {
                     }
                 }
             }
-        } else if timer_id == crate::constants::COLLECTION_POPUP_DWELL_TIMER_ID {
+        } else if timer_id == crate::constants::COLLECTION_POPUP_DWELL_TIMER_ID && overlay_window {
             let candidate = self.popup_dwell_controller.candidate();
             if !self.drag_session.is_active()
                 || candidate >= self.widgets.len()
@@ -216,7 +225,7 @@ impl DesktopApp {
                 self.present_pointer_interaction_frame();
                 self.invalidate_floating_dock_window(true);
             }
-        } else if timer_id == crate::constants::COLLECTION_GROUP_TAB_DWELL_TIMER_ID {
+        } else if timer_id == crate::constants::COLLECTION_GROUP_TAB_DWELL_TIMER_ID && overlay_window {
             if !self.drag_session.is_active()
                 || self.collection_group_tab_dwell_widget_index >= self.widgets.len()
                 || self.collection_group_tab_dwell_id.is_empty()
@@ -255,7 +264,7 @@ impl DesktopApp {
                 self.present_pointer_interaction_frame();
                 self.invalidate_floating_dock_window(true);
             }
-        } else if timer_id == crate::constants::OLE_DRAG_UI_PUMP_TIMER_ID {
+        } else if timer_id == crate::constants::OLE_DRAG_UI_PUMP_TIMER_ID && overlay_window {
             if !self.drag_drop_controller.is_self_drag_active() {
                 if !self.hwnd.0.is_null()
                     && unsafe {
@@ -277,9 +286,9 @@ impl DesktopApp {
                 self.scheduler.dispatch_due();
             }
             let _ = self.flush_pending_composition_commit();
-        } else if timer_id == crate::constants::DOCK_WINDOW_PREVIEW_HOVER_TIMER_ID {
+        } else if timer_id == crate::constants::DOCK_WINDOW_PREVIEW_HOVER_TIMER_ID && overlay_window {
             self.on_dock_window_preview_hover_timer();
-        } else if timer_id == crate::constants::DOCK_HANDOFF_DWELL_TIMER_ID {
+        } else if timer_id == crate::constants::DOCK_HANDOFF_DWELL_TIMER_ID && overlay_window {
             if !self.drag_session.is_active() || self.dock_handoff_dwell_index == usize::MAX {
                 // SAFETY: kills the dwell timer owned by the overlay window.
                 unsafe {
