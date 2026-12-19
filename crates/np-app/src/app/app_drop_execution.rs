@@ -730,6 +730,24 @@ impl DesktopApp {
                 self.invalidate_after_drop(false);
             }
         }
+        if succeeded
+            && self.island.settings.enabled
+            && self.island.settings.easter_eggs
+            && !self.island.settings.mute
+            && !self.island.fullscreen_hidden
+        {
+            // Pocket easter egg: a successful drag/drop "stores" the item.
+            let now = crate::island::IslandHost::now_ms();
+            if self.island.model.trigger_expression_overlay(
+                crate::island::expression::EyeExpression::Pocket,
+                now,
+                crate::island::expression::EyeExpression::Pocket.dwell_ms(),
+                crate::island::expression::EyeExpression::Pocket.priority(),
+            ) {
+                self.island.last_render_ms = 0;
+                self.island_invalidate();
+            }
+        }
         if let Some(completion) = completion {
             completion(self, succeeded);
         }

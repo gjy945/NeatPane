@@ -58,6 +58,38 @@ pub const EXPANDED_TIMEOUT_MS: u64 = 6000;
 pub const ECHO_DURATION_MS: u64 = 560;
 pub const MAX_QUEUE_LEN: usize = 8;
 
+/// Resident ("收口驻留") slim shell dimensions. Stage 2 keeps a light visual
+/// anchor (mini waveform / progress dot / breathing eyes) without covering
+/// captions or tabs underneath.
+pub const RESIDENT_HEIGHT_DIP: f32 = 28.0;
+pub const RESIDENT_RADIUS_DIP: f32 = 14.0;
+pub const RESIDENT_MEDIA_WIDTH_DIP: f32 = 116.0;
+pub const RESIDENT_TASK_WIDTH_DIP: f32 = 108.0;
+pub const RESIDENT_ALERT_WIDTH_DIP: f32 = 92.0;
+pub const RESIDENT_DEFAULT_WIDTH_DIP: f32 = 96.0;
+
+/// Resident TTL (阶段 3 宽容期) before a session is finally recycled.
+/// Media keeps refreshing while playback continues; once paused/stopped it
+/// stays resident for the generous pause tolerance before returning to Idle.
+pub const MEDIA_PAUSED_TTL_MS: u64 = 25_000;
+pub const MEDIA_PLAYING_KEEPALIVE_MS: u64 = 30_000;
+pub const FOCUS_TTL_MS: u64 = 60_000;
+pub const HAPPY_TTL_MS: u64 = 1_800;
+pub const DONE_TTL_MS: u64 = 3_000;
+pub const ALERT_UNREAD_TTL_MS: u64 = 45_000;
+pub const HOTKEY_TTL_MS: u64 = 4_000;
+
+/// Dizzy easter egg: 4 triggers within 1 s + short input throttle/cooldown.
+pub const DIZZY_BURST_WINDOW_MS: u64 = 1_000;
+pub const DIZZY_BURST_COUNT: usize = 4;
+pub const DIZZY_COOLDOWN_MS: u64 = 2_500;
+pub const DIZZY_INPUT_THROTTLE_MS: u64 = 300;
+/// "调皮微闪避" (idle-only spring dodge) tuning in DIP / ms.
+pub const DODGE_TRIGGER_DISTANCE_DIP: f32 = 18.0;
+pub const DODGE_SHIFT_DIP: f32 = 46.0;
+pub const DODGE_HOLD_MS: u64 = 1_400;
+pub const DODGE_COOLDOWN_MS: u64 = 1_800;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SpringConfig {
     pub stiffness: f32,
@@ -292,6 +324,7 @@ impl EventKind {
         )
     }
 
+    /// Stage 1 (transient expanded) dwell `T` in milliseconds.
     pub fn default_lifetime_ms(self, progress: Option<f32>) -> u64 {
         match self {
             Self::Clipboard => 2400,
@@ -299,11 +332,23 @@ impl EventKind {
             Self::Hotkey => 2200,
             Self::Status => 2600,
             Self::Media => 4600,
-            Self::Progress => 10_000,
-            Self::Alert => 6500,
-            Self::TaskComplete => 6000,
+            Self::Progress => 5000,
+            Self::Alert => 5000,
+            Self::TaskComplete => 4000,
         }
-        .max(if progress.is_some() { 6000 } else { 0 })
+        .max(if progress.is_some() { 5000 } else { 0 })
+    }
+
+    /// Resident TTL (阶段 3 grace period) after stage 1 ends.
+    pub fn resident_ttl_ms(self) -> u64 {
+        match self {
+            Self::Media => MEDIA_PAUSED_TTL_MS,
+            Self::Progress => FOCUS_TTL_MS,
+            Self::Alert => ALERT_UNREAD_TTL_MS,
+            Self::TaskComplete => DONE_TTL_MS,
+            Self::Hotkey => HOTKEY_TTL_MS,
+            Self::Clipboard | Self::Screenshot | Self::Status => HAPPY_TTL_MS,
+        }
     }
 
     /// Segoe MDL2 Assets glyph.
@@ -324,9 +369,22 @@ impl EventKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IslandPhase {
     Idle,
+    /// Legacy compact capsule phase (kept for compatibility).
     Compact,
+    /// Legacy split capsule phase (kept for compatibility).
     Split,
     Expanded,
+    /// Stage 2 slim resident anchor: session alive, expanded card closed.
+    Resident,
+}
+
+/// Underlying session capacity, decoupled from the eye expression overlay.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BaseSession {
+    None,
+    Media,
+    Task,
+    Pocket,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -345,7 +403,11 @@ pub struct IslandEvent {
     /// Optional text re-copied by the "复制" action.
     pub copy_text: Option<String>,
     pub created_at_ms: u64,
+    /// Stage 1 end (transient expanded dwell `T`).
     pub expires_at_ms: u64,
+    /// Stage 3 end: resident session is recycled after this deadline unless
+    /// refreshed by the session source (e.g. media keeps playing).
+    pub resident_until_ms: u64,
 }
 
 impl IslandEvent {
@@ -362,6 +424,7 @@ impl IslandEvent {
             copy_text: None,
             created_at_ms: 0,
             expires_at_ms: 0,
+            resident_until_ms: 0,
         }
     }
 
@@ -513,6 +576,8 @@ pub struct IslandSprings {
     /// Idle-only pointer micro-interaction (hover inflate, press compress).
     pub hover_mix: SpringValue,
     pub press_mix: SpringValue,
+    /// Idle-only playful dodge offset in DIP (positive = slide right).
+    pub dodge_x: SpringValue,
 }
 
 impl Default for IslandSprings {
@@ -545,6 +610,7 @@ impl Default for IslandSprings {
             expanded_mix: SpringValue::new(0.0),
             hover_mix: SpringValue::new(0.0),
             press_mix: SpringValue::new(0.0),
+            dodge_x: SpringValue::new(0.0),
         }
     }
 }
@@ -605,6 +671,7 @@ impl IslandSprings {
             &mut self.expanded_mix,
             &mut self.hover_mix,
             &mut self.press_mix,
+            &mut self.dodge_x,
         ];
         let mut moved = false;
         for channel in channels {
@@ -643,9 +710,11 @@ impl IslandSprings {
             && self.expanded_mix.is_settled()
             && self.hover_mix.is_settled()
             && self.press_mix.is_settled()
+            && self.dodge_x.is_settled()
     }
 }
 
+#[allow(dead_code)]
 fn estimate_text_width_dip(text: &str, size_dip: f32) -> f32 {
     let mut width = 0.0;
     for character in text.chars().take(40) {
@@ -716,53 +785,33 @@ pub fn layout_for(event: Option<&IslandEvent>, expanded: bool, max_width_dip: f3
             glow: 0.9,
         };
     }
-    let title_w = estimate_text_width_dip(&event.title, 13.0).min(200.0);
-    let detail_w = estimate_text_width_dip(&event.detail, 11.0).min(160.0);
-    if !event.kind.uses_split() {
-        let wanted = 60.0 + title_w + if detail_w > 0.0 { 10.0 + detail_w } else { 0.0 };
-        return IslandLayout {
-            main_width: wanted.clamp(164.0, COMPACT_MAX_WIDTH_DIP.min(max_width)),
-            second_width: 0.0,
-            gap: 0.0,
-            height: COMPACT_HEIGHT_DIP,
-            radius: 20.0,
-            pad_x: 16.0,
-            pad_y: 9.0,
-            alpha: 1.0,
-            content_alpha: 1.0,
-            glow: 0.55,
-        };
-    }
-    let second_wanted: f32 = match event.kind {
-        EventKind::Media => 104.0,
-        EventKind::Progress => 108.0,
-        EventKind::Alert => 96.0,
-        EventKind::TaskComplete => 96.0,
-        _ => 92.0,
+    let width = match event.kind {
+        EventKind::Media => RESIDENT_MEDIA_WIDTH_DIP,
+        EventKind::Progress => RESIDENT_TASK_WIDTH_DIP,
+        EventKind::Alert => RESIDENT_ALERT_WIDTH_DIP,
+        _ => RESIDENT_DEFAULT_WIDTH_DIP,
     };
-    let gap = SPLIT_GAP_DIP;
-    let second_width = second_wanted.min((max_width * 0.36).max(72.0));
-    let main_max = (max_width - second_width - gap).max(120.0);
-    let main_wanted = 60.0
-        + title_w
-        + if detail_w > 0.0 {
-            8.0 + detail_w * 0.82
-        } else {
-            0.0
-        };
-    let main_width = main_wanted.clamp(180.0_f32.min(main_max), main_max);
     IslandLayout {
-        main_width,
-        second_width,
-        gap,
-        height: SPLIT_HEIGHT_DIP,
-        radius: 24.0,
-        pad_x: 16.0,
-        pad_y: 9.0,
-        alpha: 1.0,
-        content_alpha: 1.0,
-        glow: 0.68,
+        main_width: width.min(max_width),
+        second_width: 0.0,
+        gap: 0.0,
+        height: RESIDENT_HEIGHT_DIP,
+        radius: RESIDENT_RADIUS_DIP,
+        pad_x: 10.0,
+        pad_y: 4.0,
+        alpha: 0.90,
+        content_alpha: 0.9,
+        glow: 0.36,
     }
+}
+
+/// Base session temporarily suspended by a short P0 insert (e.g. an alert
+/// while media is playing). It is restored when the P0 stage 1 ends.
+#[derive(Clone, Debug)]
+pub struct SuspendedBase {
+    pub event: IslandEvent,
+    pub was_expanded: bool,
+    pub remaining_stage1_ms: u64,
 }
 
 /// Runtime state machine + queue + springs.
@@ -772,7 +821,14 @@ pub struct IslandModel {
     pub expanded: bool,
     pub expanded_pinned: bool,
     pub expanded_at_ms: u64,
+    /// Stage 1 expiry for the current trigger (`T`). Reaching it only moves
+    /// the shell into Resident; it never clears the session or returns Idle.
+    pub stage1_until_ms: u64,
     pub expanded_timeout_ms: u64,
+    pub suspended_base: Option<SuspendedBase>,
+    /// Unread alert badge persists on the restored base session until
+    /// acknowledged or its TTL elapses.
+    pub unread_alert_until_ms: u64,
     /// Idle-only micro interaction booleans driven by global cursor polling.
     pub idle_hover: bool,
     pub idle_pressed: bool,
@@ -783,6 +839,14 @@ pub struct IslandModel {
     pub expression: ExpressionMachine,
     /// Fullscreen yield or do-not-disturb collapses the island into Sleep.
     pub expression_dormant: bool,
+    /// Global "性格彩蛋" switch (Peek / Dizzy / Smug / Pocket).
+    pub easter_eggs_enabled: bool,
+    pub recent_trigger_times: Vec<u64>,
+    pub dizzy_cooldown_until_ms: u64,
+    pub input_throttle_until_ms: u64,
+    pub dodge_hold_until_ms: u64,
+    pub dodge_cooldown_until_ms: u64,
+    pub dodge_direction: f32,
     pub revision: u64,
     pub last_update_ms: u64,
 }
@@ -795,7 +859,10 @@ impl Default for IslandModel {
             expanded: false,
             expanded_pinned: false,
             expanded_at_ms: 0,
+            stage1_until_ms: 0,
             expanded_timeout_ms: EXPANDED_TIMEOUT_MS,
+            suspended_base: None,
+            unread_alert_until_ms: 0,
             idle_hover: false,
             idle_pressed: false,
             gaze: GazeFollow::default(),
@@ -804,6 +871,13 @@ impl Default for IslandModel {
             springs: IslandSprings::default(),
             expression: ExpressionMachine::default(),
             expression_dormant: false,
+            easter_eggs_enabled: true,
+            recent_trigger_times: Vec::new(),
+            dizzy_cooldown_until_ms: 0,
+            input_throttle_until_ms: 0,
+            dodge_hold_until_ms: 0,
+            dodge_cooldown_until_ms: 0,
+            dodge_direction: 1.0,
             revision: 0,
             last_update_ms: 0,
         }
@@ -815,8 +889,104 @@ impl IslandModel {
         match (&self.current, self.expanded) {
             (None, _) => IslandPhase::Idle,
             (Some(_), true) => IslandPhase::Expanded,
-            (Some(event), false) if event.kind.uses_split() => IslandPhase::Split,
-            (Some(_), false) => IslandPhase::Compact,
+            (Some(_), false) => IslandPhase::Resident,
+        }
+    }
+
+    /// Decoupled base session (shell capacity) currently alive.
+    pub fn base_session(&self) -> BaseSession {
+        let Some(event) = self.current.as_ref() else {
+            return BaseSession::None;
+        };
+        if event.kind == EventKind::Media {
+            BaseSession::Media
+        } else if event.source_key.to_ascii_lowercase().starts_with("pocket") {
+            BaseSession::Pocket
+        } else {
+            BaseSession::Task
+        }
+    }
+
+    /// Active transient eye overlay at `now_ms`, independent of session life.
+    pub fn expression_overlay(&self, now_ms: u64) -> Option<EyeExpression> {
+        self.expression.active_overlay(now_ms)
+    }
+
+    pub fn has_unread_alert(&self, now_ms: u64) -> bool {
+        now_ms < self.unread_alert_until_ms
+    }
+
+    pub fn clear_unread_alert(&mut self) {
+        if self.unread_alert_until_ms != 0 {
+            self.unread_alert_until_ms = 0;
+            self.revision = self.revision.wrapping_add(1);
+        }
+    }
+
+    pub fn input_throttled(&self, now_ms: u64) -> bool {
+        now_ms < self.input_throttle_until_ms
+    }
+
+    pub fn set_easter_eggs_enabled(&mut self, enabled: bool) {
+        self.easter_eggs_enabled = enabled;
+        if !enabled {
+            if self
+                .expression
+                .overlay
+                .is_some_and(|state| state.expression.is_easter_egg())
+            {
+                self.expression.overlay = None;
+                self.revision = self.revision.wrapping_add(1);
+            }
+            self.recent_trigger_times.clear();
+        }
+    }
+
+    /// Triggers a transient eye/badge overlay while keeping the base session
+    /// intact. Easter-egg expressions are ignored when their global switch is
+    /// off.
+    pub fn trigger_expression_overlay(
+        &mut self,
+        expression: EyeExpression,
+        now_ms: u64,
+        dwell_ms: u64,
+        priority: u8,
+    ) -> bool {
+        if expression.is_easter_egg() && !self.easter_eggs_enabled {
+            return false;
+        }
+        if self.expression_dormant {
+            return false;
+        }
+        let changed = self
+            .expression
+            .trigger_overlay(expression, now_ms, dwell_ms, priority);
+        if changed {
+            self.revision = self.revision.wrapping_add(1);
+        }
+        changed
+    }
+
+    /// Records one user/event trigger and fires the Dizzy easter egg when the
+    /// burst threshold (4 triggers / 1 s) is crossed.
+    pub fn note_trigger(&mut self, now_ms: u64) {
+        let window_start = now_ms.saturating_sub(DIZZY_BURST_WINDOW_MS);
+        self.recent_trigger_times
+            .retain(|stamp| *stamp >= window_start);
+        self.recent_trigger_times.push(now_ms);
+        if self.easter_eggs_enabled
+            && self.recent_trigger_times.len() >= DIZZY_BURST_COUNT
+            && now_ms >= self.dizzy_cooldown_until_ms
+        {
+            self.recent_trigger_times.clear();
+            self.dizzy_cooldown_until_ms = now_ms.saturating_add(DIZZY_COOLDOWN_MS);
+            self.input_throttle_until_ms = now_ms.saturating_add(DIZZY_INPUT_THROTTLE_MS);
+            let _ = self.trigger_expression_overlay(
+                EyeExpression::Dizzy,
+                now_ms,
+                EyeExpression::Dizzy.dwell_ms(),
+                EyeExpression::Dizzy.priority(),
+            );
         }
     }
 
@@ -852,10 +1022,14 @@ impl IslandModel {
         } else {
             event.lifetime_ms
         };
+        event.lifetime_ms = lifetime;
         if event.created_at_ms == 0 {
             event.created_at_ms = now_ms;
         }
         event.expires_at_ms = now_ms.saturating_add(lifetime);
+        event.resident_until_ms = event
+            .expires_at_ms
+            .saturating_add(event.kind.resident_ttl_ms());
         if let Some(progress) = event.progress {
             event.progress = Some(progress.clamp(0.0, 1.0));
         }
@@ -864,7 +1038,16 @@ impl IslandModel {
         }
     }
 
+    fn stage1_dwell_ms(event: &IslandEvent) -> u64 {
+        if event.lifetime_ms > 0 {
+            event.lifetime_ms
+        } else {
+            event.kind.default_lifetime_ms(event.progress)
+        }
+    }
+
     /// Enqueues an event with priority preemption and same-key coalescing.
+    /// Every new trigger starts Stage 1 (auto-expanded) for its `T` dwell.
     pub fn enqueue(&mut self, mut event: IslandEvent, now_ms: u64) -> EnqueueOutcome {
         if event.title.trim().is_empty() && event.detail.trim().is_empty() {
             return EnqueueOutcome::Ignored;
@@ -874,35 +1057,40 @@ impl IslandModel {
 
         let Some(current) = self.current.as_mut() else {
             self.current = Some(event);
-            self.expanded = false;
-            self.expanded_pinned = false;
-            self.idle_hover = false;
-            self.idle_pressed = false;
-            self.gaze.clear_target();
-            self.trigger_echo(now_ms);
+            self.start_stage1(now_ms);
+            self.note_trigger(now_ms);
             self.revision = self.revision.wrapping_add(1);
             return EnqueueOutcome::Started;
         };
 
         if event.priority > current.priority {
             let interrupted = self.current.take().expect("current exists");
-            if interrupted.expires_at_ms > now_ms.saturating_add(450)
+            let interrupted_was_expanded = self.expanded;
+            let keep_as_suspended = event.priority == Priority::High
+                && matches!(interrupted.kind, EventKind::Media | EventKind::Progress)
+                && self.suspended_base.is_none();
+            if keep_as_suspended {
+                // P0 short insert: keep the base session and restore it as
+                // soon as the alert's Stage 1 ends (never fall back to Idle).
+                self.suspended_base = Some(SuspendedBase {
+                    remaining_stage1_ms: interrupted.expires_at_ms.saturating_sub(now_ms),
+                    was_expanded: interrupted_was_expanded,
+                    event: interrupted,
+                });
+            } else if interrupted.resident_until_ms > now_ms.saturating_add(450)
                 && interrupted.priority != Priority::Low
                 && self.queue.len() < MAX_QUEUE_LEN
             {
                 self.queue.insert(0, interrupted);
             }
             self.current = Some(event);
-            self.expanded = false;
-            self.expanded_pinned = false;
-            self.idle_hover = false;
-            self.idle_pressed = false;
-            self.gaze.clear_target();
-            self.trigger_echo(now_ms);
+            self.start_stage1(now_ms);
+            self.note_trigger(now_ms);
             self.revision = self.revision.wrapping_add(1);
             return EnqueueOutcome::Preempted;
         }
 
+        let current = self.current.as_mut().expect("current exists");
         if current.coalesce_key() == key {
             let signature_changed = current.title != event.title || current.detail != event.detail;
             current.title = event.title;
@@ -910,10 +1098,16 @@ impl IslandModel {
             current.progress = event.progress.or(current.progress);
             current.lifetime_ms = event.lifetime_ms;
             current.expires_at_ms = event.expires_at_ms;
+            current.resident_until_ms = current
+                .resident_until_ms
+                .max(event.resident_until_ms);
             current.priority = current.priority.max(event.priority);
             current.open_path = event.open_path.or(current.open_path.take());
             current.copy_text = event.copy_text.or(current.copy_text.take());
             if signature_changed {
+                // New track / progress step: recall Stage 1, never locked out.
+                self.start_stage1(now_ms);
+                self.note_trigger(now_ms);
                 self.trigger_echo(now_ms);
             }
             self.revision = self.revision.wrapping_add(1);
@@ -947,11 +1141,43 @@ impl IslandModel {
         EnqueueOutcome::Queued
     }
 
+    /// Stage 1: expand the card and start the transient `T` dwell.
+    fn start_stage1(&mut self, now_ms: u64) {
+        let dwell = self
+            .current
+            .as_ref()
+            .map(Self::stage1_dwell_ms)
+            .unwrap_or(0);
+        self.expanded = true;
+        self.expanded_pinned = false;
+        self.expanded_at_ms = now_ms;
+        self.stage1_until_ms = now_ms.saturating_add(dwell);
+        self.idle_hover = false;
+        self.idle_pressed = false;
+        self.gaze.clear_target();
+        self.trigger_echo(now_ms);
+    }
+
     fn advance(&mut self, now_ms: u64) {
+        if let Some(mut suspended) = self.suspended_base.take() {
+            let ttl = suspended.event.kind.resident_ttl_ms();
+            suspended.event.expires_at_ms =
+                now_ms.saturating_add(Self::stage1_dwell_ms(&suspended.event));
+            suspended.event.resident_until_ms = suspended
+                .event
+                .expires_at_ms
+                .saturating_add(ttl)
+                .max(now_ms.saturating_add(ttl));
+            self.current = Some(suspended.event);
+            self.start_stage1(now_ms);
+            self.revision = self.revision.wrapping_add(1);
+            return;
+        }
         if self.queue.is_empty() {
             self.current = None;
             self.expanded = false;
             self.expanded_pinned = false;
+            self.stage1_until_ms = 0;
             return;
         }
         let index = self
@@ -966,20 +1192,32 @@ impl IslandModel {
             })
             .map(|(index, _)| index)
             .unwrap_or(0);
-        self.current = Some(self.queue.remove(index));
-        self.expanded = false;
-        self.expanded_pinned = false;
-        self.idle_hover = false;
-        self.idle_pressed = false;
-        self.gaze.clear_target();
-        self.trigger_echo(now_ms);
+        let mut next = self.queue.remove(index);
+        next.created_at_ms = now_ms;
+        next.expires_at_ms = now_ms.saturating_add(Self::stage1_dwell_ms(&next));
+        next.resident_until_ms = next
+            .expires_at_ms
+            .saturating_add(next.kind.resident_ttl_ms());
+        self.current = Some(next);
+        self.start_stage1(now_ms);
         self.revision = self.revision.wrapping_add(1);
+    }
+
+    /// Refreshes the resident grace deadline for the live session (used while
+    /// media keeps playing or a task keeps reporting progress).
+    pub fn touch_session(&mut self, now_ms: u64, extension_ms: u64) {
+        if let Some(current) = self.current.as_mut() {
+            current.resident_until_ms = current
+                .resident_until_ms
+                .max(now_ms.saturating_add(extension_ms));
+        }
     }
 
     pub fn dismiss_current(&mut self, now_ms: u64) {
         if self.current.is_none() {
             return;
         }
+        self.unread_alert_until_ms = 0;
         self.current = None;
         self.advance(now_ms);
         self.revision = self.revision.wrapping_add(1);
@@ -990,8 +1228,13 @@ impl IslandModel {
     pub fn clear_events(&mut self, now_ms: u64) {
         self.current = None;
         self.queue.clear();
+        self.suspended_base = None;
         self.expanded = false;
         self.expanded_pinned = false;
+        self.stage1_until_ms = 0;
+        self.unread_alert_until_ms = 0;
+        self.recent_trigger_times.clear();
+        self.expression.overlay = None;
         let _ = now_ms;
         self.revision = self.revision.wrapping_add(1);
     }
@@ -1020,6 +1263,7 @@ impl IslandModel {
     pub fn trigger_idle_click(&mut self, now_ms: u64) {
         self.idle_pressed = false;
         self.expression.trigger_blink(now_ms);
+        self.note_trigger(now_ms);
     }
 
     /// Stops gaze/hover/press work immediately (fullscreen avoidance / mute).
@@ -1029,20 +1273,45 @@ impl IslandModel {
         self.gaze.reset();
         self.springs.hover_mix.snap(0.0);
         self.springs.press_mix.snap(0.0);
+        self.dodge_hold_until_ms = 0;
+        self.springs.dodge_x.snap(0.0);
     }
 
+    /// Recalls an expanded card from resident (or pins an already expanded
+    /// card). Only the `expanded` flag and Stage 1 dwell change: session
+    /// context and `base_session` remain alive, so the card can always be
+    /// pulled out again (no `shownForCurrentTrack` / `isDismissed` lock).
     pub fn expand(&mut self, now_ms: u64, pinned: bool) -> bool {
-        if self.current.is_none() || self.expanded {
+        let Some(event) = self.current.as_ref() else {
+            return false;
+        };
+        if self.expanded {
+            if pinned {
+                self.expanded_pinned = true;
+            }
             return false;
         }
+        let dwell = Self::stage1_dwell_ms(event);
+        let ttl = event.kind.resident_ttl_ms();
         self.expanded = true;
         self.expanded_pinned = pinned;
         self.expanded_at_ms = now_ms;
+        self.stage1_until_ms = now_ms.saturating_add(dwell);
+        if let Some(current) = self.current.as_mut() {
+            current.resident_until_ms = current
+                .resident_until_ms
+                .max(self.stage1_until_ms.saturating_add(ttl));
+        }
+        self.unread_alert_until_ms = 0;
+        self.expression.retrigger_event_accent(now_ms);
+        self.note_trigger(now_ms);
         self.trigger_echo(now_ms);
         self.revision = self.revision.wrapping_add(1);
         true
     }
 
+    /// Auto-collapse (Stage 1 -> Stage 2 resident) or manual close. It only
+    /// clears `expanded`; the session survives and stays recallable.
     pub fn collapse(&mut self) -> bool {
         if !self.expanded {
             return false;
@@ -1075,14 +1344,52 @@ impl IslandModel {
         let mut changed = false;
         self.last_update_ms = now_ms;
         self.max_width_dip = max_width_dip.max(160.0).min(MAX_WIDTH_DIP);
+        self.update_dodge(now_ms);
 
         if self
             .current
             .as_ref()
-            .is_some_and(|event| now_ms >= event.expires_at_ms)
+            .is_some_and(|event| now_ms >= event.resident_until_ms)
         {
             self.advance(now_ms);
             changed = true;
+        }
+        if self.expanded
+            && self.stage1_until_ms > 0
+            && now_ms >= self.stage1_until_ms
+        {
+            // Stage 1 -> Stage 2: collapse to the slim resident anchor. Never
+            // clear the event or fall straight back to Idle here.
+            self.expanded = false;
+            self.expanded_pinned = false;
+            self.revision = self.revision.wrapping_add(1);
+            changed = true;
+            if let Some(suspended) = self.suspended_base.take() {
+                // P0 short insert ends: restore the original base session
+                // instead of dropping to Idle.
+                let inserted_kind = self.current.as_ref().map(|event| event.kind);
+                if inserted_kind == Some(EventKind::Alert) {
+                    self.unread_alert_until_ms =
+                        now_ms.saturating_add(ALERT_UNREAD_TTL_MS);
+                }
+                let ttl = suspended.event.kind.resident_ttl_ms();
+                let restored_remaining = suspended.remaining_stage1_ms.max(1200);
+                self.current = Some(suspended.event);
+                if suspended.was_expanded {
+                    self.expanded = true;
+                    self.expanded_pinned = false;
+                    self.expanded_at_ms = now_ms;
+                    self.stage1_until_ms = now_ms.saturating_add(restored_remaining);
+                } else {
+                    self.stage1_until_ms = now_ms;
+                }
+                if let Some(current) = self.current.as_mut() {
+                    current.resident_until_ms = current
+                        .resident_until_ms
+                        .max(now_ms.saturating_add(ttl));
+                }
+                self.revision = self.revision.wrapping_add(1);
+            }
         }
         if self
             .expression
@@ -1126,16 +1433,11 @@ impl IslandModel {
             changed = true;
         }
 
-        if self.expanded
-            && self.expanded_timeout_ms > 0
-            && now_ms.saturating_sub(self.expanded_at_ms) >= self.expanded_timeout_ms
-        {
-            self.expanded = false;
-            self.expanded_pinned = false;
-            self.revision = self.revision.wrapping_add(1);
-            changed = true;
-        }
-
+        self.springs.dodge_x.set_target(if idle_active && !self.expression_dormant {
+            self.dodge_target_dip()
+        } else {
+            0.0
+        });
         let mut layout = layout_for(self.current.as_ref(), self.expanded, self.max_width_dip);
         if idle_active {
             // Press takes precedence over hover so the capsule clearly
@@ -1168,6 +1470,45 @@ impl IslandModel {
             changed = true;
         }
         changed
+    }
+
+    /// Requests an idle-only playful dodge toward `direction` (+1 = right).
+    /// Cooldown and hold-time gating happen here so repeated cursor jitter
+    /// cannot chatter the capsule.
+    pub fn request_dodge(&mut self, direction: f32, now_ms: u64) {
+        if !self.expanded
+            && self.current.is_none()
+            && !self.expression_dormant
+            && now_ms >= self.dodge_hold_until_ms
+            && now_ms >= self.dodge_cooldown_until_ms
+        {
+            self.dodge_direction = if direction >= 0.0 { 1.0 } else { -1.0 };
+            self.dodge_hold_until_ms = now_ms.saturating_add(DODGE_HOLD_MS);
+            self.revision = self.revision.wrapping_add(1);
+        }
+    }
+
+    /// Releases an expired dodge and starts its cooldown window.
+    pub fn update_dodge(&mut self, now_ms: u64) {
+        if self.dodge_hold_until_ms > 0 && now_ms >= self.dodge_hold_until_ms {
+            self.dodge_hold_until_ms = 0;
+            self.dodge_cooldown_until_ms = now_ms.saturating_add(DODGE_COOLDOWN_MS);
+        }
+        if self.current.is_some() || self.expanded || self.expression_dormant {
+            self.dodge_hold_until_ms = 0;
+        }
+    }
+
+    pub fn is_dodging(&self) -> bool {
+        self.dodge_hold_until_ms > 0
+    }
+
+    pub fn dodge_target_dip(&self) -> f32 {
+        if self.dodge_hold_until_ms > 0 {
+            self.dodge_direction * DODGE_SHIFT_DIP
+        } else {
+            0.0
+        }
     }
 
     fn current_layout_targets(&self) -> IslandLayout {
@@ -1297,40 +1638,42 @@ mod tests {
     }
 
     #[test]
-    fn idle_starts_hidden_anchor_then_event_starts_compact() {
+    fn idle_starts_hidden_anchor_then_event_triggers_expanded_stage1() {
         let mut model = IslandModel::default();
         assert_eq!(model.phase(), IslandPhase::Idle);
         assert_eq!(
             model.enqueue(event(EventKind::Clipboard, "已复制文本"), 1000),
             EnqueueOutcome::Started
         );
-        assert_eq!(model.phase(), IslandPhase::Compact);
+        assert_eq!(model.phase(), IslandPhase::Expanded);
+        assert_eq!(model.base_session(), BaseSession::Task);
         assert!(model.echo_intensity(1000) > 0.9);
         assert_eq!(model.echo_intensity(1000 + ECHO_DURATION_MS), 0.0);
     }
 
     #[test]
-    fn media_and_progress_use_split_skeleton() {
+    fn media_and_progress_expand_and_keep_their_base_session() {
         let mut model = IslandModel::default();
         model.enqueue(event(EventKind::Media, "Song"), 0);
-        assert_eq!(model.phase(), IslandPhase::Split);
+        assert_eq!(model.phase(), IslandPhase::Expanded);
+        assert_eq!(model.base_session(), BaseSession::Media);
         let mut model = IslandModel::default();
         model.enqueue(event(EventKind::Progress, "Export").with_progress(0.4), 0);
-        assert_eq!(model.phase(), IslandPhase::Split);
+        assert_eq!(model.phase(), IslandPhase::Expanded);
+        assert_eq!(model.base_session(), BaseSession::Task);
     }
 
     #[test]
-    fn high_priority_preempts_low_and_low_returns_to_queue() {
+    fn high_priority_preempts_low_and_low_is_dropped() {
         let mut model = IslandModel::default();
         model.enqueue(event(EventKind::Clipboard, "copy"), 0);
-        // Plain copy gets a short expiry; use a fresh one to survive.
         let mut high = event(EventKind::Alert, "磁盘空间不足").with_priority(Priority::High);
         high.lifetime_ms = 5000;
         let outcome = model.enqueue(high, 100);
         assert_eq!(outcome, EnqueueOutcome::Preempted);
         assert_eq!(model.current.as_ref().unwrap().title, "磁盘空间不足");
-        assert_eq!(model.phase(), IslandPhase::Split);
-        // Low-priority copy is dropped on preemption (too short-lived to replay).
+        assert_eq!(model.phase(), IslandPhase::Expanded);
+        // Low-priority copy is dropped on preemption (no base to restore).
         model.dismiss_current(200);
         assert_eq!(model.phase(), IslandPhase::Idle);
     }
@@ -1373,13 +1716,77 @@ mod tests {
     }
 
     #[test]
-    fn expanded_collapses_on_timeout_and_focus_loss_style_collapse() {
+    fn stage1_timeout_enters_resident_never_idle_and_can_be_recalled() {
         let mut model = IslandModel::default();
-        model.enqueue(event(EventKind::Media, "Song").with_lifetime_ms(20_000), 0);
-        assert!(model.expand(100, true));
+        model.enqueue(event(EventKind::Media, "Song").with_lifetime_ms(4000), 0);
         assert_eq!(model.phase(), IslandPhase::Expanded);
-        model.update(100 + EXPANDED_TIMEOUT_MS, 0.016, 380.0, true);
-        assert_eq!(model.phase(), IslandPhase::Split);
+        // Stage 1 timeout: collapse only; session and base stay alive.
+        model.update(4000, 0.016, 380.0, true);
+        assert_eq!(model.phase(), IslandPhase::Resident);
+        assert!(model.current.is_some());
+        assert_eq!(model.base_session(), BaseSession::Media);
+        // Stage 2 resident remains until its TTL, not the Stage 1 timer.
+        model.update(4000 + MEDIA_PAUSED_TTL_MS - 1, 0.016, 380.0, true);
+        assert_eq!(model.phase(), IslandPhase::Resident);
+        // Recall from resident restarts Stage 1 without any lock flag.
+        assert!(model.expand(10_000, true));
+        assert_eq!(model.phase(), IslandPhase::Expanded);
+        model.update(10_000 + 4000, 0.016, 380.0, true);
+        assert_eq!(model.phase(), IslandPhase::Resident);
+        // Manual close also only clears expanded, never the session.
+        model.collapse();
+        assert_eq!(model.phase(), IslandPhase::Resident);
+        // Context end / TTL expiry finally advances to Idle.
+        model.touch_session(40_000, 500);
+        let deadline = model.current.as_ref().unwrap().resident_until_ms;
+        assert_eq!(deadline, 40_500);
+        model.update(deadline + 1, 0.016, 380.0, true);
+        assert_eq!(model.phase(), IslandPhase::Idle);
+        assert_eq!(model.base_session(), BaseSession::None);
+    }
+
+    #[test]
+    fn media_keepalive_extends_resident_while_playing() {
+        let mut model = IslandModel::default();
+        model.enqueue(event(EventKind::Media, "Song").with_lifetime_ms(1000), 0);
+        model.update(1000, 0.016, 380.0, true);
+        assert_eq!(model.phase(), IslandPhase::Resident);
+        let before = model.current.as_ref().unwrap().resident_until_ms;
+        model.touch_session(5000, MEDIA_PLAYING_KEEPALIVE_MS);
+        let after = model.current.as_ref().unwrap().resident_until_ms;
+        assert!(after >= 5000 + MEDIA_PLAYING_KEEPALIVE_MS);
+        assert!(after > before);
+        model.update(before + 10, 0.016, 380.0, true);
+        assert_eq!(model.phase(), IslandPhase::Resident);
+    }
+
+    #[test]
+    fn p0_alert_short_insert_restores_base_session_not_idle() {
+        let mut model = IslandModel::default();
+        model.enqueue(
+            IslandEvent::new(EventKind::Media, "Song", "Artist")
+                .with_source_key("media")
+                .with_lifetime_ms(4000),
+            0,
+        );
+        model.update(4000, 0.016, 380.0, true);
+        assert_eq!(model.phase(), IslandPhase::Resident);
+        let mut alert = IslandEvent::new(EventKind::Alert, "磁盘空间不足", "C:")
+            .with_priority(Priority::High)
+            .with_source_key("alert");
+        alert.lifetime_ms = 2000;
+        assert_eq!(model.enqueue(alert, 5000), EnqueueOutcome::Preempted);
+        assert_eq!(model.phase(), IslandPhase::Expanded);
+        assert_eq!(model.current.as_ref().unwrap().kind, EventKind::Alert);
+        // Alert Stage 1 ends -> original media base returns (never Idle) with
+        // an unread alert badge.
+        model.update(7000, 0.016, 380.0, true);
+        assert_eq!(model.current.as_ref().unwrap().kind, EventKind::Media);
+        assert_eq!(model.base_session(), BaseSession::Media);
+        assert!(model.phase() == IslandPhase::Resident || model.phase() == IslandPhase::Expanded);
+        assert!(model.has_unread_alert(7000));
+        model.clear_unread_alert();
+        assert!(!model.has_unread_alert(7000));
     }
 
     #[test]
@@ -1396,17 +1803,89 @@ mod tests {
         assert!(model.springs.glow.target > 0.6);
         assert!(model.springs.alpha.target > 0.97);
 
-        // Active events ignore the Idle hover state and never auto-expand.
+        // Active events start Stage 1 Expanded (auto), then leave Idle
+        // hover/press untouched and settle into the slim Resident anchor.
         model.enqueue(event(EventKind::Clipboard, "copy"), 200);
-        for step in 0..80 {
-            model.update(200 + step * 16, 0.016, 380.0, true);
-        }
-        assert_eq!(model.phase(), IslandPhase::Compact);
-        // Expansion still happens only through explicit click/right-click.
-        assert!(model.expand(2000, true));
-        model.update(2016, 0.016, 380.0, true);
         assert_eq!(model.phase(), IslandPhase::Expanded);
-        assert!(model.collapse());
+        for step in 1..=80 {
+            let at = 200 + step * 16;
+            let mut changed = model.update(at, 0.016, 380.0, true);
+            if model.expanded {
+                // Keep explicit Stage 1 dwell so it does not collapse early.
+                model.stage1_until_ms = at + 1600;
+            } else {
+                changed |= false;
+            }
+            let _ = changed;
+        }
+        // Stage 1 elapsed -> slim resident; recalling still works.
+        model.collapse();
+        assert_eq!(model.phase(), IslandPhase::Resident);
+        assert!(model.expand(2000, true));
+        assert_eq!(model.phase(), IslandPhase::Expanded);
+    }
+
+    #[test]
+    fn resident_layout_is_slimmer_than_stage1() {
+        let media = IslandEvent::new(EventKind::Media, "Song", "Artist");
+        let resident = layout_for(Some(&media), false, 380.0);
+        let expanded = layout_for(Some(&media), true, 380.0);
+        assert_eq!(resident.height, RESIDENT_HEIGHT_DIP);
+        assert_eq!(resident.second_width, 0.0);
+        assert!(resident.height < expanded.height);
+        assert!(resident.main_width + resident.second_width < expanded.main_width + expanded.second_width + expanded.gap);
+        assert!(resident.glow < expanded.glow);
+    }
+
+    #[test]
+    fn easter_egg_switch_and_dizzy_burst_cooldown() {
+        let mut model = IslandModel::default();
+        model.set_easter_eggs_enabled(false);
+        assert!(!model.trigger_expression_overlay(
+            EyeExpression::Peek,
+            1000,
+            1100,
+            1
+        ));
+        model.set_easter_eggs_enabled(true);
+        assert!(model.trigger_expression_overlay(EyeExpression::Peek, 1000, 1100, 1));
+        assert_eq!(model.expression_overlay(1100), Some(EyeExpression::Peek));
+        assert_eq!(model.expression_overlay(2200), None);
+        // Four triggers within one second fire Dizzy + short input throttle.
+        model.recent_trigger_times.clear();
+        for offset in [0, 100, 200, 300] {
+            model.note_trigger(5000 + offset);
+        }
+        assert_eq!(model.expression_overlay(5400), Some(EyeExpression::Dizzy));
+        assert!(model.input_throttled(5400));
+        // During cooldown another burst does not re-fire.
+        model.expression.overlay = None;
+        model.expression.current = EyeExpression::Idle;
+        for offset in [0, 100, 200, 300] {
+            model.note_trigger(5600 + offset);
+        }
+        assert_eq!(model.expression_overlay(5800), None);
+    }
+
+    #[test]
+    fn dodge_holds_then_returns_with_cooldown() {
+        let mut model = IslandModel::default();
+        model.request_dodge(1.0, 1000);
+        assert!(model.is_dodging());
+        assert_eq!(model.dodge_target_dip(), DODGE_SHIFT_DIP);
+        // Cooldown/hold prevents re-request chatter.
+        model.request_dodge(-1.0, 1500);
+        assert_eq!(model.dodge_target_dip(), DODGE_SHIFT_DIP);
+        model.update_dodge(1000 + DODGE_HOLD_MS);
+        assert!(!model.is_dodging());
+        assert_eq!(model.dodge_target_dip(), 0.0);
+        // Within cooldown no new dodge.
+        model.request_dodge(-1.0, 1000 + DODGE_HOLD_MS + 100);
+        assert!(!model.is_dodging());
+        // After cooldown it may dodge the other way.
+        model.request_dodge(-1.0, 1000 + DODGE_HOLD_MS + DODGE_COOLDOWN_MS + 1);
+        assert!(model.is_dodging());
+        assert_eq!(model.dodge_target_dip(), -DODGE_SHIFT_DIP);
     }
 
     #[test]

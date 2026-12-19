@@ -323,6 +323,8 @@ fn build_general(
             switch("topbar.hoverExpand", "空载悬停微扩与视线跟随（不展开大卡片）", tbool("hoverExpand")),
             switch("topbar.edgeEcho", "触发瞬间边缘回波高光", tbool("edgeEcho")),
             switch("topbar.mute", "免打扰（收拢为低亮度微光）", tbool("mute")),
+            switch("topbar.easterEggs", "性格彩蛋（Peek / Dizzy / Smug / Pocket）", tbool("easterEggs")),
+            switch("topbar.dodgePointer", "空载微闪避（光标逼近时侧滑让路）", tbool("dodgePointer")),
             switch("topbar.lowPowerMode", "低功耗 / 无模糊降级模式", tbool("lowPowerMode")),
         ];
         for item in topbar_items.iter_mut().skip(1) {
@@ -1005,6 +1007,14 @@ pub(crate) fn handle_item_action(
             ),
             "mute" => (
                 format!("{{\"mute\":{}}}", bool_str(value > 0.5)),
+                false,
+            ),
+            "easterEggs" => (
+                format!("{{\"easterEggs\":{}}}", bool_str(value > 0.5)),
+                false,
+            ),
+            "dodgePointer" => (
+                format!("{{\"dodgePointer\":{}}}", bool_str(value > 0.5)),
                 false,
             ),
             "lowPowerMode" => (

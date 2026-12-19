@@ -32,7 +32,7 @@ use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM,
 };
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, CombineRgn, CreateRoundRectRgn, DeleteObject, EndPaint, GetMonitorInfoW,
+    BeginPaint, ClientToScreen, CombineRgn, CreateRoundRectRgn, DeleteObject, EndPaint, GetMonitorInfoW,
     InvalidateRect, MonitorFromWindow, ScreenToClient, SetWindowRgn, MONITORINFO,
     MONITOR_DEFAULTTONEAREST, PAINTSTRUCT, RGN_OR,
 };
@@ -45,6 +45,7 @@ use windows::Win32::System::DataExchange::{
 };
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::Ole::CF_UNICODETEXT;
+use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -73,8 +74,8 @@ use crate::island::geometry::{
 };
 use crate::island::model::{
     event_actions, EventKind, IslandAction, IslandEvent, IslandPhase, IslandSprings, Priority,
-    COMPACT_HEIGHT_DIP, EXPANDED_HEIGHT_DIP, IDLE_HEIGHT_DIP, IDLE_HOVER_TOLERANCE_DIP,
-    IDLE_WIDTH_DIP,
+    COMPACT_HEIGHT_DIP, DODGE_SHIFT_DIP, DODGE_TRIGGER_DISTANCE_DIP, EXPANDED_HEIGHT_DIP,
+    IDLE_HOVER_TOLERANCE_DIP, MEDIA_PLAYING_KEEPALIVE_MS,
 };
 use crate::island::settings::IslandSettings;
 use crate::island::theme::resolve_theme;
@@ -114,6 +115,25 @@ fn island_accent_rgba(alpha: f32) -> D2D1_COLOR_F {
         g: 0.86,
         b: 1.0,
         a: alpha.clamp(0.0, 1.0),
+    }
+}
+
+/// Per-expression accent glow color (micro light color of the overlay). Keeps
+/// the familiar cyan for Idle/Media/Focus and shifts subtly for emotional,
+/// warning or easter-egg overlays.
+fn expression_accent_rgb(expression: EyeExpression) -> [f32; 3] {
+    match expression {
+        EyeExpression::Idle | EyeExpression::Loading => [0.20, 0.80, 1.0],
+        EyeExpression::Focus => [0.24, 0.72, 1.0],
+        EyeExpression::Happy | EyeExpression::Done => [0.30, 0.96, 0.80],
+        EyeExpression::Surprised => [1.0, 0.68, 0.30],
+        EyeExpression::Sleep => [0.28, 0.44, 0.72],
+        EyeExpression::Listening => [0.26, 0.90, 0.86],
+        EyeExpression::Warning => [1.0, 0.72, 0.28],
+        EyeExpression::Peek => [0.56, 0.72, 1.0],
+        EyeExpression::Dizzy => [0.78, 0.58, 1.0],
+        EyeExpression::Smug => [1.0, 0.84, 0.48],
+        EyeExpression::Pocket => [0.44, 0.86, 0.96],
     }
 }
 
@@ -597,7 +617,7 @@ fn island_window_rect(monitor: &MonitorRect, max_width_dip: f32) -> RECT {
     let scale = monitor.dpi.max(96) as f32 / 96.0;
     let work_w = rect_width(&monitor.work).max(1);
     let work_h = rect_height(&monitor.work).max(1);
-    let width_dip = (max_width_dip + 48.0).clamp(240.0, 440.0);
+    let width_dip = (max_width_dip + 120.0).clamp(300.0, 520.0);
     let width = ((width_dip * scale).round() as i32).min(work_w).max(1);
     let height = ((ISLAND_WINDOW_HEIGHT_DIP * scale).round() as i32)
         .min(work_h)
@@ -631,7 +651,12 @@ pub fn client_island_rects(
         0.0
     };
     let total_w = main_w + if second_w > 0.5 { gap + second_w } else { 0.0 };
-    let left = (surface_width as f32 - total_w) * 0.5;
+    // Idle-only playful dodge slides the whole shell sideways with the same
+    // physical spring; clamp to the host surface margin so the capsule can
+    // never be clipped by the HWND even mid-overshoot.
+    let margin = ((surface_width as f32 - total_w) * 0.5 - 2.0 * scale).max(0.0);
+    let dodge = (springs.dodge_x.value * scale).clamp(-margin, margin);
+    let left = (surface_width as f32 - total_w) * 0.5 + dodge;
     let top = top_dip * scale;
     let height = (springs.height.value.max(0.5) * scale).max(1.0);
     let main = RECT {
@@ -852,7 +877,15 @@ impl DesktopApp {
         let width_changed = next.max_width_dip != previous.max_width_dip;
         let hover_changed = next.hover_expand != previous.hover_expand;
         let mute_changed = next.mute != previous.mute;
+        let dodge_changed = next.dodge_pointer != previous.dodge_pointer;
         self.island.settings = next;
+        self.island
+            .model
+            .set_easter_eggs_enabled(self.island.settings.easter_eggs);
+        if dodge_changed && !self.island.settings.dodge_pointer {
+            self.island.model.dodge_hold_until_ms = 0;
+            self.island.model.springs.dodge_x.set_target(0.0);
+        }
         if telemetry_changed {
             self.island_restart_telemetry();
         }
@@ -954,6 +987,9 @@ impl DesktopApp {
         }
         self.island.model = crate::island::model::IslandModel::default();
         self.island.model.max_width_dip = self.island.settings.max_width_dip as f32;
+        self.island
+            .model
+            .set_easter_eggs_enabled(self.island.settings.easter_eggs);
         self.island
             .model
             .set_expression_dormant(self.island.settings.mute);
@@ -1563,49 +1599,56 @@ impl DesktopApp {
         };
         let border_strength = (0.72 + 0.28 * glow).clamp(0.0, 1.0);
         let highlight = (0.42 + 0.50 * flow_strength + 0.18 * glow).clamp(0.0, 1.0);
+        let accent = expression_accent_rgb(self.island.model.expression.current);
+        let accent_deep = [accent[0] * 0.82, accent[1] * 0.70, accent[2]];
+        let accent_light = [
+            0.68 + 0.28 * accent[0],
+            0.90 + 0.10 * accent[1],
+            (0.94 + 0.06 * accent[2]).min(1.0),
+        ];
         let border_stops = [
             D2D1_GRADIENT_STOP {
                 position: 0.0,
                 color: D2D1_COLOR_F {
-                    r: 0.20,
-                    g: 0.80,
-                    b: 1.0,
+                    r: accent[0],
+                    g: accent[1],
+                    b: accent[2],
                     a: (0.86 * border_strength * a).clamp(0.0, 1.0),
                 },
             },
             D2D1_GRADIENT_STOP {
                 position: 0.30,
                 color: D2D1_COLOR_F {
-                    r: 0.74,
-                    g: 0.97,
-                    b: 1.0,
+                    r: accent_light[0],
+                    g: accent_light[1],
+                    b: accent_light[2],
                     a: (0.92 * highlight * a).clamp(0.0, 1.0),
                 },
             },
             D2D1_GRADIENT_STOP {
                 position: 0.56,
                 color: D2D1_COLOR_F {
-                    r: 0.26,
-                    g: 0.50,
-                    b: 1.0,
+                    r: accent_deep[0],
+                    g: accent_deep[1],
+                    b: accent_deep[2],
                     a: (0.86 * border_strength * a).clamp(0.0, 1.0),
                 },
             },
             D2D1_GRADIENT_STOP {
                 position: 0.82,
                 color: D2D1_COLOR_F {
-                    r: 0.30,
-                    g: 0.88,
-                    b: 1.0,
+                    r: accent[0],
+                    g: accent[1],
+                    b: accent[2],
                     a: (0.72 * border_strength * a).clamp(0.0, 1.0),
                 },
             },
             D2D1_GRADIENT_STOP {
                 position: 1.0,
                 color: D2D1_COLOR_F {
-                    r: 0.20,
-                    g: 0.80,
-                    b: 1.0,
+                    r: accent[0],
+                    g: accent[1],
+                    b: accent[2],
                     a: (0.86 * border_strength * a).clamp(0.0, 1.0),
                 },
             },
@@ -1723,31 +1766,32 @@ impl DesktopApp {
             let glow_rounded = island_rounded_rect(glow_rect, radius + spread);
             // Slightly desaturated outer glow so enlarged eyes keep contrast.
             let glow_alpha = (0.085 * glow / (1.0 + step as f32) * a).clamp(0.0, 1.0);
+            let accent = expression_accent_rgb(self.island.model.expression.current);
             let stops = [
                 D2D1_GRADIENT_STOP {
                     position: 0.0,
                     color: D2D1_COLOR_F {
-                        r: 0.36,
-                        g: 0.74,
-                        b: 0.94,
+                        r: accent[0] * 0.72 + 0.08,
+                        g: accent[1] * 0.78 + 0.06,
+                        b: accent[2] * 0.90,
                         a: glow_alpha,
                     },
                 },
                 D2D1_GRADIENT_STOP {
                     position: 0.55,
                     color: D2D1_COLOR_F {
-                        r: 0.44,
-                        g: 0.64,
-                        b: 0.86,
+                        r: accent[0] * 0.62 + 0.10,
+                        g: accent[1] * 0.66 + 0.08,
+                        b: accent[2] * 0.82,
                         a: glow_alpha * 0.72,
                     },
                 },
                 D2D1_GRADIENT_STOP {
                     position: 1.0,
                     color: D2D1_COLOR_F {
-                        r: 0.34,
-                        g: 0.74,
-                        b: 0.92,
+                        r: accent[0] * 0.66 + 0.06,
+                        g: accent[1] * 0.74 + 0.04,
+                        b: accent[2] * 0.86,
                         a: glow_alpha * 0.35,
                     },
                 },
@@ -1847,10 +1891,11 @@ impl DesktopApp {
             b: 1.0,
             a: alpha.clamp(0.0, 1.0),
         };
+        let eye_accent = expression_accent_rgb(expression);
         let glow_color = D2D1_COLOR_F {
-            r: 0.23,
-            g: 0.86,
-            b: 1.0,
+            r: eye_accent[0],
+            g: eye_accent[1],
+            b: eye_accent[2],
             a: (alpha * (0.22 + 0.34 * glow)).clamp(0.0, 1.0),
         };
         for side in [-1.0_f32, 1.0_f32] {
@@ -2027,6 +2072,9 @@ impl DesktopApp {
             let cx = (main.left + main.right) as f32 * 0.5;
             let cy = (main.top + main.bottom) as f32 * 0.5;
             self.draw_island_eyes(target, cx, cy, dpi, now_ms, eye_alpha, 1.0);
+            if self.island.model.has_unread_alert(now_ms) {
+                self.draw_island_unread_dot(target, main, dpi, alpha);
+            }
             self.draw_island_outer_glow(target, main, radius, scale, alpha, glow, low_power, dim);
             if rect_width(&second) > 1 {
                 self.draw_island_outer_glow(
@@ -2036,18 +2084,53 @@ impl DesktopApp {
             return;
         };
 
+        let expression = self.island.model.expression.current;
+        if expression == EyeExpression::Listening {
+            // Thin viewfinder bracket glow for Listening / capture armed.
+            let inset = dip_to_px(3, dpi).max(2);
+            let pulse = 0.30 + 0.18 * ((now_ms as f32 * 0.006).sin() * 0.5 + 0.5);
+            let frame = RECT {
+                left: main.left + inset,
+                top: main.top + inset,
+                right: main.right - inset,
+                bottom: main.bottom - inset,
+            };
+            let accent = expression_accent_rgb(EyeExpression::Listening);
+            self.draw_d2d_rounded_rectangle_stroke_impl(
+                target,
+                frame,
+                (radius - inset as f32).max(2.0),
+                transparent,
+                color([accent[0], accent[1], accent[2], pulse], alpha),
+                1.0,
+            );
+        }
+
+        let resident = self.island.model.phase() == IslandPhase::Resident;
         let expanded_mix = springs.expanded_mix.value.clamp(0.0, 1.0);
         if expanded_mix < 0.98 && content_alpha > 0.02 {
-            self.draw_island_capsule(
-                target,
-                main,
-                second,
-                dpi,
-                now_ms,
-                event,
-                formats,
-                content_alpha * (1.0 - expanded_mix),
-            );
+            if resident {
+                self.draw_island_resident(
+                    target,
+                    main,
+                    dpi,
+                    now_ms,
+                    event,
+                    formats,
+                    content_alpha * (1.0 - expanded_mix),
+                );
+            } else {
+                self.draw_island_capsule(
+                    target,
+                    main,
+                    second,
+                    dpi,
+                    now_ms,
+                    event,
+                    formats,
+                    content_alpha * (1.0 - expanded_mix),
+                );
+            }
         }
         if expanded_mix > 0.02 && content_alpha > 0.02 {
             self.draw_island_expanded(
@@ -2093,6 +2176,154 @@ impl DesktopApp {
         self.draw_island_outer_glow(target, main, radius, scale, alpha, glow, low_power, dim);
         if rect_width(&second) > 1 {
             self.draw_island_outer_glow(target, second, radius, scale, alpha, glow, low_power, dim);
+        }
+    }
+
+    /// Draws a small amber unread alert dot on the capsule edge.
+    fn draw_island_unread_dot(
+        &self,
+        target: &ID2D1RenderTarget,
+        main: RECT,
+        dpi: u32,
+        alpha: f32,
+    ) {
+        let radius = dip_to_px(3, dpi).max(2);
+        let cx = main.right - radius - dip_to_px(7, dpi);
+        let cy = main.top + radius + dip_to_px(5, dpi);
+        let dot = RECT {
+            left: cx - radius,
+            top: cy - radius,
+            right: cx + radius,
+            bottom: cy + radius,
+        };
+        let pulse =
+            0.72 + 0.28 * ((self.island.model.last_update_ms as f32 * 0.005).sin() * 0.5 + 0.5);
+        self.draw_d2d_rounded_rectangle_stroke_impl(
+            target,
+            dot,
+            radius as f32,
+            color([1.0, 0.68, 0.28, 0.95 * pulse], alpha),
+            color([1.0, 0.86, 0.52, 0.0], 0.0),
+            0.0,
+        );
+    }
+
+    /// Stage 2 resident anchor: tiny waveform / progress dot / badge with
+    /// breathing eyes. No text, no actions, minimal covered area so captions
+    /// and tabs underneath stay visible.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_island_resident(
+        &self,
+        target: &ID2D1RenderTarget,
+        main: RECT,
+        dpi: u32,
+        now_ms: u64,
+        event: &IslandEvent,
+        formats: &IslandTextFormats,
+        alpha: f32,
+    ) {
+        let pad_right = dip_to_px(10, dpi);
+        let indicator_w = dip_to_px(38, dpi);
+        let pad_y = dip_to_px(6, dpi);
+        let inner = RECT {
+            left: main.right - pad_right - indicator_w,
+            top: main.top + pad_y,
+            right: main.right - pad_right,
+            bottom: main.bottom - pad_y,
+        };
+        if rect_width(&inner) <= 2 || rect_height(&inner) <= 2 {
+            return;
+        }
+        match event.kind {
+            EventKind::Media => {
+                self.draw_island_waveform_with_bars(
+                    target,
+                    inner,
+                    dpi,
+                    now_ms,
+                    self.island.media_playing,
+                    alpha,
+                    5,
+                );
+            }
+            EventKind::Progress => {
+                let progress = event.progress.unwrap_or(0.0).clamp(0.0, 1.0);
+                let track_h = dip_to_px(4, dpi).max(2);
+                let center_y = (inner.top + inner.bottom) / 2;
+                let track = RECT {
+                    left: inner.left,
+                    top: center_y - track_h / 2,
+                    right: inner.right,
+                    bottom: center_y + track_h / 2,
+                };
+                self.draw_island_progress_liquid(
+                    target,
+                    track,
+                    progress,
+                    self.island.model.springs.progress.value,
+                    now_ms,
+                    alpha,
+                );
+            }
+            EventKind::Alert => {
+                let radius = dip_to_px(5, dpi).max(3);
+                let cx = (inner.left + inner.right) / 2;
+                let cy = (inner.top + inner.bottom) / 2;
+                let pulse = 0.65
+                    + 0.35 * ((now_ms as f32 * 0.006).sin() * 0.5 + 0.5);
+                let dot = RECT {
+                    left: cx - radius,
+                    top: cy - radius,
+                    right: cx + radius,
+                    bottom: cy + radius,
+                };
+                self.draw_d2d_rounded_rectangle_stroke_impl(
+                    target,
+                    dot,
+                    radius as f32,
+                    color([1.0, 0.68, 0.28, 0.52 * pulse], alpha),
+                    color([1.0, 0.74, 0.36, 0.90 * pulse], alpha),
+                    1.0,
+                );
+            }
+            EventKind::TaskComplete => {
+                self.draw_d2d_text_ellipsis(
+                    target,
+                    "\u{E930}",
+                    inner,
+                    Some(&formats.glyph),
+                    island_accent_rgba(alpha),
+                    DWRITE_TEXT_ALIGNMENT_CENTER,
+                    DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                    false,
+                );
+            }
+            _ => {
+                let glyph = match self.island.model.expression.current {
+                    EyeExpression::Listening => "\u{E722}",
+                    EyeExpression::Loading => "\u{E895}",
+                    EyeExpression::Warning => "\u{E7BA}",
+                    EyeExpression::Done => "\u{E930}",
+                    EyeExpression::Pocket => "\u{E8C8}",
+                    EyeExpression::Smug => "\u{E765}",
+                    EyeExpression::Peek => "\u{E7B3}",
+                    EyeExpression::Dizzy => "\u{E7BA}",
+                    _ => event.kind.glyph(),
+                };
+                self.draw_d2d_text_ellipsis(
+                    target,
+                    glyph,
+                    inner,
+                    Some(&formats.glyph),
+                    island_accent_rgba(alpha),
+                    DWRITE_TEXT_ALIGNMENT_CENTER,
+                    DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                    false,
+                );
+            }
+        }
+        if self.island.model.has_unread_alert(now_ms) {
+            self.draw_island_unread_dot(target, main, dpi, alpha);
         }
     }
 
@@ -2491,12 +2722,13 @@ impl DesktopApp {
         };
         match event.kind {
             EventKind::Media => {
-                let label_h = dip_to_px(18, dpi);
+                // Clean thin spectrum only: no centre dot, no grey divider,
+                // no "播放中" caption; the bars occupy the full right cabin.
                 let wave_rect = RECT {
                     left: sinner.left,
-                    top: sinner.top + dip_to_px(4, dpi),
+                    top: sinner.top + dip_to_px(2, dpi),
                     right: sinner.right,
-                    bottom: (sinner.bottom - label_h).max(sinner.top + 4),
+                    bottom: sinner.bottom - dip_to_px(2, dpi),
                 };
                 self.draw_island_waveform(
                     target,
@@ -2505,27 +2737,6 @@ impl DesktopApp {
                     now_ms,
                     self.island.media_playing,
                     alpha,
-                );
-                let state_rect = RECT {
-                    left: sinner.left,
-                    top: sinner.bottom - label_h,
-                    right: sinner.right,
-                    bottom: sinner.bottom,
-                };
-                let state_text = if self.island.media_playing {
-                    "播放中"
-                } else {
-                    "已暂停"
-                };
-                self.draw_d2d_text_ellipsis(
-                    target,
-                    state_text,
-                    state_rect,
-                    Some(&formats.detail),
-                    muted_color,
-                    DWRITE_TEXT_ALIGNMENT_CENTER,
-                    DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-                    false,
                 );
             }
             EventKind::Progress => {
@@ -2701,65 +2912,70 @@ impl DesktopApp {
         playing: bool,
         alpha: f32,
     ) {
-        if rect_width(&rect) <= 2 || rect_height(&rect) <= 2 {
+        self.draw_island_waveform_with_bars(target, rect, dpi, now_ms, playing, alpha, 9);
+    }
+
+    /// Thin, equidistant rounded spectrum bars with soft edge fade. The old
+    /// thick bars / centre dot / grey dividers / "播放中" caption are gone:
+    /// only 9 (or 5 in resident) slim bars carry the playback motion.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_island_waveform_with_bars(
+        &self,
+        target: &ID2D1RenderTarget,
+        rect: RECT,
+        dpi: u32,
+        now_ms: u64,
+        playing: bool,
+        alpha: f32,
+        bar_count: usize,
+    ) {
+        if rect_width(&rect) <= 2 || rect_height(&rect) <= 2 || bar_count < 2 {
             return;
         }
-        let bar_count = 7usize;
-        let gap = dip_to_px(2, dpi).max(1) as f32;
-        let bar_w =
-            ((rect_width(&rect) as f32 - gap * (bar_count - 1) as f32) / bar_count as f32).max(1.5);
+        let scale = dpi.max(96) as f32 / 96.0;
+        let gap = (2.2 * scale).max(1.0);
+        let max_bar_w = 2.8 * scale;
+        let available_w = rect_width(&rect) as f32;
+        let bar_w = ((available_w - gap * (bar_count - 1) as f32) / bar_count as f32)
+            .clamp(1.0, max_bar_w);
+        let total_w = bar_w * bar_count as f32 + gap * (bar_count - 1) as f32;
+        let start_x = rect.left as f32 + (available_w - total_w) * 0.5;
         let center_y = (rect.top + rect.bottom) as f32 * 0.5;
-        let max_h = rect_height(&rect) as f32;
+        let max_h = rect_height(&rect) as f32 * 0.88;
+        let min_h = (2.0 * scale).min(max_h);
         let phase = now_ms as f32 * 0.006;
-        let color_base = [0.46, 0.88, 1.0, 0.95];
+        let accent = expression_accent_rgb(EyeExpression::Happy);
+        let _ = accent;
+        let bar_color = [0.52, 0.90, 1.0, 0.95];
         for index in 0..bar_count {
             let t = index as f32 / (bar_count - 1) as f32;
+            // 0 at both edges, 1 in the middle: bars fade toward the ends.
+            let edge = (std::f32::consts::PI * t).sin().powf(0.75);
             let wave = if playing {
-                let primary = (phase + index as f32 * 0.9).sin() * 0.5 + 0.5;
-                let secondary = (phase * 0.63 + index as f32 * 1.7).cos() * 0.5 + 0.5;
-                (0.22 + 0.60 * primary * secondary + 0.10 * t).clamp(0.18, 1.0)
+                let primary = (phase + index as f32 * 0.86).sin() * 0.5 + 0.5;
+                let secondary = (phase * 0.61 + index as f32 * 1.63).cos() * 0.5 + 0.5;
+                (0.18 + 0.62 * primary * secondary + 0.16 * edge).clamp(0.14, 1.0)
             } else {
-                0.26
+                // Paused: calm low breathing line.
+                0.20 + 0.04 * (phase * 0.5 + index as f32 * 0.5).sin()
             };
-            let height = (max_h * wave).max(dip_to_px(2, dpi) as f32);
-            let x = rect.left as f32 + index as f32 * (bar_w + gap);
+            let height = (max_h * wave * (0.45 + 0.55 * edge)).max(min_h);
+            let x = start_x + index as f32 * (bar_w + gap) + (bar_w + gap) * 0.0;
             let bar = RECT {
                 left: x.round() as i32,
                 top: (center_y - height * 0.5).round() as i32,
                 right: (x + bar_w).round() as i32,
                 bottom: (center_y + height * 0.5).round() as i32,
             };
+            let bar_alpha = alpha * (0.26 + 0.68 * edge) * (0.72 + 0.28 * wave);
             self.draw_d2d_rounded_rectangle_stroke_impl(
                 target,
                 bar,
                 bar_w * 0.5,
-                color(color_base, alpha * (0.72 + 0.28 * wave)),
-                color(color_base, 0.0),
+                color(bar_color, bar_alpha),
+                color(bar_color, 0.0),
                 0.0,
             );
-        }
-        if playing {
-            // Light sweep ("流光扫过") moving across the waveform.
-            let period = 1900.0_f32;
-            let t = (now_ms as f32 % period) / period;
-            let sweep_w = dip_to_px(13, dpi).max(6) as f32;
-            let x = rect.left as f32 + t * (rect_width(&rect) as f32 + sweep_w) - sweep_w;
-            let sweep = RECT {
-                left: (x.max(rect.left as f32)).round() as i32,
-                top: rect.top,
-                right: ((x + sweep_w).min(rect.right as f32)).round() as i32,
-                bottom: rect.bottom,
-            };
-            if rect_width(&sweep) > 1 {
-                self.draw_d2d_rounded_rectangle_stroke_impl(
-                    target,
-                    sweep,
-                    sweep_w * 0.5,
-                    color([0.72, 0.95, 1.0, 0.26], alpha),
-                    color([0.72, 0.95, 1.0, 0.0], 0.0),
-                    0.0,
-                );
-            }
         }
     }
 
@@ -3129,6 +3345,9 @@ impl DesktopApp {
             return;
         }
         let now = IslandHost::now_ms();
+        if self.island.model.input_throttled(now) {
+            return;
+        }
         let Some(event) = self.island.model.current.clone() else {
             return;
         };
@@ -3156,6 +3375,10 @@ impl DesktopApp {
         }
         if self.island.model.expanded {
             self.island.model.collapse();
+        } else if right_button {
+            // Right-click on a resident capsule manually clears the session
+            // (alert "已读/手动清除" path) instead of re-expanding it.
+            self.island.model.dismiss_current(now);
         } else {
             self.island.foreground_at_expand = unsafe { GetForegroundWindow() };
             self.island.model.expand(now, true);
@@ -3246,12 +3469,16 @@ impl DesktopApp {
         self.island.last_tick_ms = now;
         let dt = dt_ms as f32 / 1000.0;
 
+        self.island
+            .model
+            .set_easter_eggs_enabled(self.island.settings.easter_eggs);
         // Fullscreen/game/exclusive window detection + monitor anchoring.
         if now.saturating_sub(self.island.last_secondary_poll_ms) >= ISLAND_SECONDARY_POLL_MS {
             self.island.last_secondary_poll_ms = now;
             self.island_poll_monitor(now);
             self.island_refresh_theme(false);
             self.island_poll_screenshot(now);
+            self.island_poll_warning(now);
         }
         if self.island.fullscreen_hidden {
             self.island.model.set_expression_dormant(true);
@@ -3276,7 +3503,23 @@ impl DesktopApp {
         // Foreground loss and outside click collapse the expanded card.
         let foreground = unsafe { GetForegroundWindow() };
         if foreground != self.island.last_foreground_hwnd {
+            let had_previous = !self.island.last_foreground_hwnd.0.is_null();
             self.island.last_foreground_hwnd = foreground;
+            if had_previous
+                && !foreground.0.is_null()
+                && self.island.settings.easter_eggs
+                && !self.island.settings.mute
+                && !self.island.model.expanded
+                && now.saturating_sub(self.island.last_peek_ms) >= 1200
+                && self.island.model.trigger_expression_overlay(
+                    EyeExpression::Peek,
+                    now,
+                    EyeExpression::Peek.dwell_ms(),
+                    EyeExpression::Peek.priority(),
+                )
+            {
+                self.island.last_peek_ms = now;
+            }
             if self.island.model.expanded
                 && self.island.model.expanded_pinned
                 && foreground != self.island.foreground_at_expand
@@ -3335,7 +3578,12 @@ impl DesktopApp {
         } else {
             0
         };
-        let wave_phase = if playing && matches!(phase, IslandPhase::Split | IslandPhase::Expanded) {
+        let wave_phase = if playing
+            && matches!(
+                phase,
+                IslandPhase::Split | IslandPhase::Expanded | IslandPhase::Resident
+            )
+        {
             (now / 55) % 64
         } else {
             0
@@ -3422,21 +3670,21 @@ impl DesktopApp {
     }
 
     /// Polls the global cursor once per tick for Idle-only micro interaction:
-    /// gaze follow within `GAZE_RADIUS_DIP` and hover-magnify only when the
-    /// cursor truly enters the capsule outer edge (+3 DIP tolerance). Full
-    /// screen/hidden, mute/dormant and active-event states clear targets
-    /// immediately and perform no hover computation.
+    /// gaze follow within `GAZE_RADIUS_DIP`, hover-magnify only when the
+    /// cursor truly enters the capsule outer edge (+3 DIP tolerance) and the
+    /// optional playful dodge (cursor approaching slides the shell aside with
+    /// spring inertia, then releases after a hold + cooldown). Fullscreen,
+    /// mute/dormant and active-session states clear pointer targets at once.
     fn island_poll_pointer(&mut self, now: u64) {
         if self.island.fullscreen_hidden {
             self.island.model.reset_pointer_interaction();
             return;
         }
-        if self.island.settings.mute
-            || !self.island.settings.hover_expand
+        let strong_interaction = self.island.settings.mute
             || self.island.model.current.is_some()
             || self.island.model.expanded
-            || self.island.model.expression_dormant
-        {
+            || self.island.model.expression_dormant;
+        if strong_interaction {
             self.island.model.set_idle_hover(false);
             self.island.model.set_idle_pressed(false);
             self.island.model.gaze.clear_target();
@@ -3449,29 +3697,70 @@ impl DesktopApp {
             self.island.model.gaze.update_cursor(now, None, None, 1.0);
             return;
         }
+        let mut local = cursor;
+        // SAFETY: `local` is writable and hwnd is live.
+        let _ = unsafe { ScreenToClient(self.island.hwnd, &mut local) };
         let dpi = self.island.dpi.max(96);
         let scale = dpi as f32 / 96.0;
         let (main, _) = self.island_content_rects();
         let center_x = (main.left + main.right) / 2;
-        let base_top = main.top as f32;
-        let base_width = IDLE_WIDTH_DIP * scale;
-        let base_height = IDLE_HEIGHT_DIP * scale;
-        let tolerance = IDLE_HOVER_TOLERANCE_DIP * scale;
-        let idle_hover_rect = RECT {
-            left: (center_x as f32 - base_width * 0.5 - tolerance).round() as i32,
-            top: (base_top - tolerance).round() as i32,
-            right: (center_x as f32 + base_width * 0.5 + tolerance).round() as i32,
-            bottom: (base_top + base_height + tolerance).round() as i32,
+        // SAFETY: plain async key-state query (skip dodge while pressing).
+        let left_down =
+            (unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } as u16 & 0x8000) != 0;
+        if self.island.settings.dodge_pointer
+            && !left_down
+            && !self.island.model.is_dodging()
+        {
+            let trigger = (DODGE_TRIGGER_DISTANCE_DIP * scale).round() as i32;
+            let zone = RECT {
+                left: main.left - trigger,
+                top: (main.top - trigger / 2).max(0),
+                right: main.right + trigger,
+                bottom: main.bottom + trigger,
+            };
+            if point_in_rect(&zone, local) {
+                let direction = if local.x < center_x { 1.0 } else { -1.0 };
+                let mut top_left = POINT {
+                    x: main.left,
+                    y: main.top,
+                };
+                let mut bottom_right = POINT {
+                    x: main.right,
+                    y: main.bottom,
+                };
+                // SAFETY: both points are writable and hwnd is live.
+                let _ = unsafe { ClientToScreen(self.island.hwnd, &mut top_left) };
+                let _ = unsafe { ClientToScreen(self.island.hwnd, &mut bottom_right) };
+                let shift_px = (DODGE_SHIFT_DIP * scale).round() as i32;
+                let fits = self.island.monitor.as_ref().is_none_or(|monitor| {
+                    let room = if direction > 0.0 {
+                        monitor.work.right - bottom_right.x
+                    } else {
+                        top_left.x - monitor.work.left
+                    };
+                    room >= shift_px + trigger
+                });
+                if fits {
+                    self.island.model.request_dodge(direction, now);
+                }
+            }
+        }
+        if !self.island.settings.hover_expand {
+            self.island.model.set_idle_hover(false);
+            self.island.model.set_idle_pressed(false);
+            self.island.model.gaze.clear_target();
+            return;
+        }
+        let tolerance = (IDLE_HOVER_TOLERANCE_DIP * scale).round() as i32;
+        let hover_rect = RECT {
+            left: main.left - tolerance,
+            top: main.top - tolerance,
+            right: main.right + tolerance,
+            bottom: main.bottom + tolerance,
         };
-        let mut local = cursor;
-        // SAFETY: `local` is writable and hwnd is live.
-        let _ = unsafe { ScreenToClient(self.island.hwnd, &mut local) };
-        let hovered = point_in_rect(&idle_hover_rect, local);
+        let hovered = point_in_rect(&hover_rect, local);
         self.island.model.set_idle_hover(hovered);
-        let center = (
-            center_x,
-            (base_top + base_height * 0.5).round() as i32,
-        );
+        let center = (center_x, (main.top + main.bottom) / 2);
         // Both cursor and center use client physical pixels here; GazeFollow
         // converts the offset to DIP with `scale`.
         self.island
@@ -3517,18 +3806,17 @@ impl DesktopApp {
             .map(TelemetryHub::snapshot)
             .unwrap_or_default();
         let media = snapshot.media;
-        let key = media
+        let sample = media
             .as_ref()
-            .filter(|sample| sample.has_session && !sample.title.trim().is_empty())
+            .filter(|sample| sample.has_session && !sample.title.trim().is_empty());
+        let key = sample
             .map(|sample| format!("{}|{}|{}", sample.title, sample.artist, sample.playing))
             .unwrap_or_default();
         if key != self.island.last_media_key {
             self.island.last_media_key = key;
-            if let Some(sample) = media.as_ref() {
+            if let Some(sample) = sample {
                 self.island.media_playing = sample.playing;
-                if sample.has_session
-                    && !sample.title.trim().is_empty()
-                    && self.island.settings.show_media
+                if self.island.settings.show_media
                     && !self.island.settings.mute
                     && !self.island.fullscreen_hidden
                 {
@@ -3543,10 +3831,69 @@ impl DesktopApp {
                         .with_source_key("media")
                         .with_lifetime_ms(if sample.playing { 4600 } else { 3200 });
                     self.island.model.enqueue(event, now);
+                    if self.island.settings.easter_eggs && is_late_night() {
+                        self.island.model.trigger_expression_overlay(
+                            EyeExpression::Smug,
+                            now,
+                            EyeExpression::Smug.dwell_ms(),
+                            EyeExpression::Smug.priority(),
+                        );
+                    }
                 }
             } else {
                 self.island.media_playing = false;
             }
+        } else if sample.is_some_and(|sample| sample.playing)
+            && self
+                .island
+                .model
+                .current
+                .as_ref()
+                .is_some_and(|event| event.kind == EventKind::Media)
+        {
+            // Playing media keeps its session alive indefinitely; once paused
+            // or stopped the generous pause TTL (25 s) recycles it to Idle.
+            self.island
+                .model
+                .touch_session(now, MEDIA_PLAYING_KEEPALIVE_MS);
+        }
+    }
+
+    /// Low battery / memory pressure warning overlay (utility expression, not
+    /// gated by the personality easter-egg switch). Cooldown avoids nagging.
+    fn island_poll_warning(&mut self, now: u64) {
+        if self.island.settings.mute
+            || self.island.fullscreen_hidden
+            || now.saturating_sub(self.island.last_warning_ms) < 60_000
+        {
+            return;
+        }
+        let Some(hub) = self.island.hub.as_ref() else {
+            return;
+        };
+        let snapshot = hub.snapshot();
+        let low_battery = snapshot.battery.as_ref().is_some_and(|battery| {
+            battery.available
+                && !battery.charging
+                && !battery.plugged_in
+                && battery.percent <= 20.0
+        });
+        let high_memory = snapshot
+            .memory
+            .as_ref()
+            .is_some_and(|memory| memory.usage_percent >= 92.0);
+        if !low_battery && !high_memory {
+            return;
+        }
+        self.island.last_warning_ms = now;
+        if self.island.model.trigger_expression_overlay(
+            EyeExpression::Warning,
+            now,
+            EyeExpression::Warning.dwell_ms(),
+            EyeExpression::Warning.priority(),
+        ) {
+            self.island.last_render_ms = 0;
+            self.island_invalidate();
         }
     }
 
@@ -3641,6 +3988,12 @@ impl DesktopApp {
     }
 }
 
+fn is_late_night() -> bool {
+    // SAFETY: GetLocalTime returns a value struct and has no pointers.
+    let time = unsafe { GetLocalTime() };
+    time.wHour >= 23 || time.wHour < 5
+}
+
 fn current_time_hint(now_ms: u64) -> String {
     let _ = now_ms;
     String::new()
@@ -3674,7 +4027,7 @@ mod tests {
         assert!(!point_hits_island(POINT { x: 4, y: 4 }, main, second, true));
         let layout = layout_for(
             Some(&IslandEvent::new(EventKind::Media, "Song", "Artist")),
-            false,
+            true,
             380.0,
         );
         springs.set_layout(&layout, 0.0);
@@ -3730,6 +4083,22 @@ mod tests {
             600,
             "capsule stays centered at 150% DPI"
         );
+    }
+
+    #[test]
+    fn client_rects_apply_dodge_and_clamp_to_surface_margin() {
+        let mut springs = IslandSprings::default();
+        let (center, _) = client_island_rects(400, 300, 96, &springs, 6.0);
+        springs.dodge_x.snap(DODGE_SHIFT_DIP);
+        let (right, _) = client_island_rects(400, 300, 96, &springs, 6.0);
+        assert_eq!(right.left - center.left, DODGE_SHIFT_DIP.round() as i32);
+        // Extreme spring value is clamped inside the host surface margin.
+        springs.dodge_x.snap(10_000.0);
+        let (clamped, _) = client_island_rects(400, 300, 96, &springs, 6.0);
+        assert!(clamped.right <= 400);
+        springs.dodge_x.snap(-10_000.0);
+        let (clamped_left, _) = client_island_rects(400, 300, 96, &springs, 6.0);
+        assert!(clamped_left.left >= 0);
     }
 
     #[test]
@@ -3834,6 +4203,6 @@ mod tests {
             "centered on secondary monitor"
         );
         assert_eq!(rect.top, -160 + 3);
-        assert_eq!(rect_width(&rect), (408.0_f32 * 1.5).round() as i32);
+        assert_eq!(rect_width(&rect), (480.0_f32 * 1.5).round() as i32);
     }
 }

@@ -6,6 +6,13 @@
 //! channels as width/height/radius/glow. This module is pure logic so state
 //! mapping, dwell, priority preemption, throttling and blink timing can be
 //! unit-tested without a window.
+//!
+//! `base_session` (shell capacity) and `expression_overlay` (eyes, accent glow
+//! and badges) are decoupled: a transient overlay such as Happy, Surprised or
+//! an easter egg never tears down the underlying session. When the overlay
+//! dwell ends the eyes fall back to the session's own base expression (for
+//! example Focus while a download keeps running), never directly to Idle while
+//! a session is still alive.
 
 use std::f32::consts::PI;
 
@@ -18,11 +25,18 @@ pub const EXPRESSION_MIN_SWITCH_MS: u64 = 140;
 /// A higher-priority expression (e.g. an alert) may interrupt sooner, but a
 /// short guard still absorbs multi-event bursts arriving in the same frame.
 pub const EXPRESSION_HIGH_PRIORITY_GUARD_MS: u64 = 60;
-/// Happy relaxes back to Idle after this dwell even while the event capsule
-/// remains visible (e.g. a media track stays on screen longer than the smile).
+/// Happy relaxes back to the session base after this dwell.
 pub const EXPRESSION_HAPPY_DWELL_MS: u64 = 1500;
-/// Surprised is a short accent; it settles smoothly back to rest afterwards.
+/// Surprised is a short P0 accent; it settles back to the restored base
+/// session afterwards.
 pub const EXPRESSION_SURPRISED_DWELL_MS: u64 = 1100;
+pub const EXPRESSION_LISTENING_DWELL_MS: u64 = 2200;
+pub const EXPRESSION_DONE_DWELL_MS: u64 = 1300;
+pub const EXPRESSION_WARNING_DWELL_MS: u64 = 2400;
+pub const EXPRESSION_PEEK_DWELL_MS: u64 = 1100;
+pub const EXPRESSION_DIZZY_DWELL_MS: u64 = 900;
+pub const EXPRESSION_SMUG_DWELL_MS: u64 = 1600;
+pub const EXPRESSION_POCKET_DWELL_MS: u64 = 1200;
 
 pub const EXPRESSION_BREATH_PERIOD_MS: f32 = 2800.0;
 pub const EXPRESSION_GAZE_PERIOD_MS: f32 = 5200.0;
@@ -40,14 +54,30 @@ pub const EXPRESSION_CLICK_BLINK_MS: u64 = 180;
 pub enum EyeExpression {
     /// Resting/breathing: two round dots, occasional blink and gaze drift.
     Idle,
-    /// Track change / completion / copy success: upward-arc smiling eyes.
+    /// Copy success / track change / positive hint: upward-arc smiling eyes.
     Happy,
     /// Busy / download / processing: squinted focusing eyes + border flow.
     Focus,
-    /// Alert / new message / trigger: enlarged oval eyes + side sparkles.
+    /// Alert / critical notice: enlarged oval eyes + side sparkles.
     Surprised,
     /// Fullscreen yield / do-not-disturb: closed low-brightness glow.
     Sleep,
+    /// Screenshot / OCR / capture tool armed: forward-leaning eyes + frame.
+    Listening,
+    /// Buffering / pending request / waiting: side-eye + waiting dots.
+    Loading,
+    /// Task finished: short blink + bright confirmation edge.
+    Done,
+    /// Low battery / memory pressure / build warning: half-lidded amber glow.
+    Warning,
+    /// Window/tab switched or dodge just slid away: side glance.
+    Peek,
+    /// Rapid clicks / track skipping / notification overload: dizzy wobble.
+    Dizzy,
+    /// Late-night session / familiar playlist: relaxed raised brow.
+    Smug,
+    /// Drag/drop stored: eyes drawn closer together + soft pull glow.
+    Pocket,
 }
 
 impl EyeExpression {
@@ -56,10 +86,13 @@ impl EyeExpression {
     pub const fn priority(self) -> u8 {
         match self {
             Self::Idle => 0,
-            Self::Happy => 1,
-            Self::Focus => 2,
-            Self::Surprised => 3,
-            Self::Sleep => 4,
+            Self::Peek | Self::Smug => 1,
+            Self::Happy | Self::Pocket => 2,
+            Self::Done | Self::Listening | Self::Loading => 3,
+            Self::Focus | Self::Warning => 4,
+            Self::Dizzy => 5,
+            Self::Surprised => 6,
+            Self::Sleep => 7,
         }
     }
 
@@ -69,12 +102,28 @@ impl EyeExpression {
         match self {
             Self::Happy => EXPRESSION_HAPPY_DWELL_MS,
             Self::Surprised => EXPRESSION_SURPRISED_DWELL_MS,
-            Self::Idle | Self::Focus | Self::Sleep => 0,
+            Self::Listening => EXPRESSION_LISTENING_DWELL_MS,
+            Self::Done => EXPRESSION_DONE_DWELL_MS,
+            Self::Warning => EXPRESSION_WARNING_DWELL_MS,
+            Self::Peek => EXPRESSION_PEEK_DWELL_MS,
+            Self::Dizzy => EXPRESSION_DIZZY_DWELL_MS,
+            Self::Smug => EXPRESSION_SMUG_DWELL_MS,
+            Self::Pocket => EXPRESSION_POCKET_DWELL_MS,
+            Self::Idle | Self::Focus | Self::Loading | Self::Sleep => 0,
         }
     }
 
     pub const fn is_transient(self) -> bool {
-        matches!(self, Self::Happy | Self::Surprised)
+        !matches!(
+            self,
+            Self::Idle | Self::Focus | Self::Loading | Self::Sleep
+        )
+    }
+
+    /// Personality easter eggs (`Peek / Dizzy / Smug / Pocket`) are gated by
+    /// one global switch.
+    pub const fn is_easter_egg(self) -> bool {
+        matches!(self, Self::Peek | Self::Dizzy | Self::Smug | Self::Pocket)
     }
 
     pub const fn label(self) -> &'static str {
@@ -84,6 +133,14 @@ impl EyeExpression {
             Self::Focus => "Focus",
             Self::Surprised => "Surprised",
             Self::Sleep => "Sleep",
+            Self::Listening => "Listening",
+            Self::Loading => "Loading",
+            Self::Done => "Done",
+            Self::Warning => "Warning",
+            Self::Peek => "Peek",
+            Self::Dizzy => "Dizzy",
+            Self::Smug => "Smug",
+            Self::Pocket => "Pocket",
         }
     }
 }
@@ -92,27 +149,80 @@ impl EyeExpression {
 ///
 /// | Event | Expression | Trigger | Typical dwell |
 /// |---|---|---|---|
-/// | Media / TaskComplete / Clipboard / Screenshot | Happy | track change, task done, copy/screenshot success | 1500 ms then Idle |
-/// | Status (`island-copy`) | Happy | re-copy action succeeded | 1500 ms then Idle |
-/// | Progress / Status | Focus | download/background work/progress sync | while event alive |
-/// | Alert / Hotkey | Surprised | alert, new message, hotkey/trigger | 1100 ms then Idle |
+/// | Media | Happy | track change / playback starts | 1500 ms then base |
+/// | Clipboard / Screenshot | Happy | copy / screenshot success | 1500 ms then base |
+/// | Status (`island-copy`) | Happy | re-copy action succeeded | 1500 ms then base |
+/// | Progress (with value) / Status | Focus | download/background work | while session alive |
+/// | Progress (no value) / buffering status | Loading | waiting/buffering | until result |
+/// | TaskComplete | Done | packaging/download/build finished | 1300 ms then base |
+/// | Hotkey / capture | Listening | screenshot/recording/OCR armed | 2200 ms then base |
+/// | Alert | Surprised | error / critical notification | 1100 ms then base |
+/// | Warning status | Warning | low battery / memory pressure | 2400 ms then base |
 /// | none | Idle | resting | until next event |
 /// | fullscreen / mute | Sleep | fullscreen yield or do-not-disturb | dormant |
 pub fn expression_for_event(event: &IslandEvent) -> EyeExpression {
+    let key = event.source_key.to_ascii_lowercase();
+    if key.starts_with("peek") {
+        return EyeExpression::Peek;
+    }
+    if key.starts_with("dizzy") {
+        return EyeExpression::Dizzy;
+    }
+    if key.starts_with("smug") {
+        return EyeExpression::Smug;
+    }
+    if key.starts_with("pocket") {
+        return EyeExpression::Pocket;
+    }
+    if key.starts_with("warning") {
+        return EyeExpression::Warning;
+    }
+    if key.starts_with("loading") {
+        return EyeExpression::Loading;
+    }
+    if key.starts_with("listening") {
+        return EyeExpression::Listening;
+    }
     match event.kind {
-        EventKind::Media
-        | EventKind::TaskComplete
-        | EventKind::Clipboard
-        | EventKind::Screenshot => EyeExpression::Happy,
-        EventKind::Progress => EyeExpression::Focus,
+        EventKind::Media | EventKind::Clipboard | EventKind::Screenshot => EyeExpression::Happy,
+        EventKind::TaskComplete => EyeExpression::Done,
+        EventKind::Progress => {
+            if event.progress.is_some() {
+                EyeExpression::Focus
+            } else {
+                EyeExpression::Loading
+            }
+        }
         EventKind::Status => {
             if event.source_key == "island-copy" || event.title.contains("复制") {
                 EyeExpression::Happy
+            } else if event.title.contains("缓冲")
+                || event.title.contains("加载")
+                || event.detail.contains("等待")
+            {
+                EyeExpression::Loading
+            } else if event.title.contains("警告")
+                || event.title.contains("电量")
+                || event.title.contains("内存")
+            {
+                EyeExpression::Warning
             } else {
                 EyeExpression::Focus
             }
         }
-        EventKind::Alert | EventKind::Hotkey => EyeExpression::Surprised,
+        EventKind::Alert => EyeExpression::Surprised,
+        EventKind::Hotkey => EyeExpression::Listening,
+    }
+}
+
+/// Persistent base eye expression for a session once its transient accent has
+/// completed its dwell. Media/Clipboard/Alert keep breathing Idle eyes while
+/// their resident shell stays alive; long-running tasks keep Focus.
+pub fn persistent_expression_for_event(event: &IslandEvent) -> EyeExpression {
+    match expression_for_event(event) {
+        EyeExpression::Focus => EyeExpression::Focus,
+        EyeExpression::Loading => EyeExpression::Loading,
+        _ => EyeExpression::Idle,
     }
 }
 
@@ -136,7 +246,7 @@ pub struct EyeMorph {
     pub gaze_x: f32,
     /// Eye glow intensity 0..1.
     pub glow: f32,
-    /// Side star-sparkle amount 0..1 (Surprised).
+    /// Side star-sparkle amount 0..1 (Surprised / Done).
     pub sparkle: f32,
     /// Eye opacity 0..1 (Sleep dims it).
     pub alpha: f32,
@@ -212,6 +322,110 @@ impl EyeMorph {
                 alpha: 0.34,
                 border_flow: 0.0,
             },
+            EyeExpression::Listening => Self {
+                width: 2.35,
+                height: 2.05,
+                arch: 0.25,
+                slant: 0.35,
+                spacing: 5.55,
+                y_offset: -0.12,
+                gaze_x: 0.85,
+                glow: 0.9,
+                sparkle: 0.0,
+                alpha: 1.0,
+                border_flow: 0.55,
+            },
+            EyeExpression::Loading => Self {
+                width: 2.55,
+                height: 1.65,
+                arch: 0.35,
+                slant: 0.45,
+                spacing: 5.45,
+                y_offset: 0.08,
+                gaze_x: 1.35,
+                glow: 0.82,
+                sparkle: 0.0,
+                alpha: 1.0,
+                border_flow: 0.72,
+            },
+            EyeExpression::Done => Self {
+                width: 2.65,
+                height: 1.50,
+                arch: 1.75,
+                slant: 0.0,
+                spacing: 5.80,
+                y_offset: -0.15,
+                gaze_x: 0.0,
+                glow: 1.0,
+                sparkle: 0.35,
+                alpha: 1.0,
+                border_flow: 0.60,
+            },
+            EyeExpression::Warning => Self {
+                width: 2.70,
+                height: 0.98,
+                arch: 0.35,
+                slant: 0.30,
+                spacing: 5.55,
+                y_offset: 0.16,
+                gaze_x: 0.0,
+                glow: 0.78,
+                sparkle: 0.0,
+                alpha: 1.0,
+                border_flow: 0.48,
+            },
+            EyeExpression::Peek => Self {
+                width: 2.30,
+                height: 2.65,
+                arch: 0.55,
+                slant: 0.0,
+                spacing: 6.05,
+                y_offset: -0.35,
+                gaze_x: 2.15,
+                glow: 0.92,
+                sparkle: 0.0,
+                alpha: 1.0,
+                border_flow: 0.22,
+            },
+            EyeExpression::Dizzy => Self {
+                width: 1.85,
+                height: 1.85,
+                arch: 0.80,
+                slant: 0.70,
+                spacing: 5.55,
+                y_offset: 0.0,
+                gaze_x: 0.0,
+                glow: 0.95,
+                sparkle: 0.0,
+                alpha: 1.0,
+                border_flow: 0.65,
+            },
+            EyeExpression::Smug => Self {
+                width: 2.65,
+                height: 1.32,
+                arch: 1.20,
+                slant: 0.55,
+                spacing: 5.95,
+                y_offset: -0.08,
+                gaze_x: 0.65,
+                glow: 0.86,
+                sparkle: 0.0,
+                alpha: 1.0,
+                border_flow: 0.25,
+            },
+            EyeExpression::Pocket => Self {
+                width: 2.30,
+                height: 2.20,
+                arch: 0.40,
+                slant: 0.0,
+                spacing: 4.35,
+                y_offset: 0.25,
+                gaze_x: 0.0,
+                glow: 0.92,
+                sparkle: 0.0,
+                alpha: 1.0,
+                border_flow: 0.30,
+            },
         }
     }
 }
@@ -222,7 +436,18 @@ impl Default for EyeMorph {
     }
 }
 
-/// Stateful expression machine with debounce, dwell and priority preemption.
+/// One active transient expression overlay, independent from the surviving
+/// base session.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ExpressionOverlayState {
+    pub expression: EyeExpression,
+    pub started_at_ms: u64,
+    pub expires_at_ms: u64,
+    pub priority: u8,
+}
+
+/// Stateful expression machine with debounce, dwell, priority preemption and
+/// an independent transient overlay lane.
 #[derive(Clone, Debug)]
 pub struct ExpressionMachine {
     pub current: EyeExpression,
@@ -230,13 +455,17 @@ pub struct ExpressionMachine {
     pub last_switch_ms: u64,
     pub manual_blink_started_ms: Option<u64>,
     pub revision: u64,
+    /// Active transient overlay (`expression_overlay`). It never owns session
+    /// lifetime; when it expires the eyes fall back to the session base.
+    pub overlay: Option<ExpressionOverlayState>,
     /// Current event identity (avoids allocating tokens every frame).
     event_kind: Option<EventKind>,
     event_source: String,
     event_title: String,
     event_detail: String,
     event_created_ms: u64,
-    /// True after a transient accent (Happy/Surprised) has completed its
+    event_started_ms: u64,
+    /// True after a transient accent (Happy/Surprised/...) has completed its
     /// dwell for the current event; prevents re-triggering every tick.
     transient_consumed: bool,
 }
@@ -249,11 +478,13 @@ impl Default for ExpressionMachine {
             last_switch_ms: 0,
             manual_blink_started_ms: None,
             revision: 0,
+            overlay: None,
             event_kind: None,
             event_source: String::new(),
             event_title: String::new(),
             event_detail: String::new(),
             event_created_ms: 0,
+            event_started_ms: 0,
             transient_consumed: false,
         }
     }
@@ -268,7 +499,7 @@ impl ExpressionMachine {
             && self.event_detail == event.detail
     }
 
-    fn record_event(&mut self, event: &IslandEvent) {
+    fn record_event(&mut self, event: &IslandEvent, now_ms: u64) {
         self.event_kind = Some(event.kind);
         self.event_source.clear();
         self.event_source.push_str(&event.source_key);
@@ -277,6 +508,7 @@ impl ExpressionMachine {
         self.event_detail.clear();
         self.event_detail.push_str(&event.detail);
         self.event_created_ms = event.created_at_ms;
+        self.event_started_ms = now_ms;
     }
 
     fn clear_event(&mut self) {
@@ -285,6 +517,7 @@ impl ExpressionMachine {
         self.event_title.clear();
         self.event_detail.clear();
         self.event_created_ms = 0;
+        self.event_started_ms = 0;
         self.transient_consumed = false;
     }
 
@@ -300,8 +533,15 @@ impl ExpressionMachine {
             if new_event && desired.is_transient() {
                 // Restart the bounce for a genuinely new trigger, but throttle
                 // repeated same-expression triggers so bursts do not flicker.
+                // Happy bursts within 1 s merge into one full smile: keep the
+                // existing accent timeline instead of restarting the bounce.
                 let elapsed = now_ms.saturating_sub(self.last_switch_ms);
-                if self.last_switch_ms == 0 || elapsed >= EXPRESSION_MIN_SWITCH_MS {
+                let min_gap = if desired == EyeExpression::Happy {
+                    1000
+                } else {
+                    EXPRESSION_MIN_SWITCH_MS
+                };
+                if self.last_switch_ms == 0 || elapsed >= min_gap {
                     self.started_at_ms = now_ms;
                     self.last_switch_ms = now_ms;
                     self.revision = self.revision.wrapping_add(1);
@@ -330,10 +570,89 @@ impl ExpressionMachine {
         true
     }
 
-    /// Advances the expression state for the current event and dormant flag.
-    /// Returns true when the expression changed.
+    /// Triggers a transient overlay (eyes + accent glow) without touching the
+    /// base session. Repeated triggers of the same expression within 1 s merge
+    /// into one full, non-flickering accent (Happy burst rule).
+    pub fn trigger_overlay(
+        &mut self,
+        expression: EyeExpression,
+        now_ms: u64,
+        dwell_ms: u64,
+        priority: u8,
+    ) -> bool {
+        if expression == EyeExpression::Idle || expression == EyeExpression::Sleep {
+            return false;
+        }
+        let dwell = if dwell_ms == 0 {
+            expression.dwell_ms()
+        } else {
+            dwell_ms
+        };
+        let expires = now_ms.saturating_add(dwell);
+        if let Some(existing) = self.overlay.as_mut() {
+            if existing.expression == expression {
+                // 1 s burst coalescing: keep the accent full and extend its
+                // dwell instead of restarting / jittering the eye path.
+                if now_ms < existing.expires_at_ms
+                    || now_ms.saturating_sub(existing.started_at_ms) < 1000
+                {
+                    existing.expires_at_ms = existing.expires_at_ms.max(expires);
+                    existing.priority = existing.priority.max(priority);
+                    return false;
+                }
+            } else if existing.expression.priority() > expression.priority()
+                && now_ms < existing.expires_at_ms
+            {
+                return false;
+            }
+        }
+        self.overlay = Some(ExpressionOverlayState {
+            expression,
+            started_at_ms: now_ms,
+            expires_at_ms: expires,
+            priority,
+        });
+        self.revision = self.revision.wrapping_add(1);
+        true
+    }
+
+    /// Active overlay expression at `now_ms`, if any.
+    pub fn active_overlay(&self, now_ms: u64) -> Option<EyeExpression> {
+        self.overlay
+            .filter(|state| now_ms < state.expires_at_ms)
+            .map(|state| state.expression)
+    }
+
+    /// Base expression derived from the current event, including its own
+    /// transient dwell (Happy -> breathing eyes, Focus stays focused).
+    fn base_desired(&mut self, event: Option<&IslandEvent>, now_ms: u64) -> EyeExpression {
+        let Some(event) = event else {
+            return EyeExpression::Idle;
+        };
+        let mapped = expression_for_event(event);
+        if !mapped.is_transient() {
+            return mapped;
+        }
+        let elapsed = now_ms.saturating_sub(self.event_started_ms);
+        if self.transient_consumed || elapsed >= mapped.dwell_ms() {
+            self.transient_consumed = true;
+            persistent_expression_for_event(event)
+        } else {
+            mapped
+        }
+    }
+
+    /// Advances the expression state for the current event, active overlay
+    /// and dormant flag. Returns true when the expression changed.
     pub fn sync(&mut self, now_ms: u64, event: Option<&IslandEvent>, dormant: bool) -> bool {
         let mut changed = false;
+        if let Some(overlay) = self.overlay {
+            if now_ms >= overlay.expires_at_ms {
+                self.overlay = None;
+                self.revision = self.revision.wrapping_add(1);
+                changed = true;
+            }
+        }
         if dormant {
             if self.current != EyeExpression::Sleep {
                 self.switch_to(EyeExpression::Sleep, now_ms);
@@ -346,50 +665,35 @@ impl ExpressionMachine {
             changed = true;
         }
 
-        let Some(event) = event else {
-            self.clear_event();
-            if self.current != EyeExpression::Idle {
-                let desired = EyeExpression::Idle;
-                if self.current == EyeExpression::Sleep {
-                    self.switch_to(desired, now_ms);
+        let new_event = match event {
+            Some(event) => {
+                if !self.event_matches(event) {
+                    self.record_event(event, now_ms);
+                    self.transient_consumed = false;
+                    true
                 } else {
-                    changed |= self.request(desired, now_ms, false);
+                    false
                 }
-                return changed || self.current == EyeExpression::Idle;
             }
-            return changed;
+            None => {
+                self.clear_event();
+                false
+            }
         };
-
-        let new_event = !self.event_matches(event);
-        if new_event {
-            self.record_event(event);
-            self.transient_consumed = false;
-        }
-        let base = expression_for_event(event);
-        let desired = if self.current == EyeExpression::Sleep {
-            base
-        } else if new_event {
-            base
-        } else if self.current.is_transient() {
-            if now_ms.saturating_sub(self.started_at_ms) >= self.current.dwell_ms() {
-                self.transient_consumed = true;
-                EyeExpression::Idle
-            } else if base == self.current {
-                self.current
-            } else {
+        let base = self.base_desired(event, now_ms);
+        let desired = if let Some(overlay) = self.active_overlay(now_ms) {
+            // An overlay sits above the session base unless the base is a P0
+            // Surprised alert and the overlay is lower priority.
+            if base == EyeExpression::Surprised && overlay != EyeExpression::Surprised {
                 base
+            } else {
+                overlay
             }
-        } else if self.transient_consumed && base.is_transient() {
-            EyeExpression::Idle
         } else {
             base
         };
-        if desired == EyeExpression::Idle && self.current.is_transient() {
-            // Dwell completed; mark consumed so the same event won't restart
-            // the accent on the next tick.
-            self.transient_consumed = true;
-        }
-        let switched = self.request(desired, now_ms, new_event);
+        let effective_new = new_event || self.overlay.is_some_and(|s| s.started_at_ms == now_ms);
+        let switched = self.request(desired, now_ms, effective_new);
         changed || switched
     }
 
@@ -397,8 +701,20 @@ impl ExpressionMachine {
     /// cleared on mute/fullscreen).
     pub fn reset(&mut self, now_ms: u64) {
         self.clear_event();
+        self.overlay = None;
         self.manual_blink_started_ms = None;
         self.switch_to(EyeExpression::Idle, now_ms);
+    }
+
+    /// Re-arms the event's transient expression accent (used when a resident
+    /// capsule is recalled into Stage 1, so the card re-enters with its full
+    /// expression instead of a stale consumed accent).
+    pub fn retrigger_event_accent(&mut self, now_ms: u64) {
+        if self.event_kind.is_some() {
+            self.event_started_ms = now_ms;
+            self.transient_consumed = false;
+            self.revision = self.revision.wrapping_add(1);
+        }
     }
 
     /// Starts a short click/tap blink feedback. Only Idle renders it; it is
@@ -408,10 +724,12 @@ impl ExpressionMachine {
     }
 
     /// Snapshot of the eye morph targets at `now_ms`, including deterministic
-    /// Idle breathing/gaze and Happy's damped upward bounce.
+    /// Idle breathing/gaze, Happy's damped upward bounce and expression
+    /// specific motion accents.
     pub fn eye_target(&self, now_ms: u64) -> EyeMorph {
         let mut morph = EyeMorph::for_expression(self.current);
         let seconds = now_ms as f32 / 1000.0;
+        let elapsed = now_ms.saturating_sub(self.started_at_ms) as f32 / 1000.0;
         match self.current {
             EyeExpression::Idle => {
                 let breathe = 1.0
@@ -424,12 +742,49 @@ impl ExpressionMachine {
                     + 0.10 * (seconds * 2.0 * PI / (EXPRESSION_BREATH_PERIOD_MS / 1000.0)).sin();
             }
             EyeExpression::Happy => {
-                let elapsed = (now_ms.saturating_sub(self.started_at_ms) as f32 / 1000.0)
-                    .min(EXPRESSION_HAPPY_BOUNCE_MS);
-                let bounce = -2.2 * (-elapsed * 5.5).exp() * (elapsed * 15.0).sin();
+                let bounce_elapsed = elapsed.min(EXPRESSION_HAPPY_BOUNCE_MS);
+                let bounce =
+                    -2.2 * (-bounce_elapsed * 5.5).exp() * (bounce_elapsed * 15.0).sin();
                 morph.y_offset += bounce;
             }
-            _ => {}
+            EyeExpression::Done => {
+                // Short bright squint-confirm pulse in the first 220 ms.
+                let pop = (elapsed / 0.22).clamp(0.0, 1.0);
+                let ease = (PI * pop).sin();
+                morph.height *= 1.0 - 0.28 * ease;
+                morph.glow *= 0.92 + 0.08 * ease;
+            }
+            EyeExpression::Loading => {
+                morph.gaze_x = 1.2 * (seconds * 2.4).sin();
+                morph.y_offset += 0.15 * (seconds * 3.2).sin();
+            }
+            EyeExpression::Peek => {
+                morph.gaze_x += 0.45 * (seconds * 3.0).sin();
+            }
+            EyeExpression::Dizzy => {
+                morph.gaze_x = 1.25 * (seconds * 15.0).sin();
+                morph.y_offset = 0.85 * (seconds * 12.0).cos();
+                morph.slant = 0.55 + 0.45 * (seconds * 11.0).sin();
+                morph.arch = 0.85 + 0.45 * (seconds * 9.0).sin();
+            }
+            EyeExpression::Smug => {
+                let breathe = 1.0 + 0.035 * (seconds * 1.7).sin();
+                morph.height *= breathe;
+                morph.y_offset += 0.25 * (seconds * 1.7).sin();
+            }
+            EyeExpression::Pocket => {
+                let pull = 1.0 - 0.10 * elapsed.sin().abs();
+                morph.spacing *= pull;
+            }
+            EyeExpression::Warning => {
+                let pulse = 0.5 + 0.5 * (seconds * 3.0).sin();
+                morph.glow *= 0.80 + 0.20 * pulse;
+                morph.height *= 0.94 + 0.08 * pulse;
+            }
+            EyeExpression::Listening => {
+                morph.gaze_x += 0.30 * (seconds * 2.2).sin();
+            }
+            EyeExpression::Focus | EyeExpression::Surprised | EyeExpression::Sleep => {}
         }
         morph
     }
@@ -447,8 +802,6 @@ impl ExpressionMachine {
         }
         let cycle = now_ms / EXPRESSION_IDLE_BLINK_PERIOD_MS;
         let position = now_ms % EXPRESSION_IDLE_BLINK_PERIOD_MS;
-        // Pseudo-random start offset per cycle (1.25–2.3 s) so blinks feel
-        // natural instead of metronomic.
         let start = 1250 + (cycle.wrapping_mul(37) % 4) * 350;
         let periodic = if position >= start && position < start + EXPRESSION_IDLE_BLINK_MS {
             let t = (position - start) as f32 / EXPRESSION_IDLE_BLINK_MS as f32;
@@ -499,7 +852,7 @@ mod tests {
         );
         assert_eq!(
             expression_for_event(&event(EventKind::TaskComplete, "Done")),
-            EyeExpression::Happy
+            EyeExpression::Done
         );
         assert_eq!(
             expression_for_event(&event(EventKind::Clipboard, "Copied")),
@@ -510,8 +863,12 @@ mod tests {
             EyeExpression::Happy
         );
         assert_eq!(
-            expression_for_event(&event(EventKind::Progress, "Download")),
+            expression_for_event(&event(EventKind::Progress, "Download").with_progress(0.3)),
             EyeExpression::Focus
+        );
+        assert_eq!(
+            expression_for_event(&event(EventKind::Progress, "Buffering")),
+            EyeExpression::Loading
         );
         assert_eq!(
             expression_for_event(&event(EventKind::Status, "Status")),
@@ -524,31 +881,46 @@ mod tests {
             EyeExpression::Happy
         );
         assert_eq!(
+            expression_for_event(
+                &IslandEvent::new(EventKind::Status, "电池警告", "低电量")
+                    .with_source_key("warning-battery")
+            ),
+            EyeExpression::Warning
+        );
+        assert_eq!(
             expression_for_event(&event(EventKind::Alert, "Alert")),
             EyeExpression::Surprised
         );
         assert_eq!(
             expression_for_event(&event(EventKind::Hotkey, "Hotkey")),
-            EyeExpression::Surprised
+            EyeExpression::Listening
         );
-        assert_eq!(EyeExpression::Sleep.priority(), 4);
+        for (key, expected) in [
+            ("peek-window", EyeExpression::Peek),
+            ("dizzy-burst", EyeExpression::Dizzy),
+            ("smug-night", EyeExpression::Smug),
+            ("pocket-drop", EyeExpression::Pocket),
+        ] {
+            let ev = IslandEvent::new(EventKind::Status, "x", "y").with_source_key(key);
+            assert_eq!(expression_for_event(&ev), expected);
+        }
+        assert_eq!(EyeExpression::Sleep.priority(), 7);
         assert!(EyeExpression::Surprised.priority() > EyeExpression::Happy.priority());
+        assert!(EyeExpression::Dizzy.is_easter_egg());
+        assert!(!EyeExpression::Focus.is_easter_egg());
     }
 
     #[test]
-    fn happy_has_dwell_then_falls_back_to_idle_without_retrigger() {
+    fn happy_has_dwell_then_falls_back_without_retrigger() {
         let mut machine = ExpressionMachine::default();
         let mut media = event(EventKind::Media, "Song").with_lifetime_ms(10_000);
         media.created_at_ms = 1000;
         assert!(machine.sync(1000, Some(&media), false));
         assert_eq!(machine.current, EyeExpression::Happy);
-        // Before dwell expiry, repeated sync stays Happy.
         assert!(!machine.sync(1500, Some(&media), false));
         assert_eq!(machine.current, EyeExpression::Happy);
-        // After dwell, Happy relaxes to Idle even while event remains.
         assert!(machine.sync(1000 + EXPRESSION_HAPPY_DWELL_MS + 10, Some(&media), false));
         assert_eq!(machine.current, EyeExpression::Idle);
-        // Same event must not retrigger Happy on subsequent ticks.
         assert!(!machine.sync(1000 + EXPRESSION_HAPPY_DWELL_MS + 50, Some(&media), false));
         assert_eq!(machine.current, EyeExpression::Idle);
     }
@@ -561,9 +933,40 @@ mod tests {
         assert_eq!(machine.current, EyeExpression::Focus);
         assert!(!machine.sync(5000, Some(&progress), false));
         assert_eq!(machine.current, EyeExpression::Focus);
-        // A new event title/update keeps Focus; expiration returns to Idle.
         assert!(machine.sync(5200, None, false));
         assert_eq!(machine.current, EyeExpression::Idle);
+    }
+
+    #[test]
+    fn overlay_returns_to_live_base_session_not_idle() {
+        let mut machine = ExpressionMachine::default();
+        let progress = event(EventKind::Progress, "Export").with_progress(0.5);
+        assert!(machine.sync(1000, Some(&progress), false));
+        assert_eq!(machine.current, EyeExpression::Focus);
+        assert!(machine.trigger_overlay(EyeExpression::Happy, 1100, 1500, 2));
+        // Overlay respects the short anti-flicker guard, then shows above base.
+        assert!(machine.sync(1150, Some(&progress), false));
+        assert_eq!(machine.current, EyeExpression::Happy);
+        // Overlay ends but the Focus session stays on its base eyes.
+        assert!(machine.sync(1100 + 1500 + 1, Some(&progress), false));
+        assert_eq!(machine.current, EyeExpression::Focus);
+        assert!(machine.active_overlay(1100 + 1600).is_none());
+    }
+
+    #[test]
+    fn happy_bursts_within_one_second_merge_without_restart_jitter() {
+        let mut machine = ExpressionMachine::default();
+        assert!(machine.trigger_overlay(EyeExpression::Happy, 1000, 1500, 2));
+        let first = machine.overlay.unwrap();
+        // Same expression within 1 s only extends the dwell, no revision churn.
+        let revision = machine.revision;
+        assert!(!machine.trigger_overlay(EyeExpression::Happy, 1400, 1500, 2));
+        let merged = machine.overlay.unwrap();
+        assert_eq!(merged.started_at_ms, first.started_at_ms);
+        assert_eq!(merged.expires_at_ms, 2900);
+        assert_eq!(machine.revision, revision);
+        assert!(machine.sync(1500, None, false));
+        assert_eq!(machine.current, EyeExpression::Happy);
     }
 
     #[test]
@@ -575,7 +978,6 @@ mod tests {
         let alert = IslandEvent::new(EventKind::Alert, "Alert", "disk")
             .with_priority(Priority::High)
             .with_source_key("alert");
-        // Within the short guard the burst is absorbed, then it preempts.
         assert!(!machine.sync(1010, Some(&alert), false));
         assert!(machine.sync(1080, Some(&alert), false));
         assert_eq!(machine.current, EyeExpression::Surprised);
@@ -589,8 +991,6 @@ mod tests {
         first.created_at_ms = 1000;
         assert!(machine.sync(1000, Some(&first), false));
         assert_eq!(machine.current, EyeExpression::Happy);
-        // Different transient event arriving in the same frame window: no
-        // flicker, no switch; after the guard the new Surprised can land.
         let alert = IslandEvent::new(EventKind::Alert, "alert", "x")
             .with_priority(Priority::High)
             .with_source_key("alert");
@@ -610,8 +1010,6 @@ mod tests {
         assert_eq!(machine.current, EyeExpression::Sleep);
         assert_eq!(machine.blink_at(1200), 1.0);
         assert!(!machine.is_animating());
-        // Waking returns to the event expression (media -> Happy) without
-        // masking the eyes: Happy/Focus/Surprised stay fully open.
         assert!(machine.sync(2000, Some(&media), false));
         assert_eq!(machine.current, EyeExpression::Happy);
         assert_eq!(machine.blink_at(2010), 0.0);
@@ -627,21 +1025,16 @@ mod tests {
         let gaze_b = machine.eye_target(EXPRESSION_GAZE_PERIOD_MS as u64 / 4);
         assert!(gaze_a.gaze_x.abs() < 0.01);
         assert!(gaze_b.gaze_x.abs() > 0.5);
-        // Natural blink occurs near the middle of the first blink window.
         let start = 1250;
         let blink = machine.blink_at(start + EXPRESSION_IDLE_BLINK_MS / 2);
         assert!(blink > 0.9, "expected gentle idle blink, got {blink}");
         assert!(machine.blink_at(100) < 0.05);
-        // Happy bounce is damped and eventually settles.
         let mut happy = ExpressionMachine::default();
         let media = event(EventKind::Media, "Song");
         happy.sync(1000, Some(&media), false);
         let early = happy.eye_target(1100).y_offset;
         let late = happy.eye_target(1000 + 1500).y_offset;
-        assert!(
-            early < late,
-            "expected upward bounce early: {early} vs {late}"
-        );
+        assert!(early < late, "expected upward bounce early: {early} vs {late}");
         assert!((late - EyeMorph::for_expression(EyeExpression::Happy).y_offset).abs() < 0.1);
     }
 
@@ -652,12 +1045,52 @@ mod tests {
         let focus = EyeMorph::for_expression(EyeExpression::Focus);
         let surprised = EyeMorph::for_expression(EyeExpression::Surprised);
         let sleep = EyeMorph::for_expression(EyeExpression::Sleep);
+        let listening = EyeMorph::for_expression(EyeExpression::Listening);
+        let loading = EyeMorph::for_expression(EyeExpression::Loading);
+        let done = EyeMorph::for_expression(EyeExpression::Done);
+        let warning = EyeMorph::for_expression(EyeExpression::Warning);
+        let peek = EyeMorph::for_expression(EyeExpression::Peek);
+        let dizzy = EyeMorph::for_expression(EyeExpression::Dizzy);
+        let smug = EyeMorph::for_expression(EyeExpression::Smug);
+        let pocket = EyeMorph::for_expression(EyeExpression::Pocket);
         assert!(happy.arch > idle.arch + 1.5);
         assert!(happy.height < idle.height);
         assert!(focus.slant > 0.4 && focus.border_flow > 0.8);
         assert!(surprised.height > idle.height * 1.4 && surprised.sparkle > 0.8);
         assert!(sleep.alpha > 0.0 && sleep.alpha < 0.5);
         assert!(sleep.height < idle.height * 0.4);
+        assert!(listening.gaze_x > 0.5);
+        assert!(loading.slant > 0.2);
+        assert!(done.arch > 1.0 && done.sparkle > 0.2);
+        assert!(warning.height < idle.height * 0.6);
+        assert!(peek.gaze_x > 1.5);
+        assert!(dizzy.width < idle.width);
+        assert!(smug.arch > 0.8);
+        assert!(pocket.spacing < idle.spacing - 0.5);
+        let all = [
+            EyeExpression::Idle,
+            EyeExpression::Happy,
+            EyeExpression::Focus,
+            EyeExpression::Surprised,
+            EyeExpression::Sleep,
+            EyeExpression::Listening,
+            EyeExpression::Loading,
+            EyeExpression::Done,
+            EyeExpression::Warning,
+            EyeExpression::Peek,
+            EyeExpression::Dizzy,
+            EyeExpression::Smug,
+            EyeExpression::Pocket,
+        ];
+        for (i, a) in all.iter().enumerate() {
+            for b in &all[i + 1..] {
+                assert_ne!(
+                    EyeMorph::for_expression(*a),
+                    EyeMorph::for_expression(*b),
+                    "{a:?} and {b:?} must have distinct morphs"
+                );
+            }
+        }
     }
 
     #[test]
@@ -666,7 +1099,6 @@ mod tests {
         let idle = EyeMorph::for_expression(EyeExpression::Idle);
         let pair_width = 2.0 * (idle.spacing + idle.width);
         let pair_height = 2.0 * idle.height;
-        // v1 anchor was 60x20 DIP with a 12.0 DIP eye pair and 3.7 DIP height.
         assert!(pair_width / IDLE_WIDTH_DIP > 12.0 / 60.0);
         assert!(pair_height / IDLE_HEIGHT_DIP > 3.7 / 20.0);
         assert!((1.2..=1.3).contains(&EYE_VECTOR_SCALE));
@@ -681,7 +1113,6 @@ mod tests {
         assert!(peak > 0.9, "click blink peaks mid-way: {peak}");
         assert!(peak <= 1.0);
         assert_eq!(machine.blink_at(1000 + EXPRESSION_CLICK_BLINK_MS + 1), 0.0);
-        // Non-Idle expressions are never masked by the click accent.
         machine.current = EyeExpression::Happy;
         machine.trigger_blink(2000);
         assert_eq!(machine.blink_at(2000 + EXPRESSION_CLICK_BLINK_MS / 2), 0.0);

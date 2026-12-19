@@ -47,6 +47,10 @@ pub struct IslandSettings {
     /// Do-not-disturb: park in Sleep (low-brightness closed eyes) and suppress
     /// transient notifications without hiding the island window.
     pub mute: bool,
+    /// Global switch for personality easter eggs (Peek / Dizzy / Smug / Pocket).
+    pub easter_eggs: bool,
+    /// Idle-only playful micro-dodge when the cursor approaches the capsule.
+    pub dodge_pointer: bool,
     /// Strict maximum island width in DIP (also clamped by monitor safe area).
     pub max_width_dip: i32,
 }
@@ -64,6 +68,8 @@ impl Default for IslandSettings {
             low_power: false,
             edge_echo: true,
             mute: false,
+            easter_eggs: true,
+            dodge_pointer: true,
             max_width_dip: MAX_WIDTH_DEFAULT_DIP,
         }
     }
@@ -99,6 +105,8 @@ impl IslandSettings {
             low_power: read_bool("lowPowerMode", read_bool("lowPower", defaults.low_power)),
             edge_echo: read_bool("edgeEcho", defaults.edge_echo),
             mute: read_bool("mute", defaults.mute),
+            easter_eggs: read_bool("easterEggs", defaults.easter_eggs),
+            dodge_pointer: read_bool("dodgePointer", defaults.dodge_pointer),
             max_width_dip: value
                 .get("maxWidthDip")
                 .and_then(serde_json::Value::as_i64)
@@ -119,6 +127,8 @@ impl IslandSettings {
             "lowPowerMode": self.low_power,
             "edgeEcho": self.edge_echo,
             "mute": self.mute,
+            "easterEggs": self.easter_eggs,
+            "dodgePointer": self.dodge_pointer,
             "maxWidthDip": self.max_width_dip,
         })
     }
@@ -206,6 +216,10 @@ mod tests {
         assert!(!settings.mute);
         let json = serde_json::to_string(&settings.to_json()).unwrap();
         assert!(json.contains("\"mute\":false"));
+        assert!(settings.easter_eggs);
+        assert!(settings.dodge_pointer);
+        assert!(json.contains("\"easterEggs\":true"));
+        assert!(json.contains("\"dodgePointer\":true"));
     }
 
     #[test]

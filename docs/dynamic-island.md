@@ -311,3 +311,144 @@
 - [ ] 设置项「空载悬停微扩与视线跟随（不展开大卡片）」（`hoverExpand`）关闭、`mute = true`、有事件卡片或展开状态时：`idle_hover` / `idle_pressed` / 视线目标立即清零，不执行悬停与跟随计算；重新进入 Idle 后恢复。
 - [ ] 多显示器/混合 DPI：光标客户区局部坐标与 Idle 中心在同一坐标系（已修正屏幕坐标/客户坐标混用）；125% / 150% / 200% 下悬停容错、Region、跟随峰值像素（`2.6 DIP × DPI scale`）均随 DPI 正确缩放；跨屏或 DPI 变更后 Region 与中心重新计算。
 - [ ] 自测回归：单元测试 `hover_never_auto_expands_and_only_micro_inflates_idle`、`idle_press_compresses_and_release_rebounds_toward_base`、`gaze_offset_is_zero_at_center_and_boundary_and_soft_inside`、`gaze_follow_tracks_cursor_still_timeout_and_returns_smoothly`、`click_blink_is_an_idle_accent_and_composes_with_natural_blink`、`tolerance_hit_only_covers_a_small_edge_margin`、`detail_filter_removes_self_descriptive_demo_subtitles`、`expanded_dual_is_slimmer_with_tighter_vertical_padding` 全部通过；`cargo test -p np-app --lib` 共 507 项通过。
+
+## 8. v4：全表情三段式“先展开后收口驻留”与动效精修
+
+### 8.1 解耦架构与状态转移伪代码
+
+实现位置：`crates/np-app/src/island/model.rs`（会话/阶段/队列/弹簧）、`expression.rs`（眼型与 `expression_overlay`）、`app/app_island.rs`（渲染、命中、轮询、碰撞让路）。核心规则：
+
+- `base_session ∈ {None, Media, Task, Pocket}` 决定底层会话与壳体容量；
+- `expression_overlay` 只决定眼型、微光色与角标，可由事件或独立彩蛋触发，不拥有会话生命周期；
+- `expanded` 只控制是否显示展开卡，与会话存活彻底分离；
+- 超时只把 `expanded` 置为 `false` 进入 Resident（收口驻留），**绝不直接写回 Idle**；
+- 不存在 `shownForCurrentTrack` / `isDismissed` 之类的永久锁死字段。
+
+```text
+update(now, dt):
+  # 0) 阶段 3 兜底：会话宽容期耗尽才回收
+  if current != None and now >= current.resident_until_ms:
+      advance(now)                     # 队列/挂起底盘或回到 Idle
+
+  # 1) 阶段 1 -> 阶段 2：只收口，不结束会话
+  if expanded and now >= stage1_until_ms:
+      expanded = false; expanded_pinned = false
+      if suspended_base != None:       # P0 短插队结束
+          inserted_kind = current.kind
+          current = suspended_base.event
+          expanded = suspended_base.was_expanded
+          stage1_until_ms = now + max(suspended_base.remaining_stage1_ms, 1200)
+          if inserted_kind == Alert: unread_alert_until_ms = now + 45_000
+      # 否：current 保留；阶段 2 Resident 只显示微型波形/角标/呼吸眼
+
+  # 2) 表情叠加 sync（与 base_session 解耦）
+  if overlay != None and now >= overlay.expires_at_ms:
+      overlay = None                   # 掉回 base 表情（Focus 仍是 Focus）
+  base_expr = persistent_or_transient_base(current, now)
+  desired = overlay if overlay != None else base_expr
+  # 无 current 且无 overlay 时 desired = Idle
+  expression.request(desired)
+
+  # 3) 壳体目标：Idle / Resident(28 DIP 高) / Expanded(阶段 1)
+  layout = layout_for(current, expanded)
+  springs.step(dt)
+```
+
+```text
+enqueue(event, now):
+  prepare(event): lifetime = T; expires_at = now + T
+                  resident_until = expires_at + kind.resident_ttl_ms()
+  if current == None:
+      current = event; start_stage1(now)          # expanded = true, stage1_until = now + T
+  elif event.priority > current.priority:
+      if incoming == High and current.kind in {Media, Progress}:
+          suspended_base = { current, was_expanded, remaining_stage1_ms }
+      else if current 仍有效且非 Low: queue.insert(0, current)
+      current = event; start_stage1(now)          # 短插队也先展开 T
+  elif same coalesce_key:
+      merge fields; if title/detail changed:     # 切歌 / 切集 / 进度步进
+          start_stage1(now)                       # 重新拉出阶段 1（可重唤）
+  else: queue.push(event)
+
+expand(now, pinned):                              # 驻留态点击唤回
+  require current != None and !expanded
+  expanded = true; stage1_until = now + T
+  resident_until = max(resident_until, stage1_until + resident_ttl)
+  unread_alert_until = 0
+  expression.retrigger_event_accent(now)          # 笑眼/告警眼重新亮起
+  return true
+
+collapse():                                       # 自动超时或手动收口共用
+  expanded = false; expanded_pinned = false       # 仅清 expanded，保留 current
+```
+
+### 8.2 表情/场景生命周期配置表（T、TTL、重唤、开关归属）
+
+`T` = 阶段 1 展开/亮起时长；`TTL` = 阶段 2 驻留宽容期（从阶段 1 结束起算，可被会话源续期）；`resident_until = now + T + TTL`。
+
+| 表情 / 场景 | 基础会话 `base_session` | 触发 | 阶段 1（T） | 阶段 2 驻留态（非 Idle） | 回收条件 / TTL | 重唤条件 | 彩蛋开关归属 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| **Media**（播放/音频） | `Media` | 起播、切歌、暂停/继续 | 双舱控制卡（4600ms；暂停 3200ms） | 116×28 DIP：呼吸眼 + 5 根迷你频谱 | 播放中每轮询 `touch_session(+, 30000ms)` 持续续期，等效不停播不回收；暂停/停止后 **25000ms** 回收 | 点击驻留胶囊；切歌/暂停再播触发 key 变化；主窗口 `expanded` 重新置真 | — |
+| **Focus**（专注/任务） | `Task` | 进度事件（有 progress） | 进度双舱 + 微眯聚光眼（5000ms） | 108×28 DIP：边框微光 + 进度微条 | 任务完成/取消或 TTL **60000ms**（可由进度更新续期） | 点击驻留胶囊 / 新进度步进 | — |
+| **Happy**（正向反馈） | 随宿主（`None/Task`） | 复制、截图、切歌、唤醒反馈 | 弯弧笑眼 + 轻盈单舱（Clipboard 2400 / Screenshot 3600 / Status 2600ms） | 96×28 DIP：弯弧微笑短驻留后回底盘 Idle 眼 | TTL **1800ms** | 1s 内连发合并为一次饱满笑眼（不重启弹跳）；新事件重新展开 | — |
+| **Surprised**（告警/打断） | 插队 `Task`，原底盘挂起 `suspended_base` | 报错、Shell 文件操作失败、关键通知 | 扩眼/星芒 + 单舱告警摘要（**5000ms**，显式 lifetime 优先） | 阶段 1 结束即切回原 `Media/Task` 底盘；未读显示琥珀角标（Alert 驻留 92×28 DIP / 呼吸警示点） | 未读角标 **45000ms**；已读（唤回/点击）或右键盘驻留手动清除 | 点击驻留胶囊重新展开；新一轮 Alert 重新触发 | — |
+| **Sleep**（休眠/免打扰） | 保留/按既有 mute 策略清空 | 免打扰、全屏避让、久置 | 闭眼低亮度过渡（无独立 T） | 低亮度闭眼微光 / 全屏隐藏贴边避让 | 键鼠活动/关闭免打扰/退出全屏 | 退出休眠后按存活事件恢复 | — |
+| **Listening**（监听/取景） | `Task` | `Win+Shift+S`、截图/录屏/OCR 唤起 | 眼微前倾 + 极细取景框微光（Hotkey 2200ms，眼驻留 2200ms） | 96×28 DIP：取景角标待结果 | TTL **4000ms** | 再次触发 Hotkey/截图 | — |
+| **Loading**（等待/缓冲） | `Task` | Progress 无进度值、状态含“缓冲/加载/等待” | 斜眼 + 耐心等待态（5000ms） | 点阵/等待角标 | 恢复完成/超时；TTL **60000ms**（Progress） | 新状态/进度更新 | — |
+| **Done**（任务完成） | `Task` | 打包/下载/构建/Shell 文件操作完成 | 短促眨眼 + 亮边确认（4000ms，眼型 1300ms） | 96×28 DIP：完成勾点短驻留 | TTL **3000ms** | 新任务触发 | — |
+| **Warning**（指标预警） | 叠加当前底盘/`None` | 电量 ≤20% 且未充电未插电、内存 ≥92% | 半眯眼 + 琥珀呼吸边（2400ms，直接叠加不改写会话） | 柔和琥珀预警角标/微光 | 指标恢复或 **60s 冷却**后再评估 | 指标再次越线且冷却结束 | 系统工具，不受彩蛋开关限制 |
+| **Peek**（性格彩蛋） | 叠加当前状态 | 前台窗口切换（非展开、未静音、距上次 ≥1200ms） | 侧瞄一眼确认动向（1100ms） | 极低亮度侧瞄微光后回底盘 | TTL **1100ms** | 下一次切窗口（冷却后） | `easterEggs` + `dodgePointer` |
+| **Dizzy**（性格彩蛋） | 叠加当前状态 | 1s 内 ≥4 次触发（连点/快速切歌/通知过载） | 螺旋晃动眼（900ms）+ 300ms 输入节流 | 短冷却微光（不抽搐） | 冷却 **2500ms** | 冷却结束后再触发 | `easterEggs` |
+| **Smug**（性格彩蛋） | 叠加当前状态 | 23:00–05:00 切到新媒体（深夜模式） | 挑眉松弛眼（1600ms） | 极低亮度挑眉后回底盘 | TTL **1600ms** | 深夜再次切歌/新媒体 | `easterEggs` |
+| **Pocket**（性格彩蛋） | `Pocket` / 叠加 | 文件/条目拖拽成功存入（`finish_drop_pipeline` 成功） | 眼距微收 + 柔和吸力光（1200ms） | 带计数角标的小口袋后恢复原相位 | TTL **1200ms** | 下次拖放存入 | `easterEggs` |
+
+设置项（`NeatPane.topbar.json` 与设置页热重载一致）：`easterEggs`（“性格彩蛋（Peek / Dizzy / Smug / Pocket）”，默认 `true`，关闭立即清除当前彩蛋 overlay 并停用全部彩蛋触发）、`dodgePointer`（“空载微闪避”，默认 `true`）、`lowPowerMode`（低功耗/无模糊降级）、`mute`（免打扰/Sleep）。
+
+### 8.3 右侧音频动效绘制参数与降噪
+
+实现：`app_island.rs::draw_island_waveform_with_bars`（9 根，双舱/紧凑）与 `draw_island_resident`（5 根迷你）。已移除粗柱中心大圆点、灰色竖向分隔条、底部“播放中/已暂停”文字与流光扫块；右舱全高度只保留频谱。
+
+| 参数 | 值（DIP，随 DPI 缩放） |
+| --- | --- |
+| 柱数 | 展开/双舱 **9**；驻留迷你 **5** |
+| 柱宽 | `clamp((可用宽 - 间距·(n-1))/n, 1px, 2.8·scale)` |
+| 间距 | `max(2.2·scale, 1px)`；整组在可用区水平居中 |
+| 圆角 / 描边 | 圆角 `bar_w × 0.5`；纯填充无描边（内外圆角一致） |
+| 高度范围 | 最大 `rect_height × 0.88`；最小 `2·scale` |
+| 边缘淡出 | `edge = sin(π·t)^0.75`（t∈[0,1]，两端 0、中心 1），同时衰减振幅与透明度 |
+| 播放振幅 | `wave = clamp(0.18 + 0.62·primary·secondary + 0.16·edge, 0.14, 1.0)`；`primary=sin(phase+i·0.86)`，`secondary=cos(phase·0.61+i·1.63)`，`phase=now_ms·0.006` |
+| 暂停振幅 | `0.20 + 0.04·sin(phase·0.5 + i·0.5)`（低幅呼吸线） |
+| 颜色 / 透明度 | 填充 `RGBA(0.52, 0.90, 1.0, 0.95)`；`alpha = alpha · (0.26 + 0.68·edge) · (0.72 + 0.28·wave)` |
+
+防“再也点不出播放态”自检清单：
+
+- [ ] 自动收口路径只执行 `expanded = false`，不清空 `current` / `base_session`，不写 `shownForCurrentTrack` / `isDismissed`。
+- [ ] 驻留态左键点击胶囊调用 `expand(now, true)`：重新置 `expanded=true`、重置 `stage1_until = now + T`、延长 `resident_until` 并清除未读角标。
+- [ ] 同一 `source_key="media"` 的切歌/切集/暂停→播放使 title/detail 变化时走 `start_stage1(now)` 重新展开，且不会因上次自动收口被拦截。
+- [ ] 播放中每轮询调用 `touch_session(now, 30000ms)`，长时间播放不会掉回 Idle；暂停/停止后 25s 宽容期内仍可点击唤回。
+- [ ] 播放/暂停按钮执行后只 `collapse()` 到驻留；外部托盘切歌/媒体键或 SystemMediaTransportControls 变化能再次触发事件。
+- [ ] 全屏避让/静音/重置资源后不残留锁死标志；`reset_pointer_interaction` 与 `clear_events` 清空 overlay、挂起底盘与未读角标。
+- [ ] 回归测试：`stage1_timeout_enters_resident_never_idle_and_can_be_recalled`、`media_keepalive_extends_resident_while_playing`、`p0_alert_short_insert_restores_base_session_not_idle`、`overlay_returns_to_live_base_session_not_idle`、`happy_has_dwell_then_falls_back_without_retrigger` 全部通过。
+
+### 8.4 调皮微闪避（dodge）冷却与边界钳制
+
+实现：`model::{request_dodge, update_dodge, dodge_target_dip}` + `app_island.rs::{island_poll_pointer, client_island_rects}`。
+
+| 常量 / 逻辑 | 值 / 规则 |
+| --- | --- |
+| 触发距离 `DODGE_TRIGGER_DISTANCE_DIP` | 胶囊电流矩形外扩 18 DIP（上侧半倍、下侧 1 倍） |
+| 侧滑位移 `DODGE_SHIFT_DIP` | ±46 DIP（`dodge_x` 走同一 `ISLAND_SPRING` 320/0.82 弹簧，带轻微过冲） |
+| 方向 | 光标在胶囊中心左侧则向右滑（+），否则向左滑（−），让出光标下方点击路径 |
+| 驻留保持 `DODGE_HOLD_MS` | 1400ms 后自动回中 |
+| 冷却 `DODGE_COOLDOWN_MS` | 回中后 1800ms 内不再触发，避免光标抖动造成抽搐 |
+| 触发前置条件 | 仅空载（`current=None`、`!expanded`、非休眠/静音/全屏）、`dodgePointer=true`、左键未按下；有会话/展开/强交互立即停用并在 `update_dodge` 清 hold |
+| 工作区边界钳制（请求时） | 把胶囊矩形 `ClientToScreen` 转屏幕坐标，若滑动方向剩余工作区空间 `< shift_px + trigger_px` 则拒绝本次躲避 |
+| Surface 边界钳制（渲染时） | `client_island_rects` 将 `dodge_x·scale` 钳制在 `±((surface_width − total_w)/2 − 2·scale)` 内；宿主窗口宽度为 `clamp(max_width + 120, 300, 520) DIP`，留出 60 DIP 双侧余量 |
+| 让路效果 | 胶囊滑开后窗口 Region 随 `main/second` 实时重算并同步，原光标位置不再命中岛体，可点击下层标签页/关闭按钮；冷却结束后平滑回中 |
+| 穿透边界 | Region 仅覆盖岛体矩形 + 3 DIP 阴影余量；双舱用 `RGN_OR` 不填间隙；空白缝隙、host 留白与外扩发光均不产生命中 |
+
+### 8.5 v4 验证记录
+
+- `cargo test -p np-app --lib`：**515 项通过，0 失败**（新增三段式生命周期、驻留/重唤、P0 插队回原底盘、媒体续期、彩蛋开关与 Dizzy 节流/冷却、dodge 冷却与渲染钳制、13 种表情 morph 区分度等测试）。
+- 真机调试运行（125% DPI）截图确认：剪贴板触发 0.4s 展开 Happy 单舱 → 2.9s 自动收口为 28 DIP 驻留胶囊（呼吸眼 + 小图标）→ 4.6s TTL 结束回到 Idle；阶段 2 驻留态以 `WM_LBUTTONDOWN/UP` 点击后重新拉出完整卡片；媒体暂停态初始展开为双舱 + 9 根细频谱（无“播放中”文字），阶段 1 超时后收口为 5 根迷你频谱驻留胶囊。
+- 设置页新增“性格彩蛋…”与“空载微闪避…”开关并写入 `NeatPane.topbar.json`（`easterEggs` / `dodgePointer`）。
