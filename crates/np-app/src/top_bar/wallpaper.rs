@@ -146,12 +146,81 @@ pub fn top_strip_luminance(bgra: &[u8], width: u32, height: u32) -> Option<f32> 
     (count > 0).then(|| (sum / count as f64) as f32)
 }
 
+/// Aggregated visual tone of the wallpaper top strip.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WallpaperTone {
+    /// Average perceived luminance (0..1).
+    pub luminance: f32,
+    /// Average HSV saturation (0..1).
+    pub saturation: f32,
+    /// Luminance standard deviation (0..1); high values mean busy contrast.
+    pub contrast: f32,
+}
+
+impl WallpaperTone {
+    /// 0..1 score for how much the strip needs extra scrim/opacity.
+    pub fn busyness(&self) -> f32 {
+        let contrast_drive = ((self.contrast - 0.08) / 0.24).clamp(0.0, 1.0);
+        let saturation_drive = ((self.saturation - 0.22) / 0.45).clamp(0.0, 1.0);
+        let extreme_luma = if self.luminance > 0.88 {
+            (self.luminance - 0.88) / 0.12
+        } else if self.luminance < 0.12 {
+            (0.12 - self.luminance) / 0.12
+        } else {
+            0.0
+        };
+        (contrast_drive.max(saturation_drive) * 0.8 + extreme_luma.clamp(0.0, 1.0) * 0.2)
+            .clamp(0.0, 1.0)
+    }
+}
+
 /// Whether the wallpaper top strip should use Light tokens.
 pub fn light_theme_for_luminance(luminance: f32) -> bool {
     luminance >= LIGHT_THEME_LUMINANCE_THRESHOLD
 }
 
-fn decode_top_luminance(path: &std::path::Path) -> Option<f32> {
+/// Average luminance, saturation and contrast of the top strip of a BGRA bitmap.
+pub fn top_strip_tone(bgra: &[u8], width: u32, height: u32) -> Option<WallpaperTone> {
+    let width = width as usize;
+    let height = height as usize;
+    if width == 0 || height == 0 || bgra.len() < width * height * 4 {
+        return None;
+    }
+    let rows = (height / TOP_STRIP_FRACTION).max(1).min(height);
+    let mut sum_luma = 0.0f64;
+    let mut sum_luma_sq = 0.0f64;
+    let mut sum_sat = 0.0f64;
+    let mut count = 0u64;
+    for row in 0..rows {
+        for col in 0..width {
+            let offset = (row * width + col) * 4;
+            let b = bgra[offset] as f64 / 255.0;
+            let g = bgra[offset + 1] as f64 / 255.0;
+            let r = bgra[offset + 2] as f64 / 255.0;
+            let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            let max_c = r.max(g).max(b);
+            let min_c = r.min(g).min(b);
+            let sat = if max_c > 1e-6 { (max_c - min_c) / max_c } else { 0.0 };
+            sum_luma += luma;
+            sum_luma_sq += luma * luma;
+            sum_sat += sat;
+            count += 1;
+        }
+    }
+    if count == 0 {
+        return None;
+    }
+    let n = count as f64;
+    let mean = sum_luma / n;
+    let variance = (sum_luma_sq / n - mean * mean).max(0.0);
+    Some(WallpaperTone {
+        luminance: mean as f32,
+        saturation: (sum_sat / n) as f32,
+        contrast: variance.sqrt() as f32,
+    })
+}
+
+fn decode_top_tone(path: &std::path::Path) -> Option<WallpaperTone> {
     // SAFETY: COM/WIC calls follow the standard factory pipeline and all
     // buffers outlive their calls.
     unsafe {
@@ -197,7 +266,7 @@ fn decode_top_luminance(path: &std::path::Path) -> Option<f32> {
                 &mut pixels,
             )
             .ok()?;
-        top_strip_luminance(&pixels, SAMPLE_WIDTH, SAMPLE_HEIGHT)
+        top_strip_tone(&pixels, SAMPLE_WIDTH, SAMPLE_HEIGHT)
     }
 }
 
@@ -205,13 +274,18 @@ fn decode_top_luminance(path: &std::path::Path) -> Option<f32> {
 /// Returns `None` when no wallpaper file is available (solid color, slideshow
 /// without a transcoded copy, or decode failure); callers then fall back to
 /// the system light/dark setting.
-pub fn sample_top_wallpaper_luminance() -> Option<f32> {
+pub fn sample_top_wallpaper_tone() -> Option<WallpaperTone> {
     for path in candidate_wallpaper_paths() {
-        if let Some(luma) = decode_top_luminance(&path) {
-            return Some(luma);
+        if let Some(tone) = decode_top_tone(&path) {
+            return Some(tone);
         }
     }
     None
+}
+
+/// Decodes the current wallpaper and returns the top-strip average luminance.
+pub fn sample_top_wallpaper_luminance() -> Option<f32> {
+    sample_top_wallpaper_tone().map(|tone| tone.luminance)
 }
 
 #[cfg(test)]
@@ -258,6 +332,32 @@ mod tests {
         }
         let luma = top_strip_luminance(&pixels, w, h).unwrap();
         assert!(luma > 0.85);
+    }
+
+    #[test]
+    fn tone_reports_high_busyness_for_saturated_or_contrasty_strips() {
+        let (w, h) = (12u32, 12u32);
+        let mut calm = vec![0u8; (w * h * 4) as usize];
+        for px in calm.chunks_exact_mut(4) {
+            px[0] = 220;
+            px[1] = 225;
+            px[2] = 230;
+            px[3] = 255;
+        }
+        let calm_tone = top_strip_tone(&calm, w, h).unwrap();
+        assert!(calm_tone.saturation < 0.1 && calm_tone.contrast < 0.05);
+        let mut busy = vec![0u8; (w * h * 4) as usize];
+        for (index, px) in busy.chunks_exact_mut(4).enumerate() {
+            let bright = index % 2 == 0;
+            px[0] = if bright { 20 } else { 40 };
+            px[1] = if bright { 40 } else { 200 };
+            px[2] = if bright { 240 } else { 40 };
+            px[3] = 255;
+        }
+        let busy_tone = top_strip_tone(&busy, w, h).unwrap();
+        assert!(busy_tone.saturation > 0.6 && busy_tone.contrast > 0.12);
+        assert!(busy_tone.busyness() > 0.7);
+        assert!(calm_tone.busyness() < 0.2);
     }
 
     #[test]

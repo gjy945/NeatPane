@@ -1,15 +1,17 @@
 //! Pixel-accurate layout for the docked full-width Shell Bar.
 //!
 //! Every value is a logical DIP scaled by monitor DPI through `MulDiv`.
-//! Three-zone geometry:
-//! - Left: launcher 24x24, 1x14 divider (8 DIP gaps), pinned apps 24x24
-//!   (6 DIP gap), max 6 icons plus a 22x22 overflow `⋯` button.
+//! Visual grouping follows the left-to-right reading order:
+//! - Left anchor: launcher 24x24 (6 DIP micro-rounded button), 10 DIP gap,
+//!   then one frosted capsule containing up to 6 pinned/running slots 24x24
+//!   (4 DIP gaps, 4 DIP side padding / 2 DIP vertical padding, 28 DIP tall)
+//!   followed by a vector MoreHorizontal overflow button in the same capsule.
 //! - Center: blank by default; optional single-line active window title
 //!   (max 280 DIP) or centered date/time (which hides the right clock).
-//! - Right: hardware telemetry (CPU/MEM/NET by default, 12 DIP gap),
-//!   1x14 divider (10 DIP gaps), system status (tray/volume/network 20x24,
-//!   IME 22x24, 8 DIP gap), 1x14 divider (10 DIP gaps), time 12 DIP + 6 DIP +
-//!   date 11 DIP.
+//! - Right: hardware telemetry grouped into 1-2 micro-rounded capsules
+//!   (CPU/MEM/GPU/BAT together, NET separately), 6 DIP gap, system status
+//!   icons in one capsule (20x24 tray/volume/network, 24x24 IME badge),
+//!   right-aligned clock with a fixed 12 DIP right margin.
 
 use windows::Win32::Foundation::{POINT, RECT};
 use windows::Win32::System::WindowsProgramming::MulDiv;
@@ -86,14 +88,19 @@ pub struct SystemIconLayout {
 pub struct TopBarLayout {
     pub launcher_rect: RECT,
     pub launcher_icon_rect: RECT,
-    pub left_divider_rect: RECT,
+    /// Frosted capsule wrapping the pinned/running app slots and overflow button.
+    pub left_capsule_rect: Option<RECT>,
     pub app_rects: Vec<RECT>,
     pub overflow_rect: Option<RECT>,
     pub center_text_rect: Option<RECT>,
+    /// Subtle pill behind the optional center title/clock.
+    pub center_capsule_rect: Option<RECT>,
     pub cells: Vec<HardwareCellLayout>,
-    pub divider_after_telemetry: Option<RECT>,
+    /// 1-2 micro-rounded telemetry capsules (hardware metrics + network).
+    pub telemetry_capsules: Vec<RECT>,
+    /// Frosted capsule wrapping tray / volume / network / IME.
+    pub system_capsule_rect: Option<RECT>,
     pub system_icons: Vec<SystemIconLayout>,
-    pub divider_after_status: Option<RECT>,
     pub clock_rect: Option<RECT>,
     pub clock_time_rect: RECT,
     pub clock_date_rect: RECT,
@@ -104,24 +111,28 @@ pub struct TopBarLayout {
 const EDGE_PAD_DIP: i32 = 12;
 const LAUNCHER_SIZE_DIP: i32 = 24;
 const LAUNCHER_ICON_DIP: i32 = 16;
-const DIVIDER_W_DIP: i32 = 1;
-const DIVIDER_H_DIP: i32 = 14;
-const LEFT_DIVIDER_GAP_DIP: i32 = 8;
-const RIGHT_DIVIDER_GAP_DIP: i32 = 10;
-const PINNED_GAP_DIP: i32 = 6;
+const LAUNCHER_GAP_DIP: i32 = 10;
+const CAPSULE_PAD_X_DIP: i32 = 4;
+const CAPSULE_PAD_Y_DIP: i32 = 2;
+const PINNED_GAP_DIP: i32 = 4;
 const PINNED_SIZE_DIP: i32 = 24;
 const PINNED_ICON_DIP: i32 = 16;
 const PINNED_MAX_ICONS: usize = 6;
-const OVERFLOW_SIZE_DIP: i32 = 22;
+const OVERFLOW_SIZE_DIP: i32 = 24;
 const CENTER_BREATHING_DIP: i32 = 48;
 const CENTER_MIN_W_DIP: i32 = 120;
 const CENTER_TITLE_MAX_W_DIP: i32 = 280;
 const CENTER_CLOCK_MAX_W_DIP: i32 = 240;
-const TELEMETRY_GAP_DIP: i32 = 12;
+const CENTER_CAPSULE_PAD_X_DIP: i32 = 12;
+const TELEMETRY_CAPSULE_PAD_X_DIP: i32 = 4;
+const TELEMETRY_CELL_GAP_DIP: i32 = 8;
+const TELEMETRY_CAPSULE_GAP_DIP: i32 = 4;
+const TELEMETRY_STATUS_GAP_DIP: i32 = 6;
 const METRIC_LABEL_VALUE_GAP_DIP: i32 = 4;
 const METRIC_HOVER_H_DIP: i32 = 24;
+const CAPSULE_H_DIP: i32 = 28;
 const CPU_LABEL_W_DIP: i32 = 22;
-const CPU_VALUE_W_DIP: i32 = 30;
+const CPU_VALUE_W_DIP: i32 = 32;
 const MEMORY_LABEL_W_DIP: i32 = 26;
 const MEMORY_VALUE_W_DIP: i32 = 46;
 const GPU_LABEL_W_DIP: i32 = 24;
@@ -129,17 +140,18 @@ const GPU_VALUE_W_DIP: i32 = 32;
 const BATTERY_LABEL_W_DIP: i32 = 24;
 const BATTERY_VALUE_W_DIP: i32 = 34;
 const NETWORK_LABEL_W_DIP: i32 = 24;
-const NETWORK_VALUE_W_DIP: i32 = 42;
-const NETWORK_VALUE_GAP_DIP: i32 = 6;
+const NETWORK_VALUE_W_DIP: i32 = 44;
+const NETWORK_VALUE_GAP_DIP: i32 = 4;
 const SYS_ICON_SIZE_DIP: i32 = 20;
-const SYS_IME_W_DIP: i32 = 22;
-const SYS_ICON_GAP_DIP: i32 = 8;
+const SYS_IME_W_DIP: i32 = 24;
+const SYS_ICON_GAP_DIP: i32 = 4;
 const SYS_ICON_H_DIP: i32 = 24;
 const CLOCK_TIME_W_DIP: i32 = 36;
 const CLOCK_TIME_SECONDS_W_DIP: i32 = 60;
-const CLOCK_DATE_W_DIP: i32 = 32;
-const CLOCK_GAP_DIP: i32 = 6;
+const CLOCK_DATE_W_DIP: i32 = 34;
+const CLOCK_GAP_DIP: i32 = 8;
 const CLOCK_HIT_H_DIP: i32 = 24;
+const STATUS_CLOCK_GAP_DIP: i32 = 10;
 
 fn px(value: i32, dpi: u32) -> i32 {
     // SAFETY: pure arithmetic, no pointers.
@@ -194,6 +206,51 @@ fn metric_parts_dip(kind: TopBarCellKind) -> (i32, i32) {
     }
 }
 
+/// Splits telemetry kinds into at most two capsules: hardware metrics
+/// (CPU/MEM/GPU/BAT) and NET, ordered by first appearance.
+fn telemetry_groups(kinds: &[TopBarCellKind]) -> Vec<Vec<TopBarCellKind>> {
+    let mut hardware = Vec::new();
+    let mut network = Vec::new();
+    let mut network_first = false;
+    for (index, kind) in kinds.iter().copied().enumerate() {
+        if kind == TopBarCellKind::Network {
+            if network.is_empty() {
+                network_first = index
+                    < kinds
+                        .iter()
+                        .position(|other| *other != TopBarCellKind::Network)
+                        .unwrap_or(usize::MAX);
+            }
+            network.push(kind);
+        } else {
+            hardware.push(kind);
+        }
+    }
+    let mut groups = Vec::new();
+    if network_first {
+        if !network.is_empty() {
+            groups.push(network);
+        }
+        if !hardware.is_empty() {
+            groups.push(hardware);
+        }
+    } else {
+        if !hardware.is_empty() {
+            groups.push(hardware);
+        }
+        if !network.is_empty() {
+            groups.push(network);
+        }
+    }
+    groups
+}
+
+fn capsule_width_dip(kinds: &[TopBarCellKind]) -> i32 {
+    let inner: i32 = kinds.iter().map(|kind| metric_width_dip(*kind)).sum::<i32>()
+        + TELEMETRY_CELL_GAP_DIP * (kinds.len().saturating_sub(1) as i32);
+    inner + TELEMETRY_CAPSULE_PAD_X_DIP * 2
+}
+
 /// Build the full pixel-spec layout for `bar` at `dpi`.
 ///
 /// `app_count` is the number of app-strip slots (running groups + pinned
@@ -210,10 +267,8 @@ pub fn layout_top_bar(
     let cy = bar.top + (bar.bottom - bar.top) / 2;
     let visible = |name: &str| item_order.iter().any(|item| item == name);
     let edge_pad = px(EDGE_PAD_DIP, dpi);
-    let div_w = px(DIVIDER_W_DIP, dpi);
-    let div_h = px(DIVIDER_H_DIP, dpi);
-    let right_div_gap = px(RIGHT_DIVIDER_GAP_DIP, dpi);
-    let divider_at = |x: i32| rect(x, x + div_w, cy - div_h / 2, cy - div_h / 2 + div_h);
+    let capsule_h = px(CAPSULE_H_DIP, dpi);
+    let capsule_half_h = capsule_h / 2;
 
     // ── Right zone ─────────────────────────────────────────────────────
     let mut cursor_right = bar.right - edge_pad;
@@ -242,17 +297,10 @@ pub fn layout_top_bar(
             cy - clock_h / 2,
             cy - clock_h / 2 + clock_h,
         ));
-        cursor_right = clock_time_rect.left;
+        cursor_right = clock_time_rect.left - px(STATUS_CLOCK_GAP_DIP, dpi);
     }
 
-    let mut divider_after_status = None;
-    if clock_visible {
-        let x = cursor_right - right_div_gap - div_w;
-        divider_after_status = Some(divider_at(x));
-        cursor_right = x - right_div_gap;
-    }
-
-    // System status icons: tray, [volume], network, [IME].
+    // System status icons in one capsule: tray, [volume], network, [IME].
     let mut status_specs = vec![SystemIconKind::Tray];
     if visible("volume") {
         status_specs.push(SystemIconKind::Volume);
@@ -263,71 +311,96 @@ pub fn layout_top_bar(
     }
     let status_gap = px(SYS_ICON_GAP_DIP, dpi);
     let icon_h = px(SYS_ICON_H_DIP, dpi);
-    let mut system_icons = Vec::with_capacity(status_specs.len());
-    for kind in status_specs.iter().rev() {
-        let width = if *kind == SystemIconKind::Ime {
+    let status_pad = px(CAPSULE_PAD_X_DIP, dpi);
+    let icon_width = |kind: SystemIconKind| {
+        if kind == SystemIconKind::Ime {
             px(SYS_IME_W_DIP, dpi)
         } else {
             px(SYS_ICON_SIZE_DIP, dpi)
-        };
-        let item = slot(cursor_right - width, cy, width, icon_h);
-        system_icons.push(SystemIconLayout { kind: *kind, rect: item });
-        cursor_right = item.left - status_gap;
+        }
+    };
+    let status_inner_w: i32 = status_specs.iter().map(|kind| icon_width(*kind)).sum::<i32>()
+        + status_gap * (status_specs.len().saturating_sub(1) as i32);
+    let status_capsule_w = status_inner_w + status_pad * 2;
+    let status_capsule = rect(
+        cursor_right - status_capsule_w,
+        cursor_right,
+        cy - capsule_half_h,
+        cy - capsule_half_h + capsule_h,
+    );
+    let mut cursor = status_capsule.left + status_pad;
+    let mut system_icons = Vec::with_capacity(status_specs.len());
+    for kind in status_specs.iter().copied() {
+        let width = icon_width(kind);
+        let item = slot(cursor, cy, width, icon_h);
+        system_icons.push(SystemIconLayout { kind, rect: item });
+        cursor = item.right + status_gap;
     }
-    system_icons.reverse();
-    let status_left = system_icons
-        .first()
-        .map(|icon| icon.rect.left)
-        .unwrap_or(cursor_right + status_gap);
+    let status_left = status_capsule.left;
 
-    // Hardware telemetry cells.
+    // Hardware telemetry cells in 1-2 micro-rounded capsules.
     let kinds: Vec<TopBarCellKind> = item_order
         .iter()
         .filter_map(|item| TopBarCellKind::from_item(item))
         .collect();
-    let mut divider_after_telemetry = None;
+    let mut capsules = Vec::new();
     let mut cells = Vec::new();
     let mut telemetry_left = status_left;
     if !kinds.is_empty() {
-        let x = status_left - right_div_gap - div_w;
-        divider_after_telemetry = Some(divider_at(x));
-        let telemetry_right = x - right_div_gap;
-        let total_w: i32 = kinds.iter().map(|kind| px0(metric_width_dip(*kind), dpi)).sum::<i32>()
-            + px(TELEMETRY_GAP_DIP, dpi) * (kinds.len().saturating_sub(1) as i32);
+        let groups = telemetry_groups(&kinds);
+        let capsule_gap = px(TELEMETRY_CAPSULE_GAP_DIP, dpi);
+        let total_w: i32 = groups
+            .iter()
+            .map(|group| px0(capsule_width_dip(group), dpi))
+            .sum::<i32>()
+            + capsule_gap * (groups.len().saturating_sub(1) as i32);
+        let telemetry_right = status_left - px(TELEMETRY_STATUS_GAP_DIP, dpi);
         telemetry_left = telemetry_right - total_w;
         let label_gap = px(METRIC_LABEL_VALUE_GAP_DIP, dpi);
+        let pad_x = px(TELEMETRY_CAPSULE_PAD_X_DIP, dpi);
+        let cell_gap = px(TELEMETRY_CELL_GAP_DIP, dpi);
         let cell_h = px(METRIC_HOVER_H_DIP, dpi);
-        let mut cursor = telemetry_left;
-        for kind in &kinds {
-            let w = px0(metric_width_dip(*kind), dpi);
-            let cell = rect(cursor, cursor + w, cy - cell_h / 2, cy - cell_h / 2 + cell_h);
-            let (label_w_dip, value_w_dip) = metric_parts_dip(*kind);
-            let label_w = px0(label_w_dip, dpi);
-            let value_w = px0(value_w_dip, dpi);
-            let label_rect = rect(cell.left, cell.left + label_w, cell.top, cell.bottom);
-            let value_left = label_rect.right + label_gap;
-            let value_rect = rect(value_left, value_left + value_w, cell.top, cell.bottom);
-            let value_rect2 = if *kind == TopBarCellKind::Network {
-                let second_left = value_rect.right + px(NETWORK_VALUE_GAP_DIP, dpi);
-                rect(second_left, second_left + value_w, cell.top, cell.bottom)
-            } else {
-                RECT::default()
-            };
-            cells.push(HardwareCellLayout {
-                kind: *kind,
-                rect: cell,
-                label_rect,
-                value_rect,
-                value_rect2,
-            });
-            cursor = cell.right + px(TELEMETRY_GAP_DIP, dpi);
+        let mut capsule_cursor = telemetry_left;
+        for group in &groups {
+            let capsule_w = px0(capsule_width_dip(group), dpi);
+            let capsule = rect(
+                capsule_cursor,
+                capsule_cursor + capsule_w,
+                cy - capsule_half_h,
+                cy - capsule_half_h + capsule_h,
+            );
+            let mut cell_cursor = capsule.left + pad_x;
+            for kind in group {
+                let w = px0(metric_width_dip(*kind), dpi);
+                let cell = rect(
+                    cell_cursor,
+                    cell_cursor + w,
+                    cy - cell_h / 2,
+                    cy - cell_h / 2 + cell_h,
+                );
+                let (label_w_dip, value_w_dip) = metric_parts_dip(*kind);
+                let label_w = px0(label_w_dip, dpi);
+                let value_w = px0(value_w_dip, dpi);
+                let value_left = cell.left + label_w + label_gap;
+                cells.push(HardwareCellLayout {
+                    kind: *kind,
+                    rect: cell,
+                    label_rect: rect(cell.left, cell.left + label_w, cell.top, cell.bottom),
+                    value_rect: rect(value_left, value_left + value_w, cell.top, cell.bottom),
+                    value_rect2: if *kind == TopBarCellKind::Network {
+                        let second_left = value_left + value_w + px(NETWORK_VALUE_GAP_DIP, dpi);
+                        rect(second_left, second_left + value_w, cell.top, cell.bottom)
+                    } else {
+                        RECT::default()
+                    },
+                });
+                cell_cursor = cell.right + cell_gap;
+            }
+            capsules.push(capsule);
+            capsule_cursor += capsule_w + capsule_gap;
         }
     }
-    let right_zone_left = if !cells.is_empty() {
-        telemetry_left
-    } else {
-        status_left
-    };
+    let right_zone_left = telemetry_left;
 
     // ── Left zone ──────────────────────────────────────────────────────
     let launcher_size = px(LAUNCHER_SIZE_DIP, dpi);
@@ -339,31 +412,54 @@ pub fn layout_top_bar(
         icon_size,
         icon_size,
     );
-    let left_divider_rect = divider_at(launcher_rect.right + px(LEFT_DIVIDER_GAP_DIP, dpi));
-    let mut cursor = left_divider_rect.right + px(LEFT_DIVIDER_GAP_DIP, dpi);
+    let capsule_left = launcher_rect.right + px(LAUNCHER_GAP_DIP, dpi);
     let app_size = px(PINNED_SIZE_DIP, dpi);
     let app_gap = px(PINNED_GAP_DIP, dpi);
+    let overflow_size = px(OVERFLOW_SIZE_DIP, dpi);
+    let capsule_pad_x = px(CAPSULE_PAD_X_DIP, dpi);
     let left_limit = right_zone_left - edge_pad;
+
+    let mut left_capsule_rect = None;
     let mut app_rects = Vec::new();
     let mut overflow_rect = None;
     if show_apps && app_count > 0 {
-        let icons_to_show = app_count.min(PINNED_MAX_ICONS);
-        for _ in 0..icons_to_show {
-            if cursor + app_size > left_limit {
-                break;
+        let has_overflow = app_count > PINNED_MAX_ICONS;
+        let mut icons_to_show = app_count.min(PINNED_MAX_ICONS);
+        let fits = |count: usize| -> i32 {
+            let mut w = capsule_pad_x * 2;
+            if count > 0 {
+                w += app_size * count as i32 + app_gap * (count as i32 - 1);
             }
-            app_rects.push(slot(cursor, cy, app_size, app_size));
-            cursor += app_size + app_gap;
+            if has_overflow {
+                w += if count > 0 { app_gap } else { 0 } + overflow_size;
+            }
+            w
+        };
+        while icons_to_show > 0 && capsule_left + fits(icons_to_show) > left_limit {
+            icons_to_show -= 1;
         }
-        let overflow_size = px(OVERFLOW_SIZE_DIP, dpi);
-        if app_count > PINNED_MAX_ICONS && cursor + overflow_size <= left_limit {
-            overflow_rect = Some(slot(cursor, cy, overflow_size, overflow_size));
+        if icons_to_show > 0 {
+            let width = fits(icons_to_show);
+            let capsule = rect(
+                capsule_left,
+                capsule_left + width,
+                cy - capsule_half_h,
+                cy - capsule_half_h + capsule_h,
+            );
+            let mut app_cursor = capsule.left + capsule_pad_x;
+            for _ in 0..icons_to_show {
+                app_rects.push(slot(app_cursor, cy, app_size, app_size));
+                app_cursor += app_size + app_gap;
+            }
+            if has_overflow {
+                overflow_rect = Some(slot(app_cursor, cy, overflow_size, overflow_size));
+            }
+            left_capsule_rect = Some(capsule);
         }
     }
-    let left_zone_right = overflow_rect
-        .map(|rect| rect.right)
-        .or_else(|| app_rects.last().map(|rect| rect.right))
-        .unwrap_or(left_divider_rect.right);
+    let left_zone_right = left_capsule_rect
+        .map(|capsule| capsule.right)
+        .unwrap_or(launcher_rect.right);
 
     // ── Center zone ────────────────────────────────────────────────────
     let center_left = left_zone_right + px(CENTER_BREATHING_DIP, dpi);
@@ -385,6 +481,15 @@ pub fn layout_top_bar(
         let mid = center_left + center_available / 2;
         Some(rect(mid - w / 2, mid - w / 2 + w, bar.top, bar.bottom))
     };
+    let center_capsule_rect = center_text_rect.map(|text_rect| {
+        let pad = px(CENTER_CAPSULE_PAD_X_DIP, dpi);
+        rect(
+            text_rect.left + pad,
+            text_rect.right - pad,
+            cy - capsule_half_h,
+            cy - capsule_half_h + capsule_h,
+        )
+    });
 
     let mut interactive_rects = Vec::new();
     interactive_rects.push(launcher_rect);
@@ -401,14 +506,15 @@ pub fn layout_top_bar(
     TopBarLayout {
         launcher_rect,
         launcher_icon_rect,
-        left_divider_rect,
+        left_capsule_rect,
         app_rects,
         overflow_rect,
         center_text_rect,
+        center_capsule_rect,
         cells,
-        divider_after_telemetry,
+        telemetry_capsules: capsules,
+        system_capsule_rect: Some(status_capsule),
         system_icons,
-        divider_after_status,
         clock_rect,
         clock_time_rect,
         clock_date_rect,
@@ -433,7 +539,7 @@ mod tests {
     use super::*;
 
     fn order(items: &[&str]) -> Vec<String> {
-        items.iter().map(|item| (*item).to_owned()).collect()
+        items.iter().map(|item| (*item).to_string()).collect()
     }
 
     fn bar(width: i32, dpi: u32) -> RECT {
@@ -450,53 +556,79 @@ mod tests {
     }
 
     #[test]
-    fn geometry_matches_pixel_spec_at_100_percent() {
-        let layout = layout_top_bar(bar(1920, 96), 96, &default_order(), true, 2, TopBarCenterKind::None, false);
+    fn geometry_matches_left_to_right_spec_at_100_percent() {
+        let layout = layout_top_bar(
+            bar(1920, 96),
+            96,
+            &default_order(),
+            true,
+            2,
+            TopBarCenterKind::None,
+            false,
+        );
+        // Left anchor is an independent 24x24 button with a 10 DIP gap.
         assert_eq!(layout.launcher_rect.left, 12);
         assert_eq!(layout.launcher_rect.right - layout.launcher_rect.left, 24);
         assert_eq!(layout.launcher_rect.top, 6);
         assert_eq!(layout.launcher_rect.bottom, 30);
         assert_eq!(layout.launcher_icon_rect.right - layout.launcher_icon_rect.left, 16);
-        assert_eq!(layout.left_divider_rect.left - layout.launcher_rect.right, 8);
-        assert_eq!(layout.left_divider_rect.right - layout.left_divider_rect.left, 1);
-        assert_eq!(layout.left_divider_rect.bottom - layout.left_divider_rect.top, 14);
+        let capsule = layout.left_capsule_rect.unwrap();
+        assert_eq!(capsule.left - layout.launcher_rect.right, 10);
+        assert_eq!(capsule.bottom - capsule.top, 28);
         assert_eq!(layout.app_rects.len(), 2);
-        assert_eq!(layout.app_rects[0].left - layout.left_divider_rect.right, 8);
+        assert_eq!(layout.app_rects[0].left - capsule.left, 4);
         assert_eq!(layout.app_rects[0].right - layout.app_rects[0].left, 24);
-        assert_eq!(layout.app_rects[1].left - layout.app_rects[0].right, 6);
+        assert_eq!(layout.app_rects[1].left - layout.app_rects[0].right, 4);
+        assert_eq!(capsule.right - layout.app_rects[1].right, 4);
+        // Telemetry is grouped into hardware + NET capsules.
         assert_eq!(layout.cells.len(), 3);
+        assert_eq!(layout.telemetry_capsules.len(), 2);
         for pair in layout.cells.windows(2) {
-            assert_eq!(pair[1].rect.left - pair[0].rect.right, 12);
+            if layout.telemetry_capsules.iter().any(|cap| {
+                cap.left <= pair[0].rect.left
+                    && cap.right >= pair[1].rect.right
+                    && !(cap.left == pair[0].rect.left)
+            }) {
+                assert_eq!(pair[1].rect.left - pair[0].rect.right, 8);
+            }
         }
+        let net_capsule = layout.telemetry_capsules[1];
+        assert_eq!(net_capsule.right - net_capsule.left, 4 + 24 + 4 + 44 + 4 + 44 + 4);
+        // Status icons live in one capsule with tight 4 DIP gaps.
         assert_eq!(layout.system_icons.len(), 4);
+        let status_capsule = layout.system_capsule_rect.unwrap();
+        assert_eq!(status_capsule.bottom - status_capsule.top, 28);
+        assert_eq!(layout.system_icons[0].rect.left - status_capsule.left, 4);
         for pair in layout.system_icons.windows(2) {
-            assert_eq!(pair[1].rect.left - pair[0].rect.right, 8);
+            assert_eq!(pair[1].rect.left - pair[0].rect.right, 4);
         }
+        assert_eq!(status_capsule.right - layout.system_icons[3].rect.right, 4);
         assert_eq!(layout.system_icons[0].rect.right - layout.system_icons[0].rect.left, 20);
-        assert_eq!(layout.system_icons[0].rect.bottom - layout.system_icons[0].rect.top, 24);
-        assert_eq!(layout.system_icons[3].rect.right - layout.system_icons[3].rect.left, 22);
-        assert_eq!(layout.system_icons[3].rect.bottom - layout.system_icons[3].rect.top, 24);
+        assert_eq!(layout.system_icons[3].rect.right - layout.system_icons[3].rect.left, 24);
         let clock = layout.clock_rect.unwrap();
         assert_eq!(clock.right, 1920 - 12);
-        assert_eq!(clock.bottom - clock.top, 24);
-        assert_eq!(layout.clock_date_rect.right - layout.clock_date_rect.left, 32);
+        assert_eq!(layout.clock_date_rect.right - layout.clock_date_rect.left, 34);
         assert_eq!(layout.clock_time_rect.right - layout.clock_time_rect.left, 36);
-        assert_eq!(layout.clock_date_rect.left - layout.clock_time_rect.right, 6);
-        // Default center zone is completely blank.
+        assert_eq!(layout.clock_date_rect.left - layout.clock_time_rect.right, 8);
+        assert_eq!(layout.clock_time_rect.left - status_capsule.right, 10);
         assert!(layout.center_text_rect.is_none());
     }
 
     #[test]
     fn segments_never_overlap_at_100_and_125_percent() {
         for dpi in [96, 120] {
-            let layout = layout_top_bar(bar(1920, dpi), dpi, &default_order(), true, 9, TopBarCenterKind::ActiveWindow, false);
+            let layout = layout_top_bar(
+                bar(1920, dpi),
+                dpi,
+                &default_order(),
+                true,
+                9,
+                TopBarCenterKind::ActiveWindow,
+                false,
+            );
             let center = layout.center_text_rect.unwrap();
             let center_pad = px(CENTER_BREATHING_DIP, dpi);
-            let left_right = layout
-                .overflow_rect
-                .map(|r| r.right)
-                .or_else(|| layout.app_rects.last().map(|r| r.right))
-                .unwrap();
+            let left_right = layout.left_capsule_rect.unwrap().right;
             assert!(center.left >= left_right + center_pad);
             let first_right = layout
                 .cells
@@ -504,66 +636,115 @@ mod tests {
                 .map(|c| c.rect.left)
                 .unwrap_or_else(|| layout.system_icons[0].rect.left);
             assert!(center.right <= first_right - center_pad);
-            let mut prev = layout.left_divider_rect.right;
+            let capsule = layout.left_capsule_rect.unwrap();
+            let mut prev = capsule.left;
             for rect in &layout.app_rects {
                 assert!(rect.left >= prev);
+                assert!(rect.right <= capsule.right);
                 prev = rect.right;
             }
             if let Some(overflow) = layout.overflow_rect {
                 assert!(overflow.left >= prev);
+                assert!(overflow.right <= capsule.right);
             }
             for pair in layout.cells.windows(2) {
                 assert!(pair[0].rect.right <= pair[1].rect.left);
             }
+            for pair in layout.telemetry_capsules.windows(2) {
+                assert!(pair[0].right <= pair[1].left);
+            }
             for pair in layout.system_icons.windows(2) {
                 assert!(pair[0].rect.right <= pair[1].rect.left);
             }
-            assert!(layout.system_icons.last().unwrap().rect.right <= layout.clock_time_rect.left);
+            let status_capsule = layout.system_capsule_rect.unwrap();
+            assert!(status_capsule.right <= layout.clock_time_rect.left);
+            assert!(layout.telemetry_capsules.last().unwrap().right < status_capsule.left);
         }
     }
 
     #[test]
-    fn overflow_replaces_seventh_icon_and_never_overlaps() {
-        let layout = layout_top_bar(bar(1920, 96), 96, &default_order(), true, 8, TopBarCenterKind::ActiveWindow, false);
+    fn overflow_sits_inside_the_capsule_after_six_icons() {
+        let layout = layout_top_bar(
+            bar(1920, 96),
+            96,
+            &default_order(),
+            true,
+            8,
+            TopBarCenterKind::ActiveWindow,
+            false,
+        );
         assert_eq!(layout.app_rects.len(), 6);
         let overflow = layout.overflow_rect.unwrap();
-        assert_eq!(overflow.right - overflow.left, 22);
-        assert!(overflow.left > layout.app_rects.last().unwrap().right);
-        let no_overflow = layout_top_bar(bar(1920, 96), 96, &default_order(), true, 6, TopBarCenterKind::None, false);
+        let capsule = layout.left_capsule_rect.unwrap();
+        assert_eq!(overflow.right - overflow.left, 24);
+        assert_eq!(overflow.left - layout.app_rects.last().unwrap().right, 4);
+        assert_eq!(capsule.right - overflow.right, 4);
+        let no_overflow = layout_top_bar(
+            bar(1920, 96),
+            96,
+            &default_order(),
+            true,
+            6,
+            TopBarCenterKind::None,
+            false,
+        );
         assert_eq!(no_overflow.app_rects.len(), 6);
         assert!(no_overflow.overflow_rect.is_none());
     }
 
     #[test]
     fn center_clock_hides_right_clock_and_seconds_widen_time() {
-        let clock_center = layout_top_bar(bar(1920, 96), 96, &default_order(), true, 2, TopBarCenterKind::Clock, false);
+        let clock_center = layout_top_bar(
+            bar(1920, 96),
+            96,
+            &default_order(),
+            true,
+            2,
+            TopBarCenterKind::Clock,
+            false,
+        );
         assert!(clock_center.center_text_rect.is_some());
+        assert!(clock_center.center_capsule_rect.is_some());
         assert!(clock_center.clock_rect.is_none());
-        assert!(clock_center.divider_after_status.is_none());
-        let with_seconds = layout_top_bar(bar(1920, 96), 96, &default_order(), true, 2, TopBarCenterKind::None, true);
-        assert_eq!(with_seconds.clock_time_rect.right - with_seconds.clock_time_rect.left, 60);
-        let title = layout_top_bar(bar(1920, 96), 96, &default_order(), true, 2, TopBarCenterKind::ActiveWindow, false);
+        let with_seconds = layout_top_bar(
+            bar(1920, 96),
+            96,
+            &default_order(),
+            true,
+            2,
+            TopBarCenterKind::None,
+            true,
+        );
+        assert_eq!(
+            with_seconds.clock_time_rect.right - with_seconds.clock_time_rect.left,
+            60
+        );
+        let title = layout_top_bar(
+            bar(1920, 96),
+            96,
+            &default_order(),
+            true,
+            2,
+            TopBarCenterKind::ActiveWindow,
+            false,
+        );
         let title_rect = title.center_text_rect.unwrap();
         assert!(title_rect.right - title_rect.left <= 280);
     }
 
     #[test]
-    fn dividers_sit_between_groups() {
-        let layout = layout_top_bar(bar(1920, 96), 96, &default_order(), true, 2, TopBarCenterKind::None, false);
-        let div1 = layout.divider_after_telemetry.unwrap();
-        assert_eq!(div1.right - div1.left, 1);
-        assert_eq!(div1.bottom - div1.top, 14);
-        assert_eq!(layout.cells.last().unwrap().rect.right + 10, div1.left);
-        assert_eq!(div1.right + 10, layout.system_icons[0].rect.left);
-        let div2 = layout.divider_after_status.unwrap();
-        assert_eq!(layout.system_icons.last().unwrap().rect.right + 10, div2.left);
-        assert_eq!(div2.right + 10, layout.clock_time_rect.left);
-    }
-
-    #[test]
     fn hardware_group_defaults_to_cpu_mem_net_and_allows_gpu_battery() {
-        let default_layout = layout_top_bar(bar(1920, 96), 96, &default_order(), false, 0, TopBarCenterKind::None, false);
+        let default_layout = layout_top_bar(
+            bar(1920, 96),
+            96,
+            &default_order(),
+            false,
+            0,
+            TopBarCenterKind::None,
+            false,
+        );
         assert_eq!(default_layout.cells.len(), 3);
+        assert_eq!(default_layout.telemetry_capsules.len(), 2);
         assert!(default_layout.cells.iter().all(|cell| matches!(
             cell.kind,
             TopBarCellKind::Cpu | TopBarCellKind::Memory | TopBarCellKind::Network
@@ -571,13 +752,30 @@ mod tests {
         let all = order(&[
             "cpu", "memory", "gpu", "network", "battery", "volume", "ime", "clock",
         ]);
-        let all_layout = layout_top_bar(bar(1920, 96), 96, &all, false, 0, TopBarCenterKind::None, false);
+        let all_layout = layout_top_bar(
+            bar(1920, 96),
+            96,
+            &all,
+            false,
+            0,
+            TopBarCenterKind::None,
+            false,
+        );
         assert_eq!(all_layout.cells.len(), 5);
+        assert_eq!(all_layout.telemetry_capsules.len(), 2);
     }
 
     #[test]
     fn narrow_bar_drops_center_and_keeps_right_groups() {
-        let layout = layout_top_bar(bar(560, 96), 96, &default_order(), true, 2, TopBarCenterKind::ActiveWindow, false);
+        let layout = layout_top_bar(
+            bar(560, 96),
+            96,
+            &default_order(),
+            true,
+            2,
+            TopBarCenterKind::ActiveWindow,
+            false,
+        );
         assert!(layout.center_text_rect.is_none());
         assert!(layout.app_rects.len() <= PINNED_MAX_ICONS);
         assert_eq!(layout.cells.len(), 3);
@@ -586,15 +784,19 @@ mod tests {
 
     #[test]
     fn interactive_rects_cover_all_controls() {
-        let layout = layout_top_bar(bar(1920, 96), 96, &default_order(), true, 7, TopBarCenterKind::None, false);
+        let layout = layout_top_bar(
+            bar(1920, 96),
+            96,
+            &default_order(),
+            true,
+            7,
+            TopBarCenterKind::None,
+            false,
+        );
         assert!(is_interactive_point(&layout, POINT { x: 12, y: 18 }));
         assert!(is_interactive_point(&layout, POINT { x: 60, y: 18 }));
-        // The left divider and the center breathing space are click-through.
-        assert!(!is_interactive_point(&layout, POINT { x: 44, y: 18 }));
-        assert!(!is_interactive_point(
-            &layout,
-            POINT { x: 900, y: 18 }
-        ));
+        // The central breathing space and capsule padding stay click-through.
+        assert!(!is_interactive_point(&layout, POINT { x: 900, y: 18 }));
         let clock = layout.clock_rect.unwrap();
         assert!(is_interactive_point(
             &layout,

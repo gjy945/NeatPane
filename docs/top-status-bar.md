@@ -825,3 +825,30 @@ crates/np-app/src/
 - **启动器 v2（`top_bar/launcher.rs` + `app_top_bar.rs`）**：固定宽 560 DIP、最大高 440 DIP、内边距 12 DIP；搜索框 38 DIP（搜索图标 + 清空按钮）；结果行 44 DIP、图标 20 DIP、主标题 + 弱化路径尾部省略；底部快捷键提示仅在键盘导航后显示。索引开始菜单快捷方式（解析目标并过滤 `debug`/`temp`/卸载残留/缺失目标）、运行中应用与常用命令，按匹配分 + 启动频次排序；`↑↓/PgUp/PgDn/Enter` 启动、`Ctrl+Enter` 以管理员运行；右键菜单提供 `打开 / 以管理员运行 / 打开文件所在位置 / 固定到顶栏 / 复制路径`。启动频次与最近项目持久化到 `data/NeatPane.launcher.json`。
 - **托盘网格 v2（`top_bar/tray.rs` + `app_top_bar.rs`）**：4 列、单格 88×72 DIP、图标 24 DIP、间距 6 DIP、内边距 12 DIP；过滤空标题、占位文本（如“没有正在…”），按 UIA `RuntimeId`（`icon_uid`）与宿主路径/名称严格去重；悬停使用原生 `tooltips_class32` 显示完整名称；左键/双击通过 UIA `Invoke` 触发，右键格子或空白区域弹出菜单（`打开 / 刷新托盘 / 托盘设置 / 弹层深色磨砂`）。
 - **托盘右键限制**：Win11 托盘溢出岛仅通过 UIA 暴露 `Invoke`（探针验证无 `BoundingRectangle`、无宿主窗口句柄、无右键 Pattern），无法把原始右键/双击消息精确转发给宿主窗口；当前以“打开（Invoke）+ 弹层菜单 + 刷新托盘/托盘设置”作为平台可行范围内的闭环实现。
+
+## 12. 左起逐段视觉重构（v5 落地说明）
+
+> 本项目顶栏为原生 DirectComposition + Direct2D 渲染，没有 CSS；下表给出与 CSS 变量等价的布局/材质 Token。
+
+| CSS 等价变量 | 原生位置 | Light | Dark |
+|---|---|---|---|
+| `--bar-surface` | `theme.rs` `surface_rgba` | `rgba(244,247,251,0.58)` | `rgba(18,22,30,0.68)` |
+| `--bar-divider` | `divider_rgba` | `rgba(15,23,42,0.09)` | `rgba(255,255,255,0.09)` |
+| `--capsule-bg` | `capsule_rgba` | `rgba(255,255,255,0.34)` | `rgba(255,255,255,0.075)` |
+| `--capsule-border` | `capsule_border_rgba` | `rgba(15,23,42,0.065)` | `rgba(255,255,255,0.085)` |
+| `--badge-bg` / `--badge-border` | `badge_rgba` / `badge_border_rgba` | `rgba(255,255,255,0.46)` / `0.08` | `rgba(255,255,255,0.11)` / `0.12` |
+| `--scrim` | `scrim_rgba` | `rgba(255,255,255,0.10)` | `rgba(0,0,0,0.14)` |
+| `--fallback-surface` | `fallback_surface_rgba` | `rgba(244,247,251,0.90)` | `rgba(18,22,30,0.90)` |
+| `--capsule-radius` / `--capsule-height` | `layout.rs` | `9 DIP` / `28 DIP` | 同左 |
+| `--anchor-size` / `--anchor-radius` | `layout.rs` | `24 DIP` / `6 DIP` | 同左 |
+| `--left-gap` | `LAUNCHER_GAP_DIP` | `10 DIP` | 同左 |
+| `--capsule-pad-x` / `--capsule-pad-y` | `CAPSULE_PAD_X/Y_DIP` | `4 DIP` / `2 DIP` | 同左 |
+
+- **第 1 段 最左锚点**：启动器为独立 `24×24` 微圆角（6 DIP）按钮，仅绘制低饱和单色线框四格 glyph，悬停使用极淡 `hover_tint` 胶囊底色。
+- **第 2 段 高频启动区**：常驻/运行中应用装入统一 28 DIP 高毛玻璃胶囊（左右内边距 4、应用间距 4、最多 6 个）；应用图标统一 16 DIP 并做 4 DIP 圆角遮罩 + 20 DIP 圆角底板，避免彩标大小不一。
+- **第 3 段 溢出按钮**：去掉文本 `⋯`，改为三圆点矢量 `MoreHorizontal` 图标，位于同一胶囊末尾，与最后一个应用间距 4 DIP。
+- **第 4 段 中段留白**：默认完全通透；仅在开启活动窗口标题/居中时钟时显示极淡胶囊底。
+- **第 5 段 性能监控**：硬件指标（CPU/MEM/GPU/BAT）和 NET 拆为 1–2 个 28 DIP 高微圆角分段胶囊（内间距 8，段间距 4）；标签弱化为 muted `0.74`，数值使用固定宽度槽位的主色文本，NET 上下行间距收紧为 4 DIP。
+- **第 6 段 系统状态与时间**：托盘/音量/网络/IME 装入同一状态胶囊（间距 4）；系统 glyph 统一 0.80 透明度；IME 绘制为小徽章（圆角 5、1 px 边框）；时间/日期保持固定 12 DIP 右边距与 8 DIP 间距，右对齐。
+- **壁纸兜底**：`wallpaper.rs` 新增 `WallpaperTone`（亮度/饱和度/对比度），`busyness()` 驱动顶栏底色不透明度提升与极淡 scrim；每 20 s 或主题刷新时重采样。
+- **低配降级（关闭模糊/backdrop 不可用）**：改用 `fallback_surface_rgba`（约 0.90 不透明），胶囊底色 +0.20、描边 +0.08，使分组仍然清晰干净。

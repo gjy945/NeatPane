@@ -3,14 +3,16 @@
 //! Owns the AppBar registration, full-width composition surface, rendering,
 //! hit testing, fullscreen avoidance, emergency hotkey and cleanup.
 
+use std::mem::ManuallyDrop;
 use std::time::Instant;
 
 use windows::core::{Interface, PCWSTR};
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
 use windows::Win32::Graphics::Direct2D::{
-    ID2D1Bitmap, ID2D1RenderTarget, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_UNIT_MODE_PIXELS,
+    ID2D1Bitmap, ID2D1Geometry, ID2D1Layer, ID2D1RenderTarget, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_LAYER_OPTIONS1, D2D1_LAYER_PARAMETERS1,
+    D2D1_ROUNDED_RECT, D2D1_UNIT_MODE_PIXELS,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
@@ -85,10 +87,9 @@ use crate::top_bar::pinned::PinnedApp;
 use crate::top_bar::backdrop::apply_material_attributes;
 use crate::top_bar::settings::{
     TopBarProviders, TASKBAR_MODE_RESERVE, TASKBAR_MODE_RESTORE, TASKBAR_MODE_TAKEOVER,
-    THEME_AUTO,
 };
 use crate::top_bar::theme::resolve_theme;
-use crate::top_bar::wallpaper::{light_theme_for_luminance, sample_top_wallpaper_luminance};
+use crate::top_bar::wallpaper::{light_theme_for_luminance, sample_top_wallpaper_tone};
 use crate::top_bar::{
     color, notify_callback, TopBar, TopBarCalendarFormats, TopBarTextFormats,
 };
@@ -4297,18 +4298,17 @@ impl DesktopApp {
 
     fn top_bar_refresh_theme(&mut self, force_wallpaper_probe: bool) -> bool {
         let mode = self.top_bar.settings.theme.clone();
-        if mode == THEME_AUTO || mode == "followPersonalization" {
-            let stale = self
-                .top_bar
-                .last_wallpaper_probe
-                .map(|probe| probe.elapsed().as_secs() >= 20)
-                .unwrap_or(true);
-            if force_wallpaper_probe || stale {
-                self.top_bar.last_wallpaper_probe = Some(Instant::now());
-                let luma = sample_top_wallpaper_luminance();
-                self.top_bar.wallpaper_luma = luma;
-                self.top_bar.wallpaper_light = luma.map(light_theme_for_luminance);
-            }
+        let stale = self
+            .top_bar
+            .last_wallpaper_probe
+            .map(|probe| probe.elapsed().as_secs() >= 20)
+            .unwrap_or(true);
+        if force_wallpaper_probe || stale {
+            self.top_bar.last_wallpaper_probe = Some(Instant::now());
+            let tone = sample_top_wallpaper_tone();
+            self.top_bar.wallpaper_luma = tone.map(|tone| tone.luminance);
+            self.top_bar.wallpaper_busy = tone.map(|tone| tone.busyness()).unwrap_or(0.0);
+            self.top_bar.wallpaper_light = self.top_bar.wallpaper_luma.map(light_theme_for_luminance);
         }
         let follow_light = self.is_light_content_theme();
         let system_light = crate::app::app_context_commands::is_windows_app_light_theme_enabled();
@@ -4734,6 +4734,83 @@ impl DesktopApp {
         true
     }
 
+    fn draw_top_bar_rounded_bitmap(
+        &self,
+        target: &ID2D1RenderTarget,
+        bitmap: &ID2D1Bitmap,
+        dest: D2D_RECT_F,
+        radius: f32,
+        opacity: f32,
+    ) {
+        let Some(factory) = self.d2d_factory.as_ref() else {
+            // SAFETY: bitmap belongs to the active D2D device context.
+            let _ = unsafe {
+                target.DrawBitmap(
+                    bitmap,
+                    Some(&dest),
+                    opacity,
+                    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                    None,
+                )
+            };
+            return;
+        };
+        let rounded = D2D1_ROUNDED_RECT {
+            rect: dest,
+            radiusX: radius,
+            radiusY: radius,
+        };
+        // SAFETY: plain factory geometry creation.
+        let Ok(geometry) = (unsafe { factory.CreateRoundedRectangleGeometry(&rounded) }) else {
+            // SAFETY: bitmap belongs to the active D2D device context.
+            let _ = unsafe {
+                target.DrawBitmap(
+                    bitmap,
+                    Some(&dest),
+                    opacity,
+                    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                    None,
+                )
+            };
+            return;
+        };
+        let parameters = D2D1_LAYER_PARAMETERS1 {
+            contentBounds: dest,
+            geometricMask: ManuallyDrop::new(geometry.cast::<ID2D1Geometry>().ok()),
+            maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+            maskTransform: Matrix3x2::identity(),
+            opacity: 1.0,
+            layerOptions: D2D1_LAYER_OPTIONS1::default(),
+            ..Default::default()
+        };
+        let Ok(context) = target.cast::<windows::Win32::Graphics::Direct2D::ID2D1DeviceContext>() else {
+            // SAFETY: bitmap belongs to the active D2D device context.
+            let _ = unsafe {
+                target.DrawBitmap(
+                    bitmap,
+                    Some(&dest),
+                    opacity,
+                    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                    None,
+                )
+            };
+            return;
+        };
+        // SAFETY: the layer parameters reference `geometry`, which outlives
+        // the paired PushLayer/PopLayer calls.
+        unsafe {
+            context.PushLayer(&parameters, None::<&ID2D1Layer>);
+            let _ = target.DrawBitmap(
+                bitmap,
+                Some(&dest),
+                opacity,
+                D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                None,
+            );
+            context.PopLayer();
+        }
+    }
+
     fn draw_top_bar_content(&self, target: &ID2D1RenderTarget) {
         let tokens = self.top_bar.tokens;
         let dpi = self.top_bar.dpi;
@@ -4744,27 +4821,41 @@ impl DesktopApp {
             b: 0.0,
             a: 0.0,
         };
+        let layout = self.top_bar_layout();
+        let Some(formats) = self.top_bar.formats.as_ref() else {
+            return;
+        };
+        let backdrop_available = self.top_bar.backdrop.is_available();
+        let busy = self.top_bar.wallpaper_busy.clamp(0.0, 1.0);
 
-        // Full-width square tint (zero radius) over the composition blur.
-        let mut surface = tokens.surface_rgba;
-        if !self.top_bar.backdrop.is_available() {
-            let boost = if tokens.light { 0.24 } else { 0.18 };
-            surface[3] = (surface[3] + boost).min(0.96);
+        // Full-width frosted tint over the composition blur. Busy or very
+        // bright wallpaper areas raise local opacity and receive a faint scrim
+        // so icons and text never fight the background. When blur is
+        // unavailable, fall back to a clean near-opaque surface while keeping
+        // capsules/borders defined.
+        let mut surface = if backdrop_available {
+            tokens.surface_rgba
+        } else {
+            tokens.fallback_surface_rgba
+        };
+        if backdrop_available && busy > 0.01 {
+            surface[3] = (surface[3] + 0.16 * busy).min(0.84);
         }
         self.draw_d2d_filled_rectangle(target, bar, color(surface, 1.0), transparent);
-        // 1 px bottom divider flush with the bar's bottom edge.
+        if backdrop_available && busy > 0.01 {
+            let mut scrim = tokens.scrim_rgba;
+            scrim[3] *= 0.35 + 0.65 * busy;
+            self.draw_d2d_filled_rectangle(target, bar, color(scrim, 1.0), transparent);
+        }
+        // 1 px bottom hairline flush with the bar's bottom edge.
         let divider = RECT {
             left: bar.left,
             top: (bar.bottom - 1).max(bar.top),
             right: bar.right,
             bottom: bar.bottom,
         };
-        self.draw_d2d_filled_rectangle(target, divider, color(tokens.vertical_divider_rgba, 1.0), transparent);
+        self.draw_d2d_filled_rectangle(target, divider, color(tokens.divider_rgba, 1.0), transparent);
 
-        let layout = self.top_bar_layout();
-        let Some(formats) = self.top_bar.formats.as_ref() else {
-            return;
-        };
         let snapshot = self
             .top_bar
             .hub
@@ -4775,21 +4866,21 @@ impl DesktopApp {
         let cpu_text = snapshot
             .cpu
             .map(|sample| format_percent(sample.usage_percent))
-            .unwrap_or_else(|| PLACEHOLDER.to_owned());
+            .unwrap_or_else(|| PLACEHOLDER.to_string());
         let memory_text = snapshot
             .memory
             .map(|sample| format_memory_compact_bytes(sample.used_bytes))
-            .unwrap_or_else(|| PLACEHOLDER.to_owned());
+            .unwrap_or_else(|| PLACEHOLDER.to_string());
         let gpu_text = snapshot
             .gpu
             .map(|sample| format_percent(sample.usage_percent))
-            .unwrap_or_else(|| PLACEHOLDER.to_owned());
+            .unwrap_or_else(|| PLACEHOLDER.to_string());
         let (network_up_text, network_down_text) = match snapshot.network.as_ref() {
             Some(sample) if sample.connected => (
                 format!("↑{}", format_rate_compact(sample.upload_bytes_per_sec)),
                 format!("↓{}", format_rate_compact(sample.download_bytes_per_sec)),
             ),
-            Some(_) => ("↑—".to_owned(), "↓—".to_owned()),
+            Some(_) => ("↑—".to_string(), "↓—".to_string()),
             None => (
                 format!("↑{PLACEHOLDER}"),
                 format!("↓{PLACEHOLDER}"),
@@ -4801,15 +4892,15 @@ impl DesktopApp {
                 if sample.available {
                     format_percent(sample.percent)
                 } else {
-                    "AC".to_owned()
+                    "AC".to_string()
                 }
             })
-            .unwrap_or_else(|| PLACEHOLDER.to_owned());
+            .unwrap_or_else(|| PLACEHOLDER.to_string());
         let ime_text = snapshot
             .ime
             .as_ref()
             .map(|sample| sample.label.clone())
-            .unwrap_or_else(|| PLACEHOLDER.to_owned());
+            .unwrap_or_else(|| PLACEHOLDER.to_string());
         let (time_text, date_text, center_text) = match snapshot.clock.as_ref() {
             Some(clock) => (
                 clock.time_text.clone(),
@@ -4817,8 +4908,8 @@ impl DesktopApp {
                 clock.center_text.clone(),
             ),
             None => (
-                PLACEHOLDER.to_owned(),
-                PLACEHOLDER.to_owned(),
+                PLACEHOLDER.to_string(),
+                PLACEHOLDER.to_string(),
                 String::new(),
             ),
         };
@@ -4831,10 +4922,81 @@ impl DesktopApp {
         let clock_placeholder = snapshot.clock.is_none();
 
         let text_color = color(tokens.text_rgba, 1.0);
-        let muted_color = color(tokens.muted_rgba, 1.0);
-        let icon_color = color(tokens.icon_rgba, 0.92);
+        let label_color = color(tokens.muted_rgba, 0.74);
+        let icon_color = color(tokens.icon_rgba, 0.80);
+        let launcher_ink = color(tokens.icon_rgba, 0.74);
 
-        // Hover micro-tint: 4 DIP radius, 140 ms fade, no outline.
+        // Capsule material: lightly stronger fill/border in blur fallback.
+        let mut capsule_fill = tokens.capsule_rgba;
+        let mut capsule_border = tokens.capsule_border_rgba;
+        if !backdrop_available {
+            capsule_fill[3] = (capsule_fill[3] + 0.20).min(0.92);
+            capsule_border[3] = (capsule_border[3] + 0.08).min(0.55);
+        }
+        let capsule_fill = color(capsule_fill, 1.0);
+        let capsule_border = color(capsule_border, 1.0);
+        let capsule_radius = dip_to_px(9, dpi) as f32;
+        let hairline = dip_to_px(1, dpi) as f32;
+
+        // ── Grouped capsule backgrounds ─────────────────────────────────
+        if let Some(capsule) = layout.left_capsule_rect {
+            self.draw_d2d_rounded_rectangle_stroke_impl(
+                target,
+                capsule,
+                capsule_radius,
+                capsule_fill,
+                capsule_border,
+                hairline,
+            );
+        }
+        for capsule in &layout.telemetry_capsules {
+            self.draw_d2d_rounded_rectangle_stroke_impl(
+                target,
+                *capsule,
+                capsule_radius,
+                capsule_fill,
+                capsule_border,
+                hairline,
+            );
+        }
+        if let Some(capsule) = layout.system_capsule_rect {
+            self.draw_d2d_rounded_rectangle_stroke_impl(
+                target,
+                capsule,
+                capsule_radius,
+                capsule_fill,
+                capsule_border,
+                hairline,
+            );
+        }
+        if let Some(capsule) = layout.center_capsule_rect {
+            let mut fill = tokens.capsule_rgba;
+            fill[3] *= 0.72;
+            self.draw_d2d_rounded_rectangle_stroke_impl(
+                target,
+                capsule,
+                capsule_radius,
+                color(fill, 1.0),
+                capsule_border,
+                hairline,
+            );
+        }
+
+        // ── Left anchor: independent 24x24 micro-rounded launcher button ──
+        let launcher_radius = dip_to_px(6, dpi) as f32;
+        let mut launcher_fill = tokens.capsule_rgba;
+        launcher_fill[3] *= 0.62;
+        self.draw_d2d_rounded_rectangle_stroke_impl(
+            target,
+            layout.launcher_rect,
+            launcher_radius,
+            color(launcher_fill, 1.0),
+            capsule_border,
+            hairline,
+        );
+
+        // Hover micro-tint: 6 DIP radius, 140 ms fade, no outline, drawn above
+        // capsule backgrounds and below icons/text.
         if let Some(hover_index) = self.top_bar.hover_cell {
             if self.top_bar.hover_progress > 0.01 {
                 if let Some(rect) = self.top_bar.cell_rects.get(hover_index).copied() {
@@ -4842,7 +5004,7 @@ impl DesktopApp {
                     self.draw_d2d_rounded_rectangle_stroke_impl(
                         target,
                         rect,
-                        dip_to_px(4, dpi) as f32,
+                        launcher_radius,
                         color(tokens.hover_tint_rgba, progress),
                         transparent,
                         0.0,
@@ -4851,15 +5013,13 @@ impl DesktopApp {
             }
         }
 
-        // Left: 24x24 launcher button with a monochrome 16x16 vector icon
-        // (same ink color and line weight as the system glyphs, no colored
-        // rounded background).
+        // Monochrome line-work launcher glyph: stroke icon, no debug frame.
         let launch_icon = layout.launcher_icon_rect;
-        let stroke_w = (dip_to_px(2, dpi) as f32) * 0.75;
-        let cell_gap = dip_to_px(2, dpi).max(1);
+        let stroke_w = (dip_to_px(2, dpi) as f32) * 0.62;
+        let cell_gap = dip_to_px(3, dpi).max(1);
         let pane_w = (launch_icon.right - launch_icon.left - cell_gap) / 2;
         let pane_h = (launch_icon.bottom - launch_icon.top - cell_gap) / 2;
-        let pane_radius = dip_to_px(1, dpi) as f32;
+        let pane_radius = dip_to_px(2, dpi) as f32;
         for row in 0..2 {
             for col in 0..2 {
                 let left = launch_icon.left + col * (pane_w + cell_gap);
@@ -4874,24 +5034,16 @@ impl DesktopApp {
                     },
                     pane_radius,
                     transparent,
-                    icon_color,
+                    launcher_ink,
                     stroke_w,
                 );
             }
         }
 
-        // Left: 1x14 vertical divider (8 DIP gaps each side).
-        self.draw_d2d_filled_rectangle(
-            target,
-            layout.left_divider_rect,
-            color(tokens.vertical_divider_rgba, 1.0),
-            transparent,
-        );
-
-        // Left: running app groups first, then pinned apps that are not
-        // running. 24x24 slots with 16 DIP icons, 4x2 running dot and 12x2
-        // active bar at the slot bottom center.
+        // ── Left capsule: pinned/running icons with consistent rounded mask ─
         let icon_size = dip_to_px(16, dpi).max(8);
+        let icon_radius = dip_to_px(4, dpi) as f32;
+        let tile_size = dip_to_px(20, dpi).max(icon_size);
         let indicator_h = dip_to_px(2, dpi).max(2);
         let active_w = dip_to_px(12, dpi).max(8);
         let dot_w = dip_to_px(4, dpi).max(2);
@@ -4919,6 +5071,25 @@ impl DesktopApp {
                         .is_some_and(|group| group.active),
                 ),
             };
+            // Consistent rounded tile backing gives mixed app icons the same
+            // visual footprint without heavy boxes.
+            let tile_left = rect.left + (rect.right - rect.left - tile_size) / 2;
+            let tile_top = rect.top + (rect.bottom - rect.top - tile_size) / 2;
+            let mut tile_fill = tokens.capsule_rgba;
+            tile_fill[3] *= if active { 0.52 } else { 0.28 };
+            self.draw_d2d_rounded_rectangle_stroke_impl(
+                target,
+                RECT {
+                    left: tile_left,
+                    top: tile_top,
+                    right: tile_left + tile_size,
+                    bottom: tile_top + tile_size,
+                },
+                dip_to_px(5, dpi) as f32,
+                color(tile_fill, 1.0),
+                transparent,
+                0.0,
+            );
             let left = rect.left + (rect.right - rect.left - icon_size) / 2;
             let top = rect.top + (rect.bottom - rect.top - icon_size) / 2;
             if let Some(bitmap) = bitmap {
@@ -4928,18 +5099,8 @@ impl DesktopApp {
                     right: (left + icon_size) as f32,
                     bottom: (top + icon_size) as f32,
                 };
-                // SAFETY: bitmap belongs to the active D2D device context.
-                unsafe {
-                    let _ = target.DrawBitmap(
-                        bitmap,
-                        Some(&dest),
-                        0.96,
-                        D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
-                        None,
-                    );
-                }
+                self.draw_top_bar_rounded_bitmap(target, bitmap, dest, icon_radius, 0.97);
             } else {
-                // Icon unavailable: draw a restrained placeholder square.
                 let pad = dip_to_px(4, dpi);
                 self.draw_d2d_rounded_rectangle_stroke_impl(
                     target,
@@ -4949,7 +5110,7 @@ impl DesktopApp {
                         right: rect.right - pad,
                         bottom: rect.bottom - pad,
                     },
-                    dip_to_px(3, dpi) as f32,
+                    dip_to_px(4, dpi) as f32,
                     color(tokens.hover_tint_rgba, 0.9),
                     transparent,
                     0.0,
@@ -4987,21 +5148,31 @@ impl DesktopApp {
                 );
             }
         }
+        // Vector MoreHorizontal overflow glyph (three dots) inside the capsule.
         if let Some(overflow) = layout.overflow_rect {
-            self.draw_d2d_text_ellipsis(
-                target,
-                "⋯",
-                overflow,
-                Some(&formats.value),
-                icon_color,
-                DWRITE_TEXT_ALIGNMENT_CENTER,
-                DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-                false,
-            );
+            let dot = dip_to_px(3, dpi).max(2);
+            let spacing = dip_to_px(5, dpi).max(3);
+            let cx = overflow.left + (overflow.right - overflow.left) / 2;
+            let cy = overflow.top + (overflow.bottom - overflow.top) / 2;
+            for offset in [-1, 0, 1] {
+                let x = cx + offset * spacing - dot / 2;
+                self.draw_d2d_rounded_rectangle_stroke_impl(
+                    target,
+                    RECT {
+                        left: x,
+                        top: cy - dot / 2,
+                        right: x + dot,
+                        bottom: cy - dot / 2 + dot,
+                    },
+                    dot as f32 / 2.0,
+                    icon_color,
+                    transparent,
+                    0.0,
+                );
+            }
         }
 
-        // Center: blank by default; optional active window title or centered
-        // date/time (which hides the right-hand clock).
+        // ── Center: blank by default; optional title/clock pill ──────────
         let center_kind = TopBarCenterKind::from_setting(&self.top_bar.settings.center_mode);
         if let Some(center_rect) = layout.center_text_rect {
             let clock_text = match snapshot.clock.as_ref() {
@@ -5034,7 +5205,7 @@ impl DesktopApp {
                     &text,
                     center_rect,
                     Some(&formats.center),
-                    color(tokens.text_rgba, 0.88),
+                    color(tokens.text_rgba, 0.86),
                     DWRITE_TEXT_ALIGNMENT_CENTER,
                     DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
                     false,
@@ -5042,7 +5213,7 @@ impl DesktopApp {
             }
         }
 
-        // Right: hardware telemetry cells (11 px weak label + 4 px + 12 px value).
+        // ── Right: hardware telemetry in 1-2 micro-rounded capsules ───────
         for cell in &layout.cells {
             let (label, value, placeholder) = match cell.kind {
                 TopBarCellKind::Cpu => ("CPU", cpu_text.as_str(), cpu_placeholder),
@@ -5056,12 +5227,12 @@ impl DesktopApp {
                 label,
                 cell.label_rect,
                 Some(&formats.label),
-                muted_color,
+                label_color,
                 DWRITE_TEXT_ALIGNMENT_LEADING,
                 DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
                 false,
             );
-            let value_color = if placeholder { muted_color } else { text_color };
+            let value_color = if placeholder { label_color } else { text_color };
             self.draw_d2d_text_ellipsis(
                 target,
                 value,
@@ -5086,14 +5257,10 @@ impl DesktopApp {
             }
         }
 
-        // Right: divider between telemetry and system status (1x14, 10 DIP gaps).
-        if let Some(divider) = layout.divider_after_telemetry {
-            self.draw_d2d_filled_rectangle(target, divider, color(tokens.vertical_divider_rgba, 1.0), transparent);
-        }
-
-        // Right: system status group (tray / volume / network 18x18, IME 22x18).
+        // ── Right: system status capsule (tray / volume / network / IME) ──
         let volume_muted = self.top_bar.volume_display.muted;
         let network_connected = snapshot.network.map(|sample| sample.connected).unwrap_or(true);
+        let badge_radius = dip_to_px(5, dpi) as f32;
         for icon in &layout.system_icons {
             match icon.kind {
                 SystemIconKind::Tray => {
@@ -5135,13 +5302,27 @@ impl DesktopApp {
                     );
                 }
                 SystemIconKind::Ime => {
-                    // Plain text 中/EN — no solid pill background.
+                    // Compact badge chip for 中 / EN.
+                    let badge = RECT {
+                        left: icon.rect.left + dip_to_px(2, dpi),
+                        top: icon.rect.top + dip_to_px(4, dpi),
+                        right: icon.rect.right - dip_to_px(2, dpi),
+                        bottom: icon.rect.bottom - dip_to_px(4, dpi),
+                    };
+                    self.draw_d2d_rounded_rectangle_stroke_impl(
+                        target,
+                        badge,
+                        badge_radius,
+                        color(tokens.badge_rgba, 1.0),
+                        color(tokens.badge_border_rgba, 1.0),
+                        hairline,
+                    );
                     self.draw_d2d_text_ellipsis(
                         target,
                         &ime_text,
-                        icon.rect,
+                        badge,
                         Some(&formats.ime_badge),
-                        text_color,
+                        color(tokens.text_rgba, 0.92),
                         DWRITE_TEXT_ALIGNMENT_CENTER,
                         DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
                         false,
@@ -5150,14 +5331,9 @@ impl DesktopApp {
             }
         }
 
-        // Right: divider before the clock group (1x14, 10 DIP gaps).
-        if let Some(divider) = layout.divider_after_status {
-            self.draw_d2d_filled_rectangle(target, divider, color(tokens.vertical_divider_rgba, 1.0), transparent);
-        }
-
-        // Right: clock group — 12 px SemiBold time, 6 DIP gap, 11 px date.
+        // ── Right: clock, fixed right margin, aligned time + date ─────────
         if layout.clock_rect.is_some() {
-            let value_color = if clock_placeholder { muted_color } else { text_color };
+            let value_color = if clock_placeholder { label_color } else { text_color };
             let time_display = snapshot
                 .clock
                 .as_ref()
@@ -5184,7 +5360,7 @@ impl DesktopApp {
                 &date_text,
                 layout.clock_date_rect,
                 Some(&formats.date),
-                muted_color,
+                color(tokens.muted_rgba, 0.82),
                 DWRITE_TEXT_ALIGNMENT_TRAILING,
                 DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
                 false,

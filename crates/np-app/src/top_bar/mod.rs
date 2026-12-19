@@ -190,6 +190,8 @@ pub struct TopBar {
     /// Cached wallpaper top-strip brightness decision for `auto` theme mode.
     pub wallpaper_light: Option<bool>,
     pub wallpaper_luma: Option<f32>,
+    /// 0..1 wallpaper busyness score driving the readability scrim.
+    pub wallpaper_busy: f32,
     pub last_wallpaper_probe: Option<Instant>,
     /// Last light/dark polarity applied to DWM window attributes.
     pub last_material_light: Option<bool>,
@@ -354,6 +356,7 @@ impl Default for TopBar {
             backdrop_available: false,
             wallpaper_light: None,
             wallpaper_luma: None,
+            wallpaper_busy: 0.0,
             last_wallpaper_probe: None,
             last_material_light: None,
             last_popup_material_light: None,

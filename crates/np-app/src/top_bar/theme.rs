@@ -41,6 +41,17 @@ pub struct ThemeTokens {
     pub popup_border_rgba: [f32; 4],
     /// Restrained outer shadow tint for popup panels.
     pub popup_shadow_rgba: [f32; 4],
+    /// Frosted capsule container behind grouped controls (pinned apps, telemetry, status icons).
+    pub capsule_rgba: [f32; 4],
+    /// 1 px capsule hairline border.
+    pub capsule_border_rgba: [f32; 4],
+    /// Small badge chip behind the IME indicator.
+    pub badge_rgba: [f32; 4],
+    pub badge_border_rgba: [f32; 4],
+    /// Faint scrim layered over busy/bright wallpaper areas for readability.
+    pub scrim_rgba: [f32; 4],
+    /// Solid-ish fallback surface used when the native blur backdrop is unavailable.
+    pub fallback_surface_rgba: [f32; 4],
     /// Backdrop Gaussian blur radius in DIP.
     pub blur_radius: f32,
     /// Hover transition duration in milliseconds (120–180 ms).
@@ -51,23 +62,29 @@ impl ThemeTokens {
     pub fn light() -> Self {
         Self {
             light: true,
-            // rgba(235, 239, 244, 0.72) over the DWM composition blur.
-            surface_rgba: [235.0 / 255.0, 239.0 / 255.0, 244.0 / 255.0, 0.72],
+            // rgba(244, 247, 251, 0.58): airy frosted glass over the composition blur.
+            surface_rgba: [244.0 / 255.0, 247.0 / 255.0, 251.0 / 255.0, 0.58],
+            // rgba(15, 23, 42, 0.09): very light bottom hairline.
+            divider_rgba: [15.0 / 255.0, 23.0 / 255.0, 42.0 / 255.0, 0.09],
             // rgba(15, 23, 42, 0.10)
-            divider_rgba: [15.0 / 255.0, 23.0 / 255.0, 42.0 / 255.0, 0.10],
-            // rgba(15, 23, 42, 0.12)
-            vertical_divider_rgba: [15.0 / 255.0, 23.0 / 255.0, 42.0 / 255.0, 0.12],
+            vertical_divider_rgba: [15.0 / 255.0, 23.0 / 255.0, 42.0 / 255.0, 0.10],
             // #1E293B
             text_rgba: [30.0 / 255.0, 41.0 / 255.0, 59.0 / 255.0, 1.0],
-            // rgba(30, 41, 59, 0.54)
-            muted_rgba: [30.0 / 255.0, 41.0 / 255.0, 59.0 / 255.0, 0.54],
+            // rgba(30, 41, 59, 0.56)
+            muted_rgba: [30.0 / 255.0, 41.0 / 255.0, 59.0 / 255.0, 0.56],
             icon_rgba: [30.0 / 255.0, 41.0 / 255.0, 59.0 / 255.0, 1.0],
             accent_rgba: [0.235, 0.412, 0.788, 0.95],
             brand_text_rgba: [30.0 / 255.0, 41.0 / 255.0, 59.0 / 255.0, 1.0],
-            // rgba(15, 23, 42, 0.06)
-            hover_tint_rgba: [15.0 / 255.0, 23.0 / 255.0, 42.0 / 255.0, 0.06],
+            // rgba(15, 23, 42, 0.055)
+            hover_tint_rgba: [15.0 / 255.0, 23.0 / 255.0, 42.0 / 255.0, 0.055],
             hover_stroke_rgba: [0.0, 0.0, 0.0, 0.0],
-            active_tint_rgba: [15.0 / 255.0, 23.0 / 255.0, 42.0 / 255.0, 0.10],
+            active_tint_rgba: [15.0 / 255.0, 23.0 / 255.0, 42.0 / 255.0, 0.09],
+            capsule_rgba: [1.0, 1.0, 1.0, 0.34],
+            capsule_border_rgba: [15.0 / 255.0, 23.0 / 255.0, 42.0 / 255.0, 0.065],
+            badge_rgba: [1.0, 1.0, 1.0, 0.46],
+            badge_border_rgba: [15.0 / 255.0, 23.0 / 255.0, 42.0 / 255.0, 0.08],
+            scrim_rgba: [1.0, 1.0, 1.0, 0.10],
+            fallback_surface_rgba: [244.0 / 255.0, 247.0 / 255.0, 251.0 / 255.0, 0.90],
             // rgba(236, 240, 245, 0.90): opaque enough to prevent ghosting.
             popup_surface_rgba: [236.0 / 255.0, 240.0 / 255.0, 245.0 / 255.0, 0.90],
             // rgba(15, 23, 42, 0.14)
@@ -81,12 +98,12 @@ impl ThemeTokens {
     pub fn dark() -> Self {
         Self {
             light: false,
-            // rgba(18, 22, 30, 0.74) over the DWM composition blur.
-            surface_rgba: [18.0 / 255.0, 22.0 / 255.0, 30.0 / 255.0, 0.74],
+            // rgba(18, 22, 30, 0.68) over the DWM composition blur.
+            surface_rgba: [18.0 / 255.0, 22.0 / 255.0, 30.0 / 255.0, 0.68],
+            // rgba(255, 255, 255, 0.09)
+            divider_rgba: [1.0, 1.0, 1.0, 0.09],
             // rgba(255, 255, 255, 0.10)
-            divider_rgba: [1.0, 1.0, 1.0, 0.10],
-            // rgba(255, 255, 255, 0.12)
-            vertical_divider_rgba: [1.0, 1.0, 1.0, 0.12],
+            vertical_divider_rgba: [1.0, 1.0, 1.0, 0.10],
             // #F1F5F9
             text_rgba: [241.0 / 255.0, 245.0 / 255.0, 249.0 / 255.0, 1.0],
             // rgba(241, 245, 249, 0.56)
@@ -98,6 +115,12 @@ impl ThemeTokens {
             hover_tint_rgba: [1.0, 1.0, 1.0, 0.08],
             hover_stroke_rgba: [0.0, 0.0, 0.0, 0.0],
             active_tint_rgba: [1.0, 1.0, 1.0, 0.12],
+            capsule_rgba: [1.0, 1.0, 1.0, 0.075],
+            capsule_border_rgba: [1.0, 1.0, 1.0, 0.085],
+            badge_rgba: [1.0, 1.0, 1.0, 0.11],
+            badge_border_rgba: [1.0, 1.0, 1.0, 0.12],
+            scrim_rgba: [0.0, 0.0, 0.0, 0.14],
+            fallback_surface_rgba: [18.0 / 255.0, 22.0 / 255.0, 30.0 / 255.0, 0.90],
             // rgba(18, 22, 30, 0.92): dark frosted popup material.
             popup_surface_rgba: [18.0 / 255.0, 22.0 / 255.0, 30.0 / 255.0, 0.92],
             // rgba(255, 255, 255, 0.14)
@@ -165,32 +188,37 @@ mod tests {
     fn tokens_are_low_alpha_tints_without_milky_white_or_pure_black() {
         let light = ThemeTokens::light();
         let dark = ThemeTokens::dark();
-        // Light surface: rgba(235,239,244,0.72), translucent and cool.
-        assert!((light.surface_rgba[3] - 0.72).abs() < 1e-4);
-        assert!(light.surface_rgba[0] < 0.93);
+        // Light surface: rgba(244,247,251,0.58), airy translucent glass.
+        assert!((light.surface_rgba[3] - 0.58).abs() < 1e-4);
+        assert!(light.surface_rgba[0] < 0.97);
         assert!(light.surface_rgba[2] > light.surface_rgba[0]);
-        // Dark surface: rgba(18, 22, 30, 0.74), translucent slate not pure black.
+        // Dark surface: rgba(18, 22, 30, 0.68), translucent slate not pure black.
         assert!((dark.surface_rgba[0] - 18.0 / 255.0).abs() < 1e-4);
         assert!((dark.surface_rgba[1] - 22.0 / 255.0).abs() < 1e-4);
         assert!((dark.surface_rgba[2] - 30.0 / 255.0).abs() < 1e-4);
-        assert!((dark.surface_rgba[3] - 0.74).abs() < 1e-4);
+        assert!((dark.surface_rgba[3] - 0.68).abs() < 1e-4);
         // Text polarity: #1E293B on light, #F1F5F9 on dark.
         assert!((light.text_rgba[0] - 30.0 / 255.0).abs() < 1e-4);
         assert!((dark.text_rgba[0] - 241.0 / 255.0).abs() < 1e-4);
-        assert!((light.muted_rgba[3] - 0.54).abs() < 1e-4);
+        assert!((light.muted_rgba[3] - 0.56).abs() < 1e-4);
         assert!((dark.muted_rgba[3] - 0.56).abs() < 1e-4);
-        // Divider rgba(15,23,42,0.10) / rgba(255,255,255,0.10).
+        // Divider rgba(15,23,42,0.09) / rgba(255,255,255,0.09).
         assert!((light.divider_rgba[0] - 15.0 / 255.0).abs() < 1e-4);
-        assert!((light.divider_rgba[3] - 0.10).abs() < 1e-4);
+        assert!((light.divider_rgba[3] - 0.09).abs() < 1e-4);
         assert!((dark.divider_rgba[0] - 1.0).abs() < 1e-4);
-        assert!((dark.divider_rgba[3] - 0.10).abs() < 1e-4);
-        // Hover tint rgba(15,23,42,0.06) / rgba(255,255,255,0.08), 140 ms.
-        assert!((light.hover_tint_rgba[3] - 0.06).abs() < 1e-4);
+        assert!((dark.divider_rgba[3] - 0.09).abs() < 1e-4);
+        // Hover tint rgba(15,23,42,0.055) / rgba(255,255,255,0.08), 140 ms.
+        assert!((light.hover_tint_rgba[3] - 0.055).abs() < 1e-4);
         assert!((dark.hover_tint_rgba[3] - 0.08).abs() < 1e-4);
-        assert!((light.vertical_divider_rgba[3] - 0.12).abs() < 1e-4);
-        assert!((dark.vertical_divider_rgba[3] - 0.12).abs() < 1e-4);
-        assert!((light.active_tint_rgba[3] - 0.10).abs() < 1e-4);
+        assert!((light.vertical_divider_rgba[3] - 0.10).abs() < 1e-4);
+        assert!((dark.vertical_divider_rgba[3] - 0.10).abs() < 1e-4);
+        assert!((light.active_tint_rgba[3] - 0.09).abs() < 1e-4);
         assert!((dark.active_tint_rgba[3] - 0.12).abs() < 1e-4);
+        // Grouped capsules and fallback surfaces stay restrained.
+        assert!(light.capsule_rgba[3] > 0.2 && light.capsule_rgba[3] < 0.5);
+        assert!(dark.capsule_rgba[3] > 0.04 && dark.capsule_rgba[3] < 0.15);
+        assert!(light.fallback_surface_rgba[3] >= 0.86);
+        assert!(dark.fallback_surface_rgba[3] >= 0.86);
         assert!((light.popup_surface_rgba[0] - 236.0 / 255.0).abs() < 1e-4);
         assert!((light.popup_surface_rgba[1] - 240.0 / 255.0).abs() < 1e-4);
         assert!((light.popup_surface_rgba[2] - 245.0 / 255.0).abs() < 1e-4);
