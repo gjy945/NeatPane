@@ -1194,6 +1194,10 @@ impl DesktopApp {
         self.island.fullscreen_hidden = false;
         self.island_invalidate();
         let _ = self.render_island_frame();
+        if self.island.spectrum.is_none() {
+            // Real system-audio WASAPI loopback + FFT band tap for the bars.
+            self.island.spectrum = Some(crate::island::spectrum::SpectrumTap::start());
+        }
         write_diagnostic_log_entry(
             &format!(
                 "Island started hwnd={hwnd:?} dpi={} rect={:?}",
@@ -3737,8 +3741,22 @@ impl DesktopApp {
         let center_y = (rect.top + rect.bottom) as f32 * 0.5;
         let max_h = rect_height(&rect) as f32 * 0.88;
         let paused_style = paused_dim && !playing;
+        // Real system-audio spectrum: when the WASAPI loopback tap is live,
+        // playing bars follow the 7 live frequency bands instead of the
+        // procedural fallback. Paused bars stay on the low static profile.
+        let live_bands: Option<[f32; crate::island::spectrum::BAND_COUNT]> = if playing {
+            self.island
+                .spectrum
+                .as_ref()
+                .filter(|tap| tap.is_live())
+                .map(|tap| tap.snapshot())
+        } else {
+            None
+        };
         let min_h = if paused_style {
             (2.6 * scale).min(max_h)
+        } else if live_bands.is_some() {
+            (max_h * 0.06).max(2.6 * scale).min(max_h)
         } else {
             (max_h * 0.30).max(2.6 * scale).min(max_h)
         };
@@ -3764,9 +3782,24 @@ impl DesktopApp {
             // NEVER a height collapse, so edge bars stay real rounded bars.
             let edge = (std::f32::consts::PI * t).sin().sqrt();
             let wave = if playing {
-                let primary = (phase + index as f32 * 0.86).sin() * 0.5 + 0.5;
-                let secondary = (phase * 0.61 + index as f32 * 1.63).cos() * 0.5 + 0.5;
-                (0.28 + 0.56 * primary * secondary + 0.16 * edge).clamp(0.24, 1.0)
+                if let Some(bands) = live_bands {
+                    let pos = if bar_count > 1 {
+                        index as f32
+                            * (crate::island::spectrum::BAND_COUNT - 1) as f32
+                            / (bar_count - 1) as f32
+                    } else {
+                        0.0
+                    };
+                    let lo = pos.floor() as usize;
+                    let hi = (lo + 1).min(crate::island::spectrum::BAND_COUNT - 1);
+                    let frac = pos - lo as f32;
+                    let energy = bands[lo] * (1.0 - frac) + bands[hi] * frac;
+                    (0.10 + 0.90 * energy).clamp(0.10, 1.0)
+                } else {
+                    let primary = (phase + index as f32 * 0.86).sin() * 0.5 + 0.5;
+                    let secondary = (phase * 0.61 + index as f32 * 1.63).cos() * 0.5 + 0.5;
+                    (0.28 + 0.56 * primary * secondary + 0.16 * edge).clamp(0.24, 1.0)
+                }
             } else if paused_style {
                 // Expanded paused: low static profile with varied heights (never
                 // an equal-height barcode) plus a faint slow breathing drift.

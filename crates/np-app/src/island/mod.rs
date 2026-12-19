@@ -13,6 +13,7 @@ pub mod face;
 pub mod geometry;
 pub mod model;
 pub mod settings;
+pub mod spectrum;
 pub mod theme;
 pub mod wallpaper;
 
@@ -143,6 +144,7 @@ pub(crate) struct IslandHost {
     pub drag_start_window: RECT,
     /// Last time the pinned expanded card had the pointer outside it.
     pub expanded_away_since_ms: u64,
+    pub spectrum: Option<crate::island::spectrum::SpectrumTap>,
     pub last_media_key: String,
     pub media_pending_key: String,
     pub media_pending_key_since_ms: u64,
@@ -215,6 +217,7 @@ impl Default for IslandHost {
             drag_start_cursor: POINT::default(),
             drag_start_window: RECT::default(),
             expanded_away_since_ms: 0,
+            spectrum: None,
             last_media_key: String::new(),
             media_pending_key: String::new(),
             media_pending_key_since_ms: 0,

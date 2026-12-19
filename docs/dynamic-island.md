@@ -720,3 +720,11 @@ Side（Left/Right）竖向驻留：宽度 = 水平宽度 × 0.62（48~72 DIP）�
 - 全屏/DND：`Sleep` 走 dormant 路径显示 `drowsy_nap`（闭眼横线 + 极淡柔和 z），不抢频谱与描边；媒体暂停防抖在后台仍生效。
 - 连击：1s 内连点由既有 Dizzy 冷却锁控制；拖拽期间 `resolve_visual_face` 屏蔽 dizzy；`dizzy_overload` 结束进入冷却，不出现抽搐式切换。
 - 高频播放/暂停：连续点击按钮 10 次仅本地切换文案/频谱，展开态保持 `expanded=true` 且 `revision` 不变；停止 1.6s 后 Stage 1 到期平滑收口。
+
+### 9.9 v5.5：频谱柱接入真实音频节拍
+
+- 新增 `island/spectrum.rs`：后台线程 `np-audio-spectrum` 在 `island_start` 启动，使用 WASAPI 共享模式 **loopback**（默认渲染端点 `eRender/eConsole`）抓取系统输出；支持 32-bit float（常见混音格式）与 16-bit PCM，混为单声道。
+- DSP：Hann 窗 1024 点 FFT（纯 Rust radix-2，无额外依赖），7 个对数频段 60 Hz ~ 12 kHz（约 60/128/273/581/1238/2637/5620/11975 Hz 边界）；每频段取峰值幅度，-55 dB ~ -8 dB 归一化到 0~1，高频轻微 tilt。
+- 节奏手感：线程内快攻慢放（attack 0.62 / release 0.84+0.16），约 125 Hz 更新；静音连续 6 帧后收敛到 0.02 底噪；无音频设备/端点失败时每 1.5s 静默重试并回退到原有程序化律动。
+- 渲染：`draw_island_waveform_with_bars` 播放态优先读取 `SpectrumTap::snapshot()` 的 7 频段能量映射到柱高（0.10 + 0.90·energy，最低 6% 高度）；暂停态仍使用低亮度不等高静态轮廓，不读取实时频谱。驻留态与展开态共用同一套实时数据。
+- 测试：`island::spectrum` 单测覆盖 FFT 频段边界、静音底噪、1 kHz 正弦落在第 4 频段、低频/高频激励及快攻慢放包络。
