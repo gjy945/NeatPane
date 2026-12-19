@@ -86,10 +86,13 @@
 
 - **窗口**：`NeatPaneIsland`，样式 `WS_POPUP`，扩展样式 `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST`；`WM_MOUSEACTIVATE` 返回 `MA_NOACTIVATE`，任何点击都不激活窗口、不抢占前台焦点。
 - **合成**：固定尺寸宿主窗口（约 `maxWidth + 48` × 160 DIP，随显示器 DPI 缩放，不逐帧改 HWND 尺寸）；`IDCompositionDesktopDevice` 创建 DComp surface/visual；每帧 Direct2D 绘制透明背景、低饱和软阴影、浅色毛玻璃 Tint（`0.44` 白 / 深色 `0.10` 白）、1px 月华边缘高光与细描边、回波外描边、胶囊内容。
-- **背景模糊**：非降级模式调用 `DesktopBackdropCompositor`（WinComp `CompositionBackdropBrush` + Gaussian blur），每帧将主胶囊与分体胶囊矩形及圆角同步为面板范围；宿主窗口与 backdrop helper 均 `HTTRANSPARENT` 于内容外。
+- **背景模糊**：非降级模式调用 `DesktopBackdropCompositor`（WinComp `CompositionBackdropBrush` + Gaussian blur），每帧将主胶囊与分体胶囊矩形及圆角同步为面板范围；Idle 与低功耗时隐藏 backdrop helper，避免其小窗口留下拖动死区。
 - **流体细节**：媒体胶囊 7 根柱状频谱随播放相位起伏，并叠加 1900ms 周期流光扫过；进度兄弟胶囊/展开卡使用弹簧驱动的液态填充、前缘高光与呼吸脉冲；数字（百分比等）显式启用 OpenType `tnum` 等宽数字。
 - **无模糊 / 低功耗降级**：`lowPowerMode` 或 `DesktopBackdropCompositor` 初始化失败时，隐藏 backdrop helper，改用 `fallback_surface_rgba`（浅色 0.90 / 深色 0.90，保持冷色相）与相同圆角/描边；不渲染边缘回波；动画定时器降到 33ms；悬停自动展开关闭，避免持续动画唤醒。
-- **局部命中 / 点击穿透**：`WM_NCHITTEST` 只把当前动画胶囊（`main`/`second` 矩形）映射为 `HTCLIENT`，其余 Padding、阴影区与 Idle 锚点返回 `HTTRANSPARENT`；因此宿主窗口是整个矩形但不遮挡桌面/其他窗口。命中测试为纯函数 `point_hits_island` + `client_island_rects`，单测覆盖 96/144 DPI、分体兄弟胶囊、窗口内边距与 Idle 不可点。
+- **局部命中 / 点击穿透**：采用跨进程可靠的窗口级裁剪而非仅靠 `HTTRANSPARENT`：
+  - 活动态（有当前事件）：用 GDI `SetWindowRgn` 把宿主窗口裁剪为主胶囊 + 分体胶囊（外扩 3 DIP 圆角）联合区域，Region 之外宿主窗口在系统命中测试中根本不存在，因此胶囊附近的 Padding/阴影区可正常点击、拖动下方窗口标题栏；胶囊内仍由 `WM_NCHITTEST` 返回 `HTCLIENT`，`WM_MOUSEACTIVATE` 返回 `MA_NOACTIVATE`。
+  - 空闲态（Idle 或无事件）：整窗附加 `WS_EX_LAYERED | WS_EX_TRANSPARENT`，不注册窗口 Region，并隐藏 backdrop helper；月锚点仍正常绘制显示，但全宿主区域点击与拖动都穿透到下层窗口（实测 `WindowFromPoint` 返回下层 Chrome/Unity 窗口）。
+  - 状态切换时由 `island_sync_input_region` 原子同步 Region/扩展样式，仅在 Region 矩形变化时重建。命中测试纯函数 `point_hits_island` + `client_island_rects` 单测覆盖 96/144 DPI、分体兄弟胶囊、窗口内边距与 Idle 不可点。
 - **输入**：左键单击在胶囊内展开/收起；展开后点击动作按钮执行（媒体控制走 SMTC `TryTogglePlayPauseAsync` / `TrySkipNextAsync`，打开目录走 `ShellExecuteW`，复制走 `CF_UNICODETEXT`）；右键切换展开；全局轮询检测外部左键、前景窗口变化自动收起。
 - **全屏 / 独占避让**：每 500ms 检查前台窗口是否覆盖当前目标显示器（排除最大化窗口、桌面/任务栏类、自身进程，以及 Remote Desktop 容器 `TscShellContainerClass`，避免远程桌面会话中误判为独占全屏而永久隐藏）；命中时将窗口 `HWND_NOTOPMOST` + `SW_HIDE`、隐藏 backdrop、清空当前事件并停止新事件入队与媒体/截图/热键轮询；离开全屏后恢复 `HWND_TOPMOST`、显示并重新锚定。
 - **多屏与 DPI**：默认 `monitor = activeWindow`，每 500ms 按策略重新解析目标显示器（主屏 / 活动窗口所在屏 / 鼠标所在屏），重新计算居中宿主矩形与工作区安全宽度；显示器变化或 DPI 变化时重建 DComp surface 与 DirectWrite 文本格式（按 DPI 缩放字号），同屏不移动跨屏；`geometry` 单测覆盖负坐标副屏与 144 DPI。

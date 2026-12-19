@@ -27,8 +27,9 @@ use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM,
 };
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, EndPaint, GetMonitorInfoW, InvalidateRect, MonitorFromWindow, ScreenToClient,
-    MONITORINFO, MONITOR_DEFAULTTONEAREST, PAINTSTRUCT,
+    BeginPaint, CombineRgn, CreateRoundRectRgn, DeleteObject, EndPaint, GetMonitorInfoW,
+    InvalidateRect, MonitorFromWindow, ScreenToClient, SetWindowRgn, MONITORINFO,
+    MONITOR_DEFAULTTONEAREST, PAINTSTRUCT, RGN_OR,
 };
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Media::Audio::{eRender, IMMDeviceEnumerator, MMDeviceEnumerator};
@@ -50,11 +51,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetClassNameW, GetClientRect, GetCursorPos,
     GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsWindow,
     IsWindowVisible, IsZoomed, KillTimer, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    GWLP_USERDATA, HTCLIENT, HTTRANSPARENT, HWND_NOTOPMOST, HWND_TOPMOST, MA_NOACTIVATE,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, WM_DESTROY,
-    WM_DPICHANGED, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
-    WM_NCCREATE, WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    GWLP_USERDATA, GWL_EXSTYLE, HTCLIENT, HTTRANSPARENT, HWND_NOTOPMOST, HWND_TOPMOST,
+    MA_NOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE,
+    SW_SHOW, SW_SHOWNOACTIVATE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCCREATE, WM_NCHITTEST, WM_PAINT,
+    WM_RBUTTONUP, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows_numerics::{Matrix3x2, Vector2};
 
@@ -955,6 +957,136 @@ impl DesktopApp {
         true
     }
 
+    /// Restricts OS hit-testing to the animated capsule itself. The host
+    /// window is intentionally larger than the capsule (to hold shadow and
+    /// morphing frames without resizing the HWND); without a window region
+    /// that padding becomes a cross-process drag dead zone over the top-center
+    /// of other windows. Idle uses `WS_EX_TRANSPARENT` so the moon anchor is
+    /// visible but fully click-through.
+    fn island_sync_input_region(&mut self) {
+        let hwnd = self.island.hwnd;
+        if !window_valid(hwnd) {
+            return;
+        }
+        let interactive = self.island.visible
+            && !self.island.fullscreen_hidden
+            && self.island.model.current.is_some();
+        if !interactive {
+            if !self.island.input_transparent {
+                // SAFETY: plain extended-style update on the live island host.
+                let style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) };
+                // WS_EX_LAYERED + WS_EX_TRANSPARENT is the reliable
+                // cross-process click-through combination; a plain
+                // HTTRANSPARENT result is only honored for same-thread
+                // underlying windows. The DComp surface still displays.
+                let pass_through = WS_EX_TRANSPARENT.0 as isize | WS_EX_LAYERED.0 as isize;
+                if (style & pass_through) != pass_through {
+                    // SAFETY: plain extended-style update on the live island host.
+                    unsafe {
+                        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | pass_through);
+                    }
+                }
+                self.island.input_transparent = true;
+                self.island.input_region_main = RECT::default();
+                self.island.input_region_second = RECT::default();
+                // SAFETY: clearing the region lets the Idle anchor paint
+                // without clipping while WS_EX_TRANSPARENT passes input.
+                unsafe {
+                    let _ = SetWindowRgn(hwnd, None, true);
+                    let _ = SetWindowPos(
+                        hwnd,
+                        None,
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                    );
+                }
+            }
+            return;
+        }
+        if self.island.input_transparent {
+            // SAFETY: plain extended-style update on the live island host.
+            let style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) };
+            // SAFETY: plain extended-style update on the live island host.
+            unsafe {
+                SetWindowLongPtrW(
+                    hwnd,
+                    GWL_EXSTYLE,
+                    style & !(WS_EX_TRANSPARENT.0 as isize | WS_EX_LAYERED.0 as isize),
+                );
+                let _ = SetWindowPos(
+                    hwnd,
+                    None,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                );
+            }
+            self.island.input_transparent = false;
+        }
+        let (main, second) = self.island_content_rects();
+        if rects_equal(&main, &self.island.input_region_main)
+            && rects_equal(&second, &self.island.input_region_second)
+        {
+            return;
+        }
+        self.island.input_region_main = main;
+        self.island.input_region_second = second;
+        let dpi = self.island.dpi.max(96);
+        let scale = dpi as f32 / 96.0;
+        // Small pad keeps the 1px echo/shadow visible without restoring a
+        // meaningful drag dead zone around the capsule.
+        let pad = dip_to_px(3, dpi);
+        let radius =
+            ((self.island.model.springs.radius.value.max(0.0) * scale) + pad as f32).max(1.0);
+        let corner = (radius * 2.0).round() as i32;
+        // SAFETY: creates a GDI region for the main capsule.
+        let region = unsafe {
+            CreateRoundRectRgn(
+                main.left - pad,
+                main.top - pad,
+                main.right + pad,
+                main.bottom + pad,
+                corner,
+                corner,
+            )
+        };
+        if region.0.is_null() {
+            return;
+        }
+        if rect_width(&second) > 1 {
+            // SAFETY: creates the sibling capsule region.
+            let second_region = unsafe {
+                CreateRoundRectRgn(
+                    second.left - pad,
+                    second.top - pad,
+                    second.right + pad,
+                    second.bottom + pad,
+                    corner,
+                    corner,
+                )
+            };
+            if !second_region.0.is_null() {
+                // SAFETY: both regions are live and owned here.
+                unsafe {
+                    let _ = CombineRgn(Some(region), Some(region), Some(second_region), RGN_OR);
+                    let _ = DeleteObject(second_region.into());
+                }
+            }
+        }
+        // SAFETY: on success the system owns the region.
+        if unsafe { SetWindowRgn(hwnd, Some(region), true) } == 0 {
+            // SAFETY: the system rejected the region, so it is still ours.
+            unsafe {
+                let _ = DeleteObject(region.into());
+            }
+        }
+    }
+
     fn island_content_rects(&self) -> (RECT, RECT) {
         client_island_rects(
             self.island.surface_width,
@@ -1010,13 +1142,16 @@ impl DesktopApp {
         };
         self.island.render_error_logged = false;
         let (main, second) = self.island_content_rects();
+        self.island_sync_input_region();
         let dpi = self.island.dpi.max(96);
         let scale = dpi as f32 / 96.0;
         let radius = (self.island.model.springs.radius.value.max(0.0) * scale).max(0.0);
 
         if self.island.backdrop.is_available() {
-            if self.island.settings.low_power {
-                // Low-power fallback: no composition blur, opaque-ish tokens.
+            if self.island.settings.low_power || self.island.model.current.is_none() {
+                // Low-power fallback or Idle: keep the blur helper hidden so
+                // its own topmost window cannot form a tiny drag dead zone
+                // while the Idle anchor is click-through.
                 self.island.backdrop.set_visible(false);
             } else if !self.island.fullscreen_hidden {
                 let blur = (self.island.tokens.blur_radius * scale).clamp(8.0, 48.0);
