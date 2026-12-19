@@ -12,9 +12,14 @@ use windows::core::{Interface, PCWSTR};
 use windows::Win32::Foundation::{
     GlobalFree, HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
 };
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
+use windows::Win32::Graphics::Direct2D::Common::{
+    D2D1_BEZIER_SEGMENT, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED,
+    D2D1_GRADIENT_STOP,
+};
 use windows::Win32::Graphics::Direct2D::{
-    ID2D1RenderTarget, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_DRAW_TEXT_OPTIONS_CLIP,
+    ID2D1Brush, ID2D1Geometry, ID2D1LinearGradientBrush, ID2D1PathGeometry, ID2D1RenderTarget,
+    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_EXTEND_MODE_CLAMP,
+    D2D1_GAMMA_2_2, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_ROUNDED_RECT,
     D2D1_UNIT_MODE_PIXELS,
 };
 use windows::Win32::Graphics::DirectWrite::{
@@ -52,15 +57,16 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsWindow,
     IsWindowVisible, IsZoomed, KillTimer, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
     GWLP_USERDATA, HTCLIENT, HTTRANSPARENT, HWND_NOTOPMOST, HWND_TOPMOST, MA_NOACTIVATE,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOW,
-    SW_SHOWNOACTIVATE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCCREATE, WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP,
-    WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, WM_DESTROY,
+    WM_DPICHANGED, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
+    WM_NCCREATE, WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows_numerics::{Matrix3x2, Vector2};
 
 use crate::app::desktop_app::DesktopApp;
 use crate::constants::{ISLAND_REFRESH_MESSAGE, ISLAND_TIMER_ID, ISLAND_WINDOW_CLASS_NAME};
+use crate::island::expression::EyeExpression;
 use crate::island::geometry::{
     dip_to_px, point_in_rect, query_target_monitor, rect_height, rect_width, MonitorRect,
 };
@@ -79,7 +85,172 @@ const ISLAND_TOP_DIP: f32 = 6.0;
 const ISLAND_WINDOW_HEIGHT_DIP: f32 = 160.0;
 const ISLAND_STATUS_INTERVAL_MS: u32 = 200;
 const ISLAND_ANIM_INTERVAL_MS: u32 = 16;
+const ISLAND_IDLE_ANIM_INTERVAL_MS: u32 = 33;
 const ISLAND_LOW_POWER_INTERVAL_MS: u32 = 33;
+
+fn island_text_rgba(alpha: f32) -> D2D1_COLOR_F {
+    D2D1_COLOR_F {
+        r: 0.93,
+        g: 0.97,
+        b: 1.0,
+        a: alpha.clamp(0.0, 1.0),
+    }
+}
+
+fn island_muted_rgba(alpha: f32) -> D2D1_COLOR_F {
+    D2D1_COLOR_F {
+        r: 0.68,
+        g: 0.82,
+        b: 0.95,
+        a: (alpha * 0.78).clamp(0.0, 1.0),
+    }
+}
+
+fn island_accent_rgba(alpha: f32) -> D2D1_COLOR_F {
+    D2D1_COLOR_F {
+        r: 0.34,
+        g: 0.86,
+        b: 1.0,
+        a: alpha.clamp(0.0, 1.0),
+    }
+}
+
+fn island_rounded_rect(rect: RECT, radius: f32) -> D2D1_ROUNDED_RECT {
+    D2D1_ROUNDED_RECT {
+        rect: windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F {
+            left: rect.left as f32,
+            top: rect.top as f32,
+            right: rect.right as f32,
+            bottom: rect.bottom as f32,
+        },
+        radiusX: radius.max(0.0),
+        radiusY: radius.max(0.0),
+    }
+}
+
+fn island_linear_gradient_brush(
+    target: &ID2D1RenderTarget,
+    start: Vector2,
+    end: Vector2,
+    stops: &[D2D1_GRADIENT_STOP],
+) -> Option<ID2D1LinearGradientBrush> {
+    // SAFETY: plain D2D gradient stop creation on the live render target.
+    let collection = unsafe {
+        target.CreateGradientStopCollection(stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
+    }
+    .ok()?;
+    let properties = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+        startPoint: start,
+        endPoint: end,
+    };
+    // SAFETY: plain D2D linear gradient brush creation.
+    unsafe { target.CreateLinearGradientBrush(&properties, None, &collection) }.ok()
+}
+
+fn expand_rect(rect: RECT, expand: i32) -> RECT {
+    RECT {
+        left: rect.left - expand,
+        top: rect.top - expand,
+        right: rect.right + expand,
+        bottom: rect.bottom + expand,
+    }
+}
+
+fn build_eye_path(
+    target: &ID2D1RenderTarget,
+    cx: f32,
+    cy: f32,
+    half_width: f32,
+    half_height: f32,
+    arch: f32,
+    slant: f32,
+    side: f32,
+) -> Option<ID2D1PathGeometry> {
+    // SAFETY: resource factory query on the live D2D target.
+    let factory = unsafe { target.GetFactory() }.ok()?;
+    // SAFETY: plain path geometry creation.
+    let geometry = unsafe { factory.CreatePathGeometry() }.ok()?;
+    // SAFETY: opening the fresh path geometry.
+    let sink = unsafe { geometry.Open() }.ok()?;
+    let left = Vector2 {
+        X: cx - half_width,
+        Y: cy + side * slant,
+    };
+    let right = Vector2 {
+        X: cx + half_width,
+        Y: cy - side * slant,
+    };
+    let arch_lift = arch * 1.25;
+    let top1 = Vector2 {
+        X: cx - half_width * 0.62,
+        Y: cy - half_height * 1.34 - arch_lift + side * slant * 0.5,
+    };
+    let top2 = Vector2 {
+        X: cx + half_width * 0.62,
+        Y: cy - half_height * 1.34 - arch_lift - side * slant * 0.5,
+    };
+    let bottom1 = Vector2 {
+        X: cx + half_width * 0.62,
+        Y: cy + half_height * 1.34 - arch_lift - side * slant * 0.5,
+    };
+    let bottom2 = Vector2 {
+        X: cx - half_width * 0.62,
+        Y: cy + half_height * 1.34 - arch_lift + side * slant * 0.5,
+    };
+    // SAFETY: sink and path geometry are live and owned here.
+    unsafe {
+        sink.BeginFigure(left, D2D1_FIGURE_BEGIN_FILLED);
+        sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+            point1: top1,
+            point2: top2,
+            point3: right,
+        });
+        sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+            point1: bottom1,
+            point2: bottom2,
+            point3: left,
+        });
+        sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+        sink.Close().ok()?;
+    }
+    Some(geometry)
+}
+
+fn build_sparkle_path(
+    target: &ID2D1RenderTarget,
+    cx: f32,
+    cy: f32,
+    inner: f32,
+    outer: f32,
+) -> Option<ID2D1PathGeometry> {
+    // SAFETY: resource factory query on the live D2D target.
+    let factory = unsafe { target.GetFactory() }.ok()?;
+    // SAFETY: plain path geometry creation.
+    let geometry = unsafe { factory.CreatePathGeometry() }.ok()?;
+    // SAFETY: opening the fresh path geometry.
+    let sink = unsafe { geometry.Open() }.ok()?;
+    // SAFETY: sink and path geometry are live; star is 4 outer / 4 inner points.
+    unsafe {
+        sink.BeginFigure(
+            Vector2 {
+                X: cx,
+                Y: cy - outer,
+            },
+            D2D1_FIGURE_BEGIN_FILLED,
+        );
+        for index in 1..8 {
+            let angle = -std::f32::consts::FRAC_PI_2 + index as f32 * std::f32::consts::TAU / 8.0;
+            let radius = if index % 2 == 0 { outer } else { inner };
+            sink.AddLine(Vector2 {
+                X: cx + angle.cos() * radius,
+                Y: cy + angle.sin() * radius,
+            });
+        }
+        sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+        sink.Close().ok()?;
+    }
+    Some(geometry)
+}
 const ISLAND_SECONDARY_POLL_MS: u64 = 500;
 
 fn wide_z(text: &str) -> Vec<u16> {
@@ -593,6 +764,7 @@ impl DesktopApp {
         let monitor_changed = next.monitor != previous.monitor;
         let width_changed = next.max_width_dip != previous.max_width_dip;
         let hover_changed = next.hover_expand != previous.hover_expand;
+        let mute_changed = next.mute != previous.mute;
         self.island.settings = next;
         if telemetry_changed {
             self.island_restart_telemetry();
@@ -605,6 +777,18 @@ impl DesktopApp {
         }
         if hover_changed && !self.island.settings.hover_expand {
             self.island.model.collapse();
+        }
+        if mute_changed {
+            let now = IslandHost::now_ms();
+            if self.island.settings.mute {
+                self.island.model.clear_events(now);
+                self.island.hovered = false;
+                self.island.hover_action = None;
+                self.island.backdrop.set_visible(false);
+            }
+            self.island
+                .model
+                .set_expression_dormant(self.island.settings.mute);
         }
         self.island.last_signature.clear();
         self.island.last_render_ms = 0;
@@ -681,6 +865,9 @@ impl DesktopApp {
         }
         self.island.model = crate::island::model::IslandModel::default();
         self.island.model.max_width_dip = self.island.settings.max_width_dip as f32;
+        self.island
+            .model
+            .set_expression_dormant(self.island.settings.mute);
         let _ = self.island_refresh_theme(true);
         let _ = self.island_reposition();
         let _ = self.island_ensure_formats();
@@ -1088,9 +1275,13 @@ impl DesktopApp {
         let radius = (self.island.model.springs.radius.value.max(0.0) * scale).max(0.0);
 
         if self.island.backdrop.is_available() {
-            if self.island.settings.low_power || self.island.model.current.is_none() {
-                // Low-power fallback or Idle: keep the blur helper hidden so
-                // its own topmost window cannot form a tiny drag dead zone.
+            if self.island.settings.low_power
+                || self.island.settings.mute
+                || self.island.model.current.is_none()
+            {
+                // Low-power fallback, do-not-disturb or Idle: keep the blur
+                // helper hidden so its own topmost window cannot form a tiny
+                // drag dead zone.
                 self.island.backdrop.set_visible(false);
             } else if !self.island.fullscreen_hidden {
                 let blur = (self.island.tokens.blur_radius * scale).clamp(8.0, 48.0);
@@ -1188,6 +1379,410 @@ impl DesktopApp {
             && !self.island.model.echo_active(IslandHost::now_ms())
     }
 
+    fn draw_island_shell(
+        &self,
+        target: &ID2D1RenderTarget,
+        rect: RECT,
+        radius: f32,
+        scale: f32,
+        now_ms: u64,
+        alpha: f32,
+        glow: f32,
+        flow: f32,
+        blur_active: bool,
+        low_power: bool,
+        dim: bool,
+    ) {
+        if rect_width(&rect) <= 0 || rect_height(&rect) <= 0 || alpha <= 0.001 {
+            return;
+        }
+        let radius = radius.max(0.0);
+        let rounded = island_rounded_rect(rect, radius);
+        let dim_factor = if dim { 0.50 } else { 1.0 };
+        let a = (alpha * dim_factor).clamp(0.0, 1.0);
+        let w = rect_width(&rect) as f32;
+        let h = rect_height(&rect) as f32;
+        let cx = (rect.left + rect.right) as f32 * 0.5;
+        let cy = (rect.top + rect.bottom) as f32 * 0.5;
+        let flow_strength = flow.clamp(0.0, 1.0);
+
+        // Cyan-blue outer soft glow (skipped in low-power / no-blur fallback so
+        // the degradation path only pays for one crisp gradient stroke).
+        if !low_power && glow > 0.02 {
+            for (step, spread, width) in [
+                (0, 2.0_f32 * scale, 5.0_f32 * scale),
+                (1, 4.2_f32 * scale, 2.2_f32 * scale),
+            ] {
+                let glow_rect = expand_rect(rect, spread.round() as i32);
+                let glow_rounded = island_rounded_rect(glow_rect, radius + spread);
+                let glow_alpha = (0.16 * glow / (1.0 + step as f32) * a).clamp(0.0, 1.0);
+                let stops = [
+                    D2D1_GRADIENT_STOP {
+                        position: 0.0,
+                        color: D2D1_COLOR_F {
+                            r: 0.22,
+                            g: 0.78,
+                            b: 1.0,
+                            a: glow_alpha,
+                        },
+                    },
+                    D2D1_GRADIENT_STOP {
+                        position: 0.55,
+                        color: D2D1_COLOR_F {
+                            r: 0.30,
+                            g: 0.55,
+                            b: 1.0,
+                            a: glow_alpha * 0.72,
+                        },
+                    },
+                    D2D1_GRADIENT_STOP {
+                        position: 1.0,
+                        color: D2D1_COLOR_F {
+                            r: 0.20,
+                            g: 0.80,
+                            b: 1.0,
+                            a: glow_alpha * 0.35,
+                        },
+                    },
+                ];
+                let Some(brush) = island_linear_gradient_brush(
+                    target,
+                    Vector2 {
+                        X: rect.left as f32,
+                        Y: rect.bottom as f32,
+                    },
+                    Vector2 {
+                        X: rect.right as f32,
+                        Y: rect.top as f32,
+                    },
+                    &stops,
+                ) else {
+                    continue;
+                };
+                let Ok(brush) = brush.cast::<ID2D1Brush>() else {
+                    continue;
+                };
+                // SAFETY: brush and rounded rect are live for the call.
+                unsafe {
+                    target.DrawRoundedRectangle(&glow_rounded, &brush, width, None);
+                }
+            }
+        }
+
+        // Deep glass base (darker when real backdrop blur is active, nearly
+        // opaque for the no-blur / Idle / low-power fallback).
+        let base_alpha = if blur_active { 0.82 } else { 0.96 };
+        let top = D2D1_COLOR_F {
+            r: 0.075,
+            g: 0.125,
+            b: 0.20,
+            a: (base_alpha * a).clamp(0.0, 1.0),
+        };
+        let middle = D2D1_COLOR_F {
+            r: 0.050,
+            g: 0.088,
+            b: 0.150,
+            a: (base_alpha * a).clamp(0.0, 1.0),
+        };
+        let bottom = D2D1_COLOR_F {
+            r: 0.026,
+            g: 0.044,
+            b: 0.082,
+            a: (base_alpha * a).clamp(0.0, 1.0),
+        };
+        let base_stops = [
+            D2D1_GRADIENT_STOP {
+                position: 0.0,
+                color: top,
+            },
+            D2D1_GRADIENT_STOP {
+                position: 0.56,
+                color: middle,
+            },
+            D2D1_GRADIENT_STOP {
+                position: 1.0,
+                color: bottom,
+            },
+        ];
+        if let Some(brush) = island_linear_gradient_brush(
+            target,
+            Vector2 {
+                X: cx,
+                Y: rect.top as f32,
+            },
+            Vector2 {
+                X: cx,
+                Y: rect.bottom as f32,
+            },
+            &base_stops,
+        ) {
+            if let Ok(brush) = brush.cast::<ID2D1Brush>() {
+                // SAFETY: brush and rounded rect outlive the call.
+                unsafe {
+                    target.FillRoundedRectangle(&rounded, &brush);
+                }
+            }
+        }
+
+        // Faint diagonal glass reflection sweeping across the capsule body.
+        let sheen_alpha = if low_power { 0.035 } else { 0.080 };
+        let clear = D2D1_COLOR_F {
+            r: 0.60,
+            g: 0.86,
+            b: 1.0,
+            a: 0.0,
+        };
+        let sheen_stops = [
+            D2D1_GRADIENT_STOP {
+                position: 0.0,
+                color: clear,
+            },
+            D2D1_GRADIENT_STOP {
+                position: 0.36,
+                color: clear,
+            },
+            D2D1_GRADIENT_STOP {
+                position: 0.48,
+                color: D2D1_COLOR_F {
+                    r: 0.66,
+                    g: 0.90,
+                    b: 1.0,
+                    a: (sheen_alpha * a).clamp(0.0, 1.0),
+                },
+            },
+            D2D1_GRADIENT_STOP {
+                position: 0.54,
+                color: D2D1_COLOR_F {
+                    r: 0.82,
+                    g: 0.96,
+                    b: 1.0,
+                    a: (sheen_alpha * 0.65 * a).clamp(0.0, 1.0),
+                },
+            },
+            D2D1_GRADIENT_STOP {
+                position: 0.66,
+                color: clear,
+            },
+            D2D1_GRADIENT_STOP {
+                position: 1.0,
+                color: clear,
+            },
+        ];
+        if let Some(brush) = island_linear_gradient_brush(
+            target,
+            Vector2 {
+                X: rect.left as f32,
+                Y: rect.top as f32,
+            },
+            Vector2 {
+                X: rect.right as f32,
+                Y: rect.bottom as f32,
+            },
+            &sheen_stops,
+        ) {
+            if let Ok(brush) = brush.cast::<ID2D1Brush>() {
+                // SAFETY: brush and rounded rect outlive the call.
+                unsafe {
+                    target.FillRoundedRectangle(&rounded, &brush);
+                }
+            }
+        }
+
+        // Cyan-blue gradient border. In Focus the gradient endpoints orbit so
+        // the light sweeps slowly around the rim; low power freezes the angle.
+        let (dx, dy) = if low_power {
+            (w * 0.50, h * 0.48)
+        } else if flow_strength > 0.70 {
+            let phase = (now_ms as f32 / 2600.0) * std::f32::consts::TAU;
+            (phase.cos() * w * 0.50, phase.sin() * h * 0.48)
+        } else {
+            let phase = (now_ms as f32 / 6800.0) * std::f32::consts::TAU;
+            (phase.cos() * w * 0.50, phase.sin() * h * 0.48)
+        };
+        let border_strength = (0.72 + 0.28 * glow).clamp(0.0, 1.0);
+        let highlight = (0.42 + 0.50 * flow_strength + 0.18 * glow).clamp(0.0, 1.0);
+        let border_stops = [
+            D2D1_GRADIENT_STOP {
+                position: 0.0,
+                color: D2D1_COLOR_F {
+                    r: 0.20,
+                    g: 0.80,
+                    b: 1.0,
+                    a: (0.86 * border_strength * a).clamp(0.0, 1.0),
+                },
+            },
+            D2D1_GRADIENT_STOP {
+                position: 0.30,
+                color: D2D1_COLOR_F {
+                    r: 0.74,
+                    g: 0.97,
+                    b: 1.0,
+                    a: (0.92 * highlight * a).clamp(0.0, 1.0),
+                },
+            },
+            D2D1_GRADIENT_STOP {
+                position: 0.56,
+                color: D2D1_COLOR_F {
+                    r: 0.26,
+                    g: 0.50,
+                    b: 1.0,
+                    a: (0.86 * border_strength * a).clamp(0.0, 1.0),
+                },
+            },
+            D2D1_GRADIENT_STOP {
+                position: 0.82,
+                color: D2D1_COLOR_F {
+                    r: 0.30,
+                    g: 0.88,
+                    b: 1.0,
+                    a: (0.72 * border_strength * a).clamp(0.0, 1.0),
+                },
+            },
+            D2D1_GRADIENT_STOP {
+                position: 1.0,
+                color: D2D1_COLOR_F {
+                    r: 0.20,
+                    g: 0.80,
+                    b: 1.0,
+                    a: (0.86 * border_strength * a).clamp(0.0, 1.0),
+                },
+            },
+        ];
+        if let Some(brush) = island_linear_gradient_brush(
+            target,
+            Vector2 {
+                X: cx - dx,
+                Y: cy - dy,
+            },
+            Vector2 {
+                X: cx + dx,
+                Y: cy + dy,
+            },
+            &border_stops,
+        ) {
+            if let Ok(brush) = brush.cast::<ID2D1Brush>() {
+                let stroke_width = (1.25 + 0.45 * flow_strength) * scale.max(0.75);
+                // SAFETY: brush and rounded rect outlive the call.
+                unsafe {
+                    target.DrawRoundedRectangle(&rounded, &brush, stroke_width, None);
+                }
+            }
+        }
+    }
+
+    fn fill_island_geometry(
+        &self,
+        target: &ID2D1RenderTarget,
+        path: ID2D1PathGeometry,
+        fill: D2D1_COLOR_F,
+    ) {
+        if fill.a <= 0.001 {
+            return;
+        }
+        let Ok(geometry) = path.cast::<ID2D1Geometry>() else {
+            return;
+        };
+        self.ensure_brush_cache(target);
+        let Some(brush) = self.cached_brush(target, fill) else {
+            return;
+        };
+        // SAFETY: geometry and brush are live for the call.
+        unsafe {
+            let _ = target.FillGeometry(&geometry, &brush, None);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_island_eyes(
+        &self,
+        target: &ID2D1RenderTarget,
+        center_x: f32,
+        center_y: f32,
+        dpi: u32,
+        now_ms: u64,
+        alpha: f32,
+        size_scale: f32,
+    ) {
+        if alpha <= 0.01 {
+            return;
+        }
+        let scale = (dpi.max(96) as f32 / 96.0) * size_scale;
+        let springs = &self.island.model.springs;
+        let width = springs.eye_width.value.max(0.08);
+        let height = springs.eye_height.value.max(0.04);
+        let arch = springs.eye_arch.value;
+        let slant = springs.eye_slant.value.max(0.0);
+        let spacing = springs.eye_spacing.value.max(0.0);
+        let y_offset = springs.eye_y.value;
+        let gaze = springs.eye_gaze.value;
+        let glow = springs.eye_glow.value.clamp(0.0, 1.0);
+        let sparkle = springs.eye_sparkle.value.clamp(0.0, 1.0);
+        let blink = self.island.model.expression.blink_at(now_ms);
+        let open = (1.0 - blink * 0.94).clamp(0.06, 1.0);
+        let cx = center_x + gaze * scale;
+        let cy = center_y + y_offset * scale;
+        let bright = D2D1_COLOR_F {
+            r: 0.93,
+            g: 0.99,
+            b: 1.0,
+            a: alpha.clamp(0.0, 1.0),
+        };
+        let glow_color = D2D1_COLOR_F {
+            r: 0.20,
+            g: 0.82,
+            b: 1.0,
+            a: (alpha * (0.20 + 0.30 * glow)).clamp(0.0, 1.0),
+        };
+        for side in [-1.0_f32, 1.0_f32] {
+            let eye_cx = cx + side * spacing * scale;
+            let eye_cy = cy;
+            let half_w = width * scale;
+            let half_h = (height * scale * open).max(0.32 * scale);
+            let eye_arch = arch * scale * (0.35 + 0.65 * open);
+            let eye_slant = slant * scale * open;
+            if glow > 0.02 {
+                if let Some(path) = build_eye_path(
+                    target,
+                    eye_cx,
+                    eye_cy,
+                    half_w + 1.0 * scale,
+                    half_h + 1.0 * scale,
+                    eye_arch,
+                    eye_slant,
+                    side,
+                ) {
+                    self.fill_island_geometry(target, path, glow_color);
+                }
+            }
+            if let Some(path) = build_eye_path(
+                target, eye_cx, eye_cy, half_w, half_h, eye_arch, eye_slant, side,
+            ) {
+                self.fill_island_geometry(target, path, bright);
+            }
+        }
+        if sparkle > 0.05 && blink < 0.55 {
+            let twinkle = 0.55 + 0.45 * ((now_ms as f32 * 0.009).sin() * 0.5 + 0.5);
+            let outer = (2.7 * sparkle * twinkle).max(0.8) * scale;
+            let inner = outer * 0.34;
+            for side in [-1.0_f32, 1.0_f32] {
+                let sx = cx + side * (spacing * scale + width * scale + 3.4 * scale);
+                let sy = cy - 3.4 * scale;
+                if let Some(path) = build_sparkle_path(target, sx, sy, inner, outer) {
+                    self.fill_island_geometry(
+                        target,
+                        path,
+                        D2D1_COLOR_F {
+                            r: 0.80,
+                            g: 0.97,
+                            b: 1.0,
+                            a: (alpha * 0.90 * sparkle * twinkle).clamp(0.0, 1.0),
+                        },
+                    );
+                }
+            }
+        }
+    }
+
     fn draw_island_content(
         &self,
         target: &ID2D1RenderTarget,
@@ -1216,13 +1811,15 @@ impl DesktopApp {
             return;
         }
         let blur_active = !self.island_is_low_power_blur_disabled();
-        let busy = self.island.wallpaper_busy.clamp(0.0, 1.0);
+        let low_power = self.island.settings.low_power;
+        let expression = self.island.model.expression.current;
+        let dim = expression == EyeExpression::Sleep;
 
         // Low-saturation soft shadow; grows slightly with expansion.
         let height_ratio = ((springs.height.value - COMPACT_HEIGHT_DIP)
             / (EXPANDED_HEIGHT_DIP - COMPACT_HEIGHT_DIP))
             .clamp(0.0, 1.0);
-        let shadow_alpha = (0.35 + 0.45 * height_ratio) * alpha;
+        let shadow_alpha = (0.35 + 0.45 * height_ratio) * alpha * if dim { 0.45 } else { 1.0 };
         for (step, spread) in [(0, 2.0_f32), (1, 4.5_f32)] {
             let offset_y = (1.5 + step as f32 * 1.0 + 1.5 * height_ratio) * scale;
             let shadow_rect = RECT {
@@ -1234,6 +1831,9 @@ impl DesktopApp {
                     + offset_y.round() as i32,
             };
             let mut shadow = tokens.popup_shadow_rgba;
+            shadow[0] = shadow[0].min(0.05);
+            shadow[1] = shadow[1].min(0.08);
+            shadow[2] = shadow[2].min(0.12);
             shadow[3] = (shadow[3] * 0.55 * shadow_alpha) / (1.0 + step as f32);
             self.draw_d2d_rounded_rectangle_stroke_impl(
                 target,
@@ -1245,85 +1845,18 @@ impl DesktopApp {
             );
         }
 
-        // Frosted surface: blurred backdrop tint, or opaque-ish fallback when
-        // blur is unavailable / low-power mode is on.
-        let mut surface = if blur_active {
-            tokens.island_surface_rgba
-        } else {
-            tokens.fallback_surface_rgba
-        };
-        if blur_active && busy > 0.01 {
-            surface[3] = (surface[3] + 0.14 * busy).min(0.82);
-        }
-        let surface_color = color(surface, alpha);
-        self.draw_d2d_rounded_rectangle_stroke_impl(
-            target,
-            main,
-            radius,
-            surface_color,
-            transparent,
-            0.0,
+        let flow = springs.border_flow.value.clamp(0.0, 1.0);
+        // Idle and do-not-disturb hide the blur helper, so the shell itself
+        // must be nearly opaque there to keep underlying desktop text from
+        // ghosting through the micro capsule.
+        let shell_blur = blur_active && self.island.model.current.is_some();
+        self.draw_island_shell(
+            target, main, radius, scale, now_ms, alpha, glow, flow, shell_blur, low_power, dim,
         );
         if rect_width(&second) > 1 {
-            let mut second_surface = if blur_active {
-                tokens.capsule_rgba
-            } else {
-                tokens.fallback_surface_rgba
-            };
-            second_surface[3] = (second_surface[3] + surface[3] * 0.35).min(0.90);
-            self.draw_d2d_rounded_rectangle_stroke_impl(
-                target,
-                second,
-                radius,
-                color(second_surface, alpha),
-                transparent,
-                0.0,
-            );
-        }
-
-        // 1 px moonlit edge highlight + hairline border, fading in with glow.
-        let (highlight, border) = if tokens.light {
-            (
-                [1.0, 1.0, 1.0, 0.70],
-                [15.0 / 255.0, 23.0 / 255.0, 42.0 / 255.0, 0.11],
-            )
-        } else {
-            ([0.80, 0.90, 1.0, 0.24], [1.0, 1.0, 1.0, 0.14])
-        };
-        let edge_highlight = color(highlight, alpha * (0.50 + 0.50 * glow));
-        let border_color = color(border, alpha);
-        self.draw_d2d_rounded_rectangle_stroke_impl(
-            target,
-            main,
-            radius,
-            transparent,
-            edge_highlight,
-            1.0,
-        );
-        self.draw_d2d_rounded_rectangle_stroke_impl(
-            target,
-            main,
-            radius,
-            transparent,
-            border_color,
-            1.0,
-        );
-        if rect_width(&second) > 1 {
-            self.draw_d2d_rounded_rectangle_stroke_impl(
-                target,
-                second,
-                radius,
-                transparent,
-                edge_highlight,
-                1.0,
-            );
-            self.draw_d2d_rounded_rectangle_stroke_impl(
-                target,
-                second,
-                radius,
-                transparent,
-                border_color,
-                1.0,
+            self.draw_island_shell(
+                target, second, radius, scale, now_ms, alpha, glow, flow, shell_blur, low_power,
+                dim,
             );
         }
 
@@ -1341,7 +1874,7 @@ impl DesktopApp {
                 right: main.right + expand.round() as i32,
                 bottom: main.bottom + expand.round() as i32,
             };
-            let echo_color = color([0.72, 0.85, 1.0, 0.72], echo * alpha);
+            let echo_color = color([0.42, 0.90, 1.0, 0.78], echo * alpha);
             self.draw_d2d_rounded_rectangle_stroke_impl(
                 target,
                 echo_rect,
@@ -1369,42 +1902,11 @@ impl DesktopApp {
         }
 
         let Some(event) = self.island.model.current.as_ref() else {
-            // Tiny idle moon anchor: a 2 px cool dot in the center of the
-            // micro capsule so the island stays discoverable, never in the way.
-            if content_alpha <= 0.02 {
-                let dot = dip_to_px(3, dpi).max(2);
-                let halo = dip_to_px(6, dpi).max(3);
-                let cx = (main.left + main.right) / 2;
-                let cy = (main.top + main.bottom) / 2;
-                let halo_rect = RECT {
-                    left: cx - halo,
-                    top: cy - halo,
-                    right: cx + halo,
-                    bottom: cy + halo,
-                };
-                self.draw_d2d_rounded_rectangle_stroke_impl(
-                    target,
-                    halo_rect,
-                    halo as f32,
-                    color([0.74, 0.86, 1.0, 0.16], alpha),
-                    transparent,
-                    0.0,
-                );
-                let dot_rect = RECT {
-                    left: cx - dot,
-                    top: cy - dot,
-                    right: cx + dot,
-                    bottom: cy + dot,
-                };
-                self.draw_d2d_rounded_rectangle_stroke_impl(
-                    target,
-                    dot_rect,
-                    dot as f32,
-                    color([0.74, 0.86, 1.0, 0.86], alpha),
-                    transparent,
-                    0.0,
-                );
-            }
+            // Idle / Sleep: two breathing eyes centered in the micro capsule.
+            let eye_alpha = alpha * springs.eye_alpha.value.clamp(0.0, 1.0);
+            let cx = (main.left + main.right) as f32 * 0.5;
+            let cy = (main.top + main.bottom) as f32 * 0.5;
+            self.draw_island_eyes(target, cx, cy, dpi, now_ms, eye_alpha, 1.0);
             return;
         };
 
@@ -1414,6 +1916,23 @@ impl DesktopApp {
         let expanded_t = ((springs.height.value - SPLIT_HEIGHT_DIP)
             / (EXPANDED_HEIGHT_DIP - SPLIT_HEIGHT_DIP))
             .clamp(0.0, 1.0);
+        // Eyes live in the header icon slot and glide smoothly from the
+        // capsule position into the expanded card while the shell springs.
+        let pad_x = springs.pad_x.value * scale;
+        let pad_y = springs.pad_y.value * scale;
+        let capsule_icon = (springs.height.value * scale * 0.42).clamp(10.0, 22.0);
+        let capsule_cx = main.left as f32 + pad_x + capsule_icon * 0.5;
+        let capsule_cy = (main.top + main.bottom) as f32 * 0.5;
+        let expanded_pad_x = pad_x.max(8.0);
+        let expanded_pad_y = pad_y.max(6.0);
+        let expanded_icon = dip_to_px(22, dpi) as f32;
+        let expanded_cx = main.left as f32 + expanded_pad_x + expanded_icon * 0.5;
+        let expanded_cy = main.top as f32 + expanded_pad_y + expanded_icon * 0.5;
+        let eye_cx = capsule_cx + (expanded_cx - capsule_cx) * expanded_t;
+        let eye_cy = capsule_cy + (expanded_cy - capsule_cy) * expanded_t;
+        let eye_scale = 1.0 + 0.12 * expanded_t;
+        let eye_alpha = content_alpha * springs.eye_alpha.value.clamp(0.0, 1.0);
+        self.draw_island_eyes(target, eye_cx, eye_cy, dpi, now_ms, eye_alpha, eye_scale);
         if self.island.model.expanded {
             let visible_alpha = content_alpha * expanded_t.clamp(0.0, 1.0);
             if visible_alpha > 0.02 {
@@ -1448,7 +1967,6 @@ impl DesktopApp {
         formats: &IslandTextFormats,
         alpha: f32,
     ) {
-        let tokens = self.island.tokens;
         let scale = dpi.max(96) as f32 / 96.0;
         let pad_x = (self.island.model.springs.pad_x.value * scale).max(2.0);
         let pad_y = (self.island.model.springs.pad_y.value * scale).max(1.0);
@@ -1457,24 +1975,10 @@ impl DesktopApp {
         let inner_right = main.right - pad_x as i32;
         let inner_top = main.top + pad_y as i32;
         let inner_bottom = main.bottom - pad_y as i32;
-        let icon_rect = RECT {
-            left: inner_left,
-            top: inner_top,
-            right: inner_left + icon_size as i32,
-            bottom: inner_bottom,
-        };
-        let text_color = color(tokens.text_rgba, alpha);
-        let muted_color = color(tokens.muted_rgba, alpha);
-        self.draw_d2d_text_ellipsis(
-            target,
-            event.kind.glyph(),
-            icon_rect,
-            Some(&formats.glyph),
-            color(tokens.accent_rgba, alpha),
-            DWRITE_TEXT_ALIGNMENT_CENTER,
-            DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-            false,
-        );
+        let text_color = island_text_rgba(alpha);
+        let muted_color = island_muted_rgba(alpha);
+        // The eye pair is drawn by `draw_island_eyes` in this icon slot; the
+        // capsule keeps text for event title/detail only (no extra stickers).
         let text_left = inner_left + icon_size as i32 + dip_to_px(7, dpi);
         let text_width = (inner_right - text_left).max(1);
         let split = rect_width(&second) > 1;
@@ -1583,7 +2087,7 @@ impl DesktopApp {
                         glyph,
                         second_inner,
                         Some(&formats.glyph),
-                        color(tokens.accent_rgba, alpha),
+                        island_accent_rgba(alpha),
                         DWRITE_TEXT_ALIGNMENT_CENTER,
                         DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
                         false,
@@ -1595,7 +2099,7 @@ impl DesktopApp {
                         event.kind.glyph(),
                         second_inner,
                         Some(&formats.glyph),
-                        color(tokens.accent_rgba, alpha),
+                        island_accent_rgba(alpha),
                         DWRITE_TEXT_ALIGNMENT_CENTER,
                         DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
                         false,
@@ -1616,7 +2120,6 @@ impl DesktopApp {
         formats: &IslandTextFormats,
         alpha: f32,
     ) {
-        let tokens = self.island.tokens;
         let scale = dpi.max(96) as f32 / 96.0;
         let pad_x = (self.island.model.springs.pad_x.value * scale).max(8.0) as i32;
         let pad_y = (self.island.model.springs.pad_y.value * scale).max(6.0) as i32;
@@ -1626,8 +2129,8 @@ impl DesktopApp {
             right: main.right - pad_x,
             bottom: main.bottom - pad_y,
         };
-        let text_color = color(tokens.text_rgba, alpha);
-        let muted_color = color(tokens.muted_rgba, alpha);
+        let text_color = island_text_rgba(alpha);
+        let muted_color = island_muted_rgba(alpha);
         let row_top = inner.top;
         let icon_size = dip_to_px(22, dpi);
         let icon_rect = RECT {
@@ -1636,16 +2139,7 @@ impl DesktopApp {
             right: inner.left + icon_size,
             bottom: row_top + icon_size,
         };
-        self.draw_d2d_text_ellipsis(
-            target,
-            event.kind.glyph(),
-            icon_rect,
-            Some(&formats.glyph),
-            color(tokens.accent_rgba, alpha),
-            DWRITE_TEXT_ALIGNMENT_CENTER,
-            DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-            false,
-        );
+        // Eyes are drawn by `draw_island_eyes` in the icon slot.
         let title_left = icon_rect.right + dip_to_px(8, dpi);
         let title_rect = RECT {
             left: title_left,
@@ -1695,8 +2189,8 @@ impl DesktopApp {
         self.draw_d2d_filled_rectangle(
             target,
             divider,
-            color(tokens.divider_rgba, alpha),
-            color(tokens.divider_rgba, alpha * 0.0),
+            color([0.55 / 1.0, 0.80, 1.0, 0.16], alpha),
+            color([0.55, 0.80, 1.0, 0.0], alpha),
         );
         match event.kind {
             EventKind::Media => {
@@ -1831,11 +2325,11 @@ impl DesktopApp {
             };
             let hovered = self.island.hover_action == Some(index);
             let fill = if hovered {
-                color(tokens.active_tint_rgba, alpha * 1.5)
+                color([0.22, 0.62, 0.92, 0.34], alpha)
             } else {
-                color(tokens.capsule_rgba, alpha)
+                color([0.22, 0.36, 0.56, 0.26], alpha)
             };
-            let stroke = color(tokens.capsule_border_rgba, alpha);
+            let stroke = color([0.40, 0.84, 1.0, if hovered { 0.68 } else { 0.38 }], alpha);
             self.draw_d2d_rounded_rectangle_stroke_impl(
                 target,
                 rect,
@@ -1869,7 +2363,6 @@ impl DesktopApp {
         if rect_width(&rect) <= 2 || rect_height(&rect) <= 2 {
             return;
         }
-        let tokens = self.island.tokens;
         let bar_count = 7usize;
         let gap = dip_to_px(2, dpi).max(1) as f32;
         let bar_w =
@@ -1877,11 +2370,7 @@ impl DesktopApp {
         let center_y = (rect.top + rect.bottom) as f32 * 0.5;
         let max_h = rect_height(&rect) as f32;
         let phase = now_ms as f32 * 0.006;
-        let color_base = if tokens.light {
-            tokens.accent_rgba
-        } else {
-            [0.71, 0.84, 1.0, 0.90]
-        };
+        let color_base = [0.46, 0.88, 1.0, 0.95];
         for index in 0..bar_count {
             let t = index as f32 / (bar_count - 1) as f32;
             let wave = if playing {
@@ -1925,8 +2414,8 @@ impl DesktopApp {
                     target,
                     sweep,
                     sweep_w * 0.5,
-                    color([0.88, 0.94, 1.0, 0.20], alpha),
-                    color([0.88, 0.94, 1.0, 0.0], 0.0),
+                    color([0.72, 0.95, 1.0, 0.26], alpha),
+                    color([0.72, 0.95, 1.0, 0.0], 0.0),
                     0.0,
                 );
             }
@@ -1945,13 +2434,8 @@ impl DesktopApp {
         if rect_width(&track) <= 1 || rect_height(&track) <= 1 {
             return;
         }
-        let tokens = self.island.tokens;
         let radius = rect_height(&track) as f32 * 0.5;
-        let base = if tokens.light {
-            [15.0 / 255.0, 23.0 / 255.0, 42.0 / 255.0, 0.10]
-        } else {
-            [1.0, 1.0, 1.0, 0.13]
-        };
+        let base = [0.74, 0.90, 1.0, 0.13];
         self.draw_d2d_rounded_rectangle_stroke_impl(
             target,
             track,
@@ -1973,11 +2457,7 @@ impl DesktopApp {
             right: track.left + fill_w.max(1),
             bottom: track.bottom,
         };
-        let liquid = if tokens.light {
-            [0.28, 0.49, 0.86, 0.88]
-        } else {
-            [0.55, 0.72, 0.98, 0.88]
-        };
+        let liquid = [0.28, 0.80, 1.0, 0.92];
         self.draw_d2d_rounded_rectangle_stroke_impl(
             target,
             fill,
@@ -2369,9 +2849,13 @@ impl DesktopApp {
             self.island_poll_screenshot(now);
         }
         if self.island.fullscreen_hidden {
+            self.island.model.set_expression_dormant(true);
             self.island_ensure_timer(ISLAND_STATUS_INTERVAL_MS);
             return;
         }
+        self.island
+            .model
+            .set_expression_dormant(self.island.settings.mute);
 
         // Reset idle timer interval so the animation loop only runs while
         // something is moving.
@@ -2413,6 +2897,10 @@ impl DesktopApp {
         let target_interval = if animating {
             if self.island.settings.low_power {
                 ISLAND_LOW_POWER_INTERVAL_MS
+            } else if self.island.model.current.is_none()
+                && self.island.model.expression.current == EyeExpression::Idle
+            {
+                ISLAND_IDLE_ANIM_INTERVAL_MS
             } else {
                 ISLAND_ANIM_INTERVAL_MS
             }
@@ -2442,8 +2930,9 @@ impl DesktopApp {
         } else {
             0
         };
+        let expression = self.island.model.expression.current;
         format!(
-            "{phase:?}|{expanded}|{playing}|{hover_action}|{echo}|{wave_phase}|{}|{}|{}|{:?}|{}",
+            "{phase:?}|{expanded}|{playing}|{hover_action}|{echo}|{wave_phase}|{}|{}|{}|{:?}|{}|{expression:?}",
             self.island.tokens.light,
             event.map(|e| e.title.as_str()).unwrap_or(""),
             event.map(|e| e.detail.as_str()).unwrap_or(""),
@@ -2463,7 +2952,8 @@ impl DesktopApp {
             if avoid {
                 self.island.hovered = false;
                 self.island.hover_action = None;
-                self.island.model.dismiss_current(now);
+                self.island.model.clear_events(now);
+                self.island.model.set_expression_dormant(true);
                 // SAFETY: drop TopMost and hide while a fullscreen/exclusive
                 // window owns the monitor; never activates the island.
                 unsafe {
@@ -2485,6 +2975,9 @@ impl DesktopApp {
                     DiagnosticLogLevel::Info,
                 );
             } else {
+                self.island
+                    .model
+                    .set_expression_dormant(self.island.settings.mute);
                 let _ = self.island_reposition();
                 // SAFETY: restore TopMost and visibility without activating.
                 unsafe {
@@ -2518,7 +3011,7 @@ impl DesktopApp {
     }
 
     fn island_poll_clipboard(&mut self, now: u64) {
-        if !self.island.settings.show_clipboard {
+        if !self.island.settings.show_clipboard || self.island.settings.mute {
             // Keep sequence current so re-enabling does not fire stale text.
             // SAFETY: plain clipboard sequence query.
             self.island.last_clipboard_seq = unsafe { GetClipboardSequenceNumber() };
@@ -2566,6 +3059,7 @@ impl DesktopApp {
                 if sample.has_session
                     && !sample.title.trim().is_empty()
                     && self.island.settings.show_media
+                    && !self.island.settings.mute
                     && !self.island.fullscreen_hidden
                 {
                     let detail = if !sample.artist.trim().is_empty() {
@@ -2602,7 +3096,7 @@ impl DesktopApp {
         let previous = self.island.last_screenshot_mtime;
         if previous.is_none_or(|old| modified > old) {
             self.island.last_screenshot_mtime = Some(modified);
-            if previous.is_some() && !self.island.fullscreen_hidden {
+            if previous.is_some() && !self.island.fullscreen_hidden && !self.island.settings.mute {
                 self.island.screenshot_name = name.clone();
                 let event = IslandEvent::new(EventKind::Screenshot, "已保存截图", name)
                     .with_source_key("screenshot")
@@ -2620,7 +3114,8 @@ impl DesktopApp {
         let win = (unsafe { GetAsyncKeyState(VK_LWIN.0 as i32) } as u16 & 0x8000) != 0;
         // SAFETY: plain async key-state query. Low bit = pressed since last poll.
         let s_pressed = (unsafe { GetAsyncKeyState(VK_S.0 as i32) } as u16 & 0x0001) != 0;
-        if s_pressed && shift && win && !self.island.fullscreen_hidden {
+        if s_pressed && shift && win && !self.island.fullscreen_hidden && !self.island.settings.mute
+        {
             self.island.model.enqueue(
                 IslandEvent::new(EventKind::Hotkey, "截图工具已唤起", "Win + Shift + S")
                     .with_source_key("hotkey-snip")
@@ -2641,7 +3136,7 @@ impl DesktopApp {
             let pressed = (unsafe { GetAsyncKeyState(*vk) } as u16 & 0x0001) != 0;
             let was = self.island.last_media_keys[index];
             self.island.last_media_keys[index] = pressed;
-            if pressed && !was && !self.island.fullscreen_hidden {
+            if pressed && !was && !self.island.fullscreen_hidden && !self.island.settings.mute {
                 self.island.model.enqueue(
                     IslandEvent::new(EventKind::Hotkey, "媒体键", *label)
                         .with_source_key("hotkey-media")

@@ -4,6 +4,8 @@
 //! can be unit-tested without a window. The window/render integration lives in
 //! `app/app_island.rs`.
 
+use super::expression::{ExpressionMachine, EyeExpression, EyeMorph};
+
 /// Unified spring stiffness (`k`) shared by width, height, radius, padding,
 /// content opacity, progress fill and highlight glow.
 pub const SPRING_STIFFNESS: f32 = 320.0;
@@ -339,11 +341,25 @@ pub struct IslandSprings {
     pub content_alpha: SpringValue,
     pub glow: SpringValue,
     pub progress: SpringValue,
+    // Eye expression channels share the exact same ISLAND_SPRING curve so
+    // width/height/radius/glow and eye path morph move as one physical body.
+    pub eye_width: SpringValue,
+    pub eye_height: SpringValue,
+    pub eye_arch: SpringValue,
+    pub eye_slant: SpringValue,
+    pub eye_spacing: SpringValue,
+    pub eye_y: SpringValue,
+    pub eye_gaze: SpringValue,
+    pub eye_glow: SpringValue,
+    pub eye_sparkle: SpringValue,
+    pub eye_alpha: SpringValue,
+    pub border_flow: SpringValue,
 }
 
 impl Default for IslandSprings {
     fn default() -> Self {
         let idle = layout_for(None, false, 380.0);
+        let eyes = EyeMorph::for_expression(EyeExpression::Idle);
         Self {
             main_width: SpringValue::new(idle.main_width),
             second_width: SpringValue::new(idle.second_width),
@@ -356,6 +372,17 @@ impl Default for IslandSprings {
             content_alpha: SpringValue::new(idle.content_alpha),
             glow: SpringValue::new(idle.glow),
             progress: SpringValue::new(0.0),
+            eye_width: SpringValue::new(eyes.width),
+            eye_height: SpringValue::new(eyes.height),
+            eye_arch: SpringValue::new(eyes.arch),
+            eye_slant: SpringValue::new(eyes.slant),
+            eye_spacing: SpringValue::new(eyes.spacing),
+            eye_y: SpringValue::new(eyes.y_offset),
+            eye_gaze: SpringValue::new(eyes.gaze_x),
+            eye_glow: SpringValue::new(eyes.glow),
+            eye_sparkle: SpringValue::new(eyes.sparkle),
+            eye_alpha: SpringValue::new(eyes.alpha),
+            border_flow: SpringValue::new(eyes.border_flow),
         }
     }
 }
@@ -375,6 +402,20 @@ impl IslandSprings {
         self.progress.set_target(progress.clamp(0.0, 1.0));
     }
 
+    pub fn set_eye_morph(&mut self, morph: &EyeMorph) {
+        self.eye_width.set_target(morph.width);
+        self.eye_height.set_target(morph.height);
+        self.eye_arch.set_target(morph.arch);
+        self.eye_slant.set_target(morph.slant);
+        self.eye_spacing.set_target(morph.spacing);
+        self.eye_y.set_target(morph.y_offset);
+        self.eye_gaze.set_target(morph.gaze_x);
+        self.eye_glow.set_target(morph.glow);
+        self.eye_sparkle.set_target(morph.sparkle);
+        self.eye_alpha.set_target(morph.alpha);
+        self.border_flow.set_target(morph.border_flow);
+    }
+
     pub fn step(&mut self, dt_seconds: f32) -> bool {
         let channels = [
             &mut self.main_width,
@@ -388,6 +429,17 @@ impl IslandSprings {
             &mut self.content_alpha,
             &mut self.glow,
             &mut self.progress,
+            &mut self.eye_width,
+            &mut self.eye_height,
+            &mut self.eye_arch,
+            &mut self.eye_slant,
+            &mut self.eye_spacing,
+            &mut self.eye_y,
+            &mut self.eye_gaze,
+            &mut self.eye_glow,
+            &mut self.eye_sparkle,
+            &mut self.eye_alpha,
+            &mut self.border_flow,
         ];
         let mut moved = false;
         for channel in channels {
@@ -412,6 +464,17 @@ impl IslandSprings {
             && self.content_alpha.is_settled()
             && self.glow.is_settled()
             && self.progress.is_settled()
+            && self.eye_width.is_settled()
+            && self.eye_height.is_settled()
+            && self.eye_arch.is_settled()
+            && self.eye_slant.is_settled()
+            && self.eye_spacing.is_settled()
+            && self.eye_y.is_settled()
+            && self.eye_gaze.is_settled()
+            && self.eye_glow.is_settled()
+            && self.eye_sparkle.is_settled()
+            && self.eye_alpha.is_settled()
+            && self.border_flow.is_settled()
     }
 }
 
@@ -439,7 +502,7 @@ pub fn layout_for(event: Option<&IslandEvent>, expanded: bool, max_width_dip: f3
         radius: 10.0,
         pad_x: 0.0,
         pad_y: 0.0,
-        alpha: 0.72,
+        alpha: 0.94,
         content_alpha: 0.0,
         glow: 0.42,
     };
@@ -522,6 +585,9 @@ pub struct IslandModel {
     pub echo_started_ms: Option<u64>,
     pub max_width_dip: f32,
     pub springs: IslandSprings,
+    pub expression: ExpressionMachine,
+    /// Fullscreen yield or do-not-disturb collapses the island into Sleep.
+    pub expression_dormant: bool,
     pub revision: u64,
     pub last_update_ms: u64,
 }
@@ -540,6 +606,8 @@ impl Default for IslandModel {
             echo_started_ms: None,
             max_width_dip: MAX_WIDTH_DIP,
             springs: IslandSprings::default(),
+            expression: ExpressionMachine::default(),
+            expression_dormant: false,
             revision: 0,
             last_update_ms: 0,
         }
@@ -715,6 +783,28 @@ impl IslandModel {
         self.revision = self.revision.wrapping_add(1);
     }
 
+    /// Clears the current event and every queued event (fullscreen yield,
+    /// do-not-disturb). The next update relaxes the island back to Idle.
+    pub fn clear_events(&mut self, now_ms: u64) {
+        self.current = None;
+        self.queue.clear();
+        self.expanded = false;
+        self.expanded_pinned = false;
+        self.hover_since_ms = None;
+        self.hover_left_since_ms = None;
+        let _ = now_ms;
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    /// Sets whether fullscreen avoidance or do-not-disturb should park the
+    /// expression machine in Sleep (low-brightness closed-eye glow).
+    pub fn set_expression_dormant(&mut self, dormant: bool) {
+        if self.expression_dormant != dormant {
+            self.expression_dormant = dormant;
+            self.revision = self.revision.wrapping_add(1);
+        }
+    }
+
     pub fn expand(&mut self, now_ms: u64, pinned: bool) -> bool {
         if self.current.is_none() || self.expanded {
             return false;
@@ -784,6 +874,14 @@ impl IslandModel {
             self.advance(now_ms);
             changed = true;
         }
+        if self
+            .expression
+            .sync(now_ms, self.current.as_ref(), self.expression_dormant)
+        {
+            changed = true;
+        }
+        let eye_target = self.expression.eye_target(now_ms);
+        self.springs.set_eye_morph(&eye_target);
 
         if allow_hover_expand
             && !self.expanded
@@ -854,7 +952,7 @@ impl IslandModel {
     }
 
     pub fn is_animating(&self, now_ms: u64) -> bool {
-        !self.springs.is_settled() || self.echo_active(now_ms)
+        !self.springs.is_settled() || self.echo_active(now_ms) || self.expression.is_animating()
     }
 
     pub fn current_phase_layout(&self) -> IslandLayout {
@@ -1067,5 +1165,42 @@ mod tests {
         assert_eq!(media[0].label, "暂停");
         let media = event_actions(&IslandEvent::new(EventKind::Media, "Song", "Artist"), false);
         assert_eq!(media[0].label, "播放");
+    }
+
+    #[test]
+    fn model_expression_tracks_events_dormant_and_clear() {
+        let mut model = IslandModel::default();
+        assert_eq!(model.expression.current, EyeExpression::Idle);
+        model.enqueue(
+            IslandEvent::new(EventKind::Media, "Song", "Artist")
+                .with_source_key("media")
+                .with_lifetime_ms(10_000),
+            1000,
+        );
+        model.update(1000, 0.016, 380.0, false);
+        assert_eq!(model.expression.current, EyeExpression::Happy);
+        // Eye spring channels received the Happy arch target.
+        assert!(model.springs.eye_arch.target > 2.0);
+        // Higher-priority alert interrupts the transient Happy expression.
+        model.enqueue(
+            IslandEvent::new(EventKind::Alert, "Alert", "disk")
+                .with_priority(Priority::High)
+                .with_source_key("alert")
+                .with_lifetime_ms(10_000),
+            1100,
+        );
+        model.update(1100, 0.016, 380.0, false);
+        assert_eq!(model.expression.current, EyeExpression::Surprised);
+        // Mute/fullscreen dormancy parks the eyes in Sleep.
+        model.set_expression_dormant(true);
+        model.update(1200, 0.016, 380.0, false);
+        assert_eq!(model.expression.current, EyeExpression::Sleep);
+        assert!(!model.expression.is_animating());
+        // Clearing events and waking returns to Idle.
+        model.clear_events(1300);
+        model.set_expression_dormant(false);
+        model.update(1300, 0.016, 380.0, false);
+        assert_eq!(model.phase(), IslandPhase::Idle);
+        assert_eq!(model.expression.current, EyeExpression::Idle);
     }
 }

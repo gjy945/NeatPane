@@ -260,7 +260,7 @@ pub(crate) fn bool_str(value: bool) -> &'static str {
 
 fn topbar_settings_json(settings: &IslandSettings) -> String {
     format!(
-        "{{\"enabled\":{},\"monitor\":{},\"theme\":{},\"showMediaCenter\":{},\"showClipboard\":{},\"showScreenshot\":{},\"hoverExpand\":{},\"lowPowerMode\":{},\"edgeEcho\":{},\"maxWidthDip\":{}}}",
+        "{{\"enabled\":{},\"monitor\":{},\"theme\":{},\"showMediaCenter\":{},\"showClipboard\":{},\"showScreenshot\":{},\"hoverExpand\":{},\"lowPowerMode\":{},\"edgeEcho\":{},\"mute\":{},\"maxWidthDip\":{}}}",
         bool_str(settings.enabled),
         json_str(&settings.monitor),
         json_str(&settings.theme),
@@ -270,6 +270,7 @@ fn topbar_settings_json(settings: &IslandSettings) -> String {
         bool_str(settings.hover_expand),
         bool_str(settings.low_power),
         bool_str(settings.edge_echo),
+        bool_str(settings.mute),
         settings.max_width_dip,
     )
 }
@@ -598,6 +599,11 @@ impl SettingsWindow {
                     if let Some(v) = data.find("edgeEcho") {
                         if v.is_boolean() {
                             top.edge_echo = v.boolean;
+                        }
+                    }
+                    if let Some(v) = data.find("mute") {
+                        if v.is_boolean() {
+                            top.mute = v.boolean;
                         }
                     }
                     if let Some(v) = data.find("maxWidthDip") {

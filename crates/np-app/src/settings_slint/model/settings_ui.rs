@@ -322,6 +322,7 @@ fn build_general(
             switch("topbar.showScreenshot", "截图保存提示", tbool("showScreenshot")),
             switch("topbar.hoverExpand", "悬停展开快捷操作卡", tbool("hoverExpand")),
             switch("topbar.edgeEcho", "触发瞬间边缘回波高光", tbool("edgeEcho")),
+            switch("topbar.mute", "免打扰（收拢为低亮度微光）", tbool("mute")),
             switch("topbar.lowPowerMode", "低功耗 / 无模糊降级模式", tbool("lowPowerMode")),
         ];
         for item in topbar_items.iter_mut().skip(1) {
@@ -1000,6 +1001,10 @@ pub(crate) fn handle_item_action(
             ),
             "edgeEcho" => (
                 format!("{{\"edgeEcho\":{}}}", bool_str(value > 0.5)),
+                false,
+            ),
+            "mute" => (
+                format!("{{\"mute\":{}}}", bool_str(value > 0.5)),
                 false,
             ),
             "lowPowerMode" => (

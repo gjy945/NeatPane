@@ -44,6 +44,9 @@ pub struct IslandSettings {
     pub low_power: bool,
     /// Trigger edge echo highlight on each event.
     pub edge_echo: bool,
+    /// Do-not-disturb: park in Sleep (low-brightness closed eyes) and suppress
+    /// transient notifications without hiding the island window.
+    pub mute: bool,
     /// Strict maximum island width in DIP (also clamped by monitor safe area).
     pub max_width_dip: i32,
 }
@@ -60,6 +63,7 @@ impl Default for IslandSettings {
             hover_expand: true,
             low_power: false,
             edge_echo: true,
+            mute: false,
             max_width_dip: MAX_WIDTH_DEFAULT_DIP,
         }
     }
@@ -94,6 +98,7 @@ impl IslandSettings {
             hover_expand: read_bool("hoverExpand", defaults.hover_expand),
             low_power: read_bool("lowPowerMode", read_bool("lowPower", defaults.low_power)),
             edge_echo: read_bool("edgeEcho", defaults.edge_echo),
+            mute: read_bool("mute", defaults.mute),
             max_width_dip: value
                 .get("maxWidthDip")
                 .and_then(serde_json::Value::as_i64)
@@ -113,6 +118,7 @@ impl IslandSettings {
             "hoverExpand": self.hover_expand,
             "lowPowerMode": self.low_power,
             "edgeEcho": self.edge_echo,
+            "mute": self.mute,
             "maxWidthDip": self.max_width_dip,
         })
     }
@@ -197,6 +203,9 @@ mod tests {
         assert_eq!(settings.max_width_dip, MAX_WIDTH_DEFAULT_DIP);
         assert!(settings.show_media);
         assert!(!settings.low_power);
+        assert!(!settings.mute);
+        let json = serde_json::to_string(&settings.to_json()).unwrap();
+        assert!(json.contains("\"mute\":false"));
     }
 
     #[test]

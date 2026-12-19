@@ -7,6 +7,7 @@
 //! [`model`]; window integration lives in `app/app_island.rs`.
 
 pub mod backdrop;
+pub mod expression;
 pub mod geometry;
 pub mod model;
 pub mod settings;
