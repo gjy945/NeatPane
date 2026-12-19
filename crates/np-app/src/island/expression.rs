@@ -23,8 +23,6 @@ pub const EXPRESSION_HIGH_PRIORITY_GUARD_MS: u64 = 60;
 pub const EXPRESSION_HAPPY_DWELL_MS: u64 = 1500;
 /// Surprised is a short accent; it settles smoothly back to rest afterwards.
 pub const EXPRESSION_SURPRISED_DWELL_MS: u64 = 1100;
-/// Brief blink mask at expression switches hides any path-morph crossing frame.
-pub const EXPRESSION_SWITCH_BLINK_MS: u64 = 80;
 
 pub const EXPRESSION_BREATH_PERIOD_MS: f32 = 2800.0;
 pub const EXPRESSION_GAZE_PERIOD_MS: f32 = 5200.0;
@@ -144,11 +142,11 @@ impl EyeMorph {
     pub fn for_expression(expression: EyeExpression) -> Self {
         match expression {
             EyeExpression::Idle => Self {
-                width: 1.60,
-                height: 1.85,
+                width: 2.05,
+                height: 2.35,
                 arch: 0.0,
                 slant: 0.0,
-                spacing: 4.40,
+                spacing: 5.75,
                 y_offset: 0.0,
                 gaze_x: 0.0,
                 glow: 0.72,
@@ -157,12 +155,12 @@ impl EyeMorph {
                 border_flow: 0.12,
             },
             EyeExpression::Happy => Self {
-                width: 2.55,
-                height: 1.0,
-                arch: 2.60,
+                width: 2.85,
+                height: 1.15,
+                arch: 2.95,
                 slant: 0.0,
-                spacing: 5.20,
-                y_offset: -0.25,
+                spacing: 5.90,
+                y_offset: -0.28,
                 gaze_x: 0.0,
                 glow: 1.0,
                 sparkle: 0.0,
@@ -170,12 +168,12 @@ impl EyeMorph {
                 border_flow: 0.35,
             },
             EyeExpression::Focus => Self {
-                width: 2.15,
-                height: 1.05,
+                width: 2.40,
+                height: 1.20,
                 arch: 0.0,
-                slant: 0.85,
-                spacing: 4.60,
-                y_offset: 0.10,
+                slant: 0.95,
+                spacing: 5.20,
+                y_offset: 0.12,
                 gaze_x: 0.0,
                 glow: 0.86,
                 sparkle: 0.0,
@@ -183,12 +181,12 @@ impl EyeMorph {
                 border_flow: 1.0,
             },
             EyeExpression::Surprised => Self {
-                width: 1.95,
-                height: 3.20,
+                width: 2.20,
+                height: 3.60,
                 arch: 0.0,
                 slant: 0.0,
-                spacing: 5.80,
-                y_offset: -0.40,
+                spacing: 6.40,
+                y_offset: -0.45,
                 gaze_x: 0.0,
                 glow: 1.0,
                 sparkle: 1.0,
@@ -196,12 +194,12 @@ impl EyeMorph {
                 border_flow: 0.45,
             },
             EyeExpression::Sleep => Self {
-                width: 2.0,
-                height: 0.32,
-                arch: -0.35,
+                width: 2.20,
+                height: 0.36,
+                arch: -0.40,
                 slant: 0.0,
-                spacing: 4.50,
-                y_offset: 0.40,
+                spacing: 5.00,
+                y_offset: 0.45,
                 gaze_x: 0.0,
                 glow: 0.12,
                 sparkle: 0.0,
@@ -224,7 +222,6 @@ pub struct ExpressionMachine {
     pub current: EyeExpression,
     pub started_at_ms: u64,
     pub last_switch_ms: u64,
-    pub switch_blink_until_ms: u64,
     pub revision: u64,
     /// Current event identity (avoids allocating tokens every frame).
     event_kind: Option<EventKind>,
@@ -243,7 +240,6 @@ impl Default for ExpressionMachine {
             current: EyeExpression::Idle,
             started_at_ms: 0,
             last_switch_ms: 0,
-            switch_blink_until_ms: 0,
             revision: 0,
             event_kind: None,
             event_source: String::new(),
@@ -288,7 +284,6 @@ impl ExpressionMachine {
         self.current = next;
         self.started_at_ms = now_ms;
         self.last_switch_ms = now_ms;
-        self.switch_blink_until_ms = now_ms.saturating_add(EXPRESSION_SWITCH_BLINK_MS);
         self.revision = self.revision.wrapping_add(1);
     }
 
@@ -301,7 +296,6 @@ impl ExpressionMachine {
                 if self.last_switch_ms == 0 || elapsed >= EXPRESSION_MIN_SWITCH_MS {
                     self.started_at_ms = now_ms;
                     self.last_switch_ms = now_ms;
-                    self.switch_blink_until_ms = now_ms.saturating_add(EXPRESSION_SWITCH_BLINK_MS);
                     self.revision = self.revision.wrapping_add(1);
                     return true;
                 }
@@ -311,7 +305,7 @@ impl ExpressionMachine {
         let elapsed = now_ms.saturating_sub(self.last_switch_ms);
         if self.current == EyeExpression::Sleep {
             // Waking from fullscreen/mute is driven by the host, not an event
-            // interrupt; allow it immediately with a soft blink mask.
+            // interrupt; allow it immediately without masking the eyes.
             self.switch_to(desired, now_ms);
             return true;
         }
@@ -427,31 +421,26 @@ impl ExpressionMachine {
 
     /// Blink mask 0..1. Idle gets a deterministic natural blink every cycle;
     /// expression switches get a short 1-2 frame mask to hide path crossings.
+    /// Gentle blink curve 0..1 for Idle only. Happy / Focus / Surprised are
+    /// never masked or cropped: eyes stay open and non-zero alpha at all times.
     pub fn blink_at(&self, now_ms: u64) -> f32 {
         if self.current == EyeExpression::Sleep {
             return 1.0;
         }
-        let mut blink = 0.0_f32;
-        if self.current == EyeExpression::Idle {
-            let cycle = now_ms / EXPRESSION_IDLE_BLINK_PERIOD_MS;
-            let position = now_ms % EXPRESSION_IDLE_BLINK_PERIOD_MS;
-            // Pseudo-random start offset per cycle (1.25–2.3 s) so blinks feel
-            // natural instead of metronomic.
-            let start = 1250 + (cycle.wrapping_mul(37) % 4) * 350;
-            if position >= start && position < start + EXPRESSION_IDLE_BLINK_MS {
-                let t = (position - start) as f32 / EXPRESSION_IDLE_BLINK_MS as f32;
-                blink = (PI * t).sin().powf(0.65);
-            }
+        if self.current != EyeExpression::Idle {
+            return 0.0;
         }
-        if self.last_switch_ms != 0
-            && now_ms < self.switch_blink_until_ms
-            && now_ms >= self.last_switch_ms
-        {
-            let remaining = (self.switch_blink_until_ms.saturating_sub(now_ms)) as f32
-                / EXPRESSION_SWITCH_BLINK_MS as f32;
-            blink = blink.max((remaining * 0.78).clamp(0.0, 0.78));
+        let cycle = now_ms / EXPRESSION_IDLE_BLINK_PERIOD_MS;
+        let position = now_ms % EXPRESSION_IDLE_BLINK_PERIOD_MS;
+        // Pseudo-random start offset per cycle (1.25–2.3 s) so blinks feel
+        // natural instead of metronomic.
+        let start = 1250 + (cycle.wrapping_mul(37) % 4) * 350;
+        if position >= start && position < start + EXPRESSION_IDLE_BLINK_MS {
+            let t = (position - start) as f32 / EXPRESSION_IDLE_BLINK_MS as f32;
+            (PI * t).sin().powf(0.65).clamp(0.0, 1.0)
+        } else {
+            0.0
         }
-        blink.clamp(0.0, 1.0)
     }
 
     /// Continuous gentle animation keeps Idle breathing/blinking alive.
@@ -593,10 +582,11 @@ mod tests {
         assert_eq!(machine.current, EyeExpression::Sleep);
         assert_eq!(machine.blink_at(1200), 1.0);
         assert!(!machine.is_animating());
-        // Waking returns to the event expression (media -> Happy) with blink.
+        // Waking returns to the event expression (media -> Happy) without
+        // masking the eyes: Happy/Focus/Surprised stay fully open.
         assert!(machine.sync(2000, Some(&media), false));
         assert_eq!(machine.current, EyeExpression::Happy);
-        assert!(machine.blink_at(2010) > 0.5);
+        assert_eq!(machine.blink_at(2010), 0.0);
     }
 
     #[test]
@@ -612,7 +602,7 @@ mod tests {
         // Natural blink occurs near the middle of the first blink window.
         let start = 1250;
         let blink = machine.blink_at(start + EXPRESSION_IDLE_BLINK_MS / 2);
-        assert!(blink > 0.8, "expected blink mask, got {blink}");
+        assert!(blink > 0.9, "expected gentle idle blink, got {blink}");
         assert!(machine.blink_at(100) < 0.05);
         // Happy bounce is damped and eventually settles.
         let mut happy = ExpressionMachine::default();
@@ -638,6 +628,18 @@ mod tests {
         assert!(happy.height < idle.height);
         assert!(focus.slant > 0.4 && focus.border_flow > 0.8);
         assert!(surprised.height > idle.height * 1.4 && surprised.sparkle > 0.8);
-        assert!(sleep.alpha < 0.5 && sleep.height < idle.height * 0.4);
+        assert!(sleep.alpha > 0.0 && sleep.alpha < 0.5);
+        assert!(sleep.height < idle.height * 0.4);
+    }
+
+    #[test]
+    fn enlarged_idle_eyes_keep_a_higher_share_of_the_capsule() {
+        use crate::island::model::{IDLE_HEIGHT_DIP, IDLE_WIDTH_DIP};
+        let idle = EyeMorph::for_expression(EyeExpression::Idle);
+        let pair_width = 2.0 * (idle.spacing + idle.width);
+        let pair_height = 2.0 * idle.height;
+        // v1 anchor was 60x20 DIP with a 12.0 DIP eye pair and 3.7 DIP height.
+        assert!(pair_width / IDLE_WIDTH_DIP > 12.0 / 60.0);
+        assert!(pair_height / IDLE_HEIGHT_DIP > 3.7 / 20.0);
     }
 }

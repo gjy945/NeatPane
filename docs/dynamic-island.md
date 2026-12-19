@@ -41,140 +41,204 @@
 4. 人工确认：启动 NeatPane 后原生任务栏仍在原位置显示，任务栏右键属性中的“自动隐藏”未被改动；拖动窗口、最大化窗口与更改显示器后工作区高度保持系统默认。
 5. 关闭、重启、切换灵动岛开关不会改变原生任务栏的可见性；仅当用户自己在 Dock 设置中启用了独立的系统任务栏策略时，才由既有 Dock 功能控制。
 
-## 2. 灵动岛状态机、队列与弹簧参数
+## 2. 形态、尺寸、圆角、舱间距与 DPI 缩放
 
-### 四态骨架
+灵动岛只承担“顶部居中的轻量瞬态浮窗 + 眼部表情”职责：不接管原生任务栏、不生成整条替代型顶栏、不做桌宠。常态尺寸相对 v1（主胶囊 60×20）**宽度 +26.7%、高度 +20%**，眼部绝对尺寸与占比同步放大，描边收细到 `0.95 + 0.28·flow` DIP，外发光收柔到 2 层、主透明度 `0.10`。
 
-| 状态 | 触发 | 目标尺寸（DIP） | 内容与交互 |
+### 2.1 各状态目标尺寸（DIP）
+
+| 状态 | 主舱宽 | 主舱高 | 圆角 | 舱间距 | 右舱宽 | 内边距 X/Y | 眼部缩放 | 说明 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `Idle` 常态 | 76 | 24 | 12 | 0 | 0 | 0 / 0 | 1.00 | 放大的圆润胶囊，明显双圆点待机眼；`alpha = 0.94`，`content_alpha = 0`（眼部独立绘制、不乘 `content_alpha`） |
+| `Compact` 紧凑单舱 | 164–320（自适应，且 ≤ 安全宽度） | 40 | 20 | 0 | 0 | 16 / 9 | 1.00 | `wanted = 60 + title_w + (10 + detail_w)`；`clamp(164, min(320, max_width))`。眼 + 标题/详情 |
+| `Split` 紧凑双舱 | ≥ 180（≤ `max_width - gap - second`） | 48 | 24 | 10 | Media 104 / Progress 108 / Alert 96 / TaskComplete 96 / 其他 92（≤ `max(72, 0.36·max_width)`） | 16 / 9 | 1.00 | 左舱眼 + 文本，右舱波形/进度/图标，永不空舱 |
+| `Expanded-Single` 单舱展开 | 376（≤ `max_width`） | 60 | 30 | 0 | 0 | 18 / 10 | 1.10 | 短提示/状态反馈（Clipboard / Screenshot / Status）：横向弹簧伸展 + 轻微纵向回弹；单行文本 + 右侧 `62×28` 按钮（间距 6、右距 16，垂直居中） |
+| `Expanded-Dual` 双舱展开（对齐 06 形态） | `total - 10 - second`（≥ 96，`total = min(380, max_width)`） | 92 | 26 | 10 | `min(124, max(72, 0.36·total), max(64, total - gap - 96))` | 16 / 12 | 1.10 | 保留舱间距；左舱眼 + 标题/详情 + 底部动作按钮（高 26、底距 12、左右距 16、间距 8），右舱按事件补齐：Media=波形 + 播放中/已暂停，Progress=百分比 + “任务进度” + 液态进度条，Alert=告警图标 + “系统告警”，TaskComplete=完成图标 + “任务完成”，Hotkey=键盘图标 + 快捷键徽章（`detail` 或“快捷键”） |
+
+- **事件到展开形态的映射**：`Media` / `Progress` / `Alert` / `TaskComplete` 使用 Split，展开后为 `Expanded-Dual`；`Hotkey` 胶囊态为 Compact（`uses_split = false`），展开后为 `Expanded-Dual` 以便把快捷键徽标放进专用右舱；`Clipboard` / `Screenshot` / `Status` 展开后为 `Expanded-Single`。
+- **右舱禁止留空**：`Expanded-Dual` 的 `match event.kind` 含兜底分支（绘制 `event.kind.glyph()`），任何事件展开都不会出现空白右舱。
+- **眼部占比**：Idle 眼对总宽 `2·(spacing + width) = 15.6 DIP`，占 76 DIP 的 **20.5%**（v1 为 12.0/60 = 20.0%）；眼对总高 `2·height = 4.7 DIP`，占 24 DIP 的 **19.6%**（v1 为 3.7/20 = 18.5%）。展开态在共享弹簧之上再乘 `eye_scale = 1 + 0.10·expanded_mix`。
+
+### 2.2 DPI 缩放公式与上下限
+
+- **缩放因子**：`scale = max(dpi, 96) / 96`，其中 `dpi` 为目标显示器 `GetDpiForMonitor(MDT_EFFECTIVE_DPI)`（失败回退 96；窗口创建后若 `GetDpiForWindow` 不同则以其为准）。**DPI 下限钳制为 96**，即低于 100% 的逻辑 DPI 不再缩小，避免小屏/低 DPI 下眼睛退化；`scale ≥ 1.0`。
+- **DIP → 物理像素**：`px = round(dip × scale)`（GDI 路径用 `MulDiv(dip, max(dpi, 96), 96)`），所有绘制值 `px ≥ 1`；圆角、描边宽度、外发光扩散（1.4 / 2.9 DIP，线宽 3.6 / 1.6 DIP）、眼部路径、`tnum` 字号、按钮与命中矩形统一走同一 `scale`。
+- **宽度上下限**：
+  1. 设置项 `maxWidthDip` 钳制到 **240–380 DIP**（默认 380）；
+  2. 显示器安全宽度：`allowed = max(160, min(maxWidthDip, work_width_dip - 48))`（左右各留 24 DIP 安全边距）；
+  3. 各状态再按上表 `min(…, allowed)` 钳制；`allowed` 的下限为 160 DIP，`layout_for` 内部再以 `max_width = max(allowed, 160)` 兜底；
+  4. 宿主窗口宽度（含阴影/过渡留白）`= round(clamp(allowed + 48, 240, 440) × scale)`，并 `min(work_width_px)`。
+- **高度上下限**：胶囊高度不随 DPI 反向压缩，`px = round(height_dip × scale)` 且 `≥ 1`；宿主窗口高度 `= min(work_height_px, round(160 × scale))`，为展开/回弹/阴影留出固定画布，不逐帧改 HWND 尺寸。
+- **DPI 上限**：不设人为的固定 DPI 上限，但物理像素尺寸最终受 `work_width_px` / `work_height_px` 与宿主窗口最大 440 DIP 宽度钳制；表面的实际尺寸取自 `GetClientRect`，因此超高 DPI 下不会创建超出工作区的 surface。DPI 变化时重建 DComp surface、DirectWrite 文本格式（`formats_dpi`）与 GDI 命中区域。
+
+## 3. 眼部表情状态机、层级与弹簧参数
+
+### 3.1 固定图层栈（自底向顶）
+
+| 顺序 | 图层 | 实现位置 | 约束 |
 | --- | --- | --- | --- |
-| `Idle` | 无事件且队列为空；事件超时/被收起后回到此态 | 主胶囊 60×20，圆角 10，透明度 0.94，内容透明度 0 | 深色玻璃微胶囊 + 青蓝渐变细描边，内部为双圆点待机眼（呼吸/眨眼/视线微偏）；不占视觉中心；岛体自身可命中不穿透，周围透明穿透 |
-| `Compact` | 低优先级短状态：剪贴板、截图、热键、短状态 | 高 34、圆角 17、内边距 14/7，宽 136–280 且 ≤ `CompactMax(300)` / 安全宽度 | 深色玻璃胶囊，左侧眼部表情（替代旧图标），右侧保留事件标题/次要文本；点击/右键/悬停展开 |
-| `Split` | 媒体、进度、系统告警、长任务完成 | 高 40、圆角 20、内边距 14/8、兄弟胶囊间距 8；总宽 ≤ 设置上限 ≤ 380 与 `工作区宽 - 48` | 主胶囊承载眼部表情与标题/详情，兄弟胶囊承载动态频谱（播放中）/进度百分比与液态条/状态图标；点击展开 |
-| `Expanded` | 点击（固定展开）、右键或悬停停留 240ms | 340×116、圆角 22、内边距 16/14 | 深色玻璃卡片 + 青蓝渐变描边；眼部表情从胶囊位置平滑滑入卡片头部；大标题 + 说明 + 中排频谱或液态进度 + 快捷动作按钮（暂停/播放、下一首、打开目录、复制、收起）；点击收起/超时 6000ms/失焦/外部点击自动回缩 |
+| 0 | 低饱和冷色软阴影 | `draw_island_content` | 仅视觉衬托，不参与命中 |
+| 1 | 壳体玻璃底 | `draw_island_shell` 第 1 层 | 深色玻璃垂直渐变（顶部 `#132033` → 中 `#0D1626` → 底 `#070B15` 近似色）；真实模糊可用时 alpha 0.82，Idle/免打扰/无模糊降级 0.96 |
+| 2 | 青蓝渐变描边 | `draw_island_shell` 第 2 层 | 5 段渐变 `#33CCFF → #BDF7FF → #4280FF → #4CE0FF` 循环，线宽 `(0.95 + 0.28·flow)·max(scale, 0.75)` DIP，比 v1 更细；低功耗固定静态方向 |
+| 3 | 斜向高光 | `draw_island_shell` 第 3 层 | 6 段线性渐变斜向反光，正常 alpha 0.072、低功耗 0.035 |
+| — | 触发边缘回波（瞬态） | `draw_island_content` | 560ms `(1-t)²` 衰减，低功耗/关闭 `edgeEcho` 时跳过 |
+| 4 | 内容文本/按钮/波形/进度 | `draw_island_capsule` / `draw_island_expanded` | 文本不覆盖眼部槽位；展开态用 `expanded_mix` 在胶囊内容与展开内容之间交叉淡入淡出 |
+| 5 | **眼部表情层（顶层实体）** | `draw_island_eyes` | 在文本/按钮之后绘制；`alpha = springs.alpha × springs.eye_alpha`，**绝不乘 `content_alpha`**；初始 `eye_alpha = 1.0`（Sleep 为 0.34）非零；详见 3.3 |
+| 6 | 外缘柔光 | `draw_island_outer_glow` | 最后绘制但只画在壳体轮廓**外侧**（扩散 1.4 / 2.9 DIP，线宽 3.6 / 1.6 DIP，主 alpha 0.10 / 0.05），不覆盖眼部填充；低功耗/无模糊跳过 |
 
-> 视觉不新增文字徽章或贴纸：所有情绪由两只参数化矢量眼睛表达，原有事件标题/详情仅作为信息文本保留。
+> 结论：壳体玻璃底 → 青蓝渐变描边 → 斜向高光 →（文本/控件）→ 眼部表情层 → 外缘柔光。眼部是壳体内部最高 Z 序的实体图层，外发光位于最顶但只作用于轮廓外缘，不会遮挡或裁剪眼睛。
 
-### 眼部表情状态机与事件映射
+### 3.2 表情状态机
 
-| 表情状态 | 触发条件（事件映射） | 驻留时长 | 打断优先级 | 眼部与边框表现 |
+| 表情状态 | 触发条件（事件映射） | 驻留时长 | 打断优先级 | 眼部与描边表现 |
 | --- | --- | --- | --- | --- |
-| `Idle` 待机/呼吸 | 当前无事件或事件被收起后 | 持续，直到下一个事件 | 0（最低） | 双圆点眼，2800ms 周期呼吸缩放 ±5.5%，5200ms 周期视线偏移 ±0.65 DIP；每约 4.8s 自然眨眼 150ms；青蓝描边缓慢微光流转 |
-| `Happy` 愉悦 | `Media`（切歌/播放状态变化）、`TaskComplete`（任务完成）、`Clipboard`（复制成功）、`Screenshot`（截图保存）、`Status` 且 `source_key = island-copy`（快捷复制成功） | 1500ms 后自动平滑回落 `Idle`（胶囊仍可显示剩余事件） | 1 | 上弯弯弧笑眼（`arch = +2.6`、高度压扁至 1.0），触发后 2.2 DIP 阻尼上扬回弹；边框高光略增强 |
-| `Focus` 专注 | `Progress`（下载/进度同步）、其他 `Status` 后台状态 | 随事件存活（事件过期/被收起回 `Idle`） | 2 | 微眯聚光眼（高度 1.05、内倾 `slant = 0.85`）；边框渐变端点以 2600ms 周期缓慢环绕扫光 |
-| `Surprised` 惊讶/告警 | `Alert`（系统告警/失败）、`Hotkey`（媒体键/组合键触发） | 1100ms 后平滑回落 `Idle` | 3（可打断 Happy/Focus） | 放大椭圆眼（高度 3.2），外侧 4 角星芒以 0.009 rad/ms 相位微闪；描边高光提亮 |
-| `Sleep` 睡眠/免打扰 | 全屏避让命中，或设置 `mute=true`（免打扰） | 休眠期间持续 | 4（宿主驱动，最高） | 眼睛闭合为低亮度弧线（`alpha 0.34`），壳体压暗至 50%，亮度很低；全屏时窗口直接 `SW_HIDE` 零残留 |
+| `Idle` 待机/呼吸 | 无事件、事件被收起/过期，或瞬态表情驻留结束后 | 持续到下一个事件 | 0（最低） | 双圆点眼（半宽 2.05 / 半高 2.35 / 眼心半距 5.75 DIP）；2800ms 呼吸缩放 ±5.5%、5200ms 视线偏移 ±0.65 DIP；每 4800ms 周期自然眨眼 150ms，起始偏移 1250 + (cycle·37 mod 4)·350 ms，眨眼仅把睁开度压到 **≥45%**，绝不归零；青蓝描边 6800ms 缓慢流转 |
+| `Happy` 愉悦 | `Media`（切歌/播放变化）、`TaskComplete`、`Clipboard`、`Screenshot`、`Status` 且 `source_key = island-copy` 或标题含“复制” | 1500ms 后自动平滑回落 `Idle`（胶囊仍可显示剩余事件） | 1 | 上弯笑眼（半宽 2.85 / 半高 1.15 / `arch = +2.95` / 半距 5.90），触发后 `-2.2·e^(-5.5t)·sin(15t)` 阻尼上扬回弹；眼部 alpha 恒为 1.0，**无任何遮罩/裁剪/切换闭眼**；边框高光略增 |
+| `Focus` 专注 | `Progress`（下载/同步）、其他 `Status` 后台状态 | 随事件存活（事件过期/收起回 `Idle`） | 2 | 微眯聚光眼（半宽 2.40 / 半高 1.20 / 内倾 `slant = 0.95` / 半距 5.20）；眼部 alpha 恒为 1.0；描边渐变端点 2600ms 周期环绕扫光 |
+| `Surprised` 惊讶/告警 | `Alert`（系统告警/失败）、`Hotkey`（媒体键/组合键触发） | 1100ms 后平滑回落 `Idle` | 3（可打断 Happy/Focus） | 放大椭圆眼（半宽 2.20 / 半高 3.60 / 半距 6.40）+ 外侧四角星芒（强度 1.0，0.009 rad/ms 相位微闪）；眼部 alpha 恒为 1.0；描边高光提亮 |
+| `Sleep` 睡眠/免打扰 | 全屏避让命中，或设置 `mute = true` | 休眠期间持续 | 4（宿主驱动，最高） | 闭眼弧线（半宽 2.20 / 半高 0.36 / `arch = -0.40` / `alpha = 0.34` > 0），壳体压暗到 50%，低亮度微光；全屏时窗口直接 `SW_HIDE` 零残留 |
 
-- **状态机优先级**：`Sleep(4) > Surprised(3) > Focus(2) > Happy(1) > Idle(0)`。高优先级告警事件可打断低优先级提示；`Sleep` 只由全屏避让 / 免打扰开关驱动，唤醒后按当前仍存活事件平滑回选表情。
-- **队列与抢占**沿用事件模型：`High` = `Alert` / `TaskComplete`，`Normal` = `Media` / `Progress`，`Low` = `Clipboard` / `Screenshot` / `Hotkey` / `Status`；高优先级抢占低优先级，同级 FIFO 最多 8 条，溢出丢弃最低优先级最旧事件。
-- **高频防抖/合并**：事件按 `source_key` 原地合并（`media`、`clipboard`、`export`、`shell-file-op` 等），标题/详情未变化的进度刷新不会重复触发表情；表达式自身再做一层节流（见下节）。
-- **免打扰与静默**：`mute` 开启时清空当前与队列事件，停止投递新提示（轮询仍推进剪贴板序列/截图时间/媒体键基线，避免解除后补弹旧事件），只保留低亮度 `Sleep` 微光；全屏隐藏时清空所有事件，退出全屏后从 `Idle` 恢复。
+- **优先级**：`Sleep(4) > Surprised(3) > Focus(2) > Happy(1) > Idle(0)`。高优先级事件可抢占低优先级；`Sleep` 仅由全屏/免打扰开关驱动，唤醒时立即按仍存活事件平滑回选，不受最小切换间隔阻塞。
+- **队列与抢占**：`High = Alert / TaskComplete`，`Normal = Media / Progress`，`Low = Clipboard / Screenshot / Hotkey / Status`；高优先级抢占低优先级，同级 FIFO 最多 8 条，溢出丢弃最低优先级最旧事件。
+- **事件合并**：同一 `source_key` 原地合并；事件身份按 `kind / source_key / title / detail / created_at` 比对，未变化的事件（例如进度只刷新百分比但标题/详情不变）不会重复触发表情；清空事件总是复位事件身份与 `transient_consumed`。
 
-### 眼部矢量路径与变形参数
+### 3.3 防抖窗口与高 Z 序可见性约束
 
-所有表情共用同一个闭合路径生成器 `build_eye_path()`：每只眼由左右端点 `L/R` 与上下两条三次 Bézier 曲线围成（`top1/top2`、`bottom1/bottom2` 控制点由参数计算），星芒由 `build_sparkle_path()` 生成 8 顶点四角星。路径每帧按弹簧后的参数重建，天然支持任意两态之间的形状插值（点/圆 → 椭圆 → 弯弧 → 眯眼 → 闭合），不依赖位图或贴纸切换。
+| 规则 | 数值/实现 | 目的 |
+| --- | --- | --- |
+| 普通切换最小间隔 `EXPRESSION_MIN_SWITCH_MS` | 140ms | 吸收低/中优先级事件连发，防止逐帧闪变 |
+| 高优先级打断保护窗 `EXPRESSION_HIGH_PRIORITY_GUARD_MS` | 60ms | 告警可快速打断低优先级，但吸收同帧/极短连发 |
+| 同表情新触发节流 | 同一瞬时表情（Happy/Surprised）重复新事件间隔 ≥ 140ms 才重启回弹 | 连续复制/切歌不抖眼 |
+| 瞬态驻留 `dwell_ms` | Happy 1500ms、Surprised 1100ms；结束后 `transient_consumed = true` | 驻留结束平滑回 Idle，同一事件不会每帧重触发 |
+| Sleep 唤醒 | 立即切换，无保护窗等待 | 退出全屏/关闭免打扰后无延迟恢复 |
+| 切换过渡 | 仅改弹簧目标，11 个眼部通道 + 壳体通道同曲线连续 Morph，无硬切、无“切换眨眼遮罩” | 不出现裁切/闭眼帧 |
+| 眨眼 | 仅 `Idle` 调用 `blink_at()`；`Happy / Focus / Surprised` 恒为 `blink = 0` | 保证情绪表情全程可见 |
+| 睁开度下限 | `open = clamp(1 - blink·0.55, 0.45, 1.0)`，半高下限 `0.32·scale` | Idle 眨眼也不会把眼压没 |
+| 眼部不透明度 | `eye_alpha = springs.alpha · springs.eye_alpha`（不乘 `content_alpha`）；Idle/Happy/Focus/Surprised `eye_alpha = 1.0`，Sleep 0.34 | 首帧即非零 alpha，展开/胶囊切换期间眼睛不被内容淡入淡出吃掉 |
+| 遮罩/裁剪/混合 | 不使用 `PushLayer` 蒙版、几何裁剪、`ID2D1BitmapMaskBrush` 或特殊混合模式；正常 `FillGeometry` 源覆盖（premultiplied surface），仅目标空白处预先 `Clear(alpha=0)` | Happy / Media-Happy / Focus / Surprised 不会被裁剪清零 |
+| 眼部路径 | 参数化闭合三次 Bézier `build_eye_path()` + 8 顶点四角星 `build_sparkle_path()`；每帧按弹簧参数重建 | 任意两态连续形状插值 |
+
+### 3.4 眼部矢量参数（DIP，乘 DPI 与 `eye_scale`）
+
+所有表情共用同一个闭合路径生成器 `build_eye_path()`：每只眼由左右端点 `L/R` 与上下两条三次 Bézier 曲线围成；星芒由 `build_sparkle_path()` 生成。路径每帧按弹簧后的参数重建。
 
 | 参数（DIP） | Idle | Happy | Focus | Surprised | Sleep | 说明 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `width`（半宽） | 1.60 | 2.55 | 2.15 | 1.95 | 2.00 | 眼睛横向尺寸 |
-| `height`（半高） | 1.85 | 1.00 | 1.05 | 3.20 | 0.32 | 睁眼程度；眨眼遮罩会把有效半高乘 `1 - 0.94*blink` |
-| `arch` | 0.0 | +2.60 | 0.0 | 0.0 | -0.35 | 向上弓起量，形成弯弧笑眼 / 闭眼弧 |
-| `slant` | 0.0 | 0.0 | 0.85 | 0.0 | 0.0 | 内倾量，形成微眯聚光眼 |
-| `spacing`（眼心半距） | 4.40 | 5.20 | 4.60 | 5.80 | 4.50 | 两眼中心间距 |
-| `y_offset` | 0.0 | -0.25 + 回弹 | +0.10 | -0.40 | +0.40 | 眼对整体垂直偏移 |
-| `gaze_x` | 呼吸内 `±0.65` | 0.0 | 0.0 | 0.0 | 0.0 | 待机视线微偏 |
+| `width`（半宽） | 2.05 | 2.85 | 2.40 | 2.20 | 2.20 | 眼睛横向尺寸 |
+| `height`（半高） | 2.35 | 1.15 | 1.20 | 3.60 | 0.36 | 睁眼程度；Idle 眨眼乘 `open ≥ 0.45` |
+| `arch` | 0.0 | +2.95 | 0.0 | 0.0 | -0.40 | 上弓量：笑眼 / 闭眼弧 |
+| `slant` | 0.0 | 0.0 | 0.95 | 0.0 | 0.0 | 内倾量：微眯聚光眼 |
+| `spacing`（眼心半距） | 5.75 | 5.90 | 5.20 | 6.40 | 5.00 | 两眼中心间距 |
+| `y_offset` | 0.0 | -0.28 + 回弹 | +0.12 | -0.45 | +0.45 | 眼对整体垂直偏移 |
+| `gaze_x` | ±0.65（5200ms） | 0.0 | 0.0 | 0.0 | 0.0 | 待机视线微偏 |
 | `glow` | 0.72 | 1.00 | 0.86 | 1.00 | 0.12 | 眼部外发光强度 |
 | `sparkle` | 0.0 | 0.0 | 0.0 | 1.00 | 0.0 | 侧角星芒强度 |
-| `alpha` | 1.0 | 1.0 | 1.0 | 1.0 | 0.34 | 眼部整体不透明度 |
-| `border_flow` | 0.12 | 0.35 | 1.00 | 0.45 | 0.0 | 边框流光强度（Focus 最快扫光） |
+| `alpha` | 1.0 | 1.0 | 1.0 | 1.0 | 0.34 | 眼部不透明度（恒 > 0） |
+| `border_flow` | 0.12 | 0.35 | 1.00 | 0.45 | 0.0 | 描边流光强度（Focus 最快扫光） |
 
-路径控制点公式（以单眼中心 `(cx, cy)`、`side = ±1`）：
+路径控制点公式（单眼中心 `(cx, cy)`、`side = ±1`）：
 
 - 端点：`L = (cx - width, cy + side·slant)`，`R = (cx + width, cy - side·slant)`；
 - 上曲线控制点：`(cx ∓ 0.62·width, cy - 1.34·height - 1.25·arch ± 0.5·side·slant)`；
 - 下曲线控制点：`(cx ± 0.62·width, cy + 1.34·height - 1.25·arch ∓ 0.5·side·slant)`；
-- `Happy` 回弹：`y_offset += -2.2·exp(-5.5·t)·sin(15·t)`（`t` 为触发后秒数，阻尼衰减无持续振荡）；
-- 眨眼遮罩：`blink = sin(π·u)^0.65`（Idle 每周期 150ms）+ 表情切换后 80ms 内最高 0.78 的短暂闭眼遮罩，用于遮住路径插值交叉帧。
+- `Happy` 回弹：`y_offset += -2.2·exp(-5.5·t)·sin(15·t)`，`t` 为触发后秒数（上限 26s），阻尼衰减无持续振荡；
+- 眼部位置：胶囊态位于左侧图标槽（`height·0.42` 的 12–24 DIP 槽），展开态滑向卡片头部槽位（Dual 22 DIP / Single 20 DIP），位置随 `expanded_mix` 弹簧插值；Idle 居中。
 
-### 弹簧参数表
+### 3.5 弹簧参数表
 
 | 参数 | 值 | 说明 |
 | --- | --- | --- |
-| 刚度 `SPRING_STIFFNESS` | 320 | 壳体宽高、圆角、亮度、边框与全部眼部参数共用同一弹簧曲线 |
-| 阻尼比 `SPRING_DAMPING_RATIO` | 0.82 | 轻微过冲（约 0.32%），柔和但有“灵动感”，无抖动振荡 |
+| 刚度 `SPRING_STIFFNESS` | 320 | 壳体宽高、圆角、间距、内边距、透明度、边框与全部眼部参数共用同一弹簧曲线 |
+| 阻尼比 `SPRING_DAMPING_RATIO` | 0.82 | 轻微过冲，柔和但有“灵动感”，无持续振荡 |
 | 质量 `SPRING_MASS` | 1.0 | 归一化 |
-| 积分步长 `SPRING_SUBSTEP_SECONDS` | 1/120 s | 半隐式欧拉；固定子步避免 16–50ms 帧抖动 |
-| 收敛阈值 | 位移 < 0.01 DIP 且速度 < 0.05 DIP/s | 达到后吸附目标值；Sleep 静态时停止动画刷新 |
-| 动画定时器 | 活动 16ms（约 60fps）；Idle 33ms；低功耗 33ms；Sleep/静态 200ms | 仅动画期间提升刷新率 |
-| 壳体弹簧通道 | `main_width`、`second_width`、`gap`、`height`、`radius`、`pad_x`、`pad_y`、`alpha`、`content_alpha`、`glow`、`progress` | 宽高/圆角/内边距/透明度/高光/液态进度统一弹簧 |
-| 眼部弹簧通道 | `eye_width`、`eye_height`、`eye_arch`、`eye_slant`、`eye_spacing`、`eye_y`、`eye_gaze`、`eye_glow`、`eye_sparkle`、`eye_alpha`、`border_flow` | 与壳体同曲线同步插值，避免壳与眼睛不同步 |
-| 触发回波 `ECHO_DURATION_MS` | 560ms | 二次衰减 `(1-t)^2`；低功耗或关闭 `edgeEcho` 时不渲染 |
-| 悬停展开延迟 / 离开回缩延迟 | 240ms / 180ms | 悬停展开不固定；离开/超时回缩 |
-| 展开超时 | 6000ms | 点击固定展开也受超时与失焦约束 |
-| 最大宽度 / 安全边距 | 380 DIP（可配 240–380）/ 左右各 24 DIP | 由 `clamp_width_for_work_area` 再按显示器工作区钳制 |
+| 积分步长 `SPRING_SUBSTEP_SECONDS` | 1/120 s | 半隐式欧拉；单帧 `dt` 先钳到 ≤ 0.1s，再拆固定子步 |
+| 收敛阈值 | `|x - target| < 0.01` 且 `|v| < 0.05` | 达到后吸附目标并清零速度；可进入静态刷新 |
+| 动画定时器 | 活动 16ms（≈60fps）；Idle 33ms；低功耗 33ms（≈30fps）；Sleep/静态 200ms | 仅动画期间提升刷新率 |
+| 壳体弹簧通道（11） | `main_width`、`second_width`、`gap`、`height`、`radius`、`pad_x`、`pad_y`、`alpha`、`content_alpha`、`glow`、`progress` | 宽高/圆角/内边距/透明度/高光/液态进度统一弹簧 |
+| 眼部弹簧通道（11） | `eye_width`、`eye_height`、`eye_arch`、`eye_slant`、`eye_spacing`、`eye_y`、`eye_gaze`、`eye_glow`、`eye_sparkle`、`eye_alpha`、`border_flow` | 与壳体同曲线同步插值 |
+| 展开混合通道 | `expanded_mix`（0=胶囊内容，1=展开内容） | 同弹簧交叉淡入淡出，文本/按钮不硬切 |
+| 触发回波 `ECHO_DURATION_MS` | 560ms | 二次衰减 `(1-t)²`；低功耗或关闭 `edgeEcho` 时不渲染 |
+| 悬停展开 / 离开回缩延迟 | 240ms / 180ms | 悬停展开；离开/超时回缩 |
+| 展开超时 | 6000ms | 点击固定展开也受超时、失焦、外部点击约束 |
+| 最大宽度 / 安全边距 | 380 DIP（可配 240–380）/ 左右各 24 DIP | `island_allowed_width_dip` + `clamp_width_for_work_area` 按工作区再钳制 |
 
-### 避免高频切态闪烁
+## 4. 渲染/合成、降级、命中与全屏避让
 
-1. **事件合并**：同一 `source_key` 的重复事件原地合并，不生成多条提示；未变化的事件不会重复触发表情。
-2. **驻留与消费标记**：`Happy`（1500ms）/`Surprised`（1100ms）为瞬态表情，驻留结束后 `transient_consumed = true`，即使事件胶囊还在也不会每帧重新触发。
-3. **最小切换间隔**：非更高优先级切换至少间隔 `140ms`（`EXPRESSION_MIN_SWITCH_MS`）；更高优先级（如告警）可在 `60ms` 保护窗（`EXPRESSION_HIGH_PRIORITY_GUARD_MS`）后打断，既保证告警及时又吸收同帧连发。
-4. **路径 Morph 而非硬切**：表情变化只改变弹簧目标，所有眼部通道与壳体同曲线连续插值；`80ms` 切换眨眼遮罩仅在必要时遮住路径交叉。
-5. **确定性眨眼**：Idle 眨眼按周期+伪随机偏移计算，不引入随机数或额外定时器；不会与事件切换叠加成连续闪动。
+- **窗口**：`NeatPaneIsland`，`WS_POPUP`，扩展样式 `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST`；`WM_MOUSEACTIVATE` 返回 `MA_NOACTIVATE`，任何点击都不激活窗口、不抢占前台焦点。
+- **合成**：固定尺寸宿主窗口（宽度 `clamp(allowed + 48, 240, 440)` DIP、高度 160 DIP，随 DPI 缩放，不逐帧改 HWND 尺寸）；`IDCompositionDesktopDevice` 创建 premultiplied DComp surface/visual；Direct2D 以物理像素为单位、透明清屏后按第 3.1 节固定图层栈绘制。
+- **背景模糊**：非降级且非 Idle/免打扰时调用 `DesktopBackdropCompositor`（WinComp `CompositionBackdropBrush` + Gaussian blur，模糊半径 `clamp(blur·scale, 8, 48)` 像素），面板矩形与圆角同步主/右舱；Idle、免打扰、低功耗时隐藏 backdrop helper，避免小窗口形成拖动死区或透出桌面文字。
+- **流体细节**：媒体频谱 7 根柱随播放相位起伏并叠加 1900ms 流光；进度液态条由弹簧 `progress` 驱动，前缘高光 + 脉冲；百分比等数字启用 OpenType `tnum` 等宽数字。
+- **低功耗 / 无模糊 / 静态边框降级**：
+  - 触发条件：设置 `lowPowerMode`，或 `DesktopBackdropCompositor` 不可用（`!backdrop_available`）。
+  - 表现为壳体底 alpha 提升到 0.96 保证可读；隐藏真实模糊面板；描边改为静态斜向青蓝渐变（不再按 2600/6800ms 旋转）；跳过外缘柔光（第 6 层）；跳过触发回波；斜向高光降到 0.035；动画间隔 33ms（≈30fps）；低功耗下关闭悬停自动展开；眼部 Morph、Idle 呼吸/眨眼与命中/穿透行为保持不变。
+- **局部命中 / 点击穿透**：
+  - `SetWindowRgn` 把宿主窗口裁剪为当前可见岛体（主舱 + 分体/右舱，圆角半径 + 3 DIP）的 GDI Region，仅外扩 **3 DIP** 作为最小容错；Region 之外系统级命中不存在，顶部空白/阴影区可正常点击、拖动下方窗口标题栏。
+  - 岛体内部 `WM_NCHITTEST` 返回 `HTCLIENT`（`point_hits_island` 精确检查主/右舱矩形），点击拖动不穿透；`WM_MOUSEACTIVATE` 返回 `MA_NOACTIVATE`。
+  - 状态切换/展开/回缩时 `island_sync_input_region` 仅在可见矩形变化时重建 Region；命中测试纯函数 `point_hits_island` + `client_island_rects` 覆盖 96/144 DPI、双舱、右舱、Idle 本体可交互与岛体外穿透。
+- **输入**：左键单击胶囊展开/收起；展开后点击按钮执行（媒体走 SMTC `TryTogglePlayPauseAsync` / `TrySkipNextAsync`，打开目录走 `ShellExecuteW`，复制走 `CF_UNICODETEXT`）；右键切换展开；轮询外部左键与前景窗口变化自动收起；动作按钮命中矩形按形态区分（`expanded_action_rects_for`：Dual 底部行 / Single 右侧行）。
+- **免打扰与静默**：`mute = true` 时清空当前与队列事件、停止投递新提示（轮询仍推进基线，避免解除后补弹旧事件），只保留低亮度 `Sleep` 微光；关闭后恢复 `Idle`。
+- **全屏 / 独占避让**：每 500ms 检查前台窗口是否覆盖目标显示器（排除最大化窗口、桌面/任务栏类、自身进程，以及 Remote Desktop 容器 `TscShellContainerClass`，避免远程会话误判）；命中时清空事件与队列、表达式进入 `Sleep`（dormant），窗口 `HWND_NOTOPMOST` + `SW_HIDE`、隐藏 backdrop、停止新事件入队与剪贴板/截图/媒体键轮询；退出全屏后恢复 `HWND_TOPMOST`、`ShowWindow(SW_SHOWNOACTIVATE)`、重新锚定并从 `Idle` 呼吸眼恢复。
+- **多屏与 DPI**：`monitor` 策略支持 `primary` / `activeWindow`（默认）/ `cursor`，每 500ms 重新解析目标显示器并按工作区重新居中；显示器、work area、DPI 或缩放变化时重建 surface、文本格式与 Region；同屏不移动跨屏，锚点始终为工作区顶部居中（支持顶部任务栏自动下移与负坐标副屏）。
+- **测试覆盖**：`cargo test -p np-app --lib` 共 **500** 项通过，其中灵动岛测试覆盖事件状态机、优先级抢占、同级合并、瞬态驻留回落、表情映射、高频节流防闪烁、Sleep/唤醒、Idle/Happy/Focus/Surprised/Sleep Morph 与眼部占比、Idle 眨眼下限与非 Idle 不遮罩、弹簧过冲/收敛、Idle/Single/Dual 布局与安全宽度钳制、命中穿透与点击区域、高 DPI 居中、动作按钮布局、剪贴板预览、负坐标副屏窗口矩形、免打扰配置与旧配置迁移。
 
-## 3. 渲染 / 合成实现、降级与命中穿透
+## 5. 眼部/图层排障清单与自测用例
 
-- **窗口**：`NeatPaneIsland`，样式 `WS_POPUP`，扩展样式 `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST`；`WM_MOUSEACTIVATE` 返回 `MA_NOACTIVATE`，任何点击都不激活窗口、不抢占前台焦点。
-- **合成**：固定尺寸宿主窗口（约 `maxWidth + 48` × 160 DIP，随显示器 DPI 缩放，不逐帧改 HWND 尺寸）；`IDCompositionDesktopDevice` 创建 DComp surface/visual；每帧 Direct2D 绘制透明背景、低饱和冷色软阴影、深色玻璃壳体、青蓝渐变描边与眼部矢量。
-- **壳体与发光**：`draw_island_shell()` 绘制深色玻璃垂直渐变底（真实模糊可用时 alpha 0.82，Idle/免打扰/无模糊降级 0.96，避免桌面文字透出）→ 斜向玻璃反光带（线性渐变 6 段）→ 2 层青蓝外缘柔光 → 5 段青蓝渐变描边（`#33CCFF → #BDF7FF → #4280FF → #4CE0FF` 循环）。`Focus` 时线性渐变端点以 2600ms 周期环绕边框扫光，其他状态 6800ms 缓慢流转，形成克制的“流光”而不闪烁。
-- **眼部渲染**：`draw_island_eyes()` 从弹簧读取 11 个眼部参数，按 DPI 缩放生成每只眼的闭合 Bézier 路径与外侧发光路径，再叠加 `Surprised` 四角星芒；`blink_at()` 控制 Idle 自然眨眼与切换眨眼遮罩。Idle 眼对居中，活动态位于原图标槽，展开时随 `height` 弹簧插值滑入卡片头部，避免位置硬跳。文字使用冷白/浅蓝高对比色，在深色玻璃上保持可读性。
-- **背景模糊**：非降级模式调用 `DesktopBackdropCompositor`（WinComp `CompositionBackdropBrush` + Gaussian blur），每帧将主胶囊与分体胶囊矩形及圆角同步为面板范围；Idle、免打扰与低功耗时隐藏 backdrop helper，避免其小窗口留下拖动死区。
-- **流体细节**：媒体胶囊 7 根柱状频谱随播放相位起伏，并叠加 1900ms 周期流光扫过；进度兄弟胶囊/展开卡使用弹簧驱动的液态填充、前缘高光与呼吸脉冲；数字（百分比等）显式启用 OpenType `tnum` 等宽数字。
-- **无模糊 / 低功耗降级**：`lowPowerMode` 或 `DesktopBackdropCompositor` 初始化失败时，隐藏 backdrop helper；低功耗时关闭外缘柔光与边框扫光（改为静态斜向青蓝渐变描边）、关闭触发回波、降低斜向反光强度，动画定时器 33ms、悬停自动展开关闭，眼部仍保留弹簧 Morph 与基础呼吸/眨眼；无模糊 fallback 使用 0.96 不透明深色玻璃底与相同渐变描边，文字对比度与命中行为不变。
-- **局部命中 / 点击穿透**：采用跨进程可靠的窗口级裁剪而非仅靠 `HTTRANSPARENT`：
-  - 用 GDI `SetWindowRgn` 把宿主窗口裁剪为当前可见灵动岛本体（活动态为主胶囊 + 分体胶囊，Idle 为 60×20 DIP 微光胶囊，统一外扩 3 DIP 圆角）的区域，Region 之外宿主窗口在系统命中测试中根本不存在，因此胶囊/Padding/阴影/周围顶部区域可正常点击、拖动下方窗口标题栏；岛体内部由 `WM_NCHITTEST` 返回 `HTCLIENT`，点击与拖动不会穿透到下层窗口，`WM_MOUSEACTIVATE` 返回 `MA_NOACTIVATE` 不抢焦点。
-  - Idle 隐藏 backdrop helper，保留微胶囊本体交互区域，避免其小窗口或整窗透明导致拖动死区/岛体穿透。
-  - 状态切换时由 `island_sync_input_region` 同步 Region，仅在可见岛体矩形变化时重建。命中测试纯函数 `point_hits_island` + `client_island_rects` 单测覆盖 96/144 DPI、分体兄弟胶囊、窗口内边距、Idle 岛体可交互与岛体外穿透。
-- **输入**：左键单击在胶囊内展开/收起；展开后点击动作按钮执行（媒体控制走 SMTC `TryTogglePlayPauseAsync` / `TrySkipNextAsync`，打开目录走 `ShellExecuteW`，复制走 `CF_UNICODETEXT`）；右键切换展开；全局轮询检测外部左键、前景窗口变化自动收起。
-- **全屏 / 独占避让**：每 500ms 检查前台窗口是否覆盖当前目标显示器（排除最大化窗口、桌面/任务栏类、自身进程，以及 Remote Desktop 容器 `TscShellContainerClass`，避免远程桌面会话中误判为独占全屏而永久隐藏）；命中时清空当前事件与队列、表达式进入 `Sleep`，将窗口 `HWND_NOTOPMOST` + `SW_HIDE`、隐藏 backdrop、停止新事件入队与媒体/截图/热键轮询（`Sleep`/全屏期间零残留）；离开全屏后恢复 `HWND_TOPMOST`、显示、重新锚定并从 `Idle` 恢复。
-- **多屏与 DPI**：默认 `monitor = activeWindow`，每 500ms 按策略重新解析目标显示器（主屏 / 活动窗口所在屏 / 鼠标所在屏），重新计算居中宿主矩形与工作区安全宽度；显示器变化或 DPI 变化时重建 DComp surface 与 DirectWrite 文本格式（按 DPI 缩放字号与眼部几何），同屏不移动跨屏；`geometry` 单测覆盖负坐标副屏与 144 DPI。
-- **测试覆盖**：`cargo test -p np-app --lib` 共 498 项通过，其中新增/迁移的灵动岛测试覆盖事件状态机、优先级抢占、同级合并、瞬态驻留回落、表情事件映射、高频节流防闪烁、Sleep/唤醒与眨眼/Morph 参数、弹簧过冲/收敛、悬停展开回缩、展开超时、安全宽度钳制、命中穿透、高 DPI 居中、动作按钮布局、剪贴板预览、负坐标副屏窗口矩形、免打扰配置与旧配置迁移。
+### 5.1 眼部不可见 / 被裁切 / 状态错误排障
 
-## 4. 逐项验收清单
+| 排查项 | 检查点 | 正确表现 / 修复方向 |
+| --- | --- | --- |
+| **Z 序** | 是否在 `draw_island_capsule` / `draw_island_expanded` 文本与按钮之后调用 `draw_island_eyes`；外发光是否只画在轮廓外侧 | 眼部位于壳体内部最高实体 Z 序；外发光扩散仅 1.4 / 2.9 DIP，不覆盖眼睛填充 |
+| **遮罩/裁剪** | 是否对眼部使用 `PushLayer` 蒙版、`CreateLayer`、`ID2D1Geometry::Combine` 裁剪或按状态切换的闭眼遮罩；`blink_at()` 是否仅对 Idle 调用 | Happy / Media-Happy / Focus / Surprised `blink = 0`、`open = 1.0`；Idle 眨眼下限 `open ≥ 0.45`、`half_h ≥ 0.32·scale`；无任何裁剪层 |
+| **Alpha 乘积** | 眼部 alpha 是否误乘了 `content_alpha`；初始 `eye_alpha` 是否为 0；Sleep 是否为 0 | 应为 `springs.alpha × springs.eye_alpha`；Idle/Happy/Focus/Surprised 的 `eye_alpha = 1.0`，Sleep = 0.34；`content_alpha = 0` 的 Idle 仍要画出眼睛 |
+| **混合模式/表面** | surface 是否为 `DXGI_ALPHA_MODE_PREMULTIPLIED`；是否误用加色/擦除混合；`Clear` 是否只在每帧清成全透明 | 正常源覆盖 `FillGeometry`；颜色用预乘兼容的普通 alpha 笔刷；`glow_color` 与 `bright` 分离绘制，不依赖特殊混合 |
+| **路径退化** | `eye_width` / `eye_height` 是否被弹簧或 clamp 压到 0；DPI 是否 < 96 导致缩小；`size_scale` 是否在展开时生效 | `width ≥ 0.08`、`height ≥ 0.04`、`half_h ≥ 0.32·scale`；`scale = max(dpi, 96)/96`；展开 `eye_scale = 1 + 0.10·expanded_mix` |
+| **状态机卡死** | 休眠标志是否残留；`transient_consumed` 是否阻止新事件；切换节流是否误挡更高优先级；事件身份是否未更新导致新事件被当成旧事件 | 清空事件复位身份；新事件 140ms / 高优先级 60ms 后切换；Sleep 唤醒立即；mute/全屏退出后 `dormant = false` 且 `sync` 回到 Idle 或存活事件表情 |
+| **命中穿透** | Region 是否覆盖 Idle 76×24 本体；`point_hits_island` 是否使用主/右舱实际矩形；Region 是否只在可见岛体 + 3 DIP 内 | 岛体返回 `HTCLIENT` 不穿透；Region 外 `HTTRANSPARENT` 穿透到下层窗口；双舱时 `CombineRgn(RGN_OR)` 同时覆盖左右舱且不填满舱间距（间距处可穿透） |
+| **全屏误判/漏判** | 是否把最大化窗口、桌面/任务栏、自身进程或 `TscShellContainerClass` 误判为全屏；全屏退出后 `fullscreen_hidden` 是否复位并使窗口重新 `ShowWindow(SW_SHOWNOACTIVATE)` + TopMost | 远程桌面容器不触发误隐藏；真正全屏 ≤ 0.5s 隐藏且清空事件/队列；退出全屏恢复锚定与 Idle 眼；全屏期间不残留 backdrop 或事件 |
+| **低功耗降级** | 是否仍尝试外发光、旋转描边或回波；底部玻璃是否半透明到露出桌面文字 | 低功耗/无模糊时底 alpha 0.96、静态渐变描边、跳过外发光与回波、33ms 刷新；眼色与形态 Morph 正常 |
 
-### 动效顺滑度与眼部表情
+### 5.2 多显示器 / 高 DPI 自测用例
 
-- [ ] 任意两态切换（Idle→Compact→Split→Expanded→Split/Idle）宽度、高度、圆角、内边距、内容透明度均连续弹簧过渡，无整块闪现或硬跳。
-- [ ] 壳体为深色玻璃底 + 青蓝渐变发光描边 + 斜向微反光 + 外缘柔光，无齿轮/锈迹/蒸汽朋克元素，也不新增文字贴纸。
-- [ ] Idle 双圆点眼可见呼吸、偶发自然眨眼与轻微视线偏移；点击/悬停胶囊本身不穿透，周围顶部区域穿透。
-- [ ] 媒体切歌、任务完成、复制成功触发 `Happy`（弯弧笑眼 + 上扬回弹，约 1.5s 后回落 Idle）；进度/后台任务显示 `Focus`（微眯聚光眼 + 边框流光扫过）；告警/新消息/触发显示 `Surprised`（放大椭圆眼 + 侧角星芒，约 1.1s 后回落）。
-- [ ] 高频连续复制/媒体更新/进度刷新不会导致表情逐帧闪烁或硬切；告警可打断低优先级提示。
-- [ ] 触发瞬间可见短促青蓝边缘回波；回波 560ms 内衰减完毕。
-- [ ] 媒体播放时频谱随节奏起伏且有柔和流光扫过；暂停时频谱回落为静态低柱。
-- [ ] 进度卡片/展开卡液态填充平滑推进，百分比数字不横向抖动（`tnum`）。
+| 编号 | 场景 | 步骤 | 期望 |
+| --- | --- | --- | --- |
+| MM-1 | 主副屏左右拼接（副屏负坐标/右侧） | 在副屏激活窗口（策略 `activeWindow`），分别触发 Idle/Compact/Split/Expanded-Single/Expanded-Dual | ≤0.5s 重新锚定到副屏工作区顶部居中；无跨屏残影；右舱与按钮完整；Region 与岛体一致 |
+| MM-2 | 策略切换 `primary` / `activeWindow` / `cursor` | 设置页逐一切换后把鼠标/前台窗口移到另一屏 | 岛在 1 个轮询周期（≤0.5s）内移动到策略目标屏顶部居中 |
+| MM-3 | 顶部任务栏 / 自动隐藏任务栏 | 把 Windows 任务栏停靠到顶部，再切回底部 | 岛基于 `rcWork` 自动下移，不遮挡顶部任务栏；不改任务栏自动隐藏设置与工作区高度 |
+| DPI-1 | 100% / 125% / 150% / 200% 单屏 | 在各缩放下依次查看所有状态与 5 种表情 | 壳体、描边（随 scale 变细但清晰）、眼部路径、星芒、`tnum` 数字与按钮均锐利居中；Idle 眼对宽 ≥20.5% 胶囊宽；无 1px 错位 |
+| DPI-2 | 混合 DPI 双屏（如主屏 100% + 副屏 150%，或反向） | 把活动窗口在两屏间来回拖动，并点击展开按钮 | 跨屏后 ≤0.5s 重建 surface/文本格式/Region；按钮命中矩形随 DPI 正确缩放；眼睛与胶囊比例一致 |
+| DPI-3 | 运行时修改缩放或分辨率 | 在 Windows 设置中把当前屏从 100% 改到 150%，再改回 | 不崩溃；surface 尺寸与 DirectWrite 格式重建；岛重新居中且不发生一次性的拉伸/模糊帧 |
+| DPI-4 | 低逻辑 DPI（<96，如 75%） | 强制/模拟 `dpi = 72` | `scale` 下限钳制为 1.0，尺寸与眼占比不缩小；文字与眼部仍清晰 |
+| MM-4 | 全屏游戏/视频在另一屏 | 主屏显示岛，副屏全屏播放视频（`activeWindow` 聚焦副屏） | 目标屏被全屏覆盖时隐藏并清空事件，退出后恢复；不因最大化浏览器/远程桌面误隐藏 |
+| MM-5 | 展开态跨屏 / 失焦收起 | 展开 Dual 卡片后把前台窗口切到另一屏或点击外部 | 6000ms 超时/失焦/外部点击任一路径均回缩，Region 同步收缩，不留下可点击的旧胶囊区域 |
 
-### 不抢焦点与零侵入
+## 6. 逐项验收清单
 
-- [ ] 悬停、左键/右键点击胶囊与动作按钮时，当前前台应用标题栏焦点保持不变（Alt-Tab 目标不变）。
-- [ ] 胶囊区域外点击完全穿透到下方窗口/桌面；岛体（含 Idle 微胶囊）自身可命中不穿透。
-- [ ] 展开卡在点击外部、切到其他应用窗口或 6s 超时后自动回缩。
-- [ ] 拖拽/滚动经过胶囊边缘不产生拦截或拖影。
+### 视觉、尺寸与动效
 
-### 队列、抢占与免打扰
+- [ ] Idle 为放大的圆润胶囊（76×24 DIP、圆角 12、alpha 0.94），双圆点眼清晰可见，呼吸、自然眨眼（≥45% 睁开）与视线微偏正常。
+- [ ] 相比 v1，常态宽 +26.7%、高 +20%，眼部绝对尺寸与占比提升（眼对宽 20.5%、高 19.6%）；描边更细、外发光更柔。
+- [ ] 固定图层顺序为：壳体玻璃底 → 青蓝渐变描边 → 斜向高光 →（文本/控件）→ 眼部表情层 → 外缘柔光；眼部内部最高 Z 序、初始 alpha 非零。
+- [ ] Happy / Media-Happy / Focus / Surprised 全程无裁切、无蒙版清零、无切换闭眼帧；Idle 眨眼也不归零。
+- [ ] Compact / Split / Expanded-Single / Expanded-Dual 之间的宽高、圆角、间距、内边距、内容交叉淡入与眼部槽位均连续弹簧过渡，无硬跳。
+- [ ] Expanded-Single 为单舱横向延展 + 轻微纵向回弹，右侧动作按钮可点击；Expanded-Dual 保留 10 DIP 舱间距，右舱始终有波形/进度/告警/完成图标/快捷键徽章，绝不空白。
+- [ ] 媒体频谱随节奏起伏并带流光；进度液态条平滑推进，百分比数字不横向抖动（`tnum`）；触发回波 560ms 内衰减完毕。
 
-- [ ] 低优先级复制提示显示期间触发高优先级文件任务完成/系统告警，立即显示高优先级内容，且旧复制提示不会在高优先级之后重复弹出。
-- [ ] 连续多次复制/媒体键事件只保留一条合并提示，不出现弹窗连锁。
-- [ ] 媒体进度更新原地刷新，不叠加队列条目。
-- [ ] 开启设置页「免打扰（收拢为低亮度微光）」后清空当前队列、停止新提示，只保留低亮度闭眼微光；关闭后恢复 Idle 呼吸眼，不补弹静默期间的事件。
+### 不抢焦点与命中
 
-### 全屏避让与多屏 DPI
+- [ ] 悬停、左键/右键点击胶囊与动作按钮时，当前前台应用焦点不变（Alt-Tab 目标不变）。
+- [ ] 岛体（含 Idle 微胶囊与 Dual 右舱）自身可命中不穿透；岛体 3 DIP 之外与双舱间距处完全穿透，可正常点击/拖动下方窗口与标题栏。
+- [ ] 展开卡在点击外部、切到其他应用窗口或 6s 超时后自动回缩；回缩后 Region 同步收缩。
 
-- [ ] 全屏游戏、全屏视频或独占窗口覆盖灵动岛所在屏幕时，胶囊在 ≤0.5s 内隐藏（Sleep/零残留）且不再弹出新提示；退出全屏后恢复显示并回到 TopMost，以 Idle 呼吸眼重新出现。
-- [ ] 多屏下切换活动窗口到另一台显示器时，胶囊在 ≤0.5s 内重新锚定到该显示器顶部居中，无跨屏残影或撕裂。
-- [ ] 100% / 150% / 200% DPI 下壳体、渐变描边、眼部路径、星芒与文字锐利、居中一致；更改缩放或分辨率后重建 surface 并保持清晰。
-- [ ] 工作区顶部存在系统顶部任务栏时，胶囊自动下移，不与其重叠。
+### 队列、免打扰与全屏
+
+- [ ] 低优先级提示期间触发高优先级任务完成/系统告警会立即抢占；旧提示不会在高优先级之后重复弹出。
+- [ ] 连续复制/媒体更新/进度刷新不会逐帧闪烁或硬切；同 `source_key` 合并为一条。
+- [ ] 开启「免打扰（收拢为低亮度微光）」后清空队列并只保留 Sleep 闭眼微光（alpha 0.34 > 0），关闭后恢复 Idle 且不补弹旧事件。
+- [ ] 全屏/独占窗口覆盖目标屏时 ≤0.5s 隐藏且清空事件/队列/backdrop、零残留；退出后恢复 TopMost 与 Idle 眼；远程桌面容器 `TscShellContainerClass` 不误判。
 
 ### 原生任务栏与降级
 
 - [ ] 启动/禁用/重启 NeatPane 后 Windows 原生任务栏位置、自动隐藏、工作区高度均未被修改。
-- [ ] 浅色/深色壁纸与系统主题切换后，壳体冷色玻璃、青蓝描边与文字对比度保持可读；没有拼贴式白底块。
-- [ ] 关闭/模拟 backdrop 不可用或开启低功耗模式时，胶囊退化为清晰可读的深色无模糊表面，关闭外缘柔光/扫光/回波，眼部 Morph 与点击穿透/命中仍正常。
-- [ ] 设置页「顶部灵动岛（Dynamic Island）」卡片各开关（含免打扰、低功耗、主题/屏幕选项）热重载生效，托盘菜单开关可启停灵动岛。
+- [ ] 开启低功耗或 backdrop 不可用/无模糊时：底 alpha 0.96、静态渐变描边、无外缘柔光/回波、33ms 刷新；眼部 Morph、命中穿透、全屏避让保持正常。
+- [ ] 浅色/深色壁纸与系统主题切换后，冷色玻璃、青蓝描边与文字对比度保持可读，无白底拼贴块。
+- [ ] 设置页「顶部灵动岛（Dynamic Island）」卡片各开关（含免打扰、低功耗、主题/屏幕/最大宽度）热重载生效，托盘菜单可启停灵动岛。

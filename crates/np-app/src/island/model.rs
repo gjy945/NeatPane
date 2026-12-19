@@ -21,12 +21,23 @@ pub const SPRING_SUBSTEP_SECONDS: f32 = 1.0 / 120.0;
 pub const SAFE_MARGIN_DIP: f32 = 24.0;
 /// Absolute max width of the island (Compact and Split are clamped lower).
 pub const MAX_WIDTH_DIP: f32 = 380.0;
-pub const COMPACT_MAX_WIDTH_DIP: f32 = 300.0;
-pub const EXPANDED_WIDTH_DIP: f32 = 340.0;
-pub const EXPANDED_HEIGHT_DIP: f32 = 116.0;
-pub const SPLIT_HEIGHT_DIP: f32 = 40.0;
-pub const COMPACT_HEIGHT_DIP: f32 = 34.0;
-pub const SPLIT_GAP_DIP: f32 = 8.0;
+pub const COMPACT_MAX_WIDTH_DIP: f32 = 320.0;
+/// Enlarged Idle capsule (+26.7% width / +20% height vs. the first version)
+/// so the two idle eyes remain readable at 100% DPI.
+pub const IDLE_WIDTH_DIP: f32 = 76.0;
+pub const IDLE_HEIGHT_DIP: f32 = 24.0;
+pub const IDLE_RADIUS_DIP: f32 = 12.0;
+pub const EXPANDED_SINGLE_WIDTH_DIP: f32 = 376.0;
+pub const EXPANDED_SINGLE_HEIGHT_DIP: f32 = 60.0;
+pub const EXPANDED_DUAL_WIDTH_DIP: f32 = 380.0;
+pub const EXPANDED_DUAL_HEIGHT_DIP: f32 = 92.0;
+pub const EXPANDED_DUAL_SECOND_WIDTH_DIP: f32 = 124.0;
+/// Kept for callers/tests that refer to the maximum expanded footprint.
+pub const EXPANDED_WIDTH_DIP: f32 = EXPANDED_DUAL_WIDTH_DIP;
+pub const EXPANDED_HEIGHT_DIP: f32 = EXPANDED_DUAL_HEIGHT_DIP;
+pub const SPLIT_HEIGHT_DIP: f32 = 48.0;
+pub const COMPACT_HEIGHT_DIP: f32 = 40.0;
+pub const SPLIT_GAP_DIP: f32 = 10.0;
 /// Hover-in expansion dwell and hover-out collapse grace.
 pub const HOVER_EXPAND_DELAY_MS: u64 = 240;
 pub const HOVER_COLLAPSE_DELAY_MS: u64 = 180;
@@ -137,6 +148,16 @@ impl EventKind {
         matches!(
             self,
             Self::Media | Self::Progress | Self::Alert | Self::TaskComplete
+        )
+    }
+
+    /// Expanded-Dual keeps two cabins (left main + right complement) and
+    /// never leaves the right cabin empty. Hotkey joins Media/Progress/Alert/
+    /// TaskComplete here so its shortcut badge gets a dedicated right cabin.
+    pub fn uses_expanded_dual(self) -> bool {
+        matches!(
+            self,
+            Self::Media | Self::Progress | Self::Alert | Self::TaskComplete | Self::Hotkey
         )
     }
 
@@ -354,6 +375,9 @@ pub struct IslandSprings {
     pub eye_sparkle: SpringValue,
     pub eye_alpha: SpringValue,
     pub border_flow: SpringValue,
+    /// 0 = capsule content, 1 = expanded content; crossfades text/controls
+    /// while position/width/height morph via the same spring.
+    pub expanded_mix: SpringValue,
 }
 
 impl Default for IslandSprings {
@@ -383,6 +407,7 @@ impl Default for IslandSprings {
             eye_sparkle: SpringValue::new(eyes.sparkle),
             eye_alpha: SpringValue::new(eyes.alpha),
             border_flow: SpringValue::new(eyes.border_flow),
+            expanded_mix: SpringValue::new(0.0),
         }
     }
 }
@@ -440,6 +465,7 @@ impl IslandSprings {
             &mut self.eye_sparkle,
             &mut self.eye_alpha,
             &mut self.border_flow,
+            &mut self.expanded_mix,
         ];
         let mut moved = false;
         for channel in channels {
@@ -475,6 +501,7 @@ impl IslandSprings {
             && self.eye_sparkle.is_settled()
             && self.eye_alpha.is_settled()
             && self.border_flow.is_settled()
+            && self.expanded_mix.is_settled()
     }
 }
 
@@ -493,13 +520,13 @@ fn estimate_text_width_dip(text: &str, size_dip: f32) -> f32 {
 pub fn layout_for(event: Option<&IslandEvent>, expanded: bool, max_width_dip: f32) -> IslandLayout {
     let max_width = max_width_dip.max(160.0);
     let idle = IslandLayout {
-        // Restrained but clearly visible frosted moon anchor. Still far
-        // smaller than the Compact capsule and never occupies visual center.
-        main_width: 60.0_f32.min(max_width),
+        // Enlarged resting capsule: +26.7% width and +20% height compared to
+        // the original 60x20 anchor so two breathing eyes stay legible.
+        main_width: IDLE_WIDTH_DIP.min(max_width),
         second_width: 0.0,
         gap: 0.0,
-        height: 20.0,
-        radius: 10.0,
+        height: IDLE_HEIGHT_DIP,
+        radius: IDLE_RADIUS_DIP,
         pad_x: 0.0,
         pad_y: 0.0,
         alpha: 0.94,
@@ -510,62 +537,87 @@ pub fn layout_for(event: Option<&IslandEvent>, expanded: bool, max_width_dip: f3
         return idle;
     };
     if expanded {
+        if event.kind.uses_expanded_dual() {
+            // Expanded-Dual ("two cabins"): left main + right complement with
+            // preserved gap; the right cabin is always populated by the
+            // renderer (waveform / progress / alert badge / shortcut badge).
+            let total = EXPANDED_DUAL_WIDTH_DIP.min(max_width);
+            let gap = SPLIT_GAP_DIP;
+            let second_width = EXPANDED_DUAL_SECOND_WIDTH_DIP
+                .min((total * 0.36).max(72.0))
+                .min((total - gap - 96.0).max(64.0));
+            let main_width = (total - gap - second_width).max(96.0);
+            return IslandLayout {
+                main_width,
+                second_width,
+                gap,
+                height: EXPANDED_DUAL_HEIGHT_DIP,
+                radius: 26.0,
+                pad_x: 16.0,
+                pad_y: 12.0,
+                alpha: 1.0,
+                content_alpha: 1.0,
+                glow: 0.9,
+            };
+        }
+        // Expanded-Single: one capsule extending mainly horizontally with a
+        // mild vertical rebound, carrying short hints / status feedback.
         return IslandLayout {
-            main_width: EXPANDED_WIDTH_DIP.min(max_width),
+            main_width: EXPANDED_SINGLE_WIDTH_DIP.min(max_width),
             second_width: 0.0,
             gap: 0.0,
-            height: EXPANDED_HEIGHT_DIP,
-            radius: 22.0,
-            pad_x: 16.0,
-            pad_y: 14.0,
+            height: EXPANDED_SINGLE_HEIGHT_DIP,
+            radius: 30.0,
+            pad_x: 18.0,
+            pad_y: 10.0,
             alpha: 1.0,
             content_alpha: 1.0,
             glow: 0.9,
         };
     }
-    let title_w = estimate_text_width_dip(&event.title, 13.0).min(190.0);
-    let detail_w = estimate_text_width_dip(&event.detail, 11.0).min(150.0);
+    let title_w = estimate_text_width_dip(&event.title, 13.0).min(200.0);
+    let detail_w = estimate_text_width_dip(&event.detail, 11.0).min(160.0);
     if !event.kind.uses_split() {
-        let wanted = 52.0 + title_w + if detail_w > 0.0 { 10.0 + detail_w } else { 0.0 };
+        let wanted = 60.0 + title_w + if detail_w > 0.0 { 10.0 + detail_w } else { 0.0 };
         return IslandLayout {
-            main_width: wanted.clamp(136.0, COMPACT_MAX_WIDTH_DIP.min(max_width)),
+            main_width: wanted.clamp(164.0, COMPACT_MAX_WIDTH_DIP.min(max_width)),
             second_width: 0.0,
             gap: 0.0,
             height: COMPACT_HEIGHT_DIP,
-            radius: 17.0,
-            pad_x: 14.0,
-            pad_y: 7.0,
+            radius: 20.0,
+            pad_x: 16.0,
+            pad_y: 9.0,
             alpha: 1.0,
             content_alpha: 1.0,
             glow: 0.55,
         };
     }
     let second_wanted: f32 = match event.kind {
-        EventKind::Media => 88.0,
-        EventKind::Progress => 92.0,
-        EventKind::Alert => 78.0,
-        EventKind::TaskComplete => 78.0,
-        _ => 76.0,
+        EventKind::Media => 104.0,
+        EventKind::Progress => 108.0,
+        EventKind::Alert => 96.0,
+        EventKind::TaskComplete => 96.0,
+        _ => 92.0,
     };
     let gap = SPLIT_GAP_DIP;
-    let second_width = second_wanted.min((max_width * 0.36).max(62.0));
-    let main_max = (max_width - second_width - gap).max(96.0);
-    let main_wanted = 52.0
+    let second_width = second_wanted.min((max_width * 0.36).max(72.0));
+    let main_max = (max_width - second_width - gap).max(120.0);
+    let main_wanted = 60.0
         + title_w
         + if detail_w > 0.0 {
             8.0 + detail_w * 0.82
         } else {
             0.0
         };
-    let main_width = main_wanted.clamp(160.0_f32.min(main_max), main_max);
+    let main_width = main_wanted.clamp(180.0_f32.min(main_max), main_max);
     IslandLayout {
         main_width,
         second_width,
         gap,
         height: SPLIT_HEIGHT_DIP,
-        radius: 20.0,
-        pad_x: 14.0,
-        pad_y: 8.0,
+        radius: 24.0,
+        pad_x: 16.0,
+        pad_y: 9.0,
         alpha: 1.0,
         content_alpha: 1.0,
         glow: 0.68,
@@ -926,6 +978,9 @@ impl IslandModel {
             .unwrap_or(0.0);
         let targets_before = self.current_layout_targets();
         self.springs.set_layout(&layout, progress);
+        self.springs
+            .expanded_mix
+            .set_target(if self.expanded { 1.0 } else { 0.0 });
         if !layout_eq(&layout, &targets_before) {
             changed = true;
         }
@@ -1028,11 +1083,34 @@ mod tests {
     #[test]
     fn idle_anchor_is_small_but_clearly_visible() {
         let layout = layout_for(None, false, 380.0);
-        assert!(layout.main_width >= 48.0 && layout.main_width <= 72.0);
-        assert!(layout.height >= 16.0 && layout.height <= 24.0);
+        // +26.7% width / +20% height vs. the original 60x20 anchor.
+        assert!(layout.main_width >= 64.0 && layout.main_width <= 92.0);
+        assert!(layout.height >= 20.0 && layout.height <= 30.0);
+        assert_eq!(layout.main_width, IDLE_WIDTH_DIP);
+        assert_eq!(layout.height, IDLE_HEIGHT_DIP);
         assert!(layout.alpha >= 0.65, "idle anchor must be visible");
         assert_eq!(layout.content_alpha, 0.0);
         assert_eq!(layout.second_width, 0.0);
+    }
+
+    #[test]
+    fn expanded_single_vs_dual_layouts() {
+        let clipboard = IslandEvent::new(EventKind::Clipboard, "已复制文本", "hello");
+        let single = layout_for(Some(&clipboard), true, 380.0);
+        assert_eq!(single.second_width, 0.0);
+        assert_eq!(single.height, EXPANDED_SINGLE_HEIGHT_DIP);
+        assert!(single.main_width > layout_for(Some(&clipboard), false, 380.0).main_width);
+
+        let progress = IslandEvent::new(EventKind::Progress, "Download", "62%").with_progress(0.62);
+        let dual = layout_for(Some(&progress), true, 380.0);
+        assert!(dual.second_width >= 64.0);
+        assert_eq!(dual.gap, SPLIT_GAP_DIP);
+        assert_eq!(dual.height, EXPANDED_DUAL_HEIGHT_DIP);
+        assert!(dual.main_width + dual.second_width + dual.gap <= 380.0 + 0.01);
+
+        let hotkey = IslandEvent::new(EventKind::Hotkey, "截图工具已唤起", "Win + Shift + S");
+        assert!(hotkey.kind.uses_expanded_dual());
+        assert!(layout_for(Some(&hotkey), true, 380.0).second_width > 0.0);
     }
 
     #[test]
@@ -1146,7 +1224,11 @@ mod tests {
         assert!(layout.main_width + layout.second_width + layout.gap <= 300.0 + 0.01);
         let layout = layout_for(Some(&long), true, 220.0);
         assert!(layout.main_width <= 220.0);
-        assert_eq!(layout.second_width, 0.0);
+        assert!(layout.main_width + layout.second_width + layout.gap <= 220.0 + 0.01);
+        let single_event = IslandEvent::new(EventKind::Clipboard, "已复制文本", "hello");
+        let single = layout_for(Some(&single_event), true, 220.0);
+        assert!(single.main_width <= 220.0);
+        assert_eq!(single.second_width, 0.0);
         let model = IslandModel::default();
         assert_eq!(model.clamp_width_for_work_area(400.0), 352.0);
         assert_eq!(model.clamp_width_for_work_area(1920.0), MAX_WIDTH_DIP);
