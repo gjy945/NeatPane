@@ -30,14 +30,18 @@ pub const IDLE_RADIUS_DIP: f32 = 12.0;
 pub const EXPANDED_SINGLE_WIDTH_DIP: f32 = 376.0;
 pub const EXPANDED_SINGLE_HEIGHT_DIP: f32 = 60.0;
 pub const EXPANDED_DUAL_WIDTH_DIP: f32 = 380.0;
-pub const EXPANDED_DUAL_HEIGHT_DIP: f32 = 84.0;
-pub const EXPANDED_DUAL_SECOND_WIDTH_DIP: f32 = 76.0;
+pub const EXPANDED_DUAL_HEIGHT_DIP: f32 = 76.0;
+/// Right spectrum strip: a narrow 64 DIP strip at the far right of the 380 DIP
+/// single island (16.8% <= 18% total width). There is no separate cabin shell.
+pub const EXPANDED_DUAL_SECOND_WIDTH_DIP: f32 = 64.0;
 /// Kept for callers/tests that refer to the maximum expanded footprint.
 pub const EXPANDED_WIDTH_DIP: f32 = EXPANDED_DUAL_WIDTH_DIP;
 pub const EXPANDED_HEIGHT_DIP: f32 = EXPANDED_DUAL_HEIGHT_DIP;
 pub const SPLIT_HEIGHT_DIP: f32 = 48.0;
 pub const COMPACT_HEIGHT_DIP: f32 = 40.0;
-pub const SPLIT_GAP_DIP: f32 = 8.0;
+/// No visual gap between the left info column and the far-right spectrum
+/// strip: both live inside one continuous rounded island body.
+pub const SPLIT_GAP_DIP: f32 = 0.0;
 /// Idle-only pointer micro-interaction. Hover gently inflates the resting
 /// capsule; pressing compresses it for an elastic release rebound. Hover never
 /// opens the large dual-cabin card.
@@ -784,8 +788,8 @@ pub fn layout_for(event: Option<&IslandEvent>, expanded: bool, max_width_dip: f3
                 second_width,
                 gap,
                 height: EXPANDED_DUAL_HEIGHT_DIP,
-                radius: 24.0,
-                pad_x: 16.0,
+                radius: 22.0,
+                pad_x: 14.0,
                 pad_y: 8.0,
                 alpha: 1.0,
                 content_alpha: 1.0,
@@ -1396,6 +1400,28 @@ impl IslandModel {
         self.expanded = false;
         self.expanded_pinned = false;
         self.revision = self.revision.wrapping_add(1);
+        true
+    }
+
+    /// Minimum-dwell guard for media play/pause/track actions: keeps the
+    /// already expanded card open for at least `hold_ms` from `now_ms`
+    /// without restarting the whole Stage 1 animation or rebuilding the card.
+    /// Returns true when the Stage 1 deadline was extended.
+    pub fn defer_stage1_collapse(&mut self, now_ms: u64, hold_ms: u64) -> bool {
+        if !self.expanded {
+            return false;
+        }
+        let target = now_ms.saturating_add(hold_ms);
+        if target <= self.stage1_until_ms {
+            return false;
+        }
+        self.stage1_until_ms = target;
+        if let Some(current) = self.current.as_mut() {
+            let ttl = current.kind.resident_ttl_ms();
+            current.resident_until_ms = current
+                .resident_until_ms
+                .max(target.saturating_add(ttl));
+        }
         true
     }
 
@@ -2094,6 +2120,34 @@ mod tests {
     }
 
     #[test]
+    fn media_toggle_defer_keeps_card_open_without_rebuilding() {
+        let mut model = IslandModel::default();
+        let media = IslandEvent::new(EventKind::Media, "Song", "Artist").with_lifetime_ms(3200);
+        model.enqueue(media, 1000);
+        assert!(model.expanded);
+        let expires = model.current.as_ref().expect("media current").expires_at_ms;
+        let revision_before = model.revision;
+        let extended = model.defer_stage1_collapse(3000, 1600);
+        assert!(extended);
+        assert!(model.expanded, "toggle never collapses the expanded card");
+        assert_eq!(
+            model.current.as_ref().expect("media current").expires_at_ms,
+            expires,
+            "track/session lifetime untouched"
+        );
+        assert_eq!(model.revision, revision_before, "no rebuild/revision bump");
+        assert!(model.stage1_until_ms >= 4600);
+        // A second toggle inside the window only pushes the deadline again.
+        assert!(model.defer_stage1_collapse(3500, 1600));
+        assert!(model.stage1_until_ms >= 5100);
+        // Once the operator stops and the cooldown ends, Stage 1 collapses
+        // through the existing three-stage path.
+        model.update(model.stage1_until_ms, 16.0, 380.0, false);
+        assert!(!model.expanded);
+        assert_eq!(model.phase(), IslandPhase::Resident);
+    }
+
+    #[test]
     fn edge_magnet_drag_pauses_and_resumes_stage1_countdown() {
         let mut model = IslandModel::default();
         let media = IslandEvent::new(EventKind::Media, "Song", "Artist").with_lifetime_ms(4000);
@@ -2206,25 +2260,31 @@ mod tests {
     }
 
     #[test]
-    fn expanded_dual_right_cabin_is_about_sixty_percent_of_original() {
+    fn expanded_dual_is_single_body_with_narrow_right_strip() {
         let progress = IslandEvent::new(EventKind::Progress, "Download", "62%").with_progress(0.62);
         let dual = layout_for(Some(&progress), true, 380.0);
-        // Legacy second cabin was 124 DIP; new right cabin is 76 DIP (61%).
-        let ratio = dual.second_width / 124.0;
-        assert!((0.55..=0.65).contains(&ratio), "ratio={ratio}");
-        assert_eq!(dual.second_width, 76.0);
-        assert_eq!(dual.gap, 8.0);
-        assert_eq!(dual.main_width, 296.0);
-        assert!(dual.gap >= 6.0 && dual.gap <= 10.0);
+        assert_eq!(dual.second_width, 64.0);
+        assert_eq!(dual.gap, 0.0, "no visual seam between columns");
+        assert_eq!(dual.main_width, 316.0);
+        assert_eq!(dual.main_width + dual.gap + dual.second_width, 380.0);
+        assert!(
+            dual.second_width / 380.0 <= 0.18,
+            "spectrum strip must stay within 18% of total width"
+        );
+        assert!(
+            dual.second_width < dual.height,
+            "narrow right strip, not a near-square block"
+        );
     }
 
     #[test]
     fn expanded_dual_is_slimmer_with_tighter_vertical_padding() {
         let progress = IslandEvent::new(EventKind::Progress, "Download", "62%").with_progress(0.62);
         let dual = layout_for(Some(&progress), true, 380.0);
-        assert_eq!(dual.height, 84.0);
+        assert_eq!(dual.height, 76.0);
         assert_eq!(dual.pad_y, 8.0);
-        assert_eq!(dual.radius, 24.0);
+        assert_eq!(dual.pad_x, 14.0);
+        assert_eq!(dual.radius, 22.0);
         assert_eq!(dual.gap, SPLIT_GAP_DIP);
     }
 

@@ -9,6 +9,7 @@
 pub mod backdrop;
 pub mod dock;
 pub mod expression;
+pub mod face;
 pub mod geometry;
 pub mod model;
 pub mod settings;
@@ -143,6 +144,10 @@ pub(crate) struct IslandHost {
     /// Last time the pinned expanded card had the pointer outside it.
     pub expanded_away_since_ms: u64,
     pub last_media_key: String,
+    pub media_pending_key: String,
+    pub media_pending_key_since_ms: u64,
+    pub media_pending_playing: Option<(bool, u64)>,
+    pub last_media_toggle_ms: u64,
     pub media_playing: bool,
     pub last_clipboard_seq: u32,
     pub last_clipboard_text: String,
@@ -211,6 +216,10 @@ impl Default for IslandHost {
             drag_start_window: RECT::default(),
             expanded_away_since_ms: 0,
             last_media_key: String::new(),
+            media_pending_key: String::new(),
+            media_pending_key_since_ms: 0,
+            media_pending_playing: None,
+            last_media_toggle_ms: 0,
             media_playing: false,
             last_clipboard_seq: 0,
             last_clipboard_text: String::new(),

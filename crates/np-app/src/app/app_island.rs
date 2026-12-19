@@ -13,7 +13,7 @@ use windows::Win32::Foundation::{
     GlobalFree, HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
 };
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D1_BEZIER_SEGMENT, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED,
+    D2D1_BEZIER_SEGMENT, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN,
     D2D1_GRADIENT_STOP,
 };
 use windows::Win32::Graphics::Direct2D::{
@@ -32,9 +32,9 @@ use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM,
 };
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, ClientToScreen, CombineRgn, CreateRoundRectRgn, DeleteObject, EndPaint, GetMonitorInfoW,
+    BeginPaint, ClientToScreen, CreateRoundRectRgn, DeleteObject, EndPaint, GetMonitorInfoW,
     InvalidateRect, MonitorFromWindow, ScreenToClient, SetWindowRgn, MONITORINFO,
-    MONITOR_DEFAULTTONEAREST, PAINTSTRUCT, RGN_OR,
+    MONITOR_DEFAULTTONEAREST, PAINTSTRUCT,
 };
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Media::Audio::{eRender, IMMDeviceEnumerator, MMDeviceEnumerator};
@@ -70,12 +70,14 @@ use crate::app::desktop_app::DesktopApp;
 use crate::constants::{ISLAND_REFRESH_MESSAGE, ISLAND_TIMER_ID, ISLAND_WINDOW_CLASS_NAME};
 use crate::island::dock::{self, DockEdge};
 use crate::island::expression::{EyeExpression, EYE_VECTOR_SCALE};
+use crate::island::face::{self, AccentKind, BrowKind, CheekKind, EyeKind, FaceId};
 use crate::island::geometry::{
     dip_to_px, point_in_rect, query_monitor_at_point, query_monitor_by_key, query_target_monitor,
     rect_height, rect_width, MonitorRect,
 };
 use crate::island::model::{
-    event_actions, EventKind, IslandAction, IslandEvent, IslandPhase, IslandSprings, Priority,
+    event_actions, ActionButton, EventKind, IslandAction, IslandEvent, IslandPhase, IslandSprings,
+    Priority,
     COMPACT_HEIGHT_DIP, DODGE_SHIFT_DIP, DODGE_TRIGGER_DISTANCE_DIP, EXPANDED_HEIGHT_DIP,
     IDLE_HOVER_TOLERANCE_DIP, MEDIA_PLAYING_KEEPALIVE_MS, resident_has_indicator,
 };
@@ -331,7 +333,71 @@ fn build_sparkle_path(
     }
     Some(geometry)
 }
+
+/// Open/closed polyline path used for brows, orbit rings, pulse waves,
+/// check ticks and spirals drawn with a stroked geometry.
+fn build_polyline_path(
+    target: &ID2D1RenderTarget,
+    points: &[(f32, f32)],
+    closed: bool,
+) -> Option<ID2D1PathGeometry> {
+    let first = *points.first()?;
+    // SAFETY: resource factory query on the live D2D target.
+    let factory = unsafe { target.GetFactory() }.ok()?;
+    // SAFETY: plain path geometry creation.
+    let geometry = unsafe { factory.CreatePathGeometry() }.ok()?;
+    // SAFETY: opening the fresh path geometry.
+    let sink = unsafe { geometry.Open() }.ok()?;
+    // SAFETY: sink and path geometry are live and owned here.
+    unsafe {
+        sink.BeginFigure(
+            Vector2 {
+                X: first.0,
+                Y: first.1,
+            },
+            D2D1_FIGURE_BEGIN_FILLED,
+        );
+        for point in points.iter().skip(1) {
+            sink.AddLine(Vector2 {
+                X: point.0,
+                Y: point.1,
+            });
+        }
+        sink.EndFigure(if closed {
+            D2D1_FIGURE_END_CLOSED
+        } else {
+            D2D1_FIGURE_END_OPEN
+        });
+        sink.Close().ok()?;
+    }
+    Some(geometry)
+}
+
+fn arc_points(
+    cx: f32,
+    cy: f32,
+    rx: f32,
+    ry: f32,
+    start_angle: f32,
+    sweep: f32,
+    segments: usize,
+) -> Vec<(f32, f32)> {
+    let segments = segments.max(2);
+    (0..=segments)
+        .map(|index| {
+            let angle = start_angle + sweep * index as f32 / segments as f32;
+            (cx + angle.cos() * rx, cy + angle.sin() * ry)
+        })
+        .collect()
+}
+
 const ISLAND_SECONDARY_POLL_MS: u64 = 500;
+/// Media play/pause debounce + minimum expanded dwell guard. Toggles within a
+/// 1.2s window are not committed from polling, and an expanded card stays open
+/// for at least 1.6s after the last user media action before Stage 1 may fold.
+const MEDIA_STATE_DEBOUNCE_MS: u64 = 1200;
+const MEDIA_KEY_DEBOUNCE_MS: u64 = 1200;
+const MEDIA_TOGGLE_STABILITY_MS: u64 = 1600;
 
 fn wide_z(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
@@ -774,22 +840,25 @@ pub fn client_island_rects_docked(
     (main, second)
 }
 
-/// Action button rectangles inside the expanded card (client physical px).
+/// Action segment rectangles inside the expanded dual card's left column
+/// (client physical px). Segments are tightly abutted inside one compact
+/// segmented capsule (28 DIP high), aligned under the title column.
 pub fn expanded_action_rects(main: RECT, count: usize, dpi: u32) -> Vec<RECT> {
     if count == 0 {
         return Vec::new();
     }
     let scale = dpi.max(96) as f32 / 96.0;
-    let pad_x = 16.0 * scale;
+    let pad_x = 14.0 * scale;
     let pad_bottom = 8.0 * scale;
-    let gap = 6.0 * scale;
-    let height = 24.0 * scale;
-    let usable = (main.right - main.left) as f32 - pad_x * 2.0;
-    let width = ((usable - gap * (count.saturating_sub(1)) as f32) / count as f32).max(1.0);
+    let height = 28.0 * scale;
+    // The segmented capsule spans the full safe width of the left column.
+    let anchor_left = main.left as f32 + pad_x;
+    let available = ((main.right as f32 - pad_x) - anchor_left).max(1.0);
+    let width = (available / count as f32).max(1.0);
     let top = main.bottom as f32 - pad_bottom - height;
     let mut rects = Vec::with_capacity(count);
     for index in 0..count {
-        let left = main.left as f32 + pad_x + index as f32 * (width + gap);
+        let left = anchor_left + index as f32 * width;
         rects.push(RECT {
             left: left.round() as i32,
             top: top.round() as i32,
@@ -1414,39 +1483,32 @@ impl DesktopApp {
         let radius =
             ((self.island.model.springs.radius.value.max(0.0) * scale) + pad as f32).max(1.0);
         let corner = (radius * 2.0).round() as i32;
-        // SAFETY: creates a GDI region for the main capsule.
+        // One rounded region for the whole island silhouette. Combining two
+        // per-column round-rect regions would clip rounded notches at the
+        // seam and make a single body look like two separate cabins.
+        let body = if rect_width(&second) > 1 {
+            RECT {
+                left: main.left.min(second.left),
+                top: main.top.min(second.top),
+                right: main.right.max(second.right),
+                bottom: main.bottom.max(second.bottom),
+            }
+        } else {
+            main
+        };
+        // SAFETY: creates a GDI region for the unified island body.
         let region = unsafe {
             CreateRoundRectRgn(
-                main.left - pad,
-                main.top - pad,
-                main.right + pad,
-                main.bottom + pad,
+                body.left - pad,
+                body.top - pad,
+                body.right + pad,
+                body.bottom + pad,
                 corner,
                 corner,
             )
         };
         if region.0.is_null() {
             return;
-        }
-        if rect_width(&second) > 1 {
-            // SAFETY: creates the sibling capsule region.
-            let second_region = unsafe {
-                CreateRoundRectRgn(
-                    second.left - pad,
-                    second.top - pad,
-                    second.right + pad,
-                    second.bottom + pad,
-                    corner,
-                    corner,
-                )
-            };
-            if !second_region.0.is_null() {
-                // SAFETY: both regions are live and owned here.
-                unsafe {
-                    let _ = CombineRgn(Some(region), Some(region), Some(second_region), RGN_OR);
-                    let _ = DeleteObject(second_region.into());
-                }
-            }
         }
         // SAFETY: on success the system owns the region.
         if unsafe { SetWindowRgn(hwnd, Some(region), true) } == 0 {
@@ -1533,10 +1595,19 @@ impl DesktopApp {
                 backdrop.set_visible(true);
                 backdrop.begin_frame(true);
                 if draw_panel {
-                    backdrop.add_panel(main, radius, blur);
-                    if second_w > 1 {
-                        backdrop.add_panel(second, radius, blur);
-                    }
+                    // One unified backdrop panel for the whole island body:
+                    // never two separate blurred cabins/panels.
+                    let panel = if second_w > 1 {
+                        RECT {
+                            left: main.left.min(second.left),
+                            top: main.top.min(second.top),
+                            right: main.right.max(second.right),
+                            bottom: main.bottom.max(second.bottom),
+                        }
+                    } else {
+                        main
+                    };
+                    backdrop.add_panel(panel, radius, blur);
                 }
                 backdrop.end_frame(true);
             }
@@ -1650,10 +1721,9 @@ impl DesktopApp {
 
         // Layer 1: deep glass base. Nearly opaque when blur is unavailable or
         // when Idle/do-not-disturb deliberately hides the blur helper.
-        // Light/illustration wallpapers: slightly softer base so the capsule
-        // reads as glass instead of a hard black sticker, while the top inner
-        // highlight and rim keep the edge transition gentle.
-        let base_alpha = if blur_active { 0.80 } else { 0.94 };
+        // Translucent dark glass, light-wallpaper friendly: lower base opacity
+        // when blur is available; opaque fallback only when blur is absent.
+        let base_alpha = if blur_active { 0.70 } else { 0.88 };
         let top = D2D1_COLOR_F {
             r: 0.075,
             g: 0.125,
@@ -1706,29 +1776,29 @@ impl DesktopApp {
             }
         }
 
-        // Layer 1.5: extremely weak top inner highlight (glass sheen from the
-        // top rim) plus a faint inner rim for soft edge transition.
+        // Layer 1.5: hairline top inner highlight only (no heavy rim stroke,
+        // no double seam lines); fades quickly so the glass stays airy.
         let top_highlight_stops = [
             D2D1_GRADIENT_STOP {
                 position: 0.0,
                 color: D2D1_COLOR_F {
-                    r: 0.78,
-                    g: 0.92,
+                    r: 0.82,
+                    g: 0.94,
                     b: 1.0,
-                    a: (0.085 * a).clamp(0.0, 1.0),
+                    a: (0.090 * a).clamp(0.0, 1.0),
                 },
             },
             D2D1_GRADIENT_STOP {
-                position: 0.45,
+                position: 0.18,
                 color: D2D1_COLOR_F {
-                    r: 0.70,
-                    g: 0.88,
+                    r: 0.74,
+                    g: 0.90,
                     b: 1.0,
-                    a: (0.022 * a).clamp(0.0, 1.0),
+                    a: (0.028 * a).clamp(0.0, 1.0),
                 },
             },
             D2D1_GRADIENT_STOP {
-                position: 1.0,
+                position: 0.42,
                 color: D2D1_COLOR_F {
                     r: 0.60,
                     g: 0.86,
@@ -1745,7 +1815,7 @@ impl DesktopApp {
             },
             Vector2 {
                 X: cx,
-                Y: rect.top as f32 + h * 0.62,
+                Y: rect.top as f32 + h * 0.42,
             },
             &top_highlight_stops,
         ) {
@@ -1755,33 +1825,6 @@ impl DesktopApp {
                     target.FillRoundedRectangle(&rounded, &brush);
                 }
             }
-        }
-        let rim_inset = scale.max(1.0);
-        let rim_rect = RECT {
-            left: rect.left + rim_inset.round() as i32,
-            top: rect.top + rim_inset.round() as i32,
-            right: rect.right - rim_inset.round() as i32,
-            bottom: rect.bottom - rim_inset.round() as i32,
-        };
-        if rect_width(&rim_rect) > 2 && rect_height(&rim_rect) > 2 {
-            self.draw_d2d_rounded_rectangle_stroke_impl(
-                target,
-                rim_rect,
-                (radius - rim_inset).max(0.0),
-                D2D1_COLOR_F {
-                    r: 0.0,
-                    g: 0.0,
-                    b: 0.0,
-                    a: 0.0,
-                },
-                D2D1_COLOR_F {
-                    r: 0.78,
-                    g: 0.92,
-                    b: 1.0,
-                    a: (0.075 * a).clamp(0.0, 1.0),
-                },
-                1.0,
-            );
         }
 
         // Layer 2: cyan-blue gradient border, slightly thinner than v1 so the
@@ -1795,8 +1838,8 @@ impl DesktopApp {
             let phase = (now_ms as f32 / 6800.0) * std::f32::consts::TAU;
             (phase.cos() * w * 0.50, phase.sin() * h * 0.48)
         };
-        let border_strength = (0.60 + 0.25 * glow).clamp(0.0, 1.0);
-        let highlight = (0.34 + 0.34 * flow_strength + 0.12 * glow).clamp(0.0, 1.0);
+        let border_strength = (0.42 + 0.16 * glow).clamp(0.0, 1.0);
+        let highlight = (0.24 + 0.22 * flow_strength + 0.08 * glow).clamp(0.0, 1.0);
         let accent = expression_accent_rgb(self.island.model.expression.current);
         let accent_deep = [accent[0] * 0.82, accent[1] * 0.70, accent[2]];
         let accent_light = [
@@ -1811,7 +1854,7 @@ impl DesktopApp {
                     r: accent[0],
                     g: accent[1],
                     b: accent[2],
-                    a: (0.62 * border_strength * a).clamp(0.0, 1.0),
+                    a: (0.34 * border_strength * a).clamp(0.0, 1.0),
                 },
             },
             D2D1_GRADIENT_STOP {
@@ -1820,7 +1863,7 @@ impl DesktopApp {
                     r: accent_light[0],
                     g: accent_light[1],
                     b: accent_light[2],
-                    a: (0.72 * highlight * a).clamp(0.0, 1.0),
+                    a: (0.40 * highlight * a).clamp(0.0, 1.0),
                 },
             },
             D2D1_GRADIENT_STOP {
@@ -1838,7 +1881,7 @@ impl DesktopApp {
                     r: accent[0],
                     g: accent[1],
                     b: accent[2],
-                    a: (0.50 * border_strength * a).clamp(0.0, 1.0),
+                    a: (0.34 * border_strength * a).clamp(0.0, 1.0),
                 },
             },
             D2D1_GRADIENT_STOP {
@@ -1864,7 +1907,7 @@ impl DesktopApp {
             &border_stops,
         ) {
             if let Ok(brush) = brush.cast::<ID2D1Brush>() {
-                let stroke_width = (0.78 + 0.14 * flow_strength) * scale.max(0.75);
+                let stroke_width = (0.74 + 0.10 * flow_strength) * scale.max(0.75);
                 // SAFETY: brush and rounded rect outlive the call.
                 unsafe {
                     target.DrawRoundedRectangle(&rounded, &brush, stroke_width, None);
@@ -1878,9 +1921,9 @@ impl DesktopApp {
         let sheen_breathe = 0.80
             + 0.20 * (now_ms as f32 / 4200.0 * std::f32::consts::TAU).sin();
         let sheen_alpha = if low_power {
-            0.026
+            0.022
         } else {
-            0.048 * sheen_breathe
+            0.038 * sheen_breathe
         };
         let clear = D2D1_COLOR_F {
             r: 0.60,
@@ -1971,7 +2014,7 @@ impl DesktopApp {
             let glow_rect = expand_rect(rect, spread.round() as i32);
             let glow_rounded = island_rounded_rect(glow_rect, radius + spread);
             // Slightly desaturated outer glow so enlarged eyes keep contrast.
-            let glow_alpha = (0.055 * glow / (1.0 + step as f32) * a).clamp(0.0, 1.0);
+            let glow_alpha = (0.028 * glow / (1.0 + step as f32) * a).clamp(0.0, 1.0);
             let accent = expression_accent_rgb(self.island.model.expression.current);
             let stops = [
                 D2D1_GRADIENT_STOP {
@@ -2048,6 +2091,29 @@ impl DesktopApp {
         }
     }
 
+    fn stroke_island_geometry(
+        &self,
+        target: &ID2D1RenderTarget,
+        path: ID2D1PathGeometry,
+        stroke: D2D1_COLOR_F,
+        width: f32,
+    ) {
+        if stroke.a <= 0.001 {
+            return;
+        }
+        let Ok(geometry) = path.cast::<ID2D1Geometry>() else {
+            return;
+        };
+        self.ensure_brush_cache(target);
+        let Some(brush) = self.cached_brush(target, stroke) else {
+            return;
+        };
+        // SAFETY: geometry and brush are live for the call.
+        unsafe {
+            let _ = target.DrawGeometry(&geometry, &brush, width.max(0.6), None);
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn draw_island_eyes(
         &self,
@@ -2064,6 +2130,7 @@ impl DesktopApp {
             return;
         }
         let scale = (dpi.max(96) as f32 / 96.0) * size_scale * EYE_VECTOR_SCALE;
+        let dpi_scale = dpi.max(96) as f32 / 96.0;
         let springs = &self.island.model.springs;
         let width = springs.eye_width.value.max(0.08);
         let height = springs.eye_height.value.max(0.04);
@@ -2077,19 +2144,39 @@ impl DesktopApp {
         let glow = springs.eye_glow.value.clamp(0.0, 1.0);
         let sparkle = springs.eye_sparkle.value.clamp(0.0, 1.0);
         let expression = self.island.model.expression.current;
+
+        // Unified primitive table: resolve the visual face without mutating
+        // the expression state machine. Drag/press locks squint_grip; quiet
+        // resident media drifts into daydream_drift; easter eggs follow the
+        // global personality switch.
+        let dragging_or_pressed = self.island.drag_active || self.island.model.idle_pressed;
+        let daydream_media = self.island.model.phase() == IslandPhase::Resident
+            && self.island.media_playing
+            && self
+                .island
+                .model
+                .current
+                .as_ref()
+                .is_some_and(|event| event.kind == EventKind::Media);
+        let face_id = face::resolve_visual_face(
+            expression,
+            dragging_or_pressed,
+            daydream_media,
+            self.island.settings.easter_eggs,
+        );
+        let spec = face::spec_for_id(face_id);
+        let squint = face_id == FaceId::SquintGrip;
+        let spacing_eff = spacing * if squint { 0.88 } else { 1.0 };
+
         // Never mask Happy / Focus / Surprised: only Idle uses the gentle
         // periodic blink (plus click accent), and even then eyes stay open
-        // (>= 45% height). Gaze follow is applied as an independent additive
-        // offset so it composes cleanly with the blink curve.
-        let blink = if expression == EyeExpression::Idle {
+        // (>= 45% height). Gaze follow composes additively.
+        let blink = if expression == EyeExpression::Idle && !squint {
             self.island.model.expression.blink_at(now_ms)
         } else {
             0.0
         };
         let open = (1.0 - blink * 0.55).clamp(0.45, 1.0);
-        // Pointer gaze offset is specified in DIP scaled only by monitor DPI
-        // (2.6 DIP peak), independent of the eye-vector 1.24× emphasis.
-        let dpi_scale = dpi.max(96) as f32 / 96.0;
         let cx = center_x + gaze * scale + follow_x * dpi_scale;
         let cy = center_y + y_offset * scale + follow_y * dpi_scale;
         let bright = D2D1_COLOR_F {
@@ -2098,6 +2185,12 @@ impl DesktopApp {
             b: 1.0,
             a: alpha.clamp(0.0, 1.0),
         };
+        let clear = D2D1_COLOR_F {
+            r: 0.0,
+            g: 0.0,
+            b: 0.0,
+            a: 0.0,
+        };
         let eye_accent = expression_accent_rgb(expression);
         let glow_color = D2D1_COLOR_F {
             r: eye_accent[0],
@@ -2105,54 +2198,123 @@ impl DesktopApp {
             b: eye_accent[2],
             a: (alpha * (0.22 + 0.34 * glow)).clamp(0.0, 1.0),
         };
-        for side in [-1.0_f32, 1.0_f32] {
+
+        let mut eye_centers: [(f32, f32); 2] = [(cx, cy), (cx, cy)];
+        let mut half_w_eff = width * scale;
+        let mut half_h_eff = (height * scale * open).max(0.32 * scale);
+        for (index, side) in [-1.0_f32, 1.0_f32].into_iter().enumerate() {
             // Left/Right edge dock: stack the eye pair vertically in the
             // slim side pill instead of widening it.
             let (eye_cx, eye_cy) = if vertical {
-                (cx, cy + side * spacing * scale * 0.82)
+                (cx, cy + side * spacing_eff * scale * 0.82)
             } else {
-                (cx + side * spacing * scale, cy)
+                (cx + side * spacing_eff * scale, cy)
+            };
+            eye_centers[index] = (eye_cx, eye_cy);
+            let eye_kind = if side < 0.0 {
+                spec.left_eye
+            } else {
+                spec.right_eye
             };
             let half_w = width * scale;
-            let half_h = (height * scale * open).max(0.32 * scale);
+            let mut half_h = (height * scale * open).max(0.32 * scale);
+            if squint {
+                half_h *= 0.55;
+            }
+            half_w_eff = half_w;
+            half_h_eff = half_h;
             let eye_arch = arch * scale * (0.35 + 0.65 * open);
             let eye_slant = slant * scale * open;
-            if glow > 0.02 {
-                if let Some(path) = build_eye_path(
-                    target,
-                    eye_cx,
-                    eye_cy,
-                    half_w + 1.0 * scale,
-                    half_h + 1.0 * scale,
-                    eye_arch,
-                    eye_slant,
-                    side,
-                ) {
-                    self.fill_island_geometry(target, path, glow_color);
+            match eye_kind {
+                EyeKind::Ring => {
+                    let radius = (half_w.max(half_h) * 1.42).max(2.6 * scale);
+                    let ring = RECT {
+                        left: (eye_cx - radius).round() as i32,
+                        top: (eye_cy - radius).round() as i32,
+                        right: (eye_cx + radius).round() as i32,
+                        bottom: (eye_cy + radius).round() as i32,
+                    };
+                    self.draw_d2d_rounded_rectangle_stroke_impl(
+                        target,
+                        ring,
+                        radius,
+                        clear,
+                        bright,
+                        (1.35 * scale).max(1.0),
+                    );
+                }
+                EyeKind::Spiral => {
+                    let r_max = (half_w.max(half_h) * 2.0).max(3.4 * scale);
+                    let spin = now_ms as f32 * 0.004;
+                    let points: Vec<(f32, f32)> = (0..=22)
+                        .map(|step| {
+                            let t = step as f32 / 22.0;
+                            let angle = spin + t * std::f32::consts::TAU * 1.55;
+                            let radius = r_max * (0.22 + 0.78 * t);
+                            (eye_cx + angle.cos() * radius, eye_cy + angle.sin() * radius)
+                        })
+                        .collect();
+                    if let Some(path) = build_polyline_path(target, &points, false) {
+                        self.stroke_island_geometry(target, path, bright, (1.1 * scale).max(0.8));
+                    }
+                }
+                EyeKind::WinkBar => {
+                    let bar_half_w = (half_w * 1.85).max(2.4 * scale);
+                    let bar_h = (1.35 * scale).max(1.0);
+                    let bar = RECT {
+                        left: (eye_cx - bar_half_w).round() as i32,
+                        top: (eye_cy - bar_h * 0.5).round() as i32,
+                        right: (eye_cx + bar_half_w).round() as i32,
+                        bottom: (eye_cy + bar_h * 0.5).round() as i32,
+                    };
+                    self.draw_d2d_rounded_rectangle_stroke_impl(
+                        target,
+                        bar,
+                        bar_h * 0.5,
+                        bright,
+                        clear,
+                        0.0,
+                    );
+                }
+                EyeKind::StarSpark => {
+                    let outer = (half_w.max(half_h) * 2.7).max(4.2 * scale);
+                    if let Some(path) = build_sparkle_path(target, eye_cx, eye_cy, outer * 0.38, outer)
+                    {
+                        self.fill_island_geometry(target, path, bright);
+                    }
+                }
+                EyeKind::Dot | EyeKind::Pill | EyeKind::ArcUp | EyeKind::ArcDown | EyeKind::Slash => {
+                    if glow > 0.02 {
+                        if let Some(path) = build_eye_path(
+                            target,
+                            eye_cx,
+                            eye_cy,
+                            half_w + 1.0 * scale,
+                            half_h + 1.0 * scale,
+                            eye_arch,
+                            eye_slant,
+                            side,
+                        ) {
+                            self.fill_island_geometry(target, path, glow_color);
+                        }
+                    }
+                    if let Some(path) = build_eye_path(
+                        target, eye_cx, eye_cy, half_w, half_h, eye_arch, eye_slant, side,
+                    ) {
+                        self.fill_island_geometry(target, path, bright);
+                    }
                 }
             }
-            if let Some(path) = build_eye_path(
-                target, eye_cx, eye_cy, half_w, half_h, eye_arch, eye_slant, side,
-            ) {
-                self.fill_island_geometry(target, path, bright);
-            }
         }
-        if sparkle > 0.05 {
+        if sparkle > 0.05 && !vertical {
             let twinkle = 0.55 + 0.45 * ((now_ms as f32 * 0.009).sin() * 0.5 + 0.5);
             let outer = (2.7 * sparkle * twinkle).max(0.8) * scale;
             let inner = outer * 0.34;
             for side in [-1.0_f32, 1.0_f32] {
-                let (sx, sy) = if vertical {
-                    (
-                        cx + side * (width * scale + 2.2 * scale),
-                        cy - spacing * scale * 0.82 - 2.6 * scale,
-                    )
-                } else {
-                    (
-                        cx + side * (spacing * scale + width * scale + 3.4 * scale),
-                        cy - 3.4 * scale,
-                    )
-                };
+                let (sx, sy) = (
+                    cx + side * (spacing_eff * scale + width * scale + 3.4 * scale),
+                    cy - 3.4 * scale,
+                );
                 if let Some(path) = build_sparkle_path(target, sx, sy, inner, outer) {
                     self.fill_island_geometry(
                         target,
@@ -2164,6 +2326,280 @@ impl DesktopApp {
                             a: (alpha * 0.90 * sparkle * twinkle).clamp(0.0, 1.0),
                         },
                     );
+                }
+            }
+        }
+
+        // Decorative primitives (brows / cheeks / accents) are skipped in the
+        // stacked vertical side pill to keep it calm and readable.
+        if vertical {
+            return;
+        }
+        // Brows.
+        let brow_y = cy - half_h_eff * 1.8 - 3.1 * scale;
+        let brow_half_w = (half_w_eff * 1.9).max(2.4 * scale);
+        let brow_color = D2D1_COLOR_F {
+            r: 0.94,
+            g: 0.98,
+            b: 1.0,
+            a: (alpha * 0.72).clamp(0.0, 1.0),
+        };
+        for (index, side) in [-1.0_f32, 1.0_f32].into_iter().enumerate() {
+            let brow = if side < 0.0 {
+                spec.left_brow
+            } else {
+                spec.right_brow
+            };
+            if brow == BrowKind::None {
+                continue;
+            }
+            let (ecx, _) = eye_centers[index];
+            let outer_x = ecx + side * brow_half_w;
+            let inner_x = ecx - side * brow_half_w;
+            let s = scale;
+            let points: Vec<(f32, f32)> = match brow {
+                BrowKind::None => Vec::new(),
+                BrowKind::Flat => vec![(outer_x, brow_y), (inner_x, brow_y)],
+                BrowKind::Arch => vec![
+                    (outer_x, brow_y + 0.7 * s),
+                    (ecx - side * brow_half_w * 0.5, brow_y - 0.9 * s),
+                    (ecx, brow_y - 1.4 * s),
+                    (ecx + side * brow_half_w * 0.5, brow_y - 0.9 * s),
+                    (inner_x, brow_y + 0.7 * s),
+                ],
+                BrowKind::Furrow => vec![(outer_x, brow_y + 1.0 * s), (inner_x, brow_y - 0.8 * s)],
+                BrowKind::SlantIn => vec![(outer_x, brow_y - 0.9 * s), (inner_x, brow_y + 0.9 * s)],
+            };
+            if let Some(path) = build_polyline_path(target, &points, false) {
+                self.stroke_island_geometry(target, path, brow_color, (1.05 * s).max(0.8));
+            }
+        }
+        // Cheeks.
+        if spec.cheek != CheekKind::None {
+            let warm = clamp_resident_foreground([1.0, 0.58, 0.66], alpha);
+            let cheek_y = cy + half_h_eff * 1.2 + 2.2 * scale;
+            for side in [-1.0_f32, 1.0_f32] {
+                let cheek_x = cx + side * (spacing_eff * scale + half_w_eff * 2.2 + 3.2 * scale);
+                match spec.cheek {
+                    CheekKind::None => {}
+                    CheekKind::SoftGlow => {
+                        let r = 2.8 * scale;
+                        let rect = RECT {
+                            left: (cheek_x - r).round() as i32,
+                            top: (cheek_y - r * 0.72).round() as i32,
+                            right: (cheek_x + r).round() as i32,
+                            bottom: (cheek_y + r * 0.72).round() as i32,
+                        };
+                        self.draw_d2d_rounded_rectangle_stroke_impl(
+                            target,
+                            rect,
+                            r,
+                            D2D1_COLOR_F {
+                                r: warm.r,
+                                g: warm.g,
+                                b: warm.b,
+                                a: (alpha * 0.16).clamp(0.0, 1.0),
+                            },
+                            clear,
+                            0.0,
+                        );
+                    }
+                    CheekKind::DoubleDash => {
+                        for offset in [-1.5_f32, 1.5] {
+                            let r = RECT {
+                                left: (cheek_x - 1.8 * scale).round() as i32,
+                                top: (cheek_y + offset * scale - 0.55 * scale).round() as i32,
+                                right: (cheek_x + 1.8 * scale).round() as i32,
+                                bottom: (cheek_y + offset * scale + 0.55 * scale).round() as i32,
+                            };
+                            self.draw_d2d_rounded_rectangle_stroke_impl(
+                                target,
+                                r,
+                                0.55 * scale,
+                                D2D1_COLOR_F {
+                                    r: warm.r,
+                                    g: warm.g,
+                                    b: warm.b,
+                                    a: (alpha * 0.28).clamp(0.0, 1.0),
+                                },
+                                clear,
+                                0.0,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        // Accent micro-symbol.
+        if spec.accent != AccentKind::None {
+            let accent_rgb = match spec.accent {
+                AccentKind::WarnPip => [1.0, 0.72, 0.36],
+                _ => [0.60, 0.92, 1.0],
+            };
+            let pulse = 0.72 + 0.28 * ((now_ms as f32 * 0.0045).sin() * 0.5 + 0.5);
+            let fg = clamp_resident_foreground(accent_rgb, (alpha * pulse).clamp(0.0, 1.0));
+            match spec.accent {
+                AccentKind::None => {}
+                AccentKind::ScanDot => {
+                    let sweep = (now_ms as f32 / 6500.0 * std::f32::consts::TAU).sin()
+                        * 3.0
+                        * scale;
+                    let r = 1.15 * scale;
+                    let rect = RECT {
+                        left: (cx + sweep - r).round() as i32,
+                        top: (cy - half_h_eff - 4.4 * scale - r).round() as i32,
+                        right: (cx + sweep + r).round() as i32,
+                        bottom: (cy - half_h_eff - 4.4 * scale + r).round() as i32,
+                    };
+                    self.draw_d2d_rounded_rectangle_stroke_impl(
+                        target,
+                        rect,
+                        r,
+                        D2D1_COLOR_F {
+                            r: fg.r,
+                            g: fg.g,
+                            b: fg.b,
+                            a: (alpha * 0.55).clamp(0.0, 1.0),
+                        },
+                        clear,
+                        0.0,
+                    );
+                }
+                AccentKind::OrbitRing => {
+                    let rx = spacing_eff * scale + half_w_eff * 2.2 + 4.5 * scale;
+                    let ry = half_h_eff * 1.8 + 3.5 * scale;
+                    let start = now_ms as f32 * 0.0011;
+                    let points = arc_points(cx, cy, rx, ry, start, std::f32::consts::TAU * 0.72, 20);
+                    if let Some(path) = build_polyline_path(target, &points, false) {
+                        let stroke = clamp_resident_foreground(
+                            accent_rgb,
+                            (alpha * 0.30).clamp(0.0, 1.0),
+                        );
+                        self.stroke_island_geometry(target, path, stroke, (0.9 * scale).max(0.7));
+                    }
+                }
+                AccentKind::PulseWave => {
+                    let wave_x =
+                        cx + spacing_eff * scale + half_w_eff * 2.0 + 4.4 * scale;
+                    let points = arc_points(
+                        wave_x,
+                        cy,
+                        2.2 * scale,
+                        4.0 * scale,
+                        -0.7,
+                        1.4,
+                        8,
+                    );
+                    if let Some(path) = build_polyline_path(target, &points, false) {
+                        self.stroke_island_geometry(target, path, fg, (1.0 * scale).max(0.8));
+                    }
+                }
+                AccentKind::CheckTick => {
+                    let bx = cx + spacing_eff * scale + half_w_eff * 2.2 + 2.2 * scale;
+                    let by = cy - half_h_eff * 2.2 - 1.6 * scale;
+                    let points = vec![
+                        (bx - 2.2 * scale, by + 0.2 * scale),
+                        (bx - 0.5 * scale, by + 1.8 * scale),
+                        (bx + 2.4 * scale, by - 1.6 * scale),
+                    ];
+                    if let Some(path) = build_polyline_path(target, &points, false) {
+                        self.stroke_island_geometry(
+                            target,
+                            path,
+                            D2D1_COLOR_F {
+                                r: fg.r,
+                                g: fg.g,
+                                b: fg.b,
+                                a: (alpha * 0.90).clamp(0.0, 1.0),
+                            },
+                            (1.4 * scale).max(0.9),
+                        );
+                    }
+                }
+                AccentKind::WarnPip => {
+                    let r = 1.7 * scale;
+                    let px = cx + spacing_eff * scale + half_w_eff * 2.2 + 2.2 * scale;
+                    let py = cy - half_h_eff * 2.2 - 1.8 * scale;
+                    let rect = RECT {
+                        left: (px - r).round() as i32,
+                        top: (py - r).round() as i32,
+                        right: (px + r).round() as i32,
+                        bottom: (py + r).round() as i32,
+                    };
+                    self.draw_d2d_rounded_rectangle_stroke_impl(
+                        target,
+                        rect,
+                        r,
+                        D2D1_COLOR_F {
+                            r: fg.r,
+                            g: fg.g,
+                            b: fg.b,
+                            a: (alpha * 0.90).clamp(0.0, 1.0),
+                        },
+                        clear,
+                        0.0,
+                    );
+                }
+                AccentKind::PocketBadge => {
+                    let px = cx + spacing_eff * scale + half_w_eff * 2.2 + 2.4 * scale;
+                    let py = cy - half_h_eff * 2.2 - 1.6 * scale;
+                    let r = 2.4 * scale;
+                    let ring = RECT {
+                        left: (px - r).round() as i32,
+                        top: (py - r).round() as i32,
+                        right: (px + r).round() as i32,
+                        bottom: (py + r).round() as i32,
+                    };
+                    self.draw_d2d_rounded_rectangle_stroke_impl(
+                        target,
+                        ring,
+                        r,
+                        clear,
+                        fg,
+                        (1.0 * scale).max(0.8),
+                    );
+                    let dot_r = 0.85 * scale;
+                    let dot = RECT {
+                        left: (px - dot_r).round() as i32,
+                        top: (py - dot_r).round() as i32,
+                        right: (px + dot_r).round() as i32,
+                        bottom: (py + dot_r).round() as i32,
+                    };
+                    self.draw_d2d_rounded_rectangle_stroke_impl(
+                        target,
+                        dot,
+                        dot_r,
+                        fg,
+                        clear,
+                        0.0,
+                    );
+                }
+                AccentKind::SleepZzz => {
+                    if let Some(formats) = self.island.formats.as_ref() {
+                        let px = cx + spacing_eff * scale + half_w_eff * 2.2 + 2.8 * scale;
+                        let py = cy - half_h_eff * 2.2 - 4.8 * scale;
+                        let rect = RECT {
+                            left: px.round() as i32,
+                            top: py.round() as i32,
+                            right: (px + 12.0 * scale).round() as i32,
+                            bottom: (py + 12.0 * scale).round() as i32,
+                        };
+                        self.draw_d2d_text_ellipsis(
+                            target,
+                            "z",
+                            rect,
+                            Some(&formats.detail),
+                            D2D1_COLOR_F {
+                                r: fg.r,
+                                g: fg.g,
+                                b: fg.b,
+                                a: (alpha * 0.60).clamp(0.0, 1.0),
+                            },
+                            DWRITE_TEXT_ALIGNMENT_LEADING,
+                            DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                            false,
+                        );
+                    }
                 }
             }
         }
@@ -2205,47 +2641,52 @@ impl DesktopApp {
         let height_ratio = ((springs.height.value - COMPACT_HEIGHT_DIP)
             / (EXPANDED_HEIGHT_DIP - COMPACT_HEIGHT_DIP))
             .clamp(0.0, 1.0);
-        let shadow_alpha = (0.35 + 0.45 * height_ratio) * alpha * if dim { 0.45 } else { 1.0 };
-        for (step, spread) in [(0, 2.0_f32), (1, 4.5_f32)] {
-            let offset_y = (1.5 + step as f32 * 1.0 + 1.5 * height_ratio) * scale;
-            let shadow_rect = RECT {
-                left: main.left - (spread * scale).round() as i32,
-                top: main.top - ((spread * 0.4) * scale).round() as i32 + offset_y.round() as i32,
-                right: main.right + (spread * scale).round() as i32,
-                bottom: main.bottom
-                    + (spread * 0.8 * scale).round() as i32
-                    + offset_y.round() as i32,
-            };
-            let mut shadow = tokens.popup_shadow_rgba;
-            shadow[0] = shadow[0].min(0.05);
-            shadow[1] = shadow[1].min(0.08);
-            shadow[2] = shadow[2].min(0.12);
-            shadow[3] = (shadow[3] * 0.55 * shadow_alpha) / (1.0 + step as f32);
-            self.draw_d2d_rounded_rectangle_stroke_impl(
-                target,
-                shadow_rect,
-                radius + spread * scale * 0.5,
-                color(shadow, 1.0),
-                transparent,
-                0.0,
-            );
-        }
+        // Very light contact shadow only: no heavy outer drop shadow.
+        let shadow_alpha = (0.08 + 0.07 * height_ratio) * alpha * if dim { 0.5 } else { 1.0 };
+        let spread = 1.8_f32;
+        let offset_y = (1.0 + 0.8 * height_ratio) * scale;
+        let shadow_rect = RECT {
+            left: main.left - (spread * scale).round() as i32,
+            top: main.top - ((spread * 0.25) * scale).round() as i32 + offset_y.round() as i32,
+            right: main.right.max(second.right) + (spread * scale).round() as i32,
+            bottom: main.bottom + (spread * 0.5 * scale).round() as i32 + offset_y.round() as i32,
+        };
+        let mut shadow = tokens.popup_shadow_rgba;
+        shadow[0] = shadow[0].min(0.05);
+        shadow[1] = shadow[1].min(0.07);
+        shadow[2] = shadow[2].min(0.10);
+        shadow[3] = (shadow[3] * 0.18 * shadow_alpha).clamp(0.0, 1.0);
+        self.draw_d2d_rounded_rectangle_stroke_impl(
+            target,
+            shadow_rect,
+            radius + spread * scale * 0.5,
+            color(shadow, 1.0),
+            transparent,
+            0.0,
+        );
 
         let flow = springs.border_flow.value.clamp(0.0, 1.0);
+        // Unified outer silhouette: when a right column exists, one shell
+        // spans main + seam + second instead of two separated cabins.
+        let split = rect_width(&second) > 1;
+        let shell_rect = if split {
+            RECT {
+                left: main.left.min(second.left),
+                top: main.top.min(second.top),
+                right: main.right.max(second.right),
+                bottom: main.bottom.max(second.bottom),
+            }
+        } else {
+            main
+        };
         // Idle and do-not-disturb hide the blur helper, so the shell itself
         // must be nearly opaque there to keep underlying desktop text from
         // ghosting through the micro capsule.
         let shell_blur = blur_active && self.island.model.current.is_some();
         self.draw_island_shell(
-            target, main, radius, scale, now_ms, alpha, glow, flow, shell_blur, low_power, dim,
+            target, shell_rect, radius, scale, now_ms, alpha, glow, flow, shell_blur, low_power,
+            dim,
         );
-        if rect_width(&second) > 1 {
-            self.draw_island_shell(
-                target, second, radius, scale, now_ms, alpha, glow, flow, shell_blur, low_power,
-                dim,
-            );
-        }
-
         // Brief edge echo highlight on trigger.
         let echo = if self.island.settings.edge_echo && !self.island.settings.low_power {
             self.island.model.echo_intensity(now_ms)
@@ -2255,10 +2696,10 @@ impl DesktopApp {
         if echo > 0.01 {
             let expand = (1.5 + 2.0 * echo) * scale;
             let echo_rect = RECT {
-                left: main.left - expand.round() as i32,
-                top: main.top - expand.round() as i32,
-                right: main.right + expand.round() as i32,
-                bottom: main.bottom + expand.round() as i32,
+                left: shell_rect.left - expand.round() as i32,
+                top: shell_rect.top - expand.round() as i32,
+                right: shell_rect.right + expand.round() as i32,
+                bottom: shell_rect.bottom + expand.round() as i32,
             };
             let echo_color = color([0.42, 0.90, 1.0, 0.78], echo * alpha);
             self.draw_d2d_rounded_rectangle_stroke_impl(
@@ -2269,22 +2710,6 @@ impl DesktopApp {
                 echo_color,
                 1.4,
             );
-            if rect_width(&second) > 1 {
-                let echo_second = RECT {
-                    left: second.left - expand.round() as i32,
-                    top: second.top - expand.round() as i32,
-                    right: second.right + expand.round() as i32,
-                    bottom: second.bottom + expand.round() as i32,
-                };
-                self.draw_d2d_rounded_rectangle_stroke_impl(
-                    target,
-                    echo_second,
-                    radius + expand,
-                    transparent,
-                    echo_color,
-                    1.4,
-                );
-            }
         }
 
         let vertical_shell =
@@ -2307,12 +2732,9 @@ impl DesktopApp {
             if self.island.model.has_unread_alert(now_ms) {
                 self.draw_island_unread_dot(target, main, dpi, alpha);
             }
-            self.draw_island_outer_glow(target, main, radius, scale, alpha, glow, low_power, dim);
-            if rect_width(&second) > 1 {
-                self.draw_island_outer_glow(
-                    target, second, radius, scale, alpha, glow, low_power, dim,
-                );
-            }
+            self.draw_island_outer_glow(
+                target, shell_rect, radius, scale, alpha, glow, low_power, dim,
+            );
             return;
         };
 
@@ -2407,8 +2829,9 @@ impl DesktopApp {
         };
         let expanded_cx = main.left as f32 + pad_x + expanded_icon * 0.5;
         let expanded_cy = if dual_expanded {
-            // Eye center shares the title row baseline (inner.top + 11 DIP).
-            main.top as f32 + pad_y + expanded_icon * 0.5
+            // Row 1 is 24 DIP tall: its center sits 12 DIP below inner.top,
+            // so the eye pair, title and lightweight status share one line.
+            main.top as f32 + pad_y + dip_to_px(12, dpi) as f32
         } else {
             (main.top + main.bottom) as f32 * 0.5
         };
@@ -2428,11 +2851,11 @@ impl DesktopApp {
             vertical_eyes,
         );
 
-        // Layer 5 (topmost in the fixed stack): outer soft glow.
-        self.draw_island_outer_glow(target, main, radius, scale, alpha, glow, low_power, dim);
-        if rect_width(&second) > 1 {
-            self.draw_island_outer_glow(target, second, radius, scale, alpha, glow, low_power, dim);
-        }
+        // Layer 5 (topmost in the fixed stack): outer soft glow (one unified
+        // silhouette for split/expanded cards).
+        self.draw_island_outer_glow(
+            target, shell_rect, radius, scale, alpha, glow, low_power, dim,
+        );
     }
 
     /// Draws a small amber unread alert dot on the capsule edge.
@@ -2530,6 +2953,7 @@ impl DesktopApp {
                     self.island.media_playing,
                     alpha,
                     7,
+                    false,
                 );
             }
             EventKind::Progress => {
@@ -2806,18 +3230,18 @@ impl DesktopApp {
         alpha: f32,
     ) {
         let fill = if hovered {
-            color([0.24, 0.60, 0.90, 0.26], alpha)
+            color([0.24, 0.58, 0.86, 0.22], alpha)
         } else {
-            color([0.20, 0.34, 0.52, 0.18], alpha)
+            color([0.18, 0.30, 0.46, 0.14], alpha)
         };
-        let stroke = color([0.40, 0.84, 1.0, if hovered { 0.50 } else { 0.26 }], alpha);
+        let stroke = color([0.40, 0.82, 1.0, if hovered { 0.42 } else { 0.20 }], alpha);
         self.draw_d2d_rounded_rectangle_stroke_impl(
             target,
             rect,
             rect_height(&rect) as f32 * 0.5,
             fill,
             stroke,
-            0.9,
+            0.8,
         );
         self.draw_d2d_text_ellipsis(
             target,
@@ -2941,8 +3365,12 @@ impl DesktopApp {
         alpha: f32,
     ) {
         let scale = dpi.max(96) as f32 / 96.0;
-        let pad_x = (self.island.model.springs.pad_x.value * scale).max(8.0) as i32;
-        let pad_y = (self.island.model.springs.pad_y.value * scale).max(8.0) as i32;
+        let pad_x = (self.island.model.springs.pad_x.value * scale)
+            .max(dip_to_px(10, dpi) as f32)
+            .round() as i32;
+        let pad_y = (self.island.model.springs.pad_y.value * scale)
+            .max(dip_to_px(7, dpi) as f32)
+            .round() as i32;
         let inner = RECT {
             left: main.left + pad_x,
             top: main.top + pad_y,
@@ -2951,15 +3379,18 @@ impl DesktopApp {
         };
         let text_color = island_text_rgba(alpha);
         let muted_color = island_muted_rgba(alpha);
-        let icon_size = dip_to_px(22, dpi);
+        let accent_color = island_accent_rgba(alpha);
+
+        // Row 1 (24 DIP): eye primitive pair + title only. No status dot or
+        // "已暂停" label; the title owns the full remaining row width.
+        let icon_size = dip_to_px(20, dpi);
+        let row1_bottom = (inner.top + dip_to_px(24, dpi)).min(inner.bottom);
         let title_left = inner.left + icon_size + dip_to_px(8, dpi);
-        // Compact top row: title shares the eye-pair center line
-        // (inner.top + 10 DIP) so `^^` and title read as one baseline.
         let title_rect = RECT {
             left: title_left,
-            top: inner.top - dip_to_px(1, dpi),
-            right: inner.right,
-            bottom: inner.top + dip_to_px(21, dpi),
+            top: inner.top,
+            right: inner.right.max(title_left + 1),
+            bottom: row1_bottom,
         };
         self.draw_d2d_text_ellipsis(
             target,
@@ -2971,45 +3402,26 @@ impl DesktopApp {
             DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
             true,
         );
-        let detail = island_visible_detail(&event.detail);
-        if !detail.is_empty() {
-            let detail_rect = RECT {
-                left: title_left,
-                top: inner.top + dip_to_px(19, dpi),
-                right: inner.right,
-                bottom: inner.top + dip_to_px(35, dpi),
-            };
-            self.draw_d2d_text_ellipsis(
-                target,
-                detail,
-                detail_rect,
-                Some(&formats.detail),
-                muted_color,
-                DWRITE_TEXT_ALIGNMENT_LEADING,
-                DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-                true,
-            );
-        }
+
+        // Row 2: one compact segmented capsule (28 DIP) shared by all dual
+        // cards; no individual oversized pill buttons.
         let buttons = event_actions(event, self.island.media_playing);
         let rects = expanded_action_rects(main, buttons.len(), dpi);
-        for (index, button) in buttons.iter().enumerate() {
-            let Some(rect) = rects.get(index).copied() else {
-                continue;
-            };
-            self.draw_island_action_button(
+        if !rects.is_empty() {
+            self.draw_island_segmented_actions(
                 target,
-                rect,
-                button.label,
-                self.island.hover_action == Some(index),
+                &rects,
+                &buttons,
+                self.island.hover_action,
                 formats,
                 alpha,
+                dpi,
             );
         }
 
-        // Right cabin: always populated with the matching complement.
-        // 11 DIP side padding lets the 9-bar spectrum occupy ~79% of the
-        // inner safe width, centered with symmetric edge fade.
-        let s_pad_x = dip_to_px(11, dpi);
+        // Right column: 7 slim spectrum bars for media (no percent/dot/empty
+        // square); other dual kinds keep their compact complement.
+        let s_pad_x = dip_to_px(10, dpi);
         let s_pad_y = dip_to_px(8, dpi);
         let sinner = RECT {
             left: second.left + s_pad_x,
@@ -3019,21 +3431,21 @@ impl DesktopApp {
         };
         match event.kind {
             EventKind::Media => {
-                // Clean thin spectrum only: no centre dot, no grey divider,
-                // no "播放中" caption; the bars occupy the full right cabin.
                 let wave_rect = RECT {
                     left: sinner.left,
                     top: sinner.top + dip_to_px(2, dpi),
                     right: sinner.right,
                     bottom: sinner.bottom - dip_to_px(2, dpi),
                 };
-                self.draw_island_waveform(
+                self.draw_island_waveform_with_bars(
                     target,
                     wave_rect,
                     dpi,
                     now_ms,
                     self.island.media_playing,
                     alpha,
+                    7,
+                    true,
                 );
             }
             EventKind::Progress => {
@@ -3043,7 +3455,7 @@ impl DesktopApp {
                     left: sinner.left,
                     top: sinner.top,
                     right: sinner.right,
-                    bottom: sinner.top + dip_to_px(29, dpi),
+                    bottom: sinner.top + dip_to_px(26, dpi),
                 };
                 self.draw_island_tabular_text(
                     target,
@@ -3054,27 +3466,12 @@ impl DesktopApp {
                     DWRITE_TEXT_ALIGNMENT_CENTER,
                     DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
                 );
-                let caption_rect = RECT {
-                    left: sinner.left,
-                    top: sinner.top + dip_to_px(30, dpi),
-                    right: sinner.right,
-                    bottom: sinner.top + dip_to_px(46, dpi),
-                };
-                self.draw_d2d_text_ellipsis(
-                    target,
-                    "任务进度",
-                    caption_rect,
-                    Some(&formats.detail),
-                    muted_color,
-                    DWRITE_TEXT_ALIGNMENT_CENTER,
-                    DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-                    false,
-                );
+                let _ = muted_color;
                 let track = RECT {
                     left: sinner.left,
-                    top: (sinner.bottom - dip_to_px(20, dpi)).max(sinner.top + 4),
+                    top: (sinner.bottom - dip_to_px(18, dpi)).max(sinner.top + 4),
                     right: sinner.right,
-                    bottom: (sinner.bottom - dip_to_px(8, dpi)).max(sinner.top + 8),
+                    bottom: (sinner.bottom - dip_to_px(4, dpi)).max(sinner.top + 8),
                 };
                 self.draw_island_progress_liquid(
                     target,
@@ -3091,7 +3488,7 @@ impl DesktopApp {
                 } else {
                     "\u{E930}"
                 };
-                let label_h = dip_to_px(18, dpi);
+                let label_h = dip_to_px(16, dpi);
                 let glyph_rect = RECT {
                     left: sinner.left,
                     top: sinner.top + dip_to_px(2, dpi),
@@ -3103,7 +3500,7 @@ impl DesktopApp {
                     glyph,
                     glyph_rect,
                     Some(&formats.glyph),
-                    island_accent_rgba(alpha),
+                    accent_color,
                     DWRITE_TEXT_ALIGNMENT_CENTER,
                     DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
                     false,
@@ -3131,19 +3528,18 @@ impl DesktopApp {
                 );
             }
             EventKind::Hotkey => {
-                let label_h = dip_to_px(18, dpi);
                 let glyph_rect = RECT {
                     left: sinner.left,
-                    top: sinner.top + dip_to_px(2, dpi),
+                    top: sinner.top + dip_to_px(1, dpi),
                     right: sinner.right,
-                    bottom: sinner.top + dip_to_px(36, dpi),
+                    bottom: sinner.top + dip_to_px(27, dpi),
                 };
                 self.draw_d2d_text_ellipsis(
                     target,
                     event.kind.glyph(),
                     glyph_rect,
                     Some(&formats.glyph),
-                    island_accent_rgba(alpha),
+                    accent_color,
                     DWRITE_TEXT_ALIGNMENT_CENTER,
                     DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
                     false,
@@ -3159,19 +3555,19 @@ impl DesktopApp {
                 };
                 let badge = RECT {
                     left: sinner.left,
-                    top: sinner.top + dip_to_px(38, dpi),
+                    top: sinner.top + dip_to_px(30, dpi),
                     right: sinner.right,
-                    bottom: (sinner.bottom - dip_to_px(2, dpi)).max(sinner.top + 42),
+                    bottom: (sinner.bottom - dip_to_px(1, dpi)).max(sinner.top + 40),
                 };
-                let fill = color([0.18, 0.44, 0.68, 0.34], alpha);
-                let stroke = color([0.42, 0.86, 1.0, 0.58], alpha);
+                let fill = color([0.18, 0.40, 0.62, 0.26], alpha);
+                let stroke = color([0.42, 0.82, 1.0, 0.34], alpha);
                 self.draw_d2d_rounded_rectangle_stroke_impl(
                     target,
                     badge,
                     rect_height(&badge) as f32 * 0.5,
                     fill,
                     stroke,
-                    1.0,
+                    0.8,
                 );
                 self.draw_d2d_text_ellipsis(
                     target,
@@ -3183,7 +3579,6 @@ impl DesktopApp {
                     DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
                     true,
                 );
-                let _ = label_h;
             }
             _ => {
                 self.draw_d2d_text_ellipsis(
@@ -3191,12 +3586,99 @@ impl DesktopApp {
                     event.kind.glyph(),
                     sinner,
                     Some(&formats.glyph),
-                    island_accent_rgba(alpha),
+                    accent_color,
                     DWRITE_TEXT_ALIGNMENT_CENTER,
                     DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
                     false,
                 );
             }
+        }
+    }
+
+    /// Compact segmented capsule for the left column's second row: one
+    /// translucent pill track, flat text segments, 1px separators and a soft
+    /// hover tint (no per-button bordered pill size).
+    #[allow(clippy::too_many_arguments)]
+    fn draw_island_segmented_actions(
+        &self,
+        target: &ID2D1RenderTarget,
+        rects: &[RECT],
+        buttons: &[ActionButton],
+        hover_action: Option<usize>,
+        formats: &IslandTextFormats,
+        alpha: f32,
+        dpi: u32,
+    ) {
+        let Some(first) = rects.first() else {
+            return;
+        };
+        let last = rects.last().copied().unwrap_or(*first);
+        let track = RECT {
+            left: first.left,
+            top: first.top,
+            right: last.right,
+            bottom: first.bottom,
+        };
+        let radius = rect_height(&track) as f32 * 0.5;
+        let track_fill = color([0.16, 0.28, 0.44, 0.22], alpha);
+        let track_stroke = color([0.40, 0.80, 0.98, 0.10], alpha);
+        self.draw_d2d_rounded_rectangle_stroke_impl(
+            target,
+            track,
+            radius,
+            track_fill,
+            track_stroke,
+            0.8,
+        );
+        // 1px separators between segments.
+        for rect in rects.iter().skip(1) {
+            let inset = dip_to_px(7, dpi);
+            let sep = RECT {
+                left: rect.left,
+                top: track.top + inset,
+                right: rect.left + 1,
+                bottom: track.bottom - inset,
+            };
+            self.draw_d2d_rounded_rectangle_stroke_impl(
+                target,
+                sep,
+                0.5,
+                color([0.68, 0.86, 1.0, 0.14], alpha),
+                color([0.68, 0.86, 1.0, 0.0], alpha),
+                0.0,
+            );
+        }
+        for (index, button) in buttons.iter().enumerate() {
+            let Some(rect) = rects.get(index).copied() else {
+                continue;
+            };
+            if hover_action == Some(index) {
+                let inset = dip_to_px(2, dpi).max(1);
+                let highlight = RECT {
+                    left: rect.left + inset,
+                    top: rect.top + inset,
+                    right: rect.right - inset,
+                    bottom: rect.bottom - inset,
+                };
+                self.draw_d2d_rounded_rectangle_stroke_impl(
+                    target,
+                    highlight,
+                    (radius - inset as f32).max(2.0),
+                    color([0.34, 0.74, 1.0, 0.16], alpha),
+                    color([0.34, 0.74, 1.0, 0.0], alpha),
+                    0.0,
+                );
+            }
+            self.draw_d2d_text_ellipsis(
+                target,
+                button.label,
+                rect,
+                Some(&formats.action),
+                island_text_rgba(alpha),
+                DWRITE_TEXT_ALIGNMENT_CENTER,
+                DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                false,
+            );
         }
     }
 
@@ -3209,12 +3691,16 @@ impl DesktopApp {
         playing: bool,
         alpha: f32,
     ) {
-        self.draw_island_waveform_with_bars(target, rect, dpi, now_ms, playing, alpha, 9);
+        self.draw_island_waveform_with_bars(target, rect, dpi, now_ms, playing, alpha, 7, false);
     }
 
-    /// Thin, equidistant rounded spectrum bars with soft edge fade. The old
-    /// thick bars / centre dot / grey dividers / "播放中" caption are gone:
-    /// only 9 (or 5 in resident) slim bars carry the playback motion.
+    /// Thin, equidistant rounded spectrum bars (5~7) with soft edge fade. The
+    /// bar cluster adapts to the available slot: narrow resident slots stay
+    /// thin, wide expanded right columns widen the bars uniformly to fill the
+    /// safe width instead of leaving a hollow square block.
+    /// `paused_dim`: expanded media pauses dim the bars (static/weak breathing)
+    /// so paused is clearly distinct from playing; resident keeps the contrast
+    /// floor in both states.
     #[allow(clippy::too_many_arguments)]
     fn draw_island_waveform_with_bars(
         &self,
@@ -3225,27 +3711,53 @@ impl DesktopApp {
         playing: bool,
         alpha: f32,
         bar_count: usize,
+        paused_dim: bool,
     ) {
         if rect_width(&rect) <= 2 || rect_height(&rect) <= 2 || bar_count < 2 {
             return;
         }
         let scale = dpi.max(96) as f32 / 96.0;
-        let gap = (1.8 * scale).max(1.0);
-        let max_bar_w = 2.8 * scale;
         let available_w = rect_width(&rect) as f32;
-        let bar_w = ((available_w - gap * (bar_count - 1) as f32) / bar_count as f32)
-            .clamp(1.0, max_bar_w);
+        let dense = available_w / scale > 52.0;
+        let gap = if dense {
+            4.4 * scale
+        } else {
+            (1.8 * scale).max(1.0)
+        };
+        let max_bar_w = if dense { 5.6 * scale } else { 2.8 * scale };
+        let target_total = if dense {
+            available_w * 0.78
+        } else {
+            available_w
+        };
+        let bar_w = ((target_total - gap * (bar_count - 1) as f32) / bar_count as f32)
+            .clamp(1.0 * scale, max_bar_w);
         let total_w = bar_w * bar_count as f32 + gap * (bar_count - 1) as f32;
         let start_x = rect.left as f32 + (available_w - total_w) * 0.5;
         let center_y = (rect.top + rect.bottom) as f32 * 0.5;
         let max_h = rect_height(&rect) as f32 * 0.88;
-        let min_h = (max_h * 0.30).max(2.6 * scale).min(max_h);
-        let phase = now_ms as f32 * 0.006;
-        let bar_rgb = [0.62, 0.94, 1.0];
+        let paused_style = paused_dim && !playing;
+        let min_h = if paused_style {
+            (2.6 * scale).min(max_h)
+        } else {
+            (max_h * 0.30).max(2.6 * scale).min(max_h)
+        };
+        let phase = now_ms as f32 * if paused_style { 0.0012 } else { 0.006 };
+        let bar_rgb = if paused_style {
+            [0.50, 0.70, 0.86]
+        } else {
+            [0.62, 0.94, 1.0]
+        };
+        let floor_fraction = if paused_style {
+            0.55
+        } else {
+            RESIDENT_FG_MIN_ALPHA_FRACTION
+        };
+        let edge_floor = if paused_style { 0.76 } else { 0.78 };
         // Global fade still applies to the whole capsule (`alpha`), but each
         // bar keeps a minimum contrast floor relative to it so light/illustration
         // wallpapers never wash bars into ghost dots.
-        let alpha_floor = alpha * RESIDENT_FG_MIN_ALPHA_FRACTION;
+        let alpha_floor = alpha * floor_fraction;
         for index in 0..bar_count {
             let t = index as f32 / (bar_count - 1) as f32;
             // 1 at the center, 0 at the ends; only a gentle alpha taper and
@@ -3254,9 +3766,15 @@ impl DesktopApp {
             let wave = if playing {
                 let primary = (phase + index as f32 * 0.86).sin() * 0.5 + 0.5;
                 let secondary = (phase * 0.61 + index as f32 * 1.63).cos() * 0.5 + 0.5;
-                (0.34 + 0.52 * primary * secondary + 0.14 * edge).clamp(0.32, 1.0)
+                (0.28 + 0.56 * primary * secondary + 0.16 * edge).clamp(0.24, 1.0)
+            } else if paused_style {
+                // Expanded paused: low static profile with varied heights (never
+                // an equal-height barcode) plus a faint slow breathing drift.
+                const PAUSED_PROFILE: [f32; 7] = [0.22, 0.34, 0.27, 0.44, 0.30, 0.37, 0.23];
+                PAUSED_PROFILE[index % PAUSED_PROFILE.len()]
+                    + 0.025 * (phase * 0.5 + index as f32 * 0.7).sin()
             } else {
-                // Paused: calm low breathing bars, still clearly not dots.
+                // Resident paused: calm low breathing bars, still clearly not dots.
                 0.42 + 0.06 * (phase * 0.5 + index as f32 * 0.5).sin()
             };
             let height = (max_h * wave).max(min_h);
@@ -3267,10 +3785,25 @@ impl DesktopApp {
                 right: (x + bar_w).round() as i32,
                 bottom: (center_y + height * 0.5).round() as i32,
             };
-            let bar_alpha = (alpha * (0.78 + 0.22 * edge) * (0.86 + 0.14 * wave))
-                .max(alpha_floor)
-                .min(alpha);
-            let clamped = clamp_resident_foreground(bar_rgb, bar_alpha);
+            let bar_alpha = (alpha
+                * (edge_floor + (1.0 - edge_floor) * edge)
+                * (if paused_style {
+                    0.80 + 0.10 * wave
+                } else {
+                    0.86 + 0.14 * wave
+                }))
+            .max(alpha_floor)
+            .min(alpha);
+            let clamped = if paused_style {
+                D2D1_COLOR_F {
+                    r: bar_rgb[0],
+                    g: bar_rgb[1],
+                    b: bar_rgb[2],
+                    a: bar_alpha,
+                }
+            } else {
+                clamp_resident_foreground(bar_rgb, bar_alpha)
+            };
             self.draw_d2d_rounded_rectangle_stroke_impl(
                 target,
                 bar,
@@ -3908,13 +4441,33 @@ impl DesktopApp {
                 self.island.model.collapse();
             }
             IslandAction::TogglePlayPause => {
+                // Local micro-update only: flip the label/waveform state in
+                // place and hold the expanded shell open; never collapse or
+                // rebuild the card on a play/pause toggle.
                 media_control(IslandAction::TogglePlayPause);
                 self.island.media_playing = !self.island.media_playing;
-                self.island.model.collapse();
+                self.island.last_media_toggle_ms = now_ms;
+                self.island.media_pending_playing = None;
+                if self.island.model.expanded {
+                    self.island
+                        .model
+                        .defer_stage1_collapse(now_ms, MEDIA_TOGGLE_STABILITY_MS);
+                    self.island.expanded_away_since_ms = 0;
+                }
+                self.island.last_render_ms = 0;
+                self.island_invalidate();
             }
             IslandAction::NextTrack => {
                 media_control(IslandAction::NextTrack);
-                self.island.model.collapse();
+                self.island.last_media_toggle_ms = now_ms;
+                if self.island.model.expanded {
+                    self.island
+                        .model
+                        .defer_stage1_collapse(now_ms, MEDIA_TOGGLE_STABILITY_MS);
+                    self.island.expanded_away_since_ms = 0;
+                }
+                self.island.last_render_ms = 0;
+                self.island_invalidate();
             }
             IslandAction::Copy => {
                 let text = event
@@ -4072,7 +4625,10 @@ impl DesktopApp {
                 self.island.expanded_away_since_ms = 0;
             } else if self.island.expanded_away_since_ms == 0 {
                 self.island.expanded_away_since_ms = now;
-            } else if now.saturating_sub(self.island.expanded_away_since_ms) >= 900 {
+            } else if now.saturating_sub(self.island.expanded_away_since_ms) >= 900
+                && now.saturating_sub(self.island.last_media_toggle_ms)
+                    >= MEDIA_TOGGLE_STABILITY_MS
+            {
                 self.island.model.collapse();
                 self.island.expanded_away_since_ms = 0;
             }
@@ -4366,54 +4922,125 @@ impl DesktopApp {
         let sample = media
             .as_ref()
             .filter(|sample| sample.has_session && !sample.title.trim().is_empty());
-        let key = sample
-            .map(|sample| format!("{}|{}|{}", sample.title, sample.artist, sample.playing))
-            .unwrap_or_default();
-        if key != self.island.last_media_key {
-            self.island.last_media_key = key;
-            if let Some(sample) = sample {
-                self.island.media_playing = sample.playing;
-                if self.island.settings.show_media
-                    && !self.island.settings.mute
-                    && !self.island.fullscreen_hidden
-                {
-                    let detail = if !sample.artist.trim().is_empty() {
-                        sample.artist.clone()
-                    } else if sample.playing {
-                        "正在播放".to_string()
-                    } else {
-                        "已暂停".to_string()
-                    };
-                    let event = IslandEvent::new(EventKind::Media, sample.title.clone(), detail)
-                        .with_source_key("media")
-                        .with_lifetime_ms(if sample.playing { 4600 } else { 3200 });
-                    self.island.model.enqueue(event, now);
-                    if self.island.settings.easter_eggs && is_late_night() {
-                        self.island.model.trigger_expression_overlay(
-                            EyeExpression::Smug,
-                            now,
-                            EyeExpression::Smug.dwell_ms(),
-                            EyeExpression::Smug.priority(),
-                        );
+
+        // 1) Play/pause state is a LOCAL micro-update only: it never enqueues
+        // a Media event, never collapses/re-expands the card and never touches
+        // stage timers. OS reports toggle transitions late/ping-pong, so the
+        // observed state must stay stable for MEDIA_STATE_DEBOUNCE_MS before
+        // it is committed, and a recent user click suppresses poll overrides.
+        let recent_toggle =
+            now.saturating_sub(self.island.last_media_toggle_ms) < MEDIA_STATE_DEBOUNCE_MS;
+        if let Some(sample) = sample {
+            let observed = sample.playing;
+            if observed == self.island.media_playing || recent_toggle {
+                self.island.media_pending_playing = None;
+            } else {
+                match self.island.media_pending_playing {
+                    Some((pending, since))
+                        if pending == observed
+                            && now.saturating_sub(since) >= MEDIA_STATE_DEBOUNCE_MS =>
+                    {
+                        self.island.media_playing = observed;
+                        self.island.media_pending_playing = None;
+                        if observed {
+                            self.island
+                                .model
+                                .touch_session(now, MEDIA_PLAYING_KEEPALIVE_MS);
+                        }
+                        self.island.last_render_ms = 0;
+                        self.island_invalidate();
+                    }
+                    Some((pending, _)) if pending == observed => {}
+                    _ => {
+                        self.island.media_pending_playing = Some((observed, now));
                     }
                 }
-            } else {
-                self.island.media_playing = false;
             }
-        } else if sample.is_some_and(|sample| sample.playing)
-            && self
-                .island
-                .model
-                .current
-                .as_ref()
-                .is_some_and(|event| event.kind == EventKind::Media)
-        {
-            // Playing media keeps its session alive indefinitely; once paused
-            // or stopped the generous pause TTL (25 s) recycles it to Idle.
-            self.island
-                .model
-                .touch_session(now, MEDIA_PLAYING_KEEPALIVE_MS);
+        } else {
+            self.island.media_pending_playing = None;
         }
+
+        // 2) Session key excludes `playing`: toggling play/pause must not look
+        // like a new track/source. Cross-source title/artist ping-pong is
+        // coalesced by requiring a stable key for MEDIA_KEY_DEBOUNCE_MS.
+        let key = sample
+            .map(|sample| format!("{}|{}", sample.title.trim(), sample.artist.trim()))
+            .unwrap_or_default();
+        if key == self.island.last_media_key {
+            self.island.media_pending_key.clear();
+            if sample.is_some() && self.island.media_playing {
+                if self
+                    .island
+                    .model
+                    .current
+                    .as_ref()
+                    .is_some_and(|event| event.kind == EventKind::Media)
+                {
+                    // Playing media keeps its session alive indefinitely; once
+                    // paused or stopped the generous pause TTL recycles it.
+                    self.island
+                        .model
+                        .touch_session(now, MEDIA_PLAYING_KEEPALIVE_MS);
+                }
+            }
+            return;
+        }
+        let Some(sample) = sample else {
+            // Session vanished: drop the key, dim playback locally without
+            // collapsing the card; the current event expires via its TTL.
+            self.island.last_media_key.clear();
+            self.island.media_pending_key.clear();
+            self.island.media_pending_playing = None;
+            if self.island.media_playing {
+                self.island.media_playing = false;
+                self.island.last_render_ms = 0;
+                self.island_invalidate();
+            }
+            return;
+        };
+        let first_session = self.island.last_media_key.is_empty();
+        let stable = if first_session {
+            true
+        } else if self.island.media_pending_key == key {
+            now.saturating_sub(self.island.media_pending_key_since_ms) >= MEDIA_KEY_DEBOUNCE_MS
+        } else {
+            self.island.media_pending_key = key.clone();
+            self.island.media_pending_key_since_ms = now;
+            false
+        };
+        if !stable {
+            return;
+        }
+        self.island.last_media_key = key;
+        self.island.media_pending_key.clear();
+        self.island.media_pending_playing = None;
+        self.island.media_playing = sample.playing;
+        if self.island.settings.show_media
+            && !self.island.settings.mute
+            && !self.island.fullscreen_hidden
+        {
+            let detail = if !sample.artist.trim().is_empty() {
+                sample.artist.clone()
+            } else if sample.playing {
+                "正在播放".to_string()
+            } else {
+                "已暂停".to_string()
+            };
+            let event = IslandEvent::new(EventKind::Media, sample.title.clone(), detail)
+                .with_source_key("media")
+                .with_lifetime_ms(if sample.playing { 4600 } else { 3200 });
+            self.island.model.enqueue(event, now);
+            if self.island.settings.easter_eggs && is_late_night() {
+                self.island.model.trigger_expression_overlay(
+                    EyeExpression::Smug,
+                    now,
+                    EyeExpression::Smug.dwell_ms(),
+                    EyeExpression::Smug.priority(),
+                );
+            }
+        }
+        self.island.last_render_ms = 0;
+        self.island_invalidate();
     }
 
     /// Low battery / memory pressure warning overlay (utility expression, not
@@ -4680,8 +5307,14 @@ mod tests {
             assert!(rect.top >= main.top);
             assert!(rect.bottom <= main.bottom);
         }
-        assert!(rects[0].right < rects[1].left);
-        assert!(rects[1].right < rects[2].left);
+        assert!(rects[0].right <= rects[1].left);
+        assert!(rects[1].right <= rects[2].left);
+        // Segmented capsule: 28 DIP high, abutted segments that fill the
+        // full safe width of the left column.
+        assert_eq!(rects[0].bottom - rects[0].top, 28);
+        assert_eq!(rects[0].left, main.left + 14);
+        assert_eq!(rects[2].right, main.right - 14);
+        assert_eq!(rects[0].right - rects[0].left, rects[1].right - rects[1].left);
 
         let single_main = RECT {
             left: 100,

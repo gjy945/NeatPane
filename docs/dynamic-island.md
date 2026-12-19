@@ -632,3 +632,91 @@ Side（Left/Right）竖向驻留：宽度 = 水平宽度 × 0.62（48~72 DIP）�
 - [x] 深色背景：柱状/图标/进度/告警亮度 ≥ 0.68，暂停与低波峰时仍清晰可读。
 - [x] 全表情（Focus / Loading / Listening / Warning / Done / Happy / Surprised / Sleep / Peek / Dizzy / Pocket）共享同一套收缩宽度、指示器槽与亮度钳制；纯情绪表情 68 DIP 且双眼居中。
 - [x] 展开态双舱比例（右舱 76 DIP、间距 8 DIP）与四边磁吸/三段式逻辑零改动。
+
+### 9.5 v5.2：展开态单岛分栏重排与材质克制
+
+仅调整视觉布局/绘制参数，四边磁吸、三段式生命周期、表情状态机与重唤逻辑保持不变。
+
+**最小布局参数表（展开态双区）**
+
+| 参数 | v5.1 | v5.2 |
+|---|---:|---:|
+| 总宽 / 高 (DIP) | 380 / 84 | **380 / 76** |
+| 左区 / 右区宽 (DIP) | 296 / 76 | **266 / 112**（≈ 2.4 : 1） |
+| 中间缝 | 8 DIP 双壳割裂 | **2 DIP 缝 + 1px 弱分隔线**（统一外轮廓） |
+| 外圆角 / 分段胶囊圆角 / 悬停段圆角 | 24 / pill / pill | **22 / 14 / 12** |
+| 内边距 pad_x / pad_y | 16 / 8 | **14 / 8** |
+| 左区第一行 | 眼睛 + 标题 + 副标题（两行字） | **24 DIP：表情眼 + 标题 + 轻量状态点/文字** |
+| 左区第二行 | 两个独立大药丸按钮（高 24） | **28 DIP 分段式紧凑胶囊**（单段最宽 68 DIP，半透底 + 1px 分隔） |
+| 右区内边距 | 11 DIP | 11 DIP（安全宽 90 DIP） |
+| 右区媒体频谱 | 9 根 | **7 根细圆角律动柱** |
+| 右区其他类型 | 百分比/图标+标签/快捷键徽章 | 保持互补指示并按 76 DIP 高度收紧 |
+
+**核心绘制 / 样式改动**
+
+- **统一外轮廓**：`draw_island_content` 在存在右区时合并 `main + seam + second` 为一个
+  `shell_rect`，只调用一次 `draw_island_shell`、`draw_island_outer_glow`、事件回声描边；
+  分隔线位于 `(main.right + second.left) / 2`，1px、强调色 0.16α，上下各缩进 11 DIP。
+- **左区两行**：`draw_island_expanded_dual` 第一行标题行 `inner.top .. inner.top+24 DIP`，
+  眼部中心线与行中心对齐（`inner.top + 12 DIP`）；状态文案由 `dual_status_text` 生成
+  （Media：播放中/已暂停；Progress：百分比；Alert/TaskComplete：系统告警/任务完成；
+  Hotkey：快捷键），小圆点 + 10 DIP 文字右对齐。
+- **分段胶囊**：`expanded_action_rects` 改为紧贴分段命中矩形（高 28 DIP、左锚点
+  `main.left + 42 DIP` 与标题列对齐、每段 ≤ 68 DIP，窄屏自动压缩）；渲染由
+  `draw_island_segmented_actions` 完成：轨道 0.30α 半透底、0.18α 描边、段间 1px 0.18α
+  分隔、悬停段 0.18α 柔光（无独立描边药丸）。
+- **右区频谱**：`draw_island_waveform_with_bars` 统一 7 柱；宽槽（>52 DIP）采用
+  gap 4.4 DIP / 最大柱宽 5.6 DIP / 目标占安全宽 78%，居中对称；播放态柱高 0.32~1.0、
+  亮度 [0.62,0.94,1.0]、alpha 下限 0.82。`paused_dim=true` 时暂停态切为
+  [0.50,0.70,0.86]、柱高 0.24±0.03 的近静止弱呼吸、alpha 下限 0.55、慢相位 0.0012。
+- **材质克制**：外描边 alpha 从 0.62/0.72/0.50 再降至 0.44/0.52/0.34，线宽
+  0.74+0.10·flow；玻璃斜向高光 0.038α；外发光 0.042；单舱按钮也降为半透底
+  0.14/0.22、描边 0.20/0.42、线宽 0.8，消除“大药丸按钮感”。
+- **驻留态**：沿用 9.4 的收缩宽度、对称边距与亮度/对比度钳制，本版未改动其宽度逻辑。
+
+**跨状态自检清单**
+
+- [x] 展开态为单一外轮廓，中间 2 DIP 缝 + 1px 弱分隔，无两块分离圆角贴片。
+- [x] 主副区宽度比 266:112 ≈ 2.38:1（约 2.4:1），右区 112×76 不再接近空心正方形。
+- [x] 左区两行：表情眼/标题/状态同一行，第二行为 28 DIP 分段胶囊（播放/暂停 | 下一首）。
+- [x] 右区媒体仅 7 根细圆角柱；播放态律动明显，暂停态低亮、近静止、慢呼吸。
+- [x] 外圈青蓝描边更低亮，圆角阶梯 22/14/12 统一，无大药丸按钮。
+- [x] 驻留态明暗背景可读性钳制与收缩宽度保持不变。
+
+### 9.6 v5.3：展开态最终收敛（单岛合并 + 去冗余）
+
+| 参数 | v5.2 | v5.3 |
+|---|---:|---:|
+| 外轮廓 | main+second 统一圆角壳 + 1px 分隔线 | **单一完整圆角岛体，无独立右舱外壳、无分隔线**（DComp 壳、原生 backdrop 面板、窗口圆角 Region 三处同步合并为单一轮廓） |
+| 左区 / 右侧频谱条宽 (DIP) | 266 / 112 | **316 / 64（频谱条占总宽 16.8% ≤ 18%）** |
+| 列间距 | 2 DIP 缝 | **0 DIP** |
+| 顶行内容 | 眼 + 标题 + “• 已暂停”状态 | **仅眼部原语 + 标题**（状态文案删除） |
+| 底行分段胶囊 | 左对齐紧凑宽 68/段 | **横向撑满左区安全宽（左/右各 14 DIP 内边距，两段均分）** |
+| 外投影 | 两层较厚扩散阴影 | **单层极轻接触阴影（alpha 约 0.18 系数），去掉厚重外投影** |
+| 玻璃底不透明度（模糊可用/不可用） | 0.80 / 0.94 | **0.70 / 0.88（通透深玻璃，浅色背景友好）** |
+| 内高光 / 内 rim | 顶部渐变 + 全周内 rim 描边 | **仅顶部极细内高光（0→18% 高度快速衰减），无内 rim/双接缝边线** |
+| 外描边 alpha（主/高光/弱） | 0.44 / 0.52 / 0.34 | **0.34 / 0.40 / 0.26**；外发光 0.028 |
+| 暂停态频谱 | 等高细柱（条形码感） | **固定不等高轮廓 [0.22,0.34,0.27,0.44,0.30,0.37,0.23] + 微弱呼吸，低亮度 [0.50,0.70,0.86]** |
+| 播放态频谱 | — | 7 柱动态波峰 0.24~1.0、亮度 [0.62,0.94,1.0] |
+
+### 9.7 媒体播放/暂停防抖与展开锁壳
+
+- **事件拦截**：`island_poll_media` 的会话 key 改为 `title|artist`（不含 `playing`）。播放/暂停变化只做本地 `media_playing` 微更新，不再入队 Media 事件，因此不会触发 `start_stage1`、收口动画或卡片重建。
+- **状态去抖**：轮询观察到的 `playing` 与本地不一致时，必须连续稳定 `MEDIA_STATE_DEBOUNCE_MS = 1200ms` 才提交；窗口内回弹则丢弃。用户刚点击后的 1.2s 内忽略轮询覆盖（`last_media_toggle_ms`）。
+- **跨源合并**：标题/歌手 key 变化需稳定 `MEDIA_KEY_DEBOUNCE_MS = 1200ms` 才提交新会话；在多个源间乒乓切换时不会反复新建/折叠卡片；会话消失时只本地降为暂停，交由既有 TTL 退出。
+- **按钮动作**：`TogglePlayPause` 只翻转本地状态与按钮文案/频谱，不调用 `collapse()`；`NextTrack` 同样不再即时收起。两者在展开态调用 `IslandModel::defer_stage1_collapse(now, 1600ms)`，保持外轮廓稳定。
+- **平滑退场**：`defer_stage1_collapse` 只把 Stage 1 截止时间推后到 `now + 1600ms`（不重启动画、不增加 revision）；移出自动收起也受同一 1.6s 冷却保护。操作停止且冷却结束后，由既有 Stage 1 超时平滑收口到驻留态，再由驻留 TTL 退出。
+
+### 9.8 v5.4：微表情原语库（数据驱动）
+
+- 新增 `island/face.rs`：`EyeKind`（dot / pill / arc_up / arc_down / slash / ring / spiral / wink_bar / star_spark）、`BrowKind`（none / flat / arch / furrow / slant_in）、`CheekKind`（none / soft_glow / double_dash）、`AccentKind`（none / scan_dot / orbit_ring / pulse_wave / check_tick / warn_pip / pocket_badge / sleep_zzz）。
+- `FACE_SPECS` 表定义全部 16 个表情 ID（`idle_scan`、`drowsy_nap`、`peek_edge`、`smug_vibe`、`daydream_drift`、`squint_grip`、`dizzy_overload`、`focus_lock`、`surprised_ping`、`happy_chime`、`listen_capture`、`loading_wait`、`done_tick`、`warning_amber`、`pocket_catch`、`spark_celebrate`）的眼/眉/腮红/微标、`ttl_ms`、`priority`、`allow_during_drag`、`easter_egg`。
+- 绘制层 `draw_island_eyes` 只走一套原语逻辑：按 spec 绘制左右眼（含 Ring 描边、Spiral 旋转线、WinkBar 横线、StarSpark 星芒）、眉形折线、腮红柔光/双短杠、微符号（前导点、环绕弧、侧涟漪、勾选、琥珀点、 Pocket 徽标、睡眠 z）；颜色统一走 `clamp_resident_foreground` 亮度钳制。
+- 互斥与降级：`resolve_visual_face` 在拖拽/按下时强制 `squint_grip`（最高视觉优先级，屏蔽 dizzy 等）；静默媒体驻留播放映射 `daydream_drift`；关闭“性格彩蛋”时 `peek_edge / smug_vibe / dizzy_overload / pocket_catch / spark_celebrate` 回退 Idle。核心 `EyeExpression` 状态机与三段式生命周期零改动。
+
+**边界自检用例**
+
+- 拖拽/按下：`drag_active` 或 `idle_pressed` 时始终显示 squint_grip（挤眼 + 皱眉），松手回弹原表情；竖向贴边仍只绘制堆叠眼部，不叠加眉/腮红，避免拥挤。
+- 全屏/DND：`Sleep` 走 dormant 路径显示 `drowsy_nap`（闭眼横线 + 极淡柔和 z），不抢频谱与描边；媒体暂停防抖在后台仍生效。
+- 连击：1s 内连点由既有 Dizzy 冷却锁控制；拖拽期间 `resolve_visual_face` 屏蔽 dizzy；`dizzy_overload` 结束进入冷却，不出现抽搐式切换。
+- 高频播放/暂停：连续点击按钮 10 次仅本地切换文案/频谱，展开态保持 `expanded=true` 且 `revision` 不变；停止 1.6s 后 Stage 1 到期平滑收口。
