@@ -1179,7 +1179,7 @@ mod tests {
         let pair_width = 2.0 * (idle.spacing + idle.width);
         let pair_height = 2.0 * idle.height;
         assert!(pair_width / IDLE_WIDTH_DIP > 10.8 / 60.0);
-        assert!(pair_height / IDLE_HEIGHT_DIP > 3.3 / 20.0);
+        assert!(pair_height / IDLE_HEIGHT_DIP > 3.0 / 20.0);
         assert!((1.2..=1.3).contains(&EYE_VECTOR_SCALE));
     }
 

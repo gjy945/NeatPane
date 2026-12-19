@@ -27,8 +27,10 @@ pub const COMPACT_MAX_WIDTH_DIP: f32 = 320.0;
 /// Idle capsule (v5.9): 88x26 keeps the two idle eyes readable and matches
 /// the first resident tier so Idle <-> Resident never changes capsule length.
 pub const IDLE_WIDTH_DIP: f32 = 88.0;
-pub const IDLE_HEIGHT_DIP: f32 = 26.0;
-pub const IDLE_RADIUS_DIP: f32 = 13.0;
+/// Idle shares the 28 DIP resident height (v5.9) so Idle <-> Resident never
+/// bounces 26/28 on promotion/collapse.
+pub const IDLE_HEIGHT_DIP: f32 = 28.0;
+pub const IDLE_RADIUS_DIP: f32 = 14.0;
 pub const EXPANDED_SINGLE_WIDTH_DIP: f32 = 376.0;
 pub const EXPANDED_SINGLE_HEIGHT_DIP: f32 = 60.0;
 pub const EXPANDED_DUAL_WIDTH_DIP: f32 = 380.0;
@@ -91,7 +93,9 @@ pub const RESIDENT_RADIUS_DIP: f32 = 14.0;
 // - Media (eyes + 7-bar spectrum): 112-120 (116)
 pub const RESIDENT_MEDIA_WIDTH_DIP: f32 = 116.0;
 pub const RESIDENT_TASK_WIDTH_DIP: f32 = 100.0;
-pub const RESIDENT_ALERT_WIDTH_DIP: f32 = 96.0;
+/// Alert keeps a distinct 92 DIP width (8 DIP narrower than the regular
+/// 100 DIP Progress/Done tier) so warning capsules read differently.
+pub const RESIDENT_ALERT_WIDTH_DIP: f32 = 92.0;
 pub const RESIDENT_DONE_WIDTH_DIP: f32 = 100.0;
 pub const RESIDENT_DEFAULT_WIDTH_DIP: f32 = IDLE_WIDTH_DIP;
 /// Horizontal eye slot from the left content padding (DIP) and per-kind
@@ -939,6 +943,33 @@ pub fn layout_for_docked(
     }
 }
 
+/// Result of a right-button click on the Island capsule.
+///
+/// Expanded: right click always folds the card back to Resident first (never
+/// expands or dismisses the session). Resident: right click clears the current
+/// session (alert acknowledged / media dismissed) and only falls back to Idle
+/// when neither a suspended base nor the queue carries another session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RightClickOutcome {
+    /// Nothing happened (Idle, dragging or the card refused to fold).
+    Ignored,
+    /// Expanded card folded back to Resident via the shared arbitration funnel.
+    Collapsed {
+        reason: CollapseReason,
+        /// Session that remains on the Resident capsule after folding.
+        remaining: Option<EventKind>,
+    },
+    /// Resident capsule cleared the current session.
+    Cleared {
+        /// Kind that was cleared (Media triggers `MediaGate::on_dismissed`).
+        cleared: EventKind,
+        /// Phase landed on: Resident/Expanded when queue/base remains, Idle
+        /// only when the queue and suspended base are both empty.
+        landed_phase: IslandPhase,
+        landed_base: BaseSession,
+    },
+}
+
 /// Why an expanded card is asked to collapse. Every source funnels through
 /// [`IslandModel::arbitrate_collapse`] so there is one time source and one
 /// guard policy.
@@ -1370,6 +1401,40 @@ impl IslandModel {
             current.resident_until_ms = current
                 .resident_until_ms
                 .max(now_ms.saturating_add(extension_ms));
+        }
+    }
+
+    /// Right-button semantics shared by the window host and unit tests.
+    ///
+    /// * Expanded: prioritize collapse back to Resident; the session, queue
+    ///   and base are untouched.
+    /// * Resident: clear the current session (alert marked read / media
+    ///   dismissed by the host). A queued event or a suspended base session is
+    ///   promoted by `advance`, so the Island only drops to Idle when both are
+    ///   empty.
+    pub fn handle_right_click(&mut self, now_ms: u64) -> RightClickOutcome {
+        if self.dragging {
+            return RightClickOutcome::Ignored;
+        }
+        if self.expanded {
+            if self.arbitrate_collapse(now_ms, CollapseReason::Manual) {
+                RightClickOutcome::Collapsed {
+                    reason: CollapseReason::Manual,
+                    remaining: self.current.as_ref().map(|event| event.kind),
+                }
+            } else {
+                RightClickOutcome::Ignored
+            }
+        } else if let Some(current) = self.current.as_ref() {
+            let cleared = current.kind;
+            self.dismiss_current(now_ms);
+            RightClickOutcome::Cleared {
+                cleared,
+                landed_phase: self.phase(),
+                landed_base: self.base_session(),
+            }
+        } else {
+            RightClickOutcome::Ignored
         }
     }
 
@@ -2353,7 +2418,9 @@ mod tests {
         let idle = layout_for(None, false, 380.0);
         assert_eq!(idle.main_width, IDLE_WIDTH_DIP);
         assert!((84.0..=88.0).contains(&idle.main_width));
-        assert!((26.0..=28.0).contains(&idle.height));
+        assert_eq!(idle.height, IDLE_HEIGHT_DIP);
+        assert_eq!(idle.height, 28.0);
+        assert_eq!(idle.radius, IDLE_RADIUS_DIP);
 
         let media = IslandEvent::new(EventKind::Media, "Song", "Artist");
         let progress = IslandEvent::new(EventKind::Progress, "Job", "50%").with_progress(0.5);
@@ -2367,15 +2434,21 @@ mod tests {
 
         for (event, expected) in [
             (&progress, 100.0_f32),
-            (&alert, 96.0_f32),
+            (&alert, 92.0_f32),
             (&done, 100.0_f32),
             (&clipboard, IDLE_WIDTH_DIP),
         ] {
             let layout = layout_for(Some(event), false, 380.0);
             assert_eq!(layout.main_width, expected, "{:?}", event.kind);
             assert_eq!(layout.pad_x, 12.0);
-            assert!((26.0..=28.0).contains(&layout.height));
-            if layout.main_width > IDLE_WIDTH_DIP {
+            assert_eq!(layout.height, 28.0, "{:?} height must stay uniform", event.kind);
+            // Alert is its own distinct tier (92, sits between Idle 88 and
+            // the 100 progress/done tier); others sit in 96..=104.
+            if matches!(event.kind, EventKind::Alert) {
+                assert_eq!(layout.main_width, RESIDENT_ALERT_WIDTH_DIP);
+                assert!(layout.main_width > IDLE_WIDTH_DIP);
+                assert!(layout.main_width < 100.0);
+            } else if layout.main_width > IDLE_WIDTH_DIP {
                 assert!((96.0..=104.0).contains(&layout.main_width), "{:?}", event.kind);
             }
         }
@@ -2589,6 +2662,99 @@ mod tests {
         assert!(model.squint_locked(1200, false));
         assert!(model.squint_locked(1200 + EXPRESSION_SQUINT_RELEASE_BUFFER_MS - 1, false));
         assert!(!model.squint_locked(1200 + EXPRESSION_SQUINT_RELEASE_BUFFER_MS, false));
+    }
+
+
+    #[test]
+    fn right_click_expanded_collapses_to_resident_without_dismissing() {
+        let mut model = IslandModel::default();
+        let media = IslandEvent::new(EventKind::Media, "Song", "Artist");
+        model.enqueue(media, 1000);
+        assert!(model.expanded);
+        assert_eq!(model.phase(), IslandPhase::Expanded);
+        // Right click while expanded only folds the card back to Resident:
+        // session/queue/base stay intact and the current event survives.
+        let outcome = model.handle_right_click(1100);
+        assert_eq!(
+            outcome,
+            RightClickOutcome::Collapsed {
+                reason: CollapseReason::Manual,
+                remaining: Some(EventKind::Media),
+            }
+        );
+        assert!(!model.expanded);
+        assert_eq!(model.phase(), IslandPhase::Resident);
+        assert_eq!(model.current.as_ref().map(|e| e.kind), Some(EventKind::Media));
+    }
+
+    #[test]
+    fn right_click_resident_clears_and_only_falls_back_when_empty() {
+        // 1) Empty queue/base -> Idle.
+        let mut model = IslandModel::default();
+        let clip = IslandEvent::new(EventKind::Clipboard, "Copied", "text");
+        model.enqueue(clip, 1000);
+        model.arbitrate_collapse(1000, CollapseReason::Manual);
+        assert_eq!(model.phase(), IslandPhase::Resident);
+        let outcome = model.handle_right_click(1200);
+        assert_eq!(
+            outcome,
+            RightClickOutcome::Cleared {
+                cleared: EventKind::Clipboard,
+                landed_phase: IslandPhase::Idle,
+                landed_base: BaseSession::None,
+            }
+        );
+        assert_eq!(model.phase(), IslandPhase::Idle);
+        assert!(model.current.is_none());
+
+        // 2) Queued next session -> advances to it, never Idle.
+        let mut model = IslandModel::default();
+        let alert = IslandEvent::new(EventKind::Alert, "Alert", "detail");
+        let progress = IslandEvent::new(EventKind::Progress, "Job", "50%").with_progress(0.5);
+        model.enqueue(alert, 1000);
+        model.enqueue(progress.clone(), 1000);
+        model.arbitrate_collapse(1000, CollapseReason::Manual);
+        assert_eq!(model.phase(), IslandPhase::Resident);
+        let outcome = model.handle_right_click(1300);
+        match outcome {
+            RightClickOutcome::Cleared {
+                cleared,
+                landed_phase,
+                ..
+            } => {
+                assert_eq!(cleared, EventKind::Alert);
+                assert_ne!(landed_phase, IslandPhase::Idle);
+            }
+            other => panic!("unexpected outcome {other:?}"),
+        }
+        assert_eq!(model.current.as_ref().map(|e| e.kind), Some(EventKind::Progress));
+        assert_ne!(model.phase(), IslandPhase::Idle);
+
+        // 3) P0 alert over a suspended base session restores the base on
+        // right click instead of dropping to Idle.
+        let mut model = IslandModel::default();
+        let media = IslandEvent::new(EventKind::Media, "Song", "Artist");
+        model.enqueue(media, 1000);
+        model.arbitrate_collapse(1000, CollapseReason::Manual);
+        let base_alert = IslandEvent::new(EventKind::Alert, "Alert", "detail");
+        model.enqueue(base_alert, 1100);
+        model.arbitrate_collapse(1100, CollapseReason::Manual);
+        assert_eq!(model.phase(), IslandPhase::Resident);
+        assert!(model.suspended_base.is_some());
+        let outcome = model.handle_right_click(1400);
+        match outcome {
+            RightClickOutcome::Cleared {
+                cleared,
+                landed_phase,
+                landed_base,
+            } => {
+                assert_eq!(cleared, EventKind::Alert);
+                assert_eq!(landed_base, BaseSession::Media);
+                assert_eq!(landed_phase, IslandPhase::Expanded);
+            }
+            other => panic!("unexpected outcome {other:?}"),
+        }
+        assert_eq!(model.current.as_ref().map(|e| e.kind), Some(EventKind::Media));
     }
 
     #[test]

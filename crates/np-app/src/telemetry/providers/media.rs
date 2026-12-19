@@ -55,27 +55,35 @@ impl MediaSampler {
             return Ok(sample);
         };
         sample.has_session = true;
-        let playback = session
-            .GetPlaybackInfo()
-            .map_err(|error| format!("GetPlaybackInfo: {}", error.message()))?;
-        let status = playback
-            .PlaybackStatus()
-            .map_err(|error| format!("PlaybackStatus: {}", error.message()))?;
-        sample.playing = status == PlaybackStatus::Playing;
-        sample.paused = status == PlaybackStatus::Paused;
-        let properties = session
-            .TryGetMediaPropertiesAsync()
-            .map_err(|error| format!("TryGetMediaPropertiesAsync: {}", error.message()))?
-            .join()
-            .map_err(|error| format!("MediaProperties join: {}", error.message()))?;
-        sample.title = properties
-            .Title()
-            .map(|text| text.to_string_lossy())
-            .unwrap_or_default();
-        sample.artist = properties
-            .Artist()
-            .map(|text| text.to_string_lossy())
-            .unwrap_or_default();
+        // SMTC sessions can be partially readable (browsers often expose a
+        // session before/without playback or media properties). A single
+        // failing call must not turn the whole sample into an error and hide
+        // an otherwise active media session from the Island: degrade each
+        // field independently and keep `has_session = true`.
+        match session.GetPlaybackInfo() {
+            Ok(playback) => match playback.PlaybackStatus() {
+                Ok(status) => {
+                    sample.playing = status == PlaybackStatus::Playing;
+                    sample.paused = status == PlaybackStatus::Paused;
+                }
+                Err(_) => {}
+            },
+            Err(_) => {}
+        }
+        if let Ok(operation) = session.TryGetMediaPropertiesAsync() {
+            if let Ok(properties) = operation.join() {
+                sample.title = properties
+                    .Title()
+                    .map(|text| text.to_string_lossy())
+                    .unwrap_or_default();
+                sample.artist = properties
+                    .Artist()
+                    .map(|text| text.to_string_lossy())
+                    .unwrap_or_default();
+            }
+        }
+        // Empty title/artist is kept as-is; `MediaGate` substitutes its
+        // fallback title/detail and builds a stable session key from it.
         Ok(sample)
     }
 }

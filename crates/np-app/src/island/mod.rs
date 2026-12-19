@@ -11,6 +11,7 @@ pub mod dock;
 pub mod expression;
 pub mod face;
 pub mod geometry;
+pub mod media;
 pub mod model;
 pub mod settings;
 pub mod spectrum;
@@ -36,7 +37,8 @@ use windows::Win32::System::SystemInformation::GetTickCount64;
 use crate::telemetry::hub::TelemetryHub;
 
 use self::geometry::MonitorRect;
-use self::model::IslandModel;
+use self::media::MediaGate;
+use self::model::{BaseSession, CollapseReason, IslandModel};
 use self::settings::IslandSettings;
 use self::theme::ThemeTokens;
 
@@ -131,6 +133,53 @@ pub(crate) struct IslandFrameMetrics {
     pub max_present_ms: f32,
 }
 
+/// Interaction diagnostics (media chain + right-click / collapse arbitration),
+/// readable by tests and debug log summaries.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct IslandInteractionDiag {
+    pub media_poll_ticks: u64,
+    pub media_smtc_valid: bool,
+    pub media_smtc_playing: bool,
+    pub media_last_decision: &'static str,
+    pub media_last_block: &'static str,
+    pub media_promotions: u64,
+    pub media_re_promotions: u64,
+    pub media_toggle_guard_blocks: u64,
+    pub media_last_toggle_ms: u64,
+    pub media_base_session: Option<BaseSession>,
+    pub media_resident_until_ms: u64,
+    pub right_click_action: &'static str,
+    pub collapse_reason: Option<CollapseReason>,
+    pub collapse_guard_until_ms: u64,
+    pub collapse_landed_expanded: bool,
+    pub collapse_landed_phase: &'static str,
+}
+
+impl IslandInteractionDiag {
+    /// Lightweight single-line snapshot for logs and tests.
+    pub(crate) fn summary(&self) -> String {
+        format!(
+            "media_polls={} smtc_valid={} smtc_playing={} media_decision={} media_block={} promotions={} re_promotions={} toggle_guard_blocks={} last_toggle_ms={} base_session={:?} resident_until_ms={} | right_click={} collapse_reason={:?} guard_until_ms={} landed_expanded={} landed_phase={}",
+            self.media_poll_ticks,
+            self.media_smtc_valid,
+            self.media_smtc_playing,
+            self.media_last_decision,
+            self.media_last_block,
+            self.media_promotions,
+            self.media_re_promotions,
+            self.media_toggle_guard_blocks,
+            self.media_last_toggle_ms,
+            self.media_base_session,
+            self.media_resident_until_ms,
+            self.right_click_action,
+            self.collapse_reason,
+            self.collapse_guard_until_ms,
+            self.collapse_landed_expanded,
+            self.collapse_landed_phase,
+        )
+    }
+}
+
 impl IslandHost {
     /// Marks the start of an expand/collapse request for first-frame timing.
     pub(crate) fn note_expand_request(&mut self) {
@@ -188,12 +237,10 @@ pub(crate) struct IslandHost {
     /// Last time the pinned expanded card had the pointer outside it.
     pub expanded_away_since_ms: u64,
     pub spectrum: Option<crate::island::spectrum::SpectrumTap>,
-    pub last_media_key: String,
-    pub media_pending_key: String,
-    pub media_pending_key_since_ms: u64,
-    pub media_pending_playing: Option<(bool, u64)>,
-    pub last_media_toggle_ms: u64,
-    pub media_playing: bool,
+    /// Pure media promotion/debounce/dismissal gate (playing, keys, guard).
+    pub media: MediaGate,
+    /// Interaction diagnostics (media chain / right-click / collapse).
+    pub diag: IslandInteractionDiag,
     pub last_clipboard_seq: u32,
     pub last_clipboard_text: String,
     pub last_screenshot_mtime: Option<std::time::SystemTime>,
@@ -272,12 +319,8 @@ impl Default for IslandHost {
             drag_start_window: RECT::default(),
             expanded_away_since_ms: 0,
             spectrum: None,
-            last_media_key: String::new(),
-            media_pending_key: String::new(),
-            media_pending_key_since_ms: 0,
-            media_pending_playing: None,
-            last_media_toggle_ms: 0,
-            media_playing: false,
+            media: MediaGate::default(),
+            diag: IslandInteractionDiag::default(),
             last_clipboard_seq: 0,
             last_clipboard_text: String::new(),
             last_screenshot_mtime: None,

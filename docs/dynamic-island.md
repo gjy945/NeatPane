@@ -51,8 +51,8 @@
 
 | 状态 | 主宽 | 高 | 圆角 | 右区/频谱宽 | 间距 | 内边距 X/Y | 眼部总缩放* | 说明 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `Idle` 常态 | 88 | 26 | 13 | 0 | 0 | 0 / 0 | 1.24 | 双圆点呼吸眼；`alpha=0.94`，`content_alpha=0`；悬停 1.08×、按压 0.94× |
-| `Resident` 驻留（Stage 2） | **分层**：纯 Idle/情绪叠加 **88**（=Idle）；Progress/TaskComplete(Done)/表达式指示器 **100**；Alert **96**；Media **116**（竖向：宽 `0.62w` 钳 48–68、高 `2.6h` 钳 52–96） | 28 | 14 | 0（右指示槽：Media 42 / Progress 32 / Alert·图标 20） | 0 | 12 / 4 | 1.24 | 高 28、圆角 14、`alpha=0.90`；左眼槽固定 22 DIP（中心距左 23），与右指示槽保留 ≥20–30 DIP 呼吸间隙；纯情绪表情双眼居中 |
+| `Idle` 常态 | 88 | 28 | 14 | 0 | 0 | 0 / 0 | 1.24 | 双圆点呼吸眼；`alpha=0.94`，`content_alpha=0`；悬停 1.08×、按压 0.94×；头顶不再绘制单颗移动小白点（方案 A，默认关闭），巡航反馈仅保留双眼低幅微偏 |
+| `Resident` 驻留（Stage 2） | **分层**：纯 Idle/情绪叠加 **88**（=Idle）；Progress/TaskComplete(Done)/表达式指示器 **100**；Alert **92**（独立档位，区别于 100 与 Idle 88）；Media **116**（竖向：宽 `0.62w` 钳 48–68、高 `2.6h` 钳 52–96） | 28 | 14 | 0（右指示槽：Media 42 / Progress 32 / Alert·图标 20） | 0 | 12 / 4 | 1.24 | 高统一 28 DIP（与 Idle 一致，无 26/28 跳动）、圆角 14、`alpha=0.90`；左眼槽固定 22 DIP（中心距左 23），与右指示槽保留 ≥20–24 DIP 呼吸间隙；纯情绪表情双眼居中 |
 | `Expanded-Single` | 376（≤ 安全宽） | 60 | 30 | 0 | 0 | 18 / 10 | 1.0→0.94 | 短提示/状态；右侧 62×28 按钮（间距 6、右距 16、垂直居中） |
 | `Expanded-Dual`（单岛合并） | `380 - 64 = 316`（`total=min(380, allowed)`；右宽 `min(64, max(72, .36·total), max(64, total-96))`） | 76 | 22 | **64（占总宽 16.8% ≤ 18%）** | 0 | 14 / 8 | 1.0→0.94 | 单一圆角岛体：DComp 壳、backdrop 面板、GDI Region、命中检测全部使用 `unified_island_body` + `island_shell_geometry`；右区无独立外壳 |
 
@@ -171,7 +171,7 @@
   - `SetWindowRgn` 把宿主窗口裁剪为当前可见岛体（主舱 + 分体/右舱，圆角半径 + 3 DIP）的 GDI Region，仅外扩 **3 DIP** 作为最小容错；Region 之外系统级命中不存在，顶部空白/阴影区可正常点击、拖动下方窗口标题栏。
   - 岛体内部 `WM_NCHITTEST` 返回 `HTCLIENT`（`point_hits_island` 精确检查主/右舱矩形），点击拖动不穿透；`WM_MOUSEACTIVATE` 返回 `MA_NOACTIVATE`。
   - 状态切换/展开/回缩时 `island_sync_input_region` 仅在可见矩形变化时重建 Region；命中测试纯函数 `point_hits_island` + `client_island_rects` 覆盖 96/144 DPI、双舱、右舱、Idle 本体可交互与岛体外穿透。
-- **输入**：空载 Idle 左键按下压缩、松开回弹并触发一次 180ms 眨眼反馈（不展开大卡片）；有事件时左键单击胶囊展开/收起，展开后点击动作按钮执行（媒体走 SMTC `TryTogglePlayPauseAsync` / `TrySkipNextAsync`，打开目录走 `ShellExecuteW`，复制走 `CF_UNICODETEXT`）；右键切换展开；轮询外部左键与前景窗口变化自动收起；动作按钮命中矩形按形态区分（`expanded_action_rects_for`：Dual 底部行 `24 DIP` 高 / Single 右侧行 `62×28`）。
+- **输入**：空载 Idle 左键按下压缩、松开回弹并触发一次 180ms 眨眼反馈（不展开大卡片）；有事件时左键单击胶囊展开/收起，展开后点击动作按钮执行（媒体走 SMTC `TryTogglePlayPauseAsync` / `TrySkipNextAsync`，打开目录走 `ShellExecuteW`，复制走 `CF_UNICODETEXT`）；**右键语义**：展开态右键优先收口回驻留态（不丢会话），驻留态右键清除当前会话（媒体登记 dismissal / 告警标记已读）并弹 600ms Done 微光确认，仅队列与挂起底盘都为空时才落回 Idle；轮询外部左键与前景窗口变化自动收起；动作按钮命中矩形按形态区分（`expanded_action_rects_for`：Dual 底部行 `24 DIP` 高 / Single 右侧行 `62×28`）。
 - **免打扰与静默**：`mute = true` 时清空当前与队列事件、停止投递新提示（轮询仍推进基线，避免解除后补弹旧事件），只保留低亮度 `Sleep` 微光；关闭后恢复 `Idle`。
 - **全屏 / 独占避让**：每 500ms 检查前台窗口是否覆盖目标显示器（排除最大化窗口、桌面/任务栏类、自身进程，以及 Remote Desktop 容器 `TscShellContainerClass`，避免远程会话误判）；命中时清空事件与队列、表达式进入 `Sleep`（dormant），窗口 `HWND_NOTOPMOST` + `SW_HIDE`、隐藏 backdrop、停止新事件入队与剪贴板/截图/媒体键轮询；同时调用 `reset_pointer_interaction()` 立即清零悬停/按压/视线跟随，`island_tick` 在调用 `island_poll_pointer` 之前直接返回，`WM_MOUSEMOVE` 直接返回，全屏期间不再执行 `GetCursorPos` 轮询或悬停计算；退出全屏后恢复 `HWND_TOPMOST`、`ShowWindow(SW_SHOWNOACTIVATE)`、重新锚定并从 `Idle` 呼吸眼恢复。
 - **多屏与 DPI**：`monitor` 策略支持 `primary` / `activeWindow`（默认）/ `cursor`，每 500ms 重新解析目标显示器并按工作区重新居中；显示器、work area、DPI 或缩放变化时重建 surface、文本格式与 Region；同屏不移动跨屏，锚点始终为工作区顶部居中（支持顶部任务栏自动下移与负坐标副屏）。
@@ -379,7 +379,7 @@ collapse():                                       # 自动超时或手动收口�
 
 | 表情 / 场景 | 基础会话 `base_session` | 触发 | 阶段 1（T） | 阶段 2 驻留态（非 Idle） | 回收条件 / TTL | 重唤条件 | 彩蛋开关归属 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| **Media**（播放/音频） | `Media` | 起播、切歌、暂停/继续 | 双舱控制卡（4600ms；暂停 3200ms） | 116×28 DIP：呼吸眼 + 5 根迷你频谱 | 播放中每轮询 `touch_session(+, 30000ms)` 持续续期，等效不停播不回收；暂停/停止后 **25000ms** 回收 | 点击驻留胶囊；切歌/暂停再播触发 key 变化；主窗口 `expanded` 重新置真 | — |
+| **Media**（播放/音频） | `Media` | 起播、切歌、暂停/继续 | 双舱控制卡（4600ms；暂停 3200ms） | 116×28 DIP：呼吸眼 + 5 根迷你频谱 | 播放中每轮询 `touch_session(+, 30000ms)` 持续续期，等效不停播不回收；暂停/停止后 **25000ms** 回收 | 点击驻留胶囊；切歌 / 右键清除后暂停再播（同曲）经 `MediaGate` 重新晋升；静音/隐藏恢复后同 key 也可重晋升 | — |
 | **Focus**（专注/任务） | `Task` | 进度事件（有 progress） | 进度双舱 + 微眯聚光眼（5000ms） | 108×28 DIP：边框微光 + 进度微条 | 任务完成/取消或 TTL **60000ms**（可由进度更新续期） | 点击驻留胶囊 / 新进度步进 | — |
 | **Happy**（正向反馈） | 随宿主（`None/Task`） | 复制、截图、切歌、唤醒反馈 | 弯弧笑眼 + 轻盈单舱（Clipboard 2400 / Screenshot 3600 / Status 2600ms） | 96×28 DIP：弯弧微笑短驻留后回底盘 Idle 眼 | TTL **1800ms** | 1s 内连发合并为一次饱满笑眼（不重启弹跳）；新事件重新展开 | — |
 | **Surprised**（告警/打断） | 插队 `Task`，原底盘挂起 `suspended_base` | 报错、Shell 文件操作失败、关键通知 | 扩眼/星芒 + 单舱告警摘要（**5000ms**，显式 lifetime 优先） | 阶段 1 结束即切回原 `Media/Task` 底盘；未读显示琥珀角标（Alert 驻留 92×28 DIP / 呼吸警示点） | 未读角标 **45000ms**；已读（唤回/点击）或右键盘驻留手动清除 | 点击驻留胶囊重新展开；新一轮 Alert 重新触发 | — |
@@ -527,8 +527,8 @@ let rect = island_window_rect_docked(&monitor, max_width, edge, offset);
 
 | 项目 | 当前生效值 | 代码真源 |
 | --- | --- | --- |
-| Idle | 88×26，r13，pad 0/0，alpha 0.94 | `IDLE_*_DIP` |
-| Resident 水平（分层） | 纯 Idle/情绪叠加 **88**；常规指示器 Progress / TaskComplete(Done) / 表达式指示器 **100**；Alert **96**；Media **116**；h28，r14，pad 12/4，alpha 0.90 | `RESIDENT_MEDIA/TASK/ALERT/DONE/DEFAULT_WIDTH_DIP`, `RESIDENT_PAD_*` |
+| Idle | 88×28，r14，pad 0/0，alpha 0.94（高度/圆角与 Resident 统一，避免 26/28 跳动） | `IDLE_*_DIP` |
+| Resident 水平（分层） | 纯 Idle/情绪叠加 **88**；常规指示器 Progress / TaskComplete(Done) / 表达式指示器 **100**；Alert **92**（独立档位）；Media **116**；h28（统一），r14，pad 12/4，alpha 0.90 | `RESIDENT_MEDIA/TASK/ALERT/DONE/DEFAULT_WIDTH_DIP`, `RESIDENT_PAD_*` |
 | Resident 指示槽与眼槽 | 左眼槽 `RESIDENT_EYE_SLOT_DIP=22`（眼中心 = 左 12 + 11 DIP）；右槽 Media `42` / Progress `32` / Alert·图标 `20`；眼-指示器净间距 Media≈30 / Progress≈24 / Alert≈32 DIP；Media 7 柱 gap 随槽宽 26→42 DIP 由 1.8 拉到 ≈2.68 DIP（柱宽 ≤3.0） | `resident_indicator_slot_dip`, `draw_island_waveform_with_bars` |
 | Resident 竖向 | w `(main_width·0.62).clamp(48,68)`，h `(28·2.6).clamp(52,96)`，r `min(w,26)`；Idle 26×56 | `layout_for_docked` |
 | Expanded-Dual | 380×76（主 316 + 频谱 64，0 缝），r22，pad 14/8 | `EXPANDED_DUAL_*` |
@@ -554,7 +554,8 @@ let rect = island_window_rect_docked(&monitor, max_width, edge, offset);
 | Dizzy 降敏 | `DIZZY_BURST_COUNT=6` / `DIZZY_BURST_WINDOW_MS=1000` / `DIZZY_COOLDOWN_MS=5000` / 输入节流 250ms；3 次连点不触发，只续命 Happy |
 | 收口仲裁 | 所有收起路径统一走 `IslandModel::arbitrate_collapse(now, reason)`（`Stage1Timeout / Manual / OutsideClick / FocusLoss / HoverLeave`）；共享同一时间源 `now_ms` 与 `collapse_guard_until_ms`；`defer_stage1_collapse` 同时延长 `stage1_until_ms` 与 guard；`Manual` 始终生效；拖拽中冻结全部非手动收起；`HoverLeave` 仅对 pinned 卡生效；失焦/外部点击在 guard 内被忽略 |
 | Hover 离开收口 | 指针离开 pinned 展开卡满 `EXPANDED_AWAY_COLLAPSE_MS=900ms` 后提交 `HoverLeave`，再由仲裁器按 guard 决定 |
-| 媒体去抖 | 媒体轮询 300ms；外部播放态去抖 `MEDIA_STATE_DEBOUNCE_MS=450ms`；切歌 key 去抖 `MEDIA_KEY_DEBOUNCE_MS=500ms`；本地点击保护 `MEDIA_LOCAL_TOGGLE_GUARD_MS=700ms`；动作/切歌锁壳 `MEDIA_TOGGLE_STABILITY_MS=1400ms` |
+| 媒体去抖与晋升（`island/media.rs::MediaGate` 纯状态机） | 媒体轮询 300ms（UI 侧评估节流 80ms）；外部播放态去抖 `MEDIA_STATE_DEBOUNCE_MS=450ms`；切歌 key 去抖 `MEDIA_KEY_DEBOUNCE_MS=500ms`（首次会话立即晋升）；本地点击保护 `MEDIA_LOCAL_TOGGLE_GUARD_MS=700ms`（`last_toggle_ms` 阻断回读）；SMTC 短暂丢失宽限 `MEDIA_VANISH_GRACE_MS=900ms`；空标题/歌手回退 `MEDIA_FALLBACK_TITLE="媒体播放"`；同 key 且不在 dismissed 时 `allow_re_promote`（过期/静音/隐藏恢复/右键清除后暂停再播均可重新晋升，不需新 key 去抖）；动作/切歌锁壳 `MEDIA_TOGGLE_STABILITY_MS=1400ms`。`MediaSampler` 对 SMTC 的播放信息/媒体属性分别容错，单项失败仍保留 `has_session=true` 采样 |
+| 右键语义（`IslandModel::handle_right_click`） | 展开态右键 → `CollapseReason::Manual` 收口回驻留态，会话/队列/底盘保留；驻留态右键 → 清除当前会话（`RightClickOutcome::Cleared`）：Media 调用 `MediaGate::on_dismissed`（同 key 同播放态抑制，暂停或切歌即解除），告警标记已读/清未读角标，600ms Done 轻确认；队列或 `suspended_base` 非空时由 `advance` 接续，只有两者都空才回 Idle。窗口侧统一经 `island_arbitrate_collapse` 记录 `right_click_action / collapse_reason / guard_until_ms / landed_phase` |
 | 驻留亮度钳制 | `clamp_resident_foreground`：先线性光等比提亮（保留色相/饱和比）至剪裁边界，再做最小白混直至 `RESIDENT_FG_MIN_LUMINANCE=0.68`；冷青/琥珀/柔粉两两分离度 ≥0.12、通道差保留 ≥45%，明暗背景对比度 ≥4.5:1 |
 
 ### 10.4 v5.8 回归自检
@@ -596,3 +597,27 @@ let rect = island_window_rect_docked(&monitor, max_width, edge, offset);
 - **媒体轮询节流**：`island_poll_media` 的 UI 侧 snapshot 评估节流到 80ms（遥测源仍 300ms），避免 16ms tick 每帧格式化媒体 key。
 
 **回归测试**：`refresh_cadence_prefers_high_rate_while_animating`、`frame_metrics_track_gap_draw_present_and_expand_first_frame`、`transition_region_envelope_never_shrinks_mid_animation`、`dip_to_px_f32_matches_integer_rounding_baseline`、`needs_high_rate_covers_overlay_springs_gaze_and_echo`、`non_idle_expression_clears_gaze_follow_target`、`expand_and_defer_in_same_window_do_not_rebuild_or_flap`、`panel_slot_selection_prefers_exact_frame_then_in_place_reuse`。
+
+**真机帧指标（125% DPI，点击展开首帧，`Island perf ...` 日志）**：`expand_first_frame_ms=1.54 draw_ms=0.72 present_ms=0.54 gap_ms=0 sig_rebuilds=394 region_rebuilds=15 backdrop_reuse=26 interval_ms=16`（对比此前中间态 `2.43 / 1.27 / 0.93`）。
+
+### 10.6 v5.9 媒体链路 / 右键语义 / Idle 小白点治理
+
+**根因结论**
+1. `MediaSampler::sample()` 对 `GetPlaybackInfo` / `PlaybackStatus` / `TryGetMediaPropertiesAsync().join()` 任一项失败即返回 `Err`，provider 变 stale/None；同时 `island_poll_media` 丢弃 `title.trim().is_empty()` 的会话，浏览器/视频类应用 SMTC 信息不完整时直接回落 Idle。
+2. 旧轮询以 `key == last_media_key` 提前返回，一个 key 只晋升一次：事件过期、静音/隐藏恢复、右键清除后再播同一媒体都不会重新晋升，被锁死在 Idle；短暂 SMTC 丢失时立即清 key，切歌/焦点切换闪回 Idle。
+3. 右键没有独立语义/模型出口：展开态与驻留态共用路径，驻留清理后 dismissal 状态缺失；状态机无纯函数可测的晋升/清除恢复链路。
+4. Idle 驻留态在双眼正上方绘制一颗随 6.5s 正弦左右扫动的单点 `AccentKind::ScanDot`（IdleScan 与 FocusLock 共用该 accent），视觉上抢眼部主视觉。
+
+**治理措施**
+- **纯状态机 `MediaGate`**（`crates/np-app/src/island/media.rs`）：`observe(now, Option<MediaObservation>, allowed)` 返回 `MediaPlan { decision, block, promotion, allow_re_promote, playing_changed, keep_alive }`；覆盖首次会话（不完整元数据回退标题）立即晋升、播放态 450ms 去抖、本地 `last_toggle_ms` 700ms 阻断、key 500ms 去抖、900ms SMTC 丢失宽限、右键 dismissal（`on_dismissed`，暂停/切歌立即解除，同 key 继续播放时不闪烁）、同 key `allow_re_promote` 与 `re_promotion()`。host 在无 Media 当前会话且 `allowed`（`show_media && !mute && !fullscreen_hidden`）时补晋升并 `touch_session(now, 30000ms)`。
+- **MediaSampler 容错**（`telemetry/providers/media.rs`）：播放信息与媒体属性分别 match 降级，属性失败时仍返回 `has_session=true`、空标题/歌手由 `MediaGate` 回退 `媒体播放 / 正在播放|已暂停`。
+- **右键模型出口**：`IslandModel::handle_right_click(now) -> RightClickOutcome { Ignored, Collapsed{reason, remaining}, Cleared{cleared, landed_phase, landed_base} }`；窗口 `island_handle_click` 仅在 `Cleared` 且原会话为 Media 时调用 `media.on_dismissed()`，随后触发 600ms Done 叠层；所有收口走 `island_arbitrate_collapse` 并写诊断字段/日志。
+- **Idle 头顶小白点（方案 A 默认隐藏）**：`IDLE_SCAN_DOT_DEBUG=false`，`should_draw_scan_dot(face_id)` 仅对特定态 `FaceId::FocusLock` 或显式调试开关绘制 `AccentKind::ScanDot`；IdleScan / DaydreamDrift 不再绘制头顶单点，Idle 巡航反馈保留眼睛低幅自主微偏（`eye_gaze`）且受既有亮度钳制。每帧 `context.Clear` 全表面重绘，`island_signature` 已包含 `expression / overlay / idle_standby / tokens.light`，待机 15s/60s 档位变化会触发重绘，无旧帧白点残留。
+- **诊断指标**：`IslandInteractionDiag`（`media_poll_ticks`, `media_smtc_valid`, `media_smtc_playing`, `media_last_decision`, `media_last_block`, `media_last_toggle_ms`, `media_promotions`, `media_re_promotions`, `media_toggle_guard_blocks`, `media_base_session`, `media_resident_until_ms`, `right_click_action`, `collapse_reason`, `collapse_guard_until_ms`, `collapse_landed_expanded`, `collapse_landed_phase`），`summary()` 输出单行快照；debug 构建在媒体决策/阻断/base_session 变化时写 `Island media tick ...`，展开首帧写 `Island perf ...`，右键与收口仲裁写 `Island right-click ...` / `Island collapse arbitration ...`。
+
+**回归测试（`cargo test -p np-app --lib` 共 577 项通过）**
+- 媒体链路：`idle_to_media_promotion_and_right_click_replay_recovery_end_to_end`、`first_session_promotes_immediately_even_with_incomplete_metadata`、`local_toggle_guard_suppresses_readback_then_debounces`、`right_click_dismiss_clears_on_pause_or_track_change_not_stuck`、`paused_dismiss_promotes_on_play_and_new_track_promotes_after_debounce`、`mute_or_hidden_recovery_repromotes_same_key`、`short_smtc_dropout_uses_grace_window`、`key_ping_pong_before_debounce_is_discarded`。
+- 右键边界与尺寸：`right_click_expanded_collapses_to_resident_without_dismissing`、`right_click_resident_clears_and_only_falls_back_when_empty`（空队列→Idle / 队列接续 / 挂起底盘恢复）、`resident_widths_are_tiered_and_keep_idle_length`、`resident_tiers_keep_generous_eye_indicator_gap`、`resident_tier_region_and_hit_follow_width_tiers_across_dpi`（96/120/144/192 DPI + 96 下限）。
+- Idle 小白点：`idle_scan_dot_is_hidden_by_default_but_focus_lock_keeps_its_accent`（Idle/Drift 隐藏、FocusLock 保留、待机档位阈值 15s 触发重绘）。
+- DPI 命中容差：`idle_hit_tolerance_scales_across_dpi_with_96_floor`、`tolerance_hit_only_covers_a_small_edge_margin`。
+- 16ms 升级/回落：`refresh_cadence_prefers_high_rate_while_animating`、`needs_high_rate_covers_overlay_springs_gaze_and_echo`、`frame_metrics_track_gap_draw_present_and_expand_first_frame`。

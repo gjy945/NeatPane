@@ -106,6 +106,29 @@ const ISLAND_LOW_POWER_INTERVAL_MS: u32 = 33;
 const MEDIA_POLL_EVAL_MS: u64 = 80;
 /// Outward quantization grid (physical px) for the transition region envelope.
 const ISLAND_REGION_QUANTUM_PX: i32 = 8;
+/// Idle standby used to draw a single sweeping white ScanDot above the eyes.
+/// v5.9 scheme A: disabled by default (no wandering dot above the Idle
+/// capsule). Low-amplitude Idle eye drift stays the only cruise feedback; set
+/// this to true only for explicit debugging.
+const IDLE_SCAN_DOT_DEBUG: bool = false;
+
+fn idle_scan_dot_enabled() -> bool {
+    IDLE_SCAN_DOT_DEBUG
+}
+
+/// Scheme A: the scan dot above the eyes is off by default (Idle cruise
+/// feedback is the subtle eye-pair gaze drift). Only the specific FocusLock
+/// expression keeps its dot, or an explicit debug build flag.
+fn should_draw_scan_dot(face_id: FaceId) -> bool {
+    face_id == FaceId::FocusLock || idle_scan_dot_enabled()
+}
+
+/// DPI-scaled edge tolerance (px) used by Idle hover/press hit testing.
+/// 96 DPI is the floor: lower reported DPI values never shrink content.
+fn island_idle_hit_tolerance_px(dpi: u32) -> i32 {
+    let scale = dpi.max(96) as f32 / 96.0;
+    (IDLE_HOVER_TOLERANCE_DIP * scale).round() as i32
+}
 
 fn island_text_rgba(alpha: f32) -> D2D1_COLOR_F {
     D2D1_COLOR_F {
@@ -473,15 +496,10 @@ fn arc_points(
 }
 
 const ISLAND_SECONDARY_POLL_MS: u64 = 500;
-/// Media play/pause debounce + minimum expanded dwell guard. Toggles within a
-/// 1.2s window are not committed from polling, and an expanded card stays open
-/// for at least 1.6s after the last user media action before Stage 1 may fold.
-const MEDIA_STATE_DEBOUNCE_MS: u64 = 450;
-const MEDIA_KEY_DEBOUNCE_MS: u64 = 500;
+/// Minimum expanded dwell guard after a user media action: an expanded card
+/// stays open for at least 1.6s after the last play/pause/next action before
+/// Stage 1 may fold. Debounce/guard windows live in `island::media`.
 const MEDIA_TOGGLE_STABILITY_MS: u64 = 1400;
-/// Local click guard after TogglePlayPause/NextTrack: OS readback inside this
-/// window is ignored so the local flip is never bounced back.
-const MEDIA_LOCAL_TOGGLE_GUARD_MS: u64 = 700;
 
 fn wide_z(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
@@ -2366,7 +2384,7 @@ impl DesktopApp {
             self.island.drag_active || self.island.model.idle_pressed,
         );
         let daydream_media = self.island.model.phase() == IslandPhase::Resident
-            && self.island.media_playing
+            && self.island.media.playing
             && self
                 .island
                 .model
@@ -2692,31 +2710,35 @@ impl DesktopApp {
             match spec.accent {
                 AccentKind::None => {}
                 AccentKind::ScanDot => {
-                    let sweep = (now_ms as f32 / 6500.0 * std::f32::consts::TAU).sin()
-                        * 3.0
-                        * scale;
-                    let r = 1.10 * scale;
-                    let (px, py) =
-                        clamp_point(cx + sweep, cy - half_h_eff - 4.4 * scale);
-                    let rect = RECT {
-                        left: (px - r).round() as i32,
-                        top: (py - r).round() as i32,
-                        right: (px + r).round() as i32,
-                        bottom: (py + r).round() as i32,
-                    };
-                    self.draw_d2d_rounded_rectangle_stroke_impl(
-                        target,
-                        rect,
-                        r,
-                        D2D1_COLOR_F {
-                            r: fg.r,
-                            g: fg.g,
-                            b: fg.b,
-                            a: (alpha * 0.55).clamp(0.0, 1.0),
-                        },
-                        clear,
-                        0.0,
-                    );
+                    // Scheme A (default): no single moving dot above the Idle
+                    // eyes. `IDLE_SCAN_DOT_DEBUG` can re-enable it for debug.
+                    if should_draw_scan_dot(face_id) {
+                        let sweep = (now_ms as f32 / 6500.0 * std::f32::consts::TAU).sin()
+                            * 3.0
+                            * scale;
+                        let r = 1.10 * scale;
+                        let (px, py) =
+                            clamp_point(cx + sweep, cy - half_h_eff - 4.4 * scale);
+                        let rect = RECT {
+                            left: (px - r).round() as i32,
+                            top: (py - r).round() as i32,
+                            right: (px + r).round() as i32,
+                            bottom: (py + r).round() as i32,
+                        };
+                        self.draw_d2d_rounded_rectangle_stroke_impl(
+                            target,
+                            rect,
+                            r,
+                            D2D1_COLOR_F {
+                                r: fg.r,
+                                g: fg.g,
+                                b: fg.b,
+                                a: (alpha * 0.55).clamp(0.0, 1.0),
+                            },
+                            clear,
+                            0.0,
+                        );
+                    }
                 }
                 AccentKind::OrbitRing => {
                     let rx = (spacing_eff * scale + half_w_eff * 2.2 + 4.5 * scale)
@@ -3208,7 +3230,7 @@ impl DesktopApp {
                     inner,
                     dpi,
                     now_ms,
-                    self.island.media_playing,
+                    self.island.media.playing,
                     alpha,
                     7,
                     false,
@@ -3386,7 +3408,7 @@ impl DesktopApp {
                         second_inner,
                         dpi,
                         now_ms,
-                        self.island.media_playing,
+                        self.island.media.playing,
                         alpha,
                     );
                 }
@@ -3537,7 +3559,7 @@ impl DesktopApp {
         };
         let text_color = island_text_rgba(alpha);
         let muted_color = island_muted_rgba(alpha);
-        let buttons = event_actions(event, self.island.media_playing);
+        let buttons = event_actions(event, self.island.media.playing);
         let rects = single_expanded_action_rects(main, buttons.len(), dpi);
         let buttons_left = rects.first().map(|rect| rect.left).unwrap_or(inner.right);
         let icon_size = dip_to_px(20, dpi);
@@ -3663,7 +3685,7 @@ impl DesktopApp {
 
         // Row 2: one compact segmented capsule (28 DIP) shared by all dual
         // cards; no individual oversized pill buttons.
-        let buttons = event_actions(event, self.island.media_playing);
+        let buttons = event_actions(event, self.island.media.playing);
         let rects = expanded_action_rects(main, buttons.len(), dpi);
         if !rects.is_empty() {
             self.draw_island_segmented_actions(
@@ -3700,7 +3722,7 @@ impl DesktopApp {
                     wave_rect,
                     dpi,
                     now_ms,
-                    self.island.media_playing,
+                    self.island.media.playing,
                     alpha,
                     7,
                     true,
@@ -4420,8 +4442,7 @@ impl DesktopApp {
                 if self.island.model.current.is_none() {
                     if self.island.model.idle_pressed {
                         let (main, second) = self.island_content_rects();
-                        let scale = self.island.dpi.max(96) as f32 / 96.0;
-                        let tolerance = (IDLE_HOVER_TOLERANCE_DIP * scale).round() as i32;
+                        let tolerance = island_idle_hit_tolerance_px(self.island.dpi);
                         let hit = point_hits_island_with_tolerance(
                             point, main, second, tolerance, true,
                         );
@@ -4490,7 +4511,7 @@ impl DesktopApp {
                             .as_ref()
                             .map(|event| {
                                 let (main, _) = self.island_content_rects();
-                                let buttons = event_actions(event, self.island.media_playing);
+                                let buttons = event_actions(event, self.island.media.playing);
                                 let rects = expanded_action_rects_for(
                                     event,
                                     main,
@@ -4528,8 +4549,7 @@ impl DesktopApp {
                     && !self.island.model.expression_dormant
                 {
                     let (main, second) = self.island_content_rects();
-                    let scale = self.island.dpi.max(96) as f32 / 96.0;
-                    let tolerance = (IDLE_HOVER_TOLERANCE_DIP * scale).round() as i32;
+                    let tolerance = island_idle_hit_tolerance_px(self.island.dpi);
                     if point_hits_island_with_tolerance(point, main, second, tolerance, true) {
                         self.island.model.set_idle_pressed(true);
                         self.island_invalidate();
@@ -4555,9 +4575,36 @@ impl DesktopApp {
             return;
         };
         let (main, _) = self.island_content_rects();
-        let count = event_actions(event, self.island.media_playing).len();
+        let count = event_actions(event, self.island.media.playing).len();
         let rects = expanded_action_rects_for(event, main, count, self.island.dpi.max(96));
         self.island.hover_action = rects.iter().position(|rect| point_in_rect(rect, point));
+    }
+
+    /// Shared collapse-arbitration entry used by every collapse source. Keeps
+    /// the diagnostics fields (`collapse_reason`, guard expiry, landed phase)
+    /// in sync and logs the decision in debug builds.
+    fn island_arbitrate_collapse(&mut self, now: u64, reason: CollapseReason) -> bool {
+        let guard_before = self.island.model.collapse_guard_until_ms;
+        let collapsed = self.island.model.arbitrate_collapse(now, reason);
+        self.island.diag.collapse_reason = Some(reason);
+        self.island.diag.collapse_guard_until_ms = self.island.model.collapse_guard_until_ms;
+        self.island.diag.collapse_landed_expanded = self.island.model.expanded;
+        self.island.diag.collapse_landed_phase = island_phase_label(self.island.model.phase());
+        if cfg!(debug_assertions) {
+            write_diagnostic_log_entry(
+                &format!(
+                    "Island collapse arbitration reason={:?} collapsed={} guard_before={} guard_until_ms={} landed_phase={} base_session={:?}",
+                    reason,
+                    collapsed,
+                    guard_before,
+                    self.island.model.collapse_guard_until_ms,
+                    self.island.diag.collapse_landed_phase,
+                    self.island.model.base_session(),
+                ),
+                DiagnosticLogLevel::Info,
+            );
+        }
+        collapsed
     }
 
     fn island_handle_click(&mut self, point: POINT, right_button: bool) {
@@ -4574,13 +4621,13 @@ impl DesktopApp {
         let (main, _) = self.island_content_rects();
         if !self.island_hit_test_client(point) {
             if self.island.model.expanded {
-                self.island.model.arbitrate_collapse(now, CollapseReason::Manual);
+                self.island_arbitrate_collapse(now, CollapseReason::Manual);
                 self.island_invalidate();
             }
             return;
         }
         if self.island.model.expanded && !right_button {
-            let buttons = event_actions(&event, self.island.media_playing);
+            let buttons = event_actions(&event, self.island.media.playing);
             let rects =
                 expanded_action_rects_for(&event, main, buttons.len(), self.island.dpi.max(96));
             if let Some(index) = rects.iter().position(|rect| point_in_rect(rect, point)) {
@@ -4589,26 +4636,79 @@ impl DesktopApp {
                     return;
                 }
             }
-            self.island.model.arbitrate_collapse(now, CollapseReason::Manual);
+            self.island_arbitrate_collapse(now, CollapseReason::Manual);
             self.island_invalidate();
             return;
         }
-        if self.island.model.expanded {
-            self.island.model.arbitrate_collapse(now, CollapseReason::Manual);
-        } else if right_button {
-            // Right-click on a resident capsule manually clears the session
-            // (alert "已读/手动清除" path) instead of re-expanding it, and
-            // pops a short 600 ms confirmation glow on the independent
-            // overlay lane so the clear is acknowledged.
-            self.island.model.dismiss_current(now);
-            let _ = self.island.model.trigger_expression_overlay(
-                EyeExpression::Done,
-                now,
-                EXPRESSION_RIGHT_CLICK_GLOW_MS,
-                EyeExpression::Done.priority(),
-            );
-            self.island.last_interaction_ms = now;
-        } else {
+        if right_button {
+            // Expanded right-click folds back to Resident; resident right-click
+            // clears the current session (media gate dismissal / alert read)
+            // and only lands on Idle when queue and suspended base are empty.
+            let outcome = self.island.model.handle_right_click(now);
+            match outcome {
+                crate::island::model::RightClickOutcome::Collapsed { reason, .. } => {
+                    self.island.diag.collapse_reason = Some(reason);
+                    self.island.diag.right_click_action = "collapse_to_resident";
+                    self.island.diag.collapse_guard_until_ms =
+                        self.island.model.collapse_guard_until_ms;
+                    self.island.diag.collapse_landed_expanded = self.island.model.expanded;
+                    self.island.diag.collapse_landed_phase =
+                        island_phase_label(self.island.model.phase());
+                }
+                crate::island::model::RightClickOutcome::Cleared {
+                    cleared,
+                    landed_phase,
+                    landed_base,
+                } => {
+                    if cleared == EventKind::Media {
+                        // Suppress re-promotion until playback state changes
+                        // (pause/replay) or a different track arrives.
+                        self.island.media.on_dismissed();
+                    }
+                    // Light confirmation glow on the independent overlay lane.
+                    let _ = self.island.model.trigger_expression_overlay(
+                        EyeExpression::Done,
+                        now,
+                        EXPRESSION_RIGHT_CLICK_GLOW_MS,
+                        EyeExpression::Done.priority(),
+                    );
+                    self.island.last_interaction_ms = now;
+                    self.island.diag.right_click_action = if cleared == EventKind::Media {
+                        "clear_media"
+                    } else {
+                        "clear_session"
+                    };
+                    self.island.diag.collapse_landed_expanded = self.island.model.expanded;
+                    self.island.diag.collapse_landed_phase = island_phase_label(landed_phase);
+                    write_diagnostic_log_entry(
+                        &format!(
+                            "Island right-click action={} cleared={:?} landed_phase={} landed_base={:?} dismissed_key={}",
+                            self.island.diag.right_click_action,
+                            cleared,
+                            self.island.diag.collapse_landed_phase,
+                            landed_base,
+                            self.island.media.dismissed_key,
+                        ),
+                        DiagnosticLogLevel::Info,
+                    );
+                }
+                crate::island::model::RightClickOutcome::Ignored => {
+                    self.island.diag.right_click_action = "ignored";
+                }
+            }
+            if cfg!(debug_assertions) {
+                write_diagnostic_log_entry(
+                    &format!(
+                        "Island right-click outcome={:?} expanded={} phase={} guard_until_ms={}",
+                        outcome,
+                        self.island.model.expanded,
+                        island_phase_label(self.island.model.phase()),
+                        self.island.model.collapse_guard_until_ms,
+                    ),
+                    DiagnosticLogLevel::Info,
+                );
+            }
+        } else if !self.island.model.expanded {
             self.island.foreground_at_expand = unsafe { GetForegroundWindow() };
             if self.island.model.expand(now, true) {
                 // Expand entry: timestamp the request for first-frame timing
@@ -4764,9 +4864,10 @@ impl DesktopApp {
                 // place and hold the expanded shell open; never collapse or
                 // rebuild the card on a play/pause toggle.
                 media_control(IslandAction::TogglePlayPause);
-                self.island.media_playing = !self.island.media_playing;
-                self.island.last_media_toggle_ms = now_ms;
-                self.island.media_pending_playing = None;
+                let next_playing = !self.island.media.playing;
+                self.island
+                    .media
+                    .note_local_toggle(now_ms, Some(next_playing));
                 if self.island.model.expanded {
                     self.island
                         .model
@@ -4778,7 +4879,7 @@ impl DesktopApp {
             }
             IslandAction::NextTrack => {
                 media_control(IslandAction::NextTrack);
-                self.island.last_media_toggle_ms = now_ms;
+                self.island.media.note_local_toggle(now_ms, None);
                 self.island.last_interaction_ms = now_ms;
                 // Independent overlay lane: feedback never rebuilds or
                 // collapses the card; holds at least 1200 ms.
@@ -4942,9 +5043,7 @@ impl DesktopApp {
                 && self.island.model.expanded_pinned
                 && foreground != self.island.foreground_at_expand
             {
-                self.island
-                    .model
-                    .arbitrate_collapse(now, CollapseReason::FocusLoss);
+                self.island_arbitrate_collapse(now, CollapseReason::FocusLoss);
             }
         }
         self.island_poll_outside_click();
@@ -4971,7 +5070,7 @@ impl DesktopApp {
                 // Single arbitration funnel: the model's collapse guard
                 // (extended by media/action holds) decides whether the card
                 // may actually fold now.
-                self.island.model.arbitrate_collapse(now, CollapseReason::HoverLeave);
+                self.island_arbitrate_collapse(now, CollapseReason::HoverLeave);
                 if !self.island.model.expanded {
                     self.island.expanded_away_since_ms = 0;
                 }
@@ -5027,7 +5126,7 @@ impl DesktopApp {
     fn island_signature(&self, now: u64) -> String {
         let phase = self.island.model.phase();
         let event = self.island.model.current.as_ref();
-        let playing = self.island.media_playing;
+        let playing = self.island.media.playing;
         let expanded = self.island.model.expanded;
         let hover_action = self.island.hover_action.unwrap_or(usize::MAX);
         let echo = if self.island.model.echo_active(now) {
@@ -5222,7 +5321,7 @@ impl DesktopApp {
                 }
             }
         }
-        let tolerance = (IDLE_HOVER_TOLERANCE_DIP * scale).round() as i32;
+        let tolerance = island_idle_hit_tolerance_px(self.island.dpi);
         let hover_rect = RECT {
             left: main.left - tolerance,
             top: main.top - tolerance,
@@ -5287,6 +5386,7 @@ impl DesktopApp {
     }
 
     fn island_poll_media(&mut self, now: u64) {
+        self.island.diag.media_poll_ticks = self.island.diag.media_poll_ticks.saturating_add(1);
         let snapshot = self
             .island
             .hub
@@ -5294,128 +5394,145 @@ impl DesktopApp {
             .map(TelemetryHub::snapshot)
             .unwrap_or_default();
         let media = snapshot.media;
-        let sample = media
-            .as_ref()
-            .filter(|sample| sample.has_session && !sample.title.trim().is_empty());
-
-        // 1) Play/pause state is a LOCAL micro-update only: it never enqueues
-        // a Media event, never collapses/re-expands the card and never touches
-        // stage timers. OS reports toggle transitions late/ping-pong, so the
-        // observed state must stay stable for MEDIA_STATE_DEBOUNCE_MS before
-        // it is committed, and a recent user click suppresses poll overrides.
-        let recent_toggle =
-            now.saturating_sub(self.island.last_media_toggle_ms) < MEDIA_LOCAL_TOGGLE_GUARD_MS;
-        if let Some(sample) = sample {
-            let observed = sample.playing;
-            if observed == self.island.media_playing || recent_toggle {
-                self.island.media_pending_playing = None;
-            } else {
-                match self.island.media_pending_playing {
-                    Some((pending, since))
-                        if pending == observed
-                            && now.saturating_sub(since) >= MEDIA_STATE_DEBOUNCE_MS =>
-                    {
-                        self.island.media_playing = observed;
-                        self.island.media_pending_playing = None;
-                        if observed {
-                            self.island
-                                .model
-                                .touch_session(now, MEDIA_PLAYING_KEEPALIVE_MS);
-                        }
-                        self.island.last_render_ms = 0;
-                        self.island_invalidate();
-                    }
-                    Some((pending, _)) if pending == observed => {}
-                    _ => {
-                        self.island.media_pending_playing = Some((observed, now));
-                    }
+        let sample = media.as_ref().filter(|sample| sample.has_session);
+        self.island.diag.media_smtc_valid = sample.is_some();
+        self.island.diag.media_smtc_playing = sample.is_some_and(|sample| sample.playing);
+        let prev_decision = self.island.diag.media_last_decision;
+        let prev_block = self.island.diag.media_last_block;
+        let prev_base = self.island.diag.media_base_session;
+        let observation = sample.map(|sample| crate::island::media::MediaObservation {
+            playing: sample.playing,
+            title: sample.title.as_str(),
+            artist: sample.artist.as_str(),
+        });
+        let allowed = self.island.settings.show_media
+            && !self.island.settings.mute
+            && !self.island.fullscreen_hidden;
+        let plan = self.island.media.observe(now, observation, allowed);
+        let mut invalidate = plan.playing_changed;
+        match &plan.promotion {
+            Some(promotion) => {
+                let event = IslandEvent::new(
+                    EventKind::Media,
+                    promotion.title.clone(),
+                    promotion.detail.clone(),
+                )
+                .with_source_key("media")
+                .with_lifetime_ms(if promotion.playing { 4600 } else { 3200 });
+                self.island.model.enqueue(event, now);
+                if self.island.settings.easter_eggs && is_late_night() {
+                    self.island.model.trigger_expression_overlay(
+                        EyeExpression::Smug,
+                        now,
+                        EyeExpression::Smug.dwell_ms(),
+                        EyeExpression::Smug.priority(),
+                    );
                 }
+                invalidate = true;
+                write_diagnostic_log_entry(
+                    &format!(
+                        "Island media promoted key={} playing={} re_promote={} base_session={:?} resident_until_ms={}",
+                        promotion.key,
+                        promotion.playing,
+                        promotion.re_promote,
+                        self.island.model.base_session(),
+                        self.island
+                            .model
+                            .current
+                            .as_ref()
+                            .map(|event| event.resident_until_ms)
+                            .unwrap_or(0),
+                    ),
+                    DiagnosticLogLevel::Info,
+                );
             }
-        } else {
-            self.island.media_pending_playing = None;
-        }
-
-        // 2) Session key excludes `playing`: toggling play/pause must not look
-        // like a new track/source. Cross-source title/artist ping-pong is
-        // coalesced by requiring a stable key for MEDIA_KEY_DEBOUNCE_MS.
-        let key = sample
-            .map(|sample| format!("{}|{}", sample.title.trim(), sample.artist.trim()))
-            .unwrap_or_default();
-        if key == self.island.last_media_key {
-            self.island.media_pending_key.clear();
-            if sample.is_some() && self.island.media_playing {
-                if self
+            None => {
+                let has_media_current = self
                     .island
                     .model
                     .current
                     .as_ref()
-                    .is_some_and(|event| event.kind == EventKind::Media)
-                {
-                    // Playing media keeps its session alive indefinitely; once
-                    // paused or stopped the generous pause TTL recycles it.
+                    .is_some_and(|event| event.kind == EventKind::Media);
+                if plan.allow_re_promote && allowed && !has_media_current {
+                    // Recovery path: same SMTC session is active again (after
+                    // right-click clear + replay, mute/unmute, or the previous
+                    // resident event expired while playing). Re-enqueue the
+                    // Media session instead of being stuck on Idle.
+                    if let Some(promotion) = self.island.media.re_promotion() {
+                        let event = IslandEvent::new(
+                            EventKind::Media,
+                            promotion.title.clone(),
+                            promotion.detail.clone(),
+                        )
+                        .with_source_key("media")
+                        .with_lifetime_ms(if promotion.playing { 4600 } else { 3200 });
+                        self.island.model.enqueue(event, now);
+                        invalidate = true;
+                        write_diagnostic_log_entry(
+                            &format!(
+                                "Island media re-promoted key={} playing={} decision={} base_session={:?} resident_until_ms={}",
+                                promotion.key,
+                                promotion.playing,
+                                plan.decision,
+                                self.island.model.base_session(),
+                                self.island
+                                    .model
+                                    .current
+                                    .as_ref()
+                                    .map(|event| event.resident_until_ms)
+                                    .unwrap_or(0),
+                            ),
+                            DiagnosticLogLevel::Info,
+                        );
+                    }
+                } else if plan.keep_alive && has_media_current {
+                    // Playing media keeps its session alive indefinitely;
+                    // once paused/stopped the generous pause TTL recycles it.
                     self.island
                         .model
                         .touch_session(now, MEDIA_PLAYING_KEEPALIVE_MS);
                 }
             }
-            return;
         }
-        let Some(sample) = sample else {
-            // Session vanished: drop the key, dim playback locally without
-            // collapsing the card; the current event expires via its TTL.
-            self.island.last_media_key.clear();
-            self.island.media_pending_key.clear();
-            self.island.media_pending_playing = None;
-            if self.island.media_playing {
-                self.island.media_playing = false;
-                self.island.last_render_ms = 0;
-                self.island_invalidate();
-            }
-            return;
-        };
-        let first_session = self.island.last_media_key.is_empty();
-        let stable = if first_session {
-            true
-        } else if self.island.media_pending_key == key {
-            now.saturating_sub(self.island.media_pending_key_since_ms) >= MEDIA_KEY_DEBOUNCE_MS
-        } else {
-            self.island.media_pending_key = key.clone();
-            self.island.media_pending_key_since_ms = now;
-            false
-        };
-        if !stable {
-            return;
-        }
-        self.island.last_media_key = key;
-        self.island.media_pending_key.clear();
-        self.island.media_pending_playing = None;
-        self.island.media_playing = sample.playing;
-        if self.island.settings.show_media
-            && !self.island.settings.mute
-            && !self.island.fullscreen_hidden
-        {
-            let detail = if !sample.artist.trim().is_empty() {
-                sample.artist.clone()
-            } else if sample.playing {
-                "正在播放".to_string()
+        let gate = &self.island.media;
+        self.island.diag.media_last_decision = gate.last_decision;
+        self.island.diag.media_last_block = if plan.block == "disabled" && !allowed {
+            if !self.island.settings.show_media {
+                "disabled"
+            } else if self.island.settings.mute {
+                "muted"
             } else {
-                "已暂停".to_string()
-            };
-            let event = IslandEvent::new(EventKind::Media, sample.title.clone(), detail)
-                .with_source_key("media")
-                .with_lifetime_ms(if sample.playing { 4600 } else { 3200 });
-            self.island.model.enqueue(event, now);
-            if self.island.settings.easter_eggs && is_late_night() {
-                self.island.model.trigger_expression_overlay(
-                    EyeExpression::Smug,
-                    now,
-                    EyeExpression::Smug.dwell_ms(),
-                    EyeExpression::Smug.priority(),
-                );
+                "hidden"
             }
+        } else {
+            plan.block
+        };
+        self.island.diag.media_promotions = gate.promotions;
+        self.island.diag.media_re_promotions = gate.re_promotions;
+        self.island.diag.media_toggle_guard_blocks = gate.toggle_guard_blocks;
+        self.island.diag.media_last_toggle_ms = gate.last_toggle_ms;
+        self.island.diag.media_base_session = Some(self.island.model.base_session());
+        self.island.diag.media_resident_until_ms = self
+            .island
+            .model
+            .current
+            .as_ref()
+            .map(|event| event.resident_until_ms)
+            .unwrap_or(0);
+        if cfg!(debug_assertions)
+            && (prev_decision != self.island.diag.media_last_decision
+                || prev_block != self.island.diag.media_last_block
+                || prev_base != self.island.diag.media_base_session)
+        {
+            write_diagnostic_log_entry(
+                &format!("Island media tick {}", self.island.diag.summary()),
+                DiagnosticLogLevel::Info,
+            );
         }
-        self.island.last_render_ms = 0;
-        self.island_invalidate();
+        if invalidate {
+            self.island.last_render_ms = 0;
+            self.island_invalidate();
+        }
     }
 
     /// Low battery / memory pressure warning overlay (utility expression, not
@@ -5542,7 +5659,7 @@ impl DesktopApp {
         let _ = unsafe { ScreenToClient(self.island.hwnd, &mut local) };
         if !self.island_hit_test_client(local) {
             let now = IslandHost::now_ms();
-            if self.island.model.arbitrate_collapse(now, CollapseReason::OutsideClick) {
+            if self.island_arbitrate_collapse(now, CollapseReason::OutsideClick) {
                 self.island_invalidate();
             }
         }
@@ -5553,6 +5670,16 @@ impl DesktopApp {
 /// light clicks/buttons on the original click path.
 fn island_drag_threshold_dip() -> i32 {
     5
+}
+
+fn island_phase_label(phase: IslandPhase) -> &'static str {
+    match phase {
+        IslandPhase::Idle => "idle",
+        IslandPhase::Compact => "compact",
+        IslandPhase::Resident => "resident",
+        IslandPhase::Expanded => "expanded",
+        IslandPhase::Split => "split",
+    }
 }
 
 fn is_late_night() -> bool {
@@ -6036,7 +6163,7 @@ mod tests {
         for (kind, expected_width, min_gap) in [
             (EventKind::Media, 116.0_f32, 24.0_f32),
             (EventKind::Progress, 100.0, 20.0),
-            (EventKind::Alert, 96.0, 24.0),
+            (EventKind::Alert, 92.0, 20.0),
             (EventKind::TaskComplete, 100.0, 20.0),
         ] {
             let slot = resident_indicator_slot_dip(kind);
@@ -6056,7 +6183,7 @@ mod tests {
         for (kind, width_dip) in [
             (EventKind::Media, 116.0_f32),
             (EventKind::Progress, 100.0),
-            (EventKind::Alert, 96.0),
+            (EventKind::Alert, 92.0),
             (EventKind::TaskComplete, 100.0),
         ] {
             let event = IslandEvent::new(kind, "Title", "Detail");
@@ -6103,6 +6230,69 @@ mod tests {
                     }
                 ));
             }
+        }
+    }
+
+
+    #[test]
+    fn idle_scan_dot_is_hidden_by_default_but_focus_lock_keeps_its_accent() {
+        // Scheme A default: no moving dot above the Idle eyes.
+        assert!(!idle_scan_dot_enabled());
+        let idle_face = face::resolve_visual_face_with_stage(
+            EyeExpression::Idle,
+            false,
+            false,
+            true,
+            face::IdleStage::Active,
+        );
+        assert_eq!(idle_face, FaceId::IdleScan);
+        assert_eq!(face::spec_for_id(idle_face).accent, AccentKind::ScanDot);
+        assert!(!should_draw_scan_dot(idle_face));
+        // Drift stage is also dot-free in Idle (eyes still micro-drift as
+        // the low-amplitude cruise feedback).
+        let drift_face = face::resolve_visual_face_with_stage(
+            EyeExpression::Idle,
+            false,
+            false,
+            true,
+            face::IdleStage::Drift,
+        );
+        assert_ne!(drift_face, FaceId::IdleScan);
+        assert!(!should_draw_scan_dot(drift_face));
+        // FocusLock is a specific state and keeps its accent dot.
+        assert!(should_draw_scan_dot(FaceId::FocusLock));
+        // Every frame clears the full surface before drawing, and the signature
+        // carries expression + idle standby + overlay, so a stage/expression
+        // change repaints and cannot leave a stale dot from the previous frame.
+        assert_eq!(face::idle_stage_for(14_999), face::IdleStage::Active);
+        assert_eq!(face::idle_stage_for(15_000), face::IdleStage::Drift);
+    }
+
+    #[test]
+    fn idle_hit_tolerance_scales_across_dpi_with_96_floor() {
+        let base = island_idle_hit_tolerance_px(96);
+        assert!(base >= 1);
+        assert_eq!(island_idle_hit_tolerance_px(72), base, "96 DPI is the floor");
+        assert_eq!(island_idle_hit_tolerance_px(96), base);
+        let t120 = island_idle_hit_tolerance_px(120);
+        let t144 = island_idle_hit_tolerance_px(144);
+        let t192 = island_idle_hit_tolerance_px(192);
+        assert!(t120 >= base && t144 >= t120 && t192 >= t144);
+        for (dpi, tolerance) in [(96u32, base), (120, t120), (144, t144), (192, t192)] {
+            let scale = dpi as f32 / 96.0;
+            let width = (88.0 * scale).round() as i32;
+            let height = (28.0 * scale).round() as i32;
+            let main = RECT {
+                left: 400,
+                top: 10,
+                right: 400 + width,
+                bottom: 10 + height,
+            };
+            let second = RECT::default();
+            let inside_edge = POINT { x: main.left - tolerance, y: main.top + height / 2 };
+            let just_outside = POINT { x: main.left - tolerance - 1, y: main.top + height / 2 };
+            assert!(point_hits_island_with_tolerance(inside_edge, main, second, tolerance, true));
+            assert!(!point_hits_island_with_tolerance(just_outside, main, second, tolerance, true));
         }
     }
 
