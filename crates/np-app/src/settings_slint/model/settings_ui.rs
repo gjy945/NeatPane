@@ -291,19 +291,7 @@ fn build_general(
                 .map(|v| v.string.clone())
                 .unwrap_or_default()
         };
-        let items_obj = topbar.find("items");
-        let item_on = |key: &str| {
-            items_obj
-                .and_then(|items| items.find(key))
-                .is_some_and(|v| v.boolean)
-        };
         let enabled = tbool("enabled");
-        let height = topbar
-            .find("heightDip")
-            .map(|v| v.number)
-            .unwrap_or(36.0)
-            .clamp(36.0, 36.0) as f32;
-        let _ = height;
         let theme_index = match tstr("theme").as_str() {
             "system" => 1.0,
             "light" => 2.0,
@@ -311,58 +299,35 @@ fn build_general(
             _ => 0.0,
         };
         let monitor_index = match tstr("monitor").as_str() {
-            "activeWindow" => 1.0,
+            "primary" => 1.0,
             "cursor" => 2.0,
             _ => 0.0,
         };
-        let taskbar_index = match tstr("taskbarMode").as_str() {
-            "takeover" => 1.0,
-            "restore" => 2.0,
-            _ => 0.0,
-        };
         let mut topbar_items = vec![
-            switch("topbar.enabled", "启用顶部状态栏", enabled),
+            switch("topbar.enabled", "启用灵动岛（独立悬浮，不替换原生任务栏）", enabled),
             select(
                 "topbar.theme",
-                "顶栏主题",
+                "灵动岛材质",
                 theme_index,
                 &["自动（壁纸 + 系统）", "跟随系统", "浅色", "深色"],
             ),
             select(
                 "topbar.monitor",
-                "显示屏幕",
+                "锚定显示器",
                 monitor_index,
-                &["主屏", "活动窗口所在屏", "鼠标所在屏"],
+                &["活动窗口所在屏", "主屏", "鼠标所在屏"],
             ),
-            select(
-                "topbar.taskbarMode",
-                "原生任务栏联动",
-                taskbar_index,
-                &["仅预留工作区", "接管（自动隐藏原生任务栏）", "恢复默认（关闭顶栏）"],
-            ),
-            switch(
-                "topbar.showPinnedApps",
-                "左侧显示固定到任务栏的应用",
-                tbool("showPinnedApps"),
-            ),
-            switch("topbar.itemCpu", "硬件遥测：CPU 占用", item_on("cpu")),
-            switch("topbar.itemMemory", "硬件遥测：内存占用", item_on("memory")),
-            switch("topbar.itemNetwork", "硬件遥测：网速（↑上传 ↓下载）", item_on("network")),
-            switch("topbar.itemGpu", "硬件遥测：GPU 占用（默认隐藏）", item_on("gpu")),
-            switch("topbar.itemBattery", "硬件遥测：电池/电源（默认隐藏）", item_on("battery")),
-            switch("topbar.itemVolume", "系统状态：音量图标（点击静音）", item_on("volume")),
-            switch("topbar.itemIme", "系统状态：输入法徽标", item_on("ime")),
-            switch("topbar.itemClock", "右侧时间日期（点击展开日历）", item_on("clock")),
-            switch(
-                "topbar.emergencyHotkey",
-                "启用紧急隐藏快捷键",
-                tbool("emergencyHotkey"),
-            ),
+            switch("topbar.showMediaCenter", "媒体卡片（切歌 / 频谱 / 快捷控制）", tbool("showMediaCenter")),
+            switch("topbar.showClipboard", "剪贴板复制提示", tbool("showClipboard")),
+            switch("topbar.showScreenshot", "截图保存提示", tbool("showScreenshot")),
+            switch("topbar.hoverExpand", "悬停展开快捷操作卡", tbool("hoverExpand")),
+            switch("topbar.edgeEcho", "触发瞬间边缘回波高光", tbool("edgeEcho")),
+            switch("topbar.lowPowerMode", "低功耗 / 无模糊降级模式", tbool("lowPowerMode")),
         ];
         for item in topbar_items.iter_mut().skip(1) {
             item.enabled = enabled;
         }
-        cards.push(push_setting_card(registry, "顶部状态栏", "", topbar_items));
+        cards.push(push_setting_card(registry, "顶部灵动岛（Dynamic Island）", "", topbar_items));
     }
     cards
 }
@@ -1007,70 +972,38 @@ pub(crate) fn handle_item_action(
             }
             "monitor" => {
                 let monitor = match value.round() as i32 {
-                    1 => "activeWindow",
+                    1 => "primary",
                     2 => "cursor",
-                    _ => "primary",
+                    _ => "activeWindow",
                 };
                 (format!("{{\"monitor\":\"{monitor}\"}}"), false)
-            }
-            "taskbarMode" => {
-                let mode = match value.round() as i32 {
-                    1 => "takeover",
-                    2 => "restore",
-                    _ => "reserve",
-                };
-                (format!("{{\"taskbarMode\":\"{mode}\"}}"), false)
             }
             "enabled" => (
                 format!("{{\"enabled\":{}}}", bool_str(value > 0.5)),
                 true,
             ),
-            "showActiveWindow" => (
-                format!("{{\"showActiveWindow\":{}}}", bool_str(value > 0.5)),
-                false,
-            ),
-            "showPinnedApps" => (
-                format!("{{\"showPinnedApps\":{}}}", bool_str(value > 0.5)),
-                false,
-            ),
             "showMediaCenter" => (
                 format!("{{\"showMediaCenter\":{}}}", bool_str(value > 0.5)),
                 false,
             ),
-            "emergencyHotkey" => (
-                format!("{{\"emergencyHotkey\":{}}}", bool_str(value > 0.5)),
+            "showClipboard" => (
+                format!("{{\"showClipboard\":{}}}", bool_str(value > 0.5)),
                 false,
             ),
-            "itemCpu" => (
-                format!("{{\"itemCpu\":{}}}", bool_str(value > 0.5)),
+            "showScreenshot" => (
+                format!("{{\"showScreenshot\":{}}}", bool_str(value > 0.5)),
                 false,
             ),
-            "itemMemory" => (
-                format!("{{\"itemMemory\":{}}}", bool_str(value > 0.5)),
+            "hoverExpand" => (
+                format!("{{\"hoverExpand\":{}}}", bool_str(value > 0.5)),
                 false,
             ),
-            "itemGpu" => (
-                format!("{{\"itemGpu\":{}}}", bool_str(value > 0.5)),
+            "edgeEcho" => (
+                format!("{{\"edgeEcho\":{}}}", bool_str(value > 0.5)),
                 false,
             ),
-            "itemNetwork" => (
-                format!("{{\"itemNetwork\":{}}}", bool_str(value > 0.5)),
-                false,
-            ),
-            "itemVolume" => (
-                format!("{{\"itemVolume\":{}}}", bool_str(value > 0.5)),
-                false,
-            ),
-            "itemBattery" => (
-                format!("{{\"itemBattery\":{}}}", bool_str(value > 0.5)),
-                false,
-            ),
-            "itemIme" => (
-                format!("{{\"itemIme\":{}}}", bool_str(value > 0.5)),
-                false,
-            ),
-            "itemClock" => (
-                format!("{{\"itemClock\":{}}}", bool_str(value > 0.5)),
+            "lowPowerMode" => (
+                format!("{{\"lowPowerMode\":{}}}", bool_str(value > 0.5)),
                 false,
             ),
             _ => return,
@@ -1380,7 +1313,6 @@ fn is_plain_slider(id: &str) -> bool {
             | "p.barHeight"
             | "p.categorizedTabFontSize"
             | "d.itemFontSize"
-            | "topbar.height"
     )
 }
 
@@ -1393,12 +1325,8 @@ fn px_text(value: f32) -> String {
     }
 }
 
-fn slider_plain_text(id: &str, value: f32) -> String {
-    if id == "topbar.height" {
-        format!("{value:.0} DIP")
-    } else {
-        px_text(value)
-    }
+fn slider_plain_text(_id: &str, value: f32) -> String {
+    px_text(value)
 }
 
 fn current_slider_value(ctx: &Rc<UiContext>, id: &str) -> Option<f32> {
@@ -1489,11 +1417,10 @@ pub(crate) fn apply_slider_value(ui: &MainWindow, ctx: &Rc<UiContext>, id: &str,
                 "p.glassBlurRadius" => ("personalization", "glassBlurRadius"),
                 "d.itemFontSize" => ("display", "itemFontSize"),
                 "d.itemFontWeight" => ("display", "itemFontWeight"),
-                "topbar.height" => ("topbar", "heightDip"),
                 "tb.appearanceBlur" => ("taskbar", "appearanceGlassBlurRadius"),
                 _ => return,
             };
-            let payload = if id == "d.itemFontWeight" || id == "topbar.height" {
+            let payload = if id == "d.itemFontWeight" {
                 format!("{{\"{field}\":{}}}", value.round() as i32)
             } else {
                 format!("{{\"{field}\":{value}}}")
@@ -1599,9 +1526,6 @@ pub(crate) fn handle_item_click(ui: &MainWindow, ctx: &Rc<UiContext>, id: &str) 
         }
         "dock.reset.thickness" => {
             write_group(ui, ctx, "dock", "{\"thicknessScale\":1}", true)
-        }
-        "topbar.reset.height" => {
-            write_group(ui, ctx, "topbar", "{\"heightDip\":36}", true)
         }
         "about.open.github" => open_url(ui, ctx, "https://github.com/gjy945/"),
         "about.open.releases" => {

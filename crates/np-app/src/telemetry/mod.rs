@@ -165,7 +165,7 @@ where
                         failures = 0;
                         if last_error.take().is_some() {
                             write_diagnostic_log_entry(
-                                &format!("TopBar provider {name} recovered"),
+                                &format!("Island telemetry provider {name} recovered"),
                                 DiagnosticLogLevel::Info,
                             );
                         }
@@ -177,7 +177,7 @@ where
                         let changed = last_error.as_deref() != Some(message.as_str());
                         if changed {
                             write_diagnostic_log_entry(
-                                &format!("TopBar provider {name} failed: {message}"),
+                                &format!("Island telemetry provider {name} failed: {message}"),
                                 DiagnosticLogLevel::Warning,
                             );
                             last_error = Some(message.clone());
@@ -192,7 +192,7 @@ where
                         let message = "provider panicked".to_owned();
                         if last_error.as_deref() != Some(message.as_str()) {
                             write_diagnostic_log_entry(
-                                &format!("TopBar provider {name} panicked"),
+                                &format!("Island telemetry provider {name} panicked"),
                                 DiagnosticLogLevel::Error,
                             );
                             last_error = Some(message.clone());
@@ -203,7 +203,7 @@ where
                 }
                 if !elapsed.is_zero() && elapsed > interval / 2 {
                     write_diagnostic_log_entry(
-                        &format!("TopBar provider {name} slow: {elapsed:?}"),
+                        &format!("Island telemetry provider {name} slow: {elapsed:?}"),
                         DiagnosticLogLevel::Warning,
                     );
                 }

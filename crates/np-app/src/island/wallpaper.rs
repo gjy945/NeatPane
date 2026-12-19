@@ -5,12 +5,12 @@
 use std::path::PathBuf;
 
 use windows::core::{Interface, HSTRING, PCWSTR};
-use windows::Win32::Graphics::Imaging::{
-    CLSID_WICImagingFactory, GUID_WICPixelFormat32bppBGRA, IWICBitmapDecoder,
-    IWICBitmapSource, IWICImagingFactory, WICBitmapDitherTypeNone,
-    WICBitmapInterpolationModeFant, WICBitmapPaletteTypeCustom, WICDecodeMetadataCacheOnDemand,
-};
 use windows::Win32::Foundation::GENERIC_READ;
+use windows::Win32::Graphics::Imaging::{
+    CLSID_WICImagingFactory, GUID_WICPixelFormat32bppBGRA, IWICBitmapDecoder, IWICBitmapSource,
+    IWICImagingFactory, WICBitmapDitherTypeNone, WICBitmapInterpolationModeFant,
+    WICBitmapPaletteTypeCustom, WICDecodeMetadataCacheOnDemand,
+};
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
 use windows::Win32::System::Registry::{
     RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ, REG_SZ,
@@ -35,8 +35,16 @@ fn registry_wallpaper_path() -> Option<PathBuf> {
     let sub_key = wide("Control Panel\\Desktop");
     let mut key = HKEY::default();
     // SAFETY: key name is NUL-terminated and `key` receives the handle.
-    if unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, PCWSTR(sub_key.as_ptr()), Some(0), KEY_READ, &mut key) }
-        .is_err()
+    if unsafe {
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            PCWSTR(sub_key.as_ptr()),
+            Some(0),
+            KEY_READ,
+            &mut key,
+        )
+    }
+    .is_err()
     {
         return None;
     }
@@ -61,7 +69,10 @@ fn registry_wallpaper_path() -> Option<PathBuf> {
         return None;
     }
     let units = ((size as usize) / 2).min(buffer.len());
-    let end = buffer[..units].iter().position(|&unit| unit == 0).unwrap_or(units);
+    let end = buffer[..units]
+        .iter()
+        .position(|&unit| unit == 0)
+        .unwrap_or(units);
     let path = String::from_utf16_lossy(&buffer[..end]);
     if path.trim().is_empty() {
         None
@@ -84,7 +95,10 @@ fn spi_wallpaper_path() -> Option<PathBuf> {
     if ok.is_err() {
         return None;
     }
-    let end = buffer.iter().position(|&unit| unit == 0).unwrap_or(buffer.len());
+    let end = buffer
+        .iter()
+        .position(|&unit| unit == 0)
+        .unwrap_or(buffer.len());
     let path = String::from_utf16_lossy(&buffer[..end]);
     if path.trim().is_empty() {
         None
@@ -200,7 +214,11 @@ pub fn top_strip_tone(bgra: &[u8], width: u32, height: u32) -> Option<WallpaperT
             let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
             let max_c = r.max(g).max(b);
             let min_c = r.min(g).min(b);
-            let sat = if max_c > 1e-6 { (max_c - min_c) / max_c } else { 0.0 };
+            let sat = if max_c > 1e-6 {
+                (max_c - min_c) / max_c
+            } else {
+                0.0
+            };
             sum_luma += luma;
             sum_luma_sq += luma * luma;
             sum_sat += sat;
@@ -260,11 +278,7 @@ fn decode_top_tone(path: &std::path::Path) -> Option<WallpaperTone> {
             .ok()?;
         let mut pixels = vec![0u8; (SAMPLE_WIDTH * SAMPLE_HEIGHT * 4) as usize];
         converter
-            .CopyPixels(
-                std::ptr::null(),
-                SAMPLE_WIDTH * 4,
-                &mut pixels,
-            )
+            .CopyPixels(std::ptr::null(), SAMPLE_WIDTH * 4, &mut pixels)
             .ok()?;
         top_strip_tone(&pixels, SAMPLE_WIDTH, SAMPLE_HEIGHT)
     }

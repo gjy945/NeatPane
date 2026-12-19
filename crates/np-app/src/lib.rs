@@ -79,7 +79,7 @@ pub mod taskbar_dynamic;
 pub mod taskbar_hook;
 pub mod taskbar_hook_protocol;
 pub mod telemetry;
-pub mod top_bar;
+pub mod island;
 pub mod types;
 pub mod ui_animation_scheduler;
 pub mod ui_animation_scheduler_rules;

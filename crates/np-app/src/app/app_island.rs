@@ -1,0 +1,2705 @@
+//! DesktopApp integration for the standalone floating Dynamic Island.
+//!
+//! Replaces the legacy replacement top bar. There is no AppBar registration,
+//! no taskbar lease, no launcher/search/overflow popup and no Windows taskbar
+//! takeover: the island is only a click-through, never-activating top-center
+//! tool window.
+
+use std::path::PathBuf;
+use std::time::{Instant, SystemTime};
+
+use windows::core::{Interface, PCWSTR};
+use windows::Win32::Foundation::{
+    GlobalFree, HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
+};
+use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
+use windows::Win32::Graphics::Direct2D::{
+    ID2D1RenderTarget, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_DRAW_TEXT_OPTIONS_CLIP,
+    D2D1_UNIT_MODE_PIXELS,
+};
+use windows::Win32::Graphics::DirectWrite::{
+    DWRITE_FONT_FEATURE, DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, DWRITE_PARAGRAPH_ALIGNMENT,
+    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT, DWRITE_TEXT_ALIGNMENT_CENTER,
+    DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TEXT_RANGE,
+    DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+};
+use windows::Win32::Graphics::Dxgi::Common::{
+    DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM,
+};
+use windows::Win32::Graphics::Gdi::{
+    BeginPaint, EndPaint, GetMonitorInfoW, InvalidateRect, MonitorFromWindow, ScreenToClient,
+    MONITORINFO, MONITOR_DEFAULTTONEAREST, PAINTSTRUCT,
+};
+use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
+use windows::Win32::Media::Audio::{eRender, IMMDeviceEnumerator, MMDeviceEnumerator};
+use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
+use windows::Win32::System::DataExchange::{
+    CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber, OpenClipboard,
+    SetClipboardData,
+};
+use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+use windows::Win32::System::Ole::CF_UNICODETEXT;
+use windows::Win32::System::Threading::GetCurrentProcessId;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_LBUTTON, VK_LWIN,
+    VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK, VK_S, VK_SHIFT, VK_VOLUME_MUTE,
+};
+use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetClassNameW, GetClientRect, GetCursorPos,
+    GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsWindow,
+    IsWindowVisible, IsZoomed, KillTimer, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+    GWLP_USERDATA, HTCLIENT, HTTRANSPARENT, HWND_NOTOPMOST, HWND_TOPMOST, MA_NOACTIVATE,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, WM_DESTROY,
+    WM_DPICHANGED, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
+    WM_NCCREATE, WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+};
+use windows_numerics::{Matrix3x2, Vector2};
+
+use crate::app::desktop_app::DesktopApp;
+use crate::constants::{ISLAND_REFRESH_MESSAGE, ISLAND_TIMER_ID, ISLAND_WINDOW_CLASS_NAME};
+use crate::island::geometry::{
+    dip_to_px, point_in_rect, query_target_monitor, rect_height, rect_width, MonitorRect,
+};
+use crate::island::model::{
+    event_actions, EventKind, IslandAction, IslandEvent, IslandPhase, IslandSprings, Priority,
+    COMPACT_HEIGHT_DIP, EXPANDED_HEIGHT_DIP, SPLIT_HEIGHT_DIP,
+};
+use crate::island::settings::IslandSettings;
+use crate::island::theme::resolve_theme;
+use crate::island::wallpaper::{light_theme_for_luminance, sample_top_wallpaper_tone};
+use crate::island::{color, notify_callback, IslandHost, IslandTextFormats};
+use crate::telemetry::hub::{TelemetryConfig, TelemetryHub};
+use crate::utils::{write_diagnostic_log_entry, DiagnosticLogLevel};
+
+const ISLAND_TOP_DIP: f32 = 6.0;
+const ISLAND_WINDOW_HEIGHT_DIP: f32 = 160.0;
+const ISLAND_STATUS_INTERVAL_MS: u32 = 200;
+const ISLAND_ANIM_INTERVAL_MS: u32 = 16;
+const ISLAND_LOW_POWER_INTERVAL_MS: u32 = 33;
+const ISLAND_SECONDARY_POLL_MS: u64 = 500;
+
+fn wide_z(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+fn window_valid(window: HWND) -> bool {
+    !window.0.is_null() && unsafe { IsWindow(Some(window)) }.as_bool()
+}
+
+fn rects_equal(a: &RECT, b: &RECT) -> bool {
+    a.left == b.left && a.top == b.top && a.right == b.right && a.bottom == b.bottom
+}
+
+fn window_class_name(hwnd: HWND) -> String {
+    let mut buffer = [0u16; 128];
+    // SAFETY: buffer is writable and sized.
+    let length = unsafe { GetClassNameW(hwnd, &mut buffer) };
+    if length <= 0 {
+        return String::new();
+    }
+    String::from_utf16_lossy(&buffer[..length as usize])
+}
+
+fn client_point_from_lparam(lparam: LPARAM) -> POINT {
+    let x = (lparam.0 & 0xFFFF) as i16 as i32;
+    let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
+    POINT { x, y }
+}
+
+fn screen_point_from_lparam(lparam: LPARAM) -> POINT {
+    client_point_from_lparam(lparam)
+}
+
+/// True when the foreground window is a fullscreen/exclusive app covering the
+/// island's monitor. Maximized windows are excluded: they respect the native
+/// taskbar and work area.
+fn foreground_fullscreen_covers(monitor: &RECT) -> bool {
+    // SAFETY: plain foreground query.
+    let foreground = unsafe { GetForegroundWindow() };
+    if foreground.0.is_null() || !unsafe { IsWindowVisible(foreground) }.as_bool() {
+        return false;
+    }
+    if unsafe { IsZoomed(foreground) }.as_bool() {
+        return false;
+    }
+    let mut pid = 0u32;
+    // SAFETY: pid output is writable.
+    unsafe { GetWindowThreadProcessId(foreground, Some(&mut pid)) };
+    // SAFETY: plain pid query.
+    if pid == 0 || pid == unsafe { GetCurrentProcessId() } {
+        return false;
+    }
+    let class = window_class_name(foreground);
+    if matches!(
+        class.as_str(),
+        "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
+    ) {
+        return false;
+    }
+    let mut rect = RECT::default();
+    // SAFETY: `rect` is writable.
+    if unsafe { GetWindowRect(foreground, &mut rect) }.is_err() {
+        return false;
+    }
+    let width = rect.right - rect.left;
+    let height = rect.bottom - rect.top;
+    if width <= 0 || height <= 0 {
+        return false;
+    }
+    let covers = rect.left <= monitor.left
+        && rect.top <= monitor.top
+        && rect.right >= monitor.right
+        && rect.bottom >= monitor.bottom;
+    if !covers {
+        return false;
+    }
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..MONITORINFO::default()
+    };
+    // SAFETY: monitor info is writable and correctly sized.
+    if !unsafe {
+        GetMonitorInfoW(
+            MonitorFromWindow(foreground, MONITOR_DEFAULTTONEAREST),
+            &mut info,
+        )
+    }
+    .as_bool()
+    {
+        return false;
+    }
+    let mon_w = info.rcMonitor.right - info.rcMonitor.left;
+    let mon_h = info.rcMonitor.bottom - info.rcMonitor.top;
+    width >= mon_w.saturating_sub(2) && height >= mon_h.saturating_sub(2)
+}
+
+fn telemetry_config_for_island(settings: &IslandSettings) -> TelemetryConfig {
+    TelemetryConfig {
+        media_enabled: settings.show_media,
+        media_interval_ms: 600,
+        ..TelemetryConfig {
+            cpu_enabled: false,
+            cpu_interval_ms: 10_000,
+            memory_enabled: false,
+            memory_interval_ms: 10_000,
+            gpu_enabled: false,
+            gpu_interval_ms: 10_000,
+            network_enabled: false,
+            network_interval_ms: 10_000,
+            volume_enabled: false,
+            volume_interval_ms: 10_000,
+            battery_enabled: false,
+            battery_interval_ms: 10_000,
+            ime_enabled: false,
+            ime_interval_ms: 10_000,
+            media_enabled: false,
+            media_interval_ms: 600,
+            clock_enabled: false,
+            clock_interval_ms: 10_000,
+            active_window_enabled: false,
+            active_window_interval_ms: 10_000,
+        }
+    }
+}
+
+/// Preview shown in the clipboard capsule, folding whitespace.
+fn clipboard_preview(text: &str, max_chars: usize) -> String {
+    let mut folded = String::new();
+    let mut last_space = false;
+    for character in text.trim().chars().take(max_chars + 2) {
+        let is_space = character.is_whitespace();
+        if is_space {
+            if !last_space && !folded.is_empty() {
+                folded.push(' ');
+            }
+        } else {
+            folded.push(character);
+        }
+        last_space = is_space;
+    }
+    let trimmed = folded.trim();
+    let count = trimmed.chars().count();
+    if count > max_chars {
+        let mut out: String = trimmed.chars().take(max_chars.saturating_sub(1)).collect();
+        out.push('…');
+        out
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn read_clipboard_text() -> Option<String> {
+    let mut pasted = String::new();
+    // SAFETY: plain Win32 clipboard calls; the handle is locked while reading.
+    unsafe {
+        if OpenClipboard(None).is_err() {
+            return None;
+        }
+        if let Ok(data) = GetClipboardData(CF_UNICODETEXT.0 as u32) {
+            let memory = HGLOBAL(data.0);
+            let source = GlobalLock(memory).cast::<u16>();
+            if !source.is_null() {
+                let mut length = 0usize;
+                while *source.add(length) != 0 && length < 65_536 {
+                    length += 1;
+                }
+                let slice = std::slice::from_raw_parts(source, length);
+                for character in char::decode_utf16(slice.iter().copied()).flatten() {
+                    match character {
+                        '\r' => {}
+                        '\n' | '\t' => pasted.push(' '),
+                        other => pasted.push(other),
+                    }
+                }
+                let _ = GlobalUnlock(memory);
+            }
+        }
+        let _ = CloseClipboard();
+    }
+    Some(pasted)
+}
+
+fn write_clipboard_text(text: &str) -> bool {
+    let mut utf16: Vec<u16> = text.encode_utf16().collect();
+    utf16.push(0);
+    let bytes = utf16.len() * std::mem::size_of::<u16>();
+    // SAFETY: plain Win32 clipboard calls; allocations are released on failure.
+    unsafe {
+        if OpenClipboard(None).is_err() {
+            return false;
+        }
+        let _ = EmptyClipboard();
+        let mut copied = false;
+        if let Ok(memory) = GlobalAlloc(GMEM_MOVEABLE, bytes) {
+            let destination = GlobalLock(memory);
+            if destination.is_null() {
+                let _ = GlobalFree(Some(memory));
+            } else {
+                std::ptr::copy_nonoverlapping(
+                    utf16.as_ptr().cast::<u8>(),
+                    destination.cast::<u8>(),
+                    bytes,
+                );
+                let _ = GlobalUnlock(memory);
+                if SetClipboardData(CF_UNICODETEXT.0 as u32, Some(HANDLE(memory.0))).is_ok() {
+                    copied = true;
+                } else {
+                    let _ = GlobalFree(Some(memory));
+                }
+            }
+        }
+        let _ = CloseClipboard();
+        copied
+    }
+}
+
+fn screenshot_dir() -> Option<PathBuf> {
+    let profile = std::env::var_os("USERPROFILE")?;
+    let dir = PathBuf::from(profile).join("Pictures").join("Screenshots");
+    dir.is_dir().then_some(dir)
+}
+
+fn latest_screenshot(dir: &PathBuf) -> Option<(SystemTime, String)> {
+    let entries = std::fs::read_dir(dir).ok()?;
+    let mut latest: Option<(SystemTime, String)> = None;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let extension = path
+            .extension()
+            .and_then(|value| value.to_str())
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_default();
+        if !matches!(extension.as_str(), "png" | "jpg" | "jpeg" | "bmp") {
+            continue;
+        }
+        let Some(modified) = entry.metadata().ok().and_then(|meta| meta.modified().ok()) else {
+            continue;
+        };
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if latest
+            .as_ref()
+            .is_none_or(|(best_time, _)| modified > *best_time)
+        {
+            latest = Some((modified, name));
+        }
+    }
+    latest
+}
+
+fn open_in_explorer(path: &str) {
+    let operation = wide_z("open");
+    let file = wide_z(path);
+    // SAFETY: strings are NUL-terminated and live for the call.
+    unsafe {
+        ShellExecuteW(
+            None,
+            PCWSTR(operation.as_ptr()),
+            PCWSTR(file.as_ptr()),
+            PCWSTR::null(),
+            PCWSTR::null(),
+            SW_SHOW,
+        );
+    }
+}
+
+/// Optimistic play/pause toggle with direct Core Audio fallback for the
+/// volume mute key toast not requiring any UI.
+fn mute_default_endpoint() -> bool {
+    // SAFETY: COM activation on the UI thread; failures are non-fatal.
+    unsafe {
+        let Ok(enumerator): Result<IMMDeviceEnumerator, _> =
+            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
+        else {
+            return false;
+        };
+        let Ok(device) =
+            enumerator.GetDefaultAudioEndpoint(eRender, windows::Win32::Media::Audio::eConsole)
+        else {
+            return false;
+        };
+        let Ok(endpoint): Result<IAudioEndpointVolume, _> = device.Activate(CLSCTX_ALL, None)
+        else {
+            return false;
+        };
+        let muted = endpoint
+            .GetMute()
+            .map(|value| value.as_bool())
+            .unwrap_or(false);
+        endpoint.SetMute(!muted, std::ptr::null()).is_ok()
+    }
+}
+
+fn media_control(action: IslandAction) {
+    use windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager as Manager;
+    use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
+    // SAFETY: idempotent WinRT initialization; RPC_E_CHANGED_MODE is benign.
+    unsafe {
+        let _ = RoInitialize(RO_INIT_MULTITHREADED);
+    }
+    let Ok(manager) = Manager::RequestAsync().and_then(|op| {
+        op.join()
+            .map_err(|_| windows::core::Error::from(windows::Win32::Foundation::E_FAIL))
+    }) else {
+        return;
+    };
+    let Ok(session) = manager.GetCurrentSession() else {
+        return;
+    };
+    let result = match action {
+        IslandAction::TogglePlayPause => session.TryTogglePlayPauseAsync().and_then(|op| {
+            op.join()
+                .map_err(|_| windows::core::Error::from(windows::Win32::Foundation::E_FAIL))
+        }),
+        IslandAction::NextTrack => session.TrySkipNextAsync().and_then(|op| {
+            op.join()
+                .map_err(|_| windows::core::Error::from(windows::Win32::Foundation::E_FAIL))
+        }),
+        _ => return,
+    };
+    let _ = result;
+}
+
+/// Host window rectangle (physical pixels) centered on the monitor work area.
+/// Top is 2 DIP below the work-area top; the island draws at `ISLAND_TOP_DIP`
+/// inside the client so it floats 8 DIP below the work-area edge.
+fn island_window_rect(monitor: &MonitorRect, max_width_dip: f32) -> RECT {
+    let scale = monitor.dpi.max(96) as f32 / 96.0;
+    let work_w = rect_width(&monitor.work).max(1);
+    let work_h = rect_height(&monitor.work).max(1);
+    let width_dip = (max_width_dip + 48.0).clamp(240.0, 440.0);
+    let width = ((width_dip * scale).round() as i32).min(work_w).max(1);
+    let height = ((ISLAND_WINDOW_HEIGHT_DIP * scale).round() as i32)
+        .min(work_h)
+        .max(1);
+    let gap = (2.0 * scale).round() as i32;
+    let left = monitor.work.left + (work_w - width) / 2;
+    RECT {
+        left,
+        top: monitor.work.top + gap,
+        right: left + width,
+        bottom: monitor.work.top + gap + height,
+    }
+}
+
+/// Current island main/second capsule rectangles in client physical pixels,
+/// derived purely from the animated spring values. Width/height/radius/padding
+/// all interpolate physically; the host HWND itself never resizes per frame.
+pub fn client_island_rects(
+    surface_width: u32,
+    surface_height: u32,
+    dpi: u32,
+    springs: &IslandSprings,
+    top_dip: f32,
+) -> (RECT, RECT) {
+    let scale = dpi.max(96) as f32 / 96.0;
+    let main_w = (springs.main_width.value.max(0.0) * scale).max(0.0);
+    let second_w = (springs.second_width.value.max(0.0) * scale).max(0.0);
+    let gap = if second_w > 0.5 {
+        (springs.gap.value.max(0.0) * scale).max(0.0)
+    } else {
+        0.0
+    };
+    let total_w = main_w + if second_w > 0.5 { gap + second_w } else { 0.0 };
+    let left = (surface_width as f32 - total_w) * 0.5;
+    let top = top_dip * scale;
+    let height = (springs.height.value.max(0.5) * scale).max(1.0);
+    let main = RECT {
+        left: left.round() as i32,
+        top: top.round() as i32,
+        right: (left + main_w).round() as i32,
+        bottom: (top + height).round() as i32,
+    };
+    let second = if second_w > 0.5 {
+        let second_left = left + main_w + gap;
+        RECT {
+            left: second_left.round() as i32,
+            top: top.round() as i32,
+            right: (second_left + second_w).round() as i32,
+            bottom: (top + height).round() as i32,
+        }
+    } else {
+        RECT::default()
+    };
+    let _ = surface_height;
+    (main, second)
+}
+
+/// Action button rectangles inside the expanded card (client physical px).
+pub fn expanded_action_rects(main: RECT, count: usize, dpi: u32) -> Vec<RECT> {
+    if count == 0 {
+        return Vec::new();
+    }
+    let scale = dpi.max(96) as f32 / 96.0;
+    let pad_x = 16.0 * scale;
+    let pad_bottom = 12.0 * scale;
+    let gap = 8.0 * scale;
+    let height = 26.0 * scale;
+    let usable = (main.right - main.left) as f32 - pad_x * 2.0;
+    let width = ((usable - gap * (count.saturating_sub(1)) as f32) / count as f32).max(1.0);
+    let top = main.bottom as f32 - pad_bottom - height;
+    let mut rects = Vec::with_capacity(count);
+    for index in 0..count {
+        let left = main.left as f32 + pad_x + index as f32 * (width + gap);
+        rects.push(RECT {
+            left: left.round() as i32,
+            top: top.round() as i32,
+            right: (left + width).round() as i32,
+            bottom: (top + height).round() as i32,
+        });
+    }
+    rects
+}
+
+/// Local hit-test: active content only, never the transparent host padding.
+pub fn point_hits_island(point: POINT, main: RECT, second: RECT, active: bool) -> bool {
+    active && (point_in_rect(&main, point) || point_in_rect(&second, point))
+}
+
+fn estimate_text_width_dip(text: &str, size_dip: f32) -> f32 {
+    let mut width = 0.0;
+    for character in text.chars().take(64) {
+        let wide = character as u32 >= 0x2E80;
+        width += if wide { size_dip } else { size_dip * 0.56 };
+    }
+    width
+}
+
+impl DesktopApp {
+    // ── Lifecycle ──────────────────────────────────────────────────────────
+
+    pub(crate) fn island_init(&mut self) {
+        crate::island::restore_legacy_taskbar_lease_once();
+        self.island = IslandHost::default();
+        let mut settings = IslandSettings::load();
+        settings.normalize();
+        self.island.settings = settings;
+        if self.island.settings.enabled {
+            self.island_start();
+        }
+        let settings = self.island.settings.clone();
+        write_diagnostic_log_entry(
+            &format!(
+                "Island initialized enabled={} monitor={} theme={} hwnd={:?}",
+                settings.enabled, settings.monitor, settings.theme, self.island.hwnd
+            ),
+            DiagnosticLogLevel::Info,
+        );
+    }
+
+    pub(crate) fn island_toggle(&mut self) {
+        if self.island.settings.enabled || window_valid(self.island.hwnd) {
+            self.island.settings.enabled = false;
+            self.island.settings.save();
+            self.island_shutdown();
+            write_diagnostic_log_entry("Island toggled OFF", DiagnosticLogLevel::Info);
+        } else {
+            self.island.settings.enabled = true;
+            self.island.settings.normalize();
+            self.island.settings.save();
+            self.island_start();
+            write_diagnostic_log_entry("Island toggled ON", DiagnosticLogLevel::Info);
+        }
+        self.invalidate_desktop_menu_state();
+    }
+
+    fn invalidate_desktop_menu_state(&self) {
+        if !self.hwnd.0.is_null() {
+            // SAFETY: plain invalidation; harmless when not visible.
+            unsafe {
+                let _ = InvalidateRect(Some(self.hwnd), None, false);
+            }
+        }
+    }
+
+    pub(crate) fn island_reload_settings(&mut self) {
+        let mut next = IslandSettings::load();
+        next.normalize();
+        let previous = self.island.settings.clone();
+        let running = window_valid(self.island.hwnd);
+        if !next.enabled {
+            self.island.settings = next;
+            self.island.settings.save();
+            if running {
+                self.island_shutdown();
+            }
+            return;
+        }
+        if !running {
+            self.island.settings = next;
+            self.island.settings.save();
+            self.island_start();
+            return;
+        }
+        let theme_changed = next.theme != previous.theme || next.low_power != previous.low_power;
+        let telemetry_changed = next.show_media != previous.show_media;
+        let monitor_changed = next.monitor != previous.monitor;
+        let width_changed = next.max_width_dip != previous.max_width_dip;
+        let hover_changed = next.hover_expand != previous.hover_expand;
+        self.island.settings = next;
+        if telemetry_changed {
+            self.island_restart_telemetry();
+        }
+        if theme_changed {
+            let _ = self.island_refresh_theme(true);
+        }
+        if monitor_changed || width_changed {
+            let _ = self.island_reposition();
+        }
+        if hover_changed && !self.island.settings.hover_expand {
+            self.island.model.collapse();
+        }
+        self.island.last_signature.clear();
+        self.island.last_render_ms = 0;
+        self.island_invalidate();
+        write_diagnostic_log_entry("Island settings reloaded", DiagnosticLogLevel::Info);
+    }
+
+    fn island_timer_target(&self) -> HWND {
+        if !self.control_hwnd.0.is_null() {
+            self.control_hwnd
+        } else {
+            self.island.hwnd
+        }
+    }
+
+    fn island_restart_telemetry(&mut self) {
+        if let Some(mut hub) = self.island.hub.take() {
+            hub.stop_all();
+        }
+        if !self.island.settings.show_media {
+            return;
+        }
+        let target = self.island_timer_target();
+        let on_dirty = notify_callback(target, ISLAND_REFRESH_MESSAGE);
+        let config = telemetry_config_for_island(&self.island.settings);
+        self.island.hub = Some(TelemetryHub::start(config, on_dirty));
+    }
+
+    pub(crate) fn island_start(&mut self) {
+        if window_valid(self.island.hwnd) {
+            return;
+        }
+        self.island.settings.normalize();
+        let class = wide_z(ISLAND_WINDOW_CLASS_NAME);
+        let title = wide_z("NeatPane Dynamic Island");
+        let ex_style =
+            WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST;
+        // SAFETY: creates the never-activating island host owned by this app.
+        let created = unsafe {
+            CreateWindowExW(
+                ex_style,
+                PCWSTR(class.as_ptr()),
+                PCWSTR(title.as_ptr()),
+                WS_POPUP,
+                0,
+                0,
+                10,
+                10,
+                None,
+                None,
+                Some(self.instance),
+                Some(self as *mut Self as *const core::ffi::c_void),
+            )
+        };
+        let Ok(hwnd) = created else {
+            write_diagnostic_log_entry("Island CreateWindowExW failed", DiagnosticLogLevel::Error);
+            self.island.settings.enabled = false;
+            self.island.settings.save();
+            return;
+        };
+        self.island.hwnd = hwnd;
+        self.island.backdrop =
+            crate::app::desktop_backdrop_compositor::DesktopBackdropCompositor::new();
+        let backdrop_ready = self.island.backdrop.initialize_popup(hwnd, true, true);
+        self.island.backdrop_available = backdrop_ready;
+        if !backdrop_ready {
+            write_diagnostic_log_entry(
+                &format!(
+                    "Island native backdrop unavailable: {}",
+                    self.island.backdrop.last_error()
+                ),
+                DiagnosticLogLevel::Warning,
+            );
+        }
+        self.island.model = crate::island::model::IslandModel::default();
+        self.island.model.max_width_dip = self.island.settings.max_width_dip as f32;
+        let _ = self.island_refresh_theme(true);
+        let _ = self.island_reposition();
+        let _ = self.island_ensure_formats();
+        // SAFETY: baseline clipboard sequence prevents a startup toast for old content.
+        self.island.last_clipboard_seq = unsafe { GetClipboardSequenceNumber() };
+        self.island.last_clipboard_text.clear();
+        self.island.screenshot_dir = screenshot_dir();
+        self.island.last_screenshot_mtime = self
+            .island
+            .screenshot_dir
+            .as_ref()
+            .and_then(latest_screenshot)
+            .map(|(time, _)| time);
+        self.island.last_foreground_hwnd = unsafe { GetForegroundWindow() };
+        self.island_restart_telemetry();
+        // SAFETY: plain timer registration on the stable control window.
+        unsafe {
+            let target = self.island_timer_target();
+            SetTimer(
+                Some(target),
+                ISLAND_TIMER_ID,
+                ISLAND_STATUS_INTERVAL_MS,
+                None,
+            );
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        }
+        self.island.timer_interval_ms = ISLAND_STATUS_INTERVAL_MS;
+        self.island.visible = true;
+        self.island.fullscreen_hidden = false;
+        self.island_invalidate();
+        let _ = self.render_island_frame();
+        write_diagnostic_log_entry(
+            &format!(
+                "Island started hwnd={hwnd:?} dpi={} rect={:?}",
+                self.island.dpi, self.island.window_rect
+            ),
+            DiagnosticLogLevel::Info,
+        );
+    }
+
+    pub(crate) fn island_shutdown(&mut self) {
+        let timer_owner = self.island_timer_target();
+        if !timer_owner.0.is_null() {
+            // SAFETY: kills the island timer if it was set.
+            unsafe {
+                let _ = KillTimer(Some(timer_owner), ISLAND_TIMER_ID);
+            }
+        }
+        if !self.island.hwnd.0.is_null() {
+            // SAFETY: kills any timer registered on the island window itself.
+            unsafe {
+                let _ = KillTimer(Some(self.island.hwnd), ISLAND_TIMER_ID);
+            }
+        }
+        if let Some(mut hub) = self.island.hub.take() {
+            hub.stop_all();
+        }
+        self.island.backdrop.reset();
+        self.island.backdrop_available = false;
+        self.island.surface = None;
+        self.island.visual = None;
+        self.island.target = None;
+        self.island.surface_width = 0;
+        self.island.surface_height = 0;
+        let hwnd = self.island.hwnd;
+        self.island.hwnd = HWND::default();
+        if window_valid(hwnd) {
+            // SAFETY: destroys the island host owned by this app.
+            unsafe {
+                let _ = DestroyWindow(hwnd);
+            }
+        }
+        self.island.visible = false;
+        self.island.fullscreen_hidden = false;
+        self.island.hovered = false;
+        self.island.model = crate::island::model::IslandModel::default();
+        self.island.timer_interval_ms = 0;
+    }
+
+    // ── Geometry / theme / surface ────────────────────────────────────────
+
+    fn island_allowed_width_dip(&self, monitor: &MonitorRect) -> f32 {
+        let scale = monitor.dpi.max(96) as f32 / 96.0;
+        let work_width_dip = rect_width(&monitor.work) as f32 / scale;
+        (work_width_dip - crate::island::model::SAFE_MARGIN_DIP * 2.0)
+            .min(self.island.settings.max_width_dip as f32)
+            .max(160.0)
+    }
+
+    fn island_reposition(&mut self) -> bool {
+        let hwnd = self.island.hwnd;
+        if !window_valid(hwnd) {
+            return false;
+        }
+        let Some(monitor) = query_target_monitor(&self.island.settings.monitor, hwnd) else {
+            return false;
+        };
+        let max_width = self.island_allowed_width_dip(&monitor);
+        let rect = island_window_rect(&monitor, max_width);
+        let old_rect = self.island.window_rect;
+        let old_dpi = self.island.dpi;
+        let old_monitor = self.island.monitor;
+        self.island.monitor = Some(monitor);
+        self.island.dpi = monitor.dpi;
+        self.island.window_rect = rect;
+        self.island.model.max_width_dip = max_width;
+        let rect_changed = !rects_equal(&old_rect, &rect)
+            || old_dpi != monitor.dpi
+            || old_monitor != Some(monitor);
+        if rect_changed || self.island.surface_width == 0 {
+            let insert_after = if self.island.fullscreen_hidden {
+                HWND_NOTOPMOST
+            } else {
+                HWND_TOPMOST
+            };
+            // SAFETY: plain placement; never activates the island window.
+            unsafe {
+                let _ = SetWindowPos(
+                    hwnd,
+                    Some(insert_after),
+                    rect.left,
+                    rect.top,
+                    rect_width(&rect),
+                    rect_height(&rect),
+                    SWP_NOACTIVATE,
+                );
+            }
+            if self.island.backdrop.is_available() {
+                self.island
+                    .backdrop
+                    .set_popup_topmost(!self.island.fullscreen_hidden);
+                self.island.backdrop.reattach(hwnd);
+            }
+            // SAFETY: plain DPI query on the live island window.
+            let window_dpi = unsafe { GetDpiForWindow(hwnd) };
+            if window_dpi != 0 && window_dpi != self.island.dpi {
+                self.island.dpi = window_dpi;
+            }
+            self.island.surface = None;
+            self.island.surface_width = 0;
+            self.island.surface_height = 0;
+            self.island.formats = None;
+            self.island.formats_dpi = 0;
+        }
+        rect_changed
+    }
+
+    fn island_refresh_theme(&mut self, force_probe: bool) -> bool {
+        let stale = self
+            .island
+            .last_wallpaper_probe
+            .map(|probe| probe.elapsed().as_secs() >= 20)
+            .unwrap_or(true);
+        if force_probe || stale {
+            self.island.last_wallpaper_probe = Some(Instant::now());
+            let tone = sample_top_wallpaper_tone();
+            self.island.wallpaper_busy = tone.map(|tone| tone.busyness()).unwrap_or(0.0);
+            self.island.wallpaper_light = tone
+                .map(|tone| light_theme_for_luminance(tone.luminance))
+                .or(self.island.wallpaper_light);
+        }
+        let follow_light = self.is_light_content_theme();
+        let system_light = crate::app::app_context_commands::is_windows_app_light_theme_enabled();
+        let tokens = resolve_theme(
+            &self.island.settings.theme,
+            follow_light,
+            system_light,
+            self.island.wallpaper_light,
+        );
+        if tokens != self.island.tokens {
+            self.island.tokens = tokens;
+            self.island.last_signature.clear();
+            let hwnd = self.island.hwnd;
+            if window_valid(hwnd) {
+                crate::island::backdrop::apply_material_attributes(hwnd, tokens.light);
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    fn island_ensure_formats(&mut self) -> bool {
+        let dpi = self.island.dpi.max(96);
+        if self.island.formats.is_none() || self.island.formats_dpi != dpi {
+            self.island.formats = self
+                .dwrite_factory
+                .as_ref()
+                .and_then(|factory| IslandTextFormats::create(factory, dpi));
+            self.island.formats_dpi = dpi;
+            return true;
+        }
+        false
+    }
+
+    pub(crate) fn island_invalidate(&self) {
+        let hwnd = self.island.hwnd;
+        if self.island.visible && !self.island.fullscreen_hidden && window_valid(hwnd) {
+            // SAFETY: plain invalidation of the island host.
+            unsafe {
+                let _ = InvalidateRect(Some(hwnd), None, false);
+            }
+        }
+    }
+
+    fn island_ensure_surface(&mut self) -> bool {
+        let hwnd = self.island.hwnd;
+        if !window_valid(hwnd) {
+            return false;
+        }
+        let mut client = RECT::default();
+        // SAFETY: `client` is writable.
+        if unsafe { GetClientRect(hwnd, &mut client) }.is_err() {
+            return false;
+        }
+        let width = (client.right - client.left).max(1) as u32;
+        let height = (client.bottom - client.top).max(1) as u32;
+        if self.island.surface.is_some()
+            && self.island.surface_width == width
+            && self.island.surface_height == height
+        {
+            return true;
+        }
+        let Some(device) = self.dcomp_device.clone() else {
+            return false;
+        };
+        if self.island.target.is_none() {
+            // SAFETY: creates the composition target for the island host.
+            let Ok(target) = (unsafe { device.CreateTargetForHwnd(hwnd, false) }) else {
+                return false;
+            };
+            // SAFETY: creates a root visual.
+            let Ok(visual) = (unsafe { device.CreateVisual() }) else {
+                return false;
+            };
+            // SAFETY: sets the root visual on the live target.
+            if unsafe { target.SetRoot(&visual) }.is_err() {
+                return false;
+            }
+            self.island.target = Some(target);
+            self.island.visual = Some(visual);
+        }
+        // SAFETY: creates the premultiplied composition surface.
+        let surface = unsafe {
+            device.CreateSurface(
+                width,
+                height,
+                DXGI_FORMAT_B8G8R8A8_UNORM,
+                DXGI_ALPHA_MODE_PREMULTIPLIED,
+            )
+        };
+        let Ok(surface) = surface else {
+            return false;
+        };
+        let Some(visual) = self.island.visual.as_ref() else {
+            return false;
+        };
+        // SAFETY: binds the surface to the island visual.
+        if unsafe { visual.SetContent(&surface) }.is_err() {
+            return false;
+        }
+        self.island.surface = Some(surface);
+        self.island.surface_width = width;
+        self.island.surface_height = height;
+        // SAFETY: commits the live composition device.
+        if let Err(error) = unsafe { self.commit_composition_frame() } {
+            write_diagnostic_log_entry(
+                &format!("Island commit failed: {error}"),
+                DiagnosticLogLevel::Warning,
+            );
+            return false;
+        }
+        true
+    }
+
+    fn island_content_rects(&self) -> (RECT, RECT) {
+        client_island_rects(
+            self.island.surface_width,
+            self.island.surface_height,
+            self.island.dpi.max(96),
+            &self.island.model.springs,
+            ISLAND_TOP_DIP,
+        )
+    }
+
+    fn island_hit_test_client(&self, point: POINT) -> bool {
+        if !self.island.visible
+            || self.island.fullscreen_hidden
+            || self.island.model.current.is_none()
+        {
+            return false;
+        }
+        let (main, second) = self.island_content_rects();
+        point_hits_island(point, main, second, true)
+    }
+
+    // ── Rendering ─────────────────────────────────────────────────────────
+
+    fn render_island_frame(&mut self) -> bool {
+        if self.island.formats.is_none() {
+            let _ = self.island_ensure_formats();
+        }
+        let Some(_) = self.island.formats.as_ref() else {
+            return false;
+        };
+        if !self.island_ensure_surface() {
+            if !self.island.render_error_logged {
+                self.island.render_error_logged = true;
+                write_diagnostic_log_entry(
+                    "Island surface unavailable",
+                    DiagnosticLogLevel::Warning,
+                );
+            }
+            return false;
+        }
+        let Some(surface) = self.island.surface.clone() else {
+            return false;
+        };
+        self.island.render_error_logged = false;
+        let (main, second) = self.island_content_rects();
+        let dpi = self.island.dpi.max(96);
+        let scale = dpi as f32 / 96.0;
+        let radius = (self.island.model.springs.radius.value.max(0.0) * scale).max(0.0);
+
+        if self.island.backdrop.is_available() {
+            if self.island.settings.low_power {
+                // Low-power fallback: no composition blur, opaque-ish tokens.
+                self.island.backdrop.set_visible(false);
+            } else if !self.island.fullscreen_hidden {
+                let blur = (self.island.tokens.blur_radius * scale).clamp(8.0, 48.0);
+                let draw_panel = !self.island_alpha_hidden() && rect_width(&main) > 1;
+                let second_w = rect_width(&second);
+                let backdrop = &mut self.island.backdrop;
+                backdrop.set_visible(true);
+                backdrop.begin_frame(true);
+                if draw_panel {
+                    backdrop.add_panel(main, radius, blur);
+                    if second_w > 1 {
+                        backdrop.add_panel(second, radius, blur);
+                    }
+                }
+                backdrop.end_frame(true);
+            }
+        }
+
+        let mut update_offset = POINT::default();
+        // SAFETY: draws into the live composition surface.
+        let context: windows::Win32::Graphics::Direct2D::ID2D1DeviceContext =
+            match unsafe { surface.BeginDraw(None, &mut update_offset) } {
+                Ok(context) => context,
+                Err(error) => {
+                    write_diagnostic_log_entry(
+                        &format!("Island BeginDraw failed: {error}"),
+                        DiagnosticLogLevel::Warning,
+                    );
+                    return false;
+                }
+            };
+        let now_ms = IslandHost::now_ms();
+        let result = (|| -> windows::core::Result<()> {
+            // SAFETY: configuring the draw context for physical pixels.
+            unsafe {
+                context.SetDpi(96.0, 96.0);
+                context.SetUnitMode(D2D1_UNIT_MODE_PIXELS);
+                context.SetTransform(&Matrix3x2::translation(
+                    update_offset.x as f32,
+                    update_offset.y as f32,
+                ));
+                context.SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                context.Clear(Some(&D2D1_COLOR_F {
+                    r: 0.0,
+                    g: 0.0,
+                    b: 0.0,
+                    a: 0.0,
+                }));
+            }
+            let target: ID2D1RenderTarget = context.cast()?;
+            self.draw_island_content(&target, main, second, dpi, now_ms);
+            // SAFETY: restores identity before ending the draw.
+            unsafe {
+                context.SetTransform(&Matrix3x2::identity());
+            }
+            Ok(())
+        })();
+        if let Err(error) = result {
+            write_diagnostic_log_entry(
+                &format!("Island render failed: {error}"),
+                DiagnosticLogLevel::Warning,
+            );
+            // SAFETY: always balance BeginDraw.
+            let _ = unsafe { surface.EndDraw() };
+            return false;
+        }
+        // SAFETY: ends the composition draw.
+        if let Err(error) = unsafe { surface.EndDraw() } {
+            write_diagnostic_log_entry(
+                &format!("Island EndDraw failed: {error}"),
+                DiagnosticLogLevel::Warning,
+            );
+            return false;
+        }
+        // SAFETY: commits the composition frame.
+        if let Err(error) = unsafe { self.commit_composition_frame() } {
+            write_diagnostic_log_entry(
+                &format!("Island commit failed: {error}"),
+                DiagnosticLogLevel::Warning,
+            );
+            return false;
+        }
+        self.island.last_render_ms = now_ms;
+        true
+    }
+
+    fn island_is_low_power_blur_disabled(&self) -> bool {
+        self.island.settings.low_power || !self.island.backdrop_available
+    }
+
+    fn island_alpha_hidden(&self) -> bool {
+        self.island.model.current.is_none()
+            && self.island.model.springs.main_width.is_settled()
+            && self.island.model.springs.alpha.value <= 0.5
+            && !self.island.model.echo_active(IslandHost::now_ms())
+    }
+
+    fn draw_island_content(
+        &self,
+        target: &ID2D1RenderTarget,
+        main: RECT,
+        second: RECT,
+        dpi: u32,
+        now_ms: u64,
+    ) {
+        let Some(formats) = self.island.formats.as_ref() else {
+            return;
+        };
+        let tokens = self.island.tokens;
+        let scale = dpi.max(96) as f32 / 96.0;
+        let springs = &self.island.model.springs;
+        let alpha = springs.alpha.value.clamp(0.0, 1.0);
+        let content_alpha = springs.content_alpha.value.clamp(0.0, 1.0) * alpha;
+        let glow = springs.glow.value.clamp(0.0, 1.0);
+        let radius = (springs.radius.value.max(0.0) * scale).max(0.0);
+        let transparent = D2D1_COLOR_F {
+            r: 0.0,
+            g: 0.0,
+            b: 0.0,
+            a: 0.0,
+        };
+        if alpha <= 0.001 || rect_width(&main) <= 0 {
+            return;
+        }
+        let blur_active = !self.island_is_low_power_blur_disabled();
+        let busy = self.island.wallpaper_busy.clamp(0.0, 1.0);
+
+        // Low-saturation soft shadow; grows slightly with expansion.
+        let height_ratio = ((springs.height.value - COMPACT_HEIGHT_DIP)
+            / (EXPANDED_HEIGHT_DIP - COMPACT_HEIGHT_DIP))
+            .clamp(0.0, 1.0);
+        let shadow_alpha = (0.35 + 0.45 * height_ratio) * alpha;
+        for (step, spread) in [(0, 2.0_f32), (1, 4.5_f32)] {
+            let offset_y = (1.5 + step as f32 * 1.0 + 1.5 * height_ratio) * scale;
+            let shadow_rect = RECT {
+                left: main.left - (spread * scale).round() as i32,
+                top: main.top - ((spread * 0.4) * scale).round() as i32 + offset_y.round() as i32,
+                right: main.right + (spread * scale).round() as i32,
+                bottom: main.bottom
+                    + (spread * 0.8 * scale).round() as i32
+                    + offset_y.round() as i32,
+            };
+            let mut shadow = tokens.popup_shadow_rgba;
+            shadow[3] = (shadow[3] * 0.55 * shadow_alpha) / (1.0 + step as f32);
+            self.draw_d2d_rounded_rectangle_stroke_impl(
+                target,
+                shadow_rect,
+                radius + spread * scale * 0.5,
+                color(shadow, 1.0),
+                transparent,
+                0.0,
+            );
+        }
+
+        // Frosted surface: blurred backdrop tint, or opaque-ish fallback when
+        // blur is unavailable / low-power mode is on.
+        let mut surface = if blur_active {
+            tokens.island_surface_rgba
+        } else {
+            tokens.fallback_surface_rgba
+        };
+        if blur_active && busy > 0.01 {
+            surface[3] = (surface[3] + 0.14 * busy).min(0.82);
+        }
+        let surface_color = color(surface, alpha);
+        self.draw_d2d_rounded_rectangle_stroke_impl(
+            target,
+            main,
+            radius,
+            surface_color,
+            transparent,
+            0.0,
+        );
+        if rect_width(&second) > 1 {
+            let mut second_surface = if blur_active {
+                tokens.capsule_rgba
+            } else {
+                tokens.fallback_surface_rgba
+            };
+            second_surface[3] = (second_surface[3] + surface[3] * 0.35).min(0.90);
+            self.draw_d2d_rounded_rectangle_stroke_impl(
+                target,
+                second,
+                radius,
+                color(second_surface, alpha),
+                transparent,
+                0.0,
+            );
+        }
+
+        // 1 px moonlit edge highlight + hairline border, fading in with glow.
+        let (highlight, border) = if tokens.light {
+            (
+                [1.0, 1.0, 1.0, 0.70],
+                [15.0 / 255.0, 23.0 / 255.0, 42.0 / 255.0, 0.11],
+            )
+        } else {
+            ([0.80, 0.90, 1.0, 0.24], [1.0, 1.0, 1.0, 0.14])
+        };
+        let edge_highlight = color(highlight, alpha * (0.50 + 0.50 * glow));
+        let border_color = color(border, alpha);
+        self.draw_d2d_rounded_rectangle_stroke_impl(
+            target,
+            main,
+            radius,
+            transparent,
+            edge_highlight,
+            1.0,
+        );
+        self.draw_d2d_rounded_rectangle_stroke_impl(
+            target,
+            main,
+            radius,
+            transparent,
+            border_color,
+            1.0,
+        );
+        if rect_width(&second) > 1 {
+            self.draw_d2d_rounded_rectangle_stroke_impl(
+                target,
+                second,
+                radius,
+                transparent,
+                edge_highlight,
+                1.0,
+            );
+            self.draw_d2d_rounded_rectangle_stroke_impl(
+                target,
+                second,
+                radius,
+                transparent,
+                border_color,
+                1.0,
+            );
+        }
+
+        // Brief edge echo highlight on trigger.
+        let echo = if self.island.settings.edge_echo && !self.island.settings.low_power {
+            self.island.model.echo_intensity(now_ms)
+        } else {
+            0.0
+        };
+        if echo > 0.01 {
+            let expand = (1.5 + 2.0 * echo) * scale;
+            let echo_rect = RECT {
+                left: main.left - expand.round() as i32,
+                top: main.top - expand.round() as i32,
+                right: main.right + expand.round() as i32,
+                bottom: main.bottom + expand.round() as i32,
+            };
+            let echo_color = color([0.72, 0.85, 1.0, 0.72], echo * alpha);
+            self.draw_d2d_rounded_rectangle_stroke_impl(
+                target,
+                echo_rect,
+                radius + expand,
+                transparent,
+                echo_color,
+                1.4,
+            );
+            if rect_width(&second) > 1 {
+                let echo_second = RECT {
+                    left: second.left - expand.round() as i32,
+                    top: second.top - expand.round() as i32,
+                    right: second.right + expand.round() as i32,
+                    bottom: second.bottom + expand.round() as i32,
+                };
+                self.draw_d2d_rounded_rectangle_stroke_impl(
+                    target,
+                    echo_second,
+                    radius + expand,
+                    transparent,
+                    echo_color,
+                    1.4,
+                );
+            }
+        }
+
+        let Some(event) = self.island.model.current.as_ref() else {
+            // Tiny idle moon anchor: a 2 px cool dot in the center of the
+            // micro capsule so the island stays discoverable, never in the way.
+            if content_alpha <= 0.02 {
+                let dot = dip_to_px(2, dpi).max(1);
+                let cx = (main.left + main.right) / 2;
+                let cy = (main.top + main.bottom) / 2;
+                let dot_rect = RECT {
+                    left: cx - dot,
+                    top: cy - dot,
+                    right: cx + dot,
+                    bottom: cy + dot,
+                };
+                self.draw_d2d_rounded_rectangle_stroke_impl(
+                    target,
+                    dot_rect,
+                    dot as f32,
+                    color([0.72, 0.84, 1.0, 0.55], alpha),
+                    transparent,
+                    0.0,
+                );
+            }
+            return;
+        };
+
+        if content_alpha <= 0.02 {
+            return;
+        }
+        let expanded_t = ((springs.height.value - SPLIT_HEIGHT_DIP)
+            / (EXPANDED_HEIGHT_DIP - SPLIT_HEIGHT_DIP))
+            .clamp(0.0, 1.0);
+        if self.island.model.expanded {
+            let visible_alpha = content_alpha * expanded_t.clamp(0.0, 1.0);
+            if visible_alpha > 0.02 {
+                self.draw_island_expanded(target, main, dpi, now_ms, event, formats, visible_alpha);
+            }
+        } else {
+            let visible_alpha = content_alpha * (1.0 - expanded_t);
+            if visible_alpha > 0.02 {
+                self.draw_island_capsule(
+                    target,
+                    main,
+                    second,
+                    dpi,
+                    now_ms,
+                    event,
+                    formats,
+                    visible_alpha,
+                );
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_island_capsule(
+        &self,
+        target: &ID2D1RenderTarget,
+        main: RECT,
+        second: RECT,
+        dpi: u32,
+        now_ms: u64,
+        event: &IslandEvent,
+        formats: &IslandTextFormats,
+        alpha: f32,
+    ) {
+        let tokens = self.island.tokens;
+        let scale = dpi.max(96) as f32 / 96.0;
+        let pad_x = (self.island.model.springs.pad_x.value * scale).max(2.0);
+        let pad_y = (self.island.model.springs.pad_y.value * scale).max(1.0);
+        let icon_size = (self.island.model.springs.height.value * scale * 0.42).clamp(10.0, 22.0);
+        let inner_left = main.left + pad_x as i32;
+        let inner_right = main.right - pad_x as i32;
+        let inner_top = main.top + pad_y as i32;
+        let inner_bottom = main.bottom - pad_y as i32;
+        let icon_rect = RECT {
+            left: inner_left,
+            top: inner_top,
+            right: inner_left + icon_size as i32,
+            bottom: inner_bottom,
+        };
+        let text_color = color(tokens.text_rgba, alpha);
+        let muted_color = color(tokens.muted_rgba, alpha);
+        self.draw_d2d_text_ellipsis(
+            target,
+            event.kind.glyph(),
+            icon_rect,
+            Some(&formats.glyph),
+            color(tokens.accent_rgba, alpha),
+            DWRITE_TEXT_ALIGNMENT_CENTER,
+            DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+            false,
+        );
+        let text_left = inner_left + icon_size as i32 + dip_to_px(7, dpi);
+        let text_width = (inner_right - text_left).max(1);
+        let split = rect_width(&second) > 1;
+        let detail = event.detail.trim();
+        let title_w = (estimate_text_width_dip(&event.title, 13.0) * scale)
+            .clamp(20.0, (text_width as f32 * 0.62).max(20.0)) as i32;
+        let title_rect = RECT {
+            left: text_left,
+            top: inner_top,
+            right: if detail.is_empty() {
+                inner_right
+            } else {
+                (text_left + title_w + dip_to_px(8, dpi)).min(inner_right)
+            },
+            bottom: inner_bottom,
+        };
+        self.draw_d2d_text_ellipsis(
+            target,
+            &event.title,
+            title_rect,
+            Some(&formats.title),
+            text_color,
+            DWRITE_TEXT_ALIGNMENT_LEADING,
+            DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+            true,
+        );
+        if !detail.is_empty() && title_rect.right + dip_to_px(4, dpi) < inner_right {
+            let detail_rect = RECT {
+                left: title_rect.right + dip_to_px(2, dpi),
+                top: inner_top,
+                right: inner_right,
+                bottom: inner_bottom,
+            };
+            self.draw_d2d_text_ellipsis(
+                target,
+                detail,
+                detail_rect,
+                Some(&formats.detail),
+                muted_color,
+                DWRITE_TEXT_ALIGNMENT_LEADING,
+                DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                true,
+            );
+        }
+
+        if split {
+            let second_pad_x = dip_to_px(11, dpi);
+            let second_inner = RECT {
+                left: second.left + second_pad_x,
+                top: second.top + pad_y as i32,
+                right: second.right - second_pad_x,
+                bottom: second.bottom - pad_y as i32,
+            };
+            match event.kind {
+                EventKind::Media => {
+                    self.draw_island_waveform(
+                        target,
+                        second_inner,
+                        dpi,
+                        now_ms,
+                        self.island.media_playing,
+                        alpha,
+                    );
+                }
+                EventKind::Progress => {
+                    let progress = event.progress.unwrap_or(0.0).clamp(0.0, 1.0);
+                    let label = format!("{:.0}%", progress * 100.0);
+                    let text_rect = RECT {
+                        left: second_inner.left,
+                        top: second_inner.top,
+                        right: second_inner.right,
+                        bottom: second_inner.bottom - dip_to_px(5, dpi),
+                    };
+                    self.draw_island_tabular_text(
+                        target,
+                        &label,
+                        text_rect,
+                        Some(&formats.value),
+                        text_color,
+                        DWRITE_TEXT_ALIGNMENT_CENTER,
+                        DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                    );
+                    let track = RECT {
+                        left: second_inner.left,
+                        top: (second_inner.bottom - dip_to_px(4, dpi)).max(second_inner.top),
+                        right: second_inner.right,
+                        bottom: second_inner.bottom,
+                    };
+                    self.draw_island_progress_liquid(
+                        target,
+                        track,
+                        progress,
+                        self.island.model.springs.progress.value,
+                        now_ms,
+                        alpha,
+                    );
+                }
+                EventKind::Alert | EventKind::TaskComplete => {
+                    let glyph = if event.kind == EventKind::Alert {
+                        "\u{E7BA}"
+                    } else {
+                        "\u{E930}"
+                    };
+                    self.draw_d2d_text_ellipsis(
+                        target,
+                        glyph,
+                        second_inner,
+                        Some(&formats.glyph),
+                        color(tokens.accent_rgba, alpha),
+                        DWRITE_TEXT_ALIGNMENT_CENTER,
+                        DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                        false,
+                    );
+                }
+                _ => {
+                    self.draw_d2d_text_ellipsis(
+                        target,
+                        event.kind.glyph(),
+                        second_inner,
+                        Some(&formats.glyph),
+                        color(tokens.accent_rgba, alpha),
+                        DWRITE_TEXT_ALIGNMENT_CENTER,
+                        DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                        false,
+                    );
+                }
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_island_expanded(
+        &self,
+        target: &ID2D1RenderTarget,
+        main: RECT,
+        dpi: u32,
+        now_ms: u64,
+        event: &IslandEvent,
+        formats: &IslandTextFormats,
+        alpha: f32,
+    ) {
+        let tokens = self.island.tokens;
+        let scale = dpi.max(96) as f32 / 96.0;
+        let pad_x = (self.island.model.springs.pad_x.value * scale).max(8.0) as i32;
+        let pad_y = (self.island.model.springs.pad_y.value * scale).max(6.0) as i32;
+        let inner = RECT {
+            left: main.left + pad_x,
+            top: main.top + pad_y,
+            right: main.right - pad_x,
+            bottom: main.bottom - pad_y,
+        };
+        let text_color = color(tokens.text_rgba, alpha);
+        let muted_color = color(tokens.muted_rgba, alpha);
+        let row_top = inner.top;
+        let icon_size = dip_to_px(22, dpi);
+        let icon_rect = RECT {
+            left: inner.left,
+            top: row_top,
+            right: inner.left + icon_size,
+            bottom: row_top + icon_size,
+        };
+        self.draw_d2d_text_ellipsis(
+            target,
+            event.kind.glyph(),
+            icon_rect,
+            Some(&formats.glyph),
+            color(tokens.accent_rgba, alpha),
+            DWRITE_TEXT_ALIGNMENT_CENTER,
+            DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+            false,
+        );
+        let title_left = icon_rect.right + dip_to_px(8, dpi);
+        let title_rect = RECT {
+            left: title_left,
+            top: row_top - dip_to_px(2, dpi),
+            right: inner.right,
+            bottom: row_top + dip_to_px(22, dpi),
+        };
+        self.draw_d2d_text_ellipsis(
+            target,
+            &event.title,
+            title_rect,
+            Some(&formats.title_large),
+            text_color,
+            DWRITE_TEXT_ALIGNMENT_LEADING,
+            DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+            true,
+        );
+        if !event.detail.trim().is_empty() {
+            let detail_rect = RECT {
+                left: title_left,
+                top: row_top + dip_to_px(20, dpi),
+                right: inner.right,
+                bottom: row_top + dip_to_px(40, dpi),
+            };
+            self.draw_d2d_text_ellipsis(
+                target,
+                &event.detail,
+                detail_rect,
+                Some(&formats.detail),
+                muted_color,
+                DWRITE_TEXT_ALIGNMENT_LEADING,
+                DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                true,
+            );
+        }
+
+        // Middle row: waveform or liquid progress, plus tabular value.
+        let middle_top = row_top + dip_to_px(46, dpi);
+        let middle_bottom = middle_top + dip_to_px(18, dpi);
+        let divider_y = middle_top - dip_to_px(5, dpi);
+        let divider = RECT {
+            left: inner.left,
+            top: divider_y,
+            right: inner.right,
+            bottom: divider_y + 1,
+        };
+        self.draw_d2d_filled_rectangle(
+            target,
+            divider,
+            color(tokens.divider_rgba, alpha),
+            color(tokens.divider_rgba, alpha * 0.0),
+        );
+        match event.kind {
+            EventKind::Media => {
+                let wave_rect = RECT {
+                    left: inner.left,
+                    top: middle_top,
+                    right: inner.right - dip_to_px(58, dpi),
+                    bottom: middle_bottom,
+                };
+                self.draw_island_waveform(
+                    target,
+                    wave_rect,
+                    dpi,
+                    now_ms,
+                    self.island.media_playing,
+                    alpha,
+                );
+                let state_rect = RECT {
+                    left: wave_rect.right + dip_to_px(4, dpi),
+                    top: middle_top,
+                    right: inner.right,
+                    bottom: middle_bottom,
+                };
+                let state_text = if self.island.media_playing {
+                    "播放中"
+                } else {
+                    "已暂停"
+                };
+                self.draw_d2d_text_ellipsis(
+                    target,
+                    state_text,
+                    state_rect,
+                    Some(&formats.detail),
+                    muted_color,
+                    DWRITE_TEXT_ALIGNMENT_TRAILING,
+                    DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                    false,
+                );
+            }
+            EventKind::Progress => {
+                let progress = event.progress.unwrap_or(0.0).clamp(0.0, 1.0);
+                let label = format!("{:.0}%", progress * 100.0);
+                let label_rect = RECT {
+                    left: inner.right - dip_to_px(58, dpi),
+                    top: middle_top,
+                    right: inner.right,
+                    bottom: middle_bottom,
+                };
+                self.draw_island_tabular_text(
+                    target,
+                    &label,
+                    label_rect,
+                    Some(&formats.value),
+                    text_color,
+                    DWRITE_TEXT_ALIGNMENT_TRAILING,
+                    DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                );
+                let track = RECT {
+                    left: inner.left,
+                    top: middle_top + dip_to_px(5, dpi),
+                    right: label_rect.left - dip_to_px(10, dpi),
+                    bottom: middle_bottom - dip_to_px(4, dpi),
+                };
+                self.draw_island_progress_liquid(
+                    target,
+                    track,
+                    progress,
+                    self.island.model.springs.progress.value,
+                    now_ms,
+                    alpha,
+                );
+            }
+            _ => {
+                if let Some(progress) = event.progress {
+                    let label = format!("{:.0}%", progress * 100.0);
+                    let label_rect = RECT {
+                        left: inner.right - dip_to_px(58, dpi),
+                        top: middle_top,
+                        right: inner.right,
+                        bottom: middle_bottom,
+                    };
+                    self.draw_island_tabular_text(
+                        target,
+                        &label,
+                        label_rect,
+                        Some(&formats.value),
+                        text_color,
+                        DWRITE_TEXT_ALIGNMENT_TRAILING,
+                        DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                    );
+                    let track = RECT {
+                        left: inner.left,
+                        top: middle_top + dip_to_px(5, dpi),
+                        right: label_rect.left - dip_to_px(10, dpi),
+                        bottom: middle_bottom - dip_to_px(4, dpi),
+                    };
+                    self.draw_island_progress_liquid(
+                        target,
+                        track,
+                        progress,
+                        self.island.model.springs.progress.value,
+                        now_ms,
+                        alpha,
+                    );
+                } else {
+                    let hint = current_time_hint(now_ms);
+                    let hint_rect = RECT {
+                        left: inner.left,
+                        top: middle_top,
+                        right: inner.right,
+                        bottom: middle_bottom,
+                    };
+                    self.draw_island_tabular_text(
+                        target,
+                        &hint,
+                        hint_rect,
+                        Some(&formats.detail),
+                        muted_color,
+                        DWRITE_TEXT_ALIGNMENT_LEADING,
+                        DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                    );
+                }
+            }
+        }
+
+        // Bottom row: quick action buttons.
+        let buttons = event_actions(event, self.island.media_playing);
+        let rects = expanded_action_rects(main, buttons.len(), dpi);
+        for (index, button) in buttons.iter().enumerate() {
+            let Some(rect) = rects.get(index).copied() else {
+                continue;
+            };
+            let hovered = self.island.hover_action == Some(index);
+            let fill = if hovered {
+                color(tokens.active_tint_rgba, alpha * 1.5)
+            } else {
+                color(tokens.capsule_rgba, alpha)
+            };
+            let stroke = color(tokens.capsule_border_rgba, alpha);
+            self.draw_d2d_rounded_rectangle_stroke_impl(
+                target,
+                rect,
+                rect_height(&rect) as f32 * 0.5,
+                fill,
+                stroke,
+                1.0,
+            );
+            self.draw_d2d_text_ellipsis(
+                target,
+                button.label,
+                rect,
+                Some(&formats.action),
+                text_color,
+                DWRITE_TEXT_ALIGNMENT_CENTER,
+                DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                false,
+            );
+        }
+    }
+
+    fn draw_island_waveform(
+        &self,
+        target: &ID2D1RenderTarget,
+        rect: RECT,
+        dpi: u32,
+        now_ms: u64,
+        playing: bool,
+        alpha: f32,
+    ) {
+        if rect_width(&rect) <= 2 || rect_height(&rect) <= 2 {
+            return;
+        }
+        let tokens = self.island.tokens;
+        let bar_count = 7usize;
+        let gap = dip_to_px(2, dpi).max(1) as f32;
+        let bar_w =
+            ((rect_width(&rect) as f32 - gap * (bar_count - 1) as f32) / bar_count as f32).max(1.5);
+        let center_y = (rect.top + rect.bottom) as f32 * 0.5;
+        let max_h = rect_height(&rect) as f32;
+        let phase = now_ms as f32 * 0.006;
+        let color_base = if tokens.light {
+            tokens.accent_rgba
+        } else {
+            [0.71, 0.84, 1.0, 0.90]
+        };
+        for index in 0..bar_count {
+            let t = index as f32 / (bar_count - 1) as f32;
+            let wave = if playing {
+                let primary = (phase + index as f32 * 0.9).sin() * 0.5 + 0.5;
+                let secondary = (phase * 0.63 + index as f32 * 1.7).cos() * 0.5 + 0.5;
+                (0.22 + 0.60 * primary * secondary + 0.10 * t).clamp(0.18, 1.0)
+            } else {
+                0.26
+            };
+            let height = (max_h * wave).max(dip_to_px(2, dpi) as f32);
+            let x = rect.left as f32 + index as f32 * (bar_w + gap);
+            let bar = RECT {
+                left: x.round() as i32,
+                top: (center_y - height * 0.5).round() as i32,
+                right: (x + bar_w).round() as i32,
+                bottom: (center_y + height * 0.5).round() as i32,
+            };
+            self.draw_d2d_rounded_rectangle_stroke_impl(
+                target,
+                bar,
+                bar_w * 0.5,
+                color(color_base, alpha * (0.72 + 0.28 * wave)),
+                color(color_base, 0.0),
+                0.0,
+            );
+        }
+        if playing {
+            // Light sweep ("流光扫过") moving across the waveform.
+            let period = 1900.0_f32;
+            let t = (now_ms as f32 % period) / period;
+            let sweep_w = dip_to_px(13, dpi).max(6) as f32;
+            let x = rect.left as f32 + t * (rect_width(&rect) as f32 + sweep_w) - sweep_w;
+            let sweep = RECT {
+                left: (x.max(rect.left as f32)).round() as i32,
+                top: rect.top,
+                right: ((x + sweep_w).min(rect.right as f32)).round() as i32,
+                bottom: rect.bottom,
+            };
+            if rect_width(&sweep) > 1 {
+                self.draw_d2d_rounded_rectangle_stroke_impl(
+                    target,
+                    sweep,
+                    sweep_w * 0.5,
+                    color([0.88, 0.94, 1.0, 0.20], alpha),
+                    color([0.88, 0.94, 1.0, 0.0], 0.0),
+                    0.0,
+                );
+            }
+        }
+    }
+
+    fn draw_island_progress_liquid(
+        &self,
+        target: &ID2D1RenderTarget,
+        track: RECT,
+        target_progress: f32,
+        visual_progress: f32,
+        now_ms: u64,
+        alpha: f32,
+    ) {
+        if rect_width(&track) <= 1 || rect_height(&track) <= 1 {
+            return;
+        }
+        let tokens = self.island.tokens;
+        let radius = rect_height(&track) as f32 * 0.5;
+        let base = if tokens.light {
+            [15.0 / 255.0, 23.0 / 255.0, 42.0 / 255.0, 0.10]
+        } else {
+            [1.0, 1.0, 1.0, 0.13]
+        };
+        self.draw_d2d_rounded_rectangle_stroke_impl(
+            target,
+            track,
+            radius,
+            color(base, alpha),
+            color(base, 0.0),
+            0.0,
+        );
+        let fraction = visual_progress.clamp(0.0, 1.0);
+        // While the target jumps, the spring overshoot reconciles through the
+        // clamped fill; liquid surface settles softly.
+        let fill_w = ((rect_width(&track) as f32) * fraction).round() as i32;
+        if fill_w <= 0 {
+            return;
+        }
+        let fill = RECT {
+            left: track.left,
+            top: track.top,
+            right: track.left + fill_w.max(1),
+            bottom: track.bottom,
+        };
+        let liquid = if tokens.light {
+            [0.28, 0.49, 0.86, 0.88]
+        } else {
+            [0.55, 0.72, 0.98, 0.88]
+        };
+        self.draw_d2d_rounded_rectangle_stroke_impl(
+            target,
+            fill,
+            radius,
+            color(liquid, alpha),
+            color(liquid, 0.0),
+            0.0,
+        );
+        // Liquid sheen moving with the fill edge.
+        let shimmer_x = track.left as f32 + fraction * rect_width(&track) as f32;
+        let shimmer_w = (rect_height(&track) as f32 * 0.9).max(2.0);
+        let shimmer = RECT {
+            left: (shimmer_x - shimmer_w * 0.5).max(track.left as f32).round() as i32,
+            top: track.top,
+            right: (shimmer_x + shimmer_w * 0.5)
+                .min(track.right as f32)
+                .round() as i32,
+            bottom: track.bottom,
+        };
+        if rect_width(&shimmer) > 1 {
+            let pulse = 0.20 + 0.10 * ((now_ms as f32 * 0.004).sin() * 0.5 + 0.5);
+            self.draw_d2d_rounded_rectangle_stroke_impl(
+                target,
+                shimmer,
+                radius,
+                color([0.92, 0.97, 1.0, pulse], alpha),
+                color([0.92, 0.97, 1.0, 0.0], 0.0),
+                0.0,
+            );
+        }
+        let _ = target_progress;
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_island_tabular_text(
+        &self,
+        target: &ID2D1RenderTarget,
+        text: &str,
+        rect: RECT,
+        format: Option<&windows::Win32::Graphics::DirectWrite::IDWriteTextFormat>,
+        fill: D2D1_COLOR_F,
+        h_align: DWRITE_TEXT_ALIGNMENT,
+        v_align: DWRITE_PARAGRAPH_ALIGNMENT,
+    ) {
+        let (Some(format), Some(factory)) = (format, self.dwrite_factory.as_ref()) else {
+            return;
+        };
+        if text.is_empty() || rect_width(&rect) <= 0 || rect_height(&rect) <= 0 {
+            return;
+        }
+        self.ensure_brush_cache(target);
+        let Some(brush) = self.cached_brush(target, fill) else {
+            return;
+        };
+        let wide: Vec<u16> = text.encode_utf16().collect();
+        // SAFETY: COM calls with valid buffers on the UI thread.
+        let Ok(layout) = (unsafe {
+            factory.CreateTextLayout(
+                &wide,
+                format,
+                rect_width(&rect) as f32,
+                rect_height(&rect) as f32,
+            )
+        }) else {
+            return;
+        };
+        // SAFETY: COM calls on live layout objects; tabular figures keep
+        // numeric values from shifting during countdowns/percentage updates.
+        unsafe {
+            if let Ok(typography) = factory.CreateTypography() {
+                if typography
+                    .AddFontFeature(DWRITE_FONT_FEATURE {
+                        nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES,
+                        parameter: 1,
+                    })
+                    .is_ok()
+                {
+                    let _ = layout.SetTypography(
+                        &typography,
+                        DWRITE_TEXT_RANGE {
+                            startPosition: 0,
+                            length: wide.len() as u32,
+                        },
+                    );
+                }
+            }
+            let _ = layout.SetTextAlignment(h_align);
+            let _ = layout.SetParagraphAlignment(v_align);
+            let trimming = DWRITE_TRIMMING {
+                granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                delimiter: 0,
+                delimiterCount: 0,
+            };
+            if let Ok(sign) = factory.CreateEllipsisTrimmingSign(format) {
+                let _ = layout.SetTrimming(&trimming, &sign);
+            }
+            target.DrawTextLayout(
+                Vector2 {
+                    X: rect.left as f32,
+                    Y: rect.top as f32,
+                },
+                &layout,
+                &brush,
+                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+            );
+        }
+    }
+
+    unsafe fn paint_island_window(&mut self, hwnd: HWND) {
+        let mut paint = PAINTSTRUCT::default();
+        // SAFETY: begins and ends the paint cycle for the island host.
+        let dc = unsafe { BeginPaint(hwnd, &mut paint) };
+        if dc.0.is_null() {
+            return;
+        }
+        if self.island.visible && !self.island.fullscreen_hidden {
+            let _ = self.render_island_frame();
+        }
+        // SAFETY: balances `BeginPaint`.
+        let _ = unsafe { EndPaint(hwnd, &paint) };
+    }
+
+    // ── Windowing / input ─────────────────────────────────────────────────
+
+    pub(crate) unsafe extern "system" fn island_wnd_proc(
+        hwnd: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        let app = if message == WM_NCCREATE {
+            let create = lparam.0 as *const windows::Win32::UI::WindowsAndMessaging::CREATESTRUCTW;
+            let app = if let Some(create) = create.as_ref() {
+                create.lpCreateParams as *mut Self
+            } else {
+                std::ptr::null_mut()
+            };
+            // SAFETY: the create structure carries the app pointer.
+            unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, app as isize) };
+            app
+        } else {
+            // SAFETY: plain user-data lookup.
+            unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut Self }
+        };
+        if let Some(app) = unsafe { app.as_mut() } {
+            return unsafe { app.handle_island_message(hwnd, message, wparam, lparam) };
+        }
+        // SAFETY: default handling before the app pointer exists.
+        unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+    }
+
+    unsafe fn handle_island_message(
+        &mut self,
+        hwnd: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        match message {
+            WM_NCHITTEST => {
+                // Only the animated capsule area is interactive; all padding
+                // and the idle anchor are transparent to clicks.
+                let mut point = screen_point_from_lparam(lparam);
+                // SAFETY: `point` is writable and hwnd is live.
+                let _ = unsafe { ScreenToClient(hwnd, &mut point) };
+                if self.island_hit_test_client(point) {
+                    return LRESULT(HTCLIENT as isize);
+                }
+                return LRESULT(HTTRANSPARENT as isize);
+            }
+            WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
+            WM_ERASEBKGND => return LRESULT(1),
+            WM_PAINT => {
+                unsafe { self.paint_island_window(hwnd) };
+                return LRESULT(0);
+            }
+            WM_DESTROY => {
+                return LRESULT(0);
+            }
+            WM_MOUSEMOVE => {
+                let point = client_point_from_lparam(lparam);
+                let now = IslandHost::now_ms();
+                let inside = self.island_hit_test_client(point);
+                if inside {
+                    if !self.island.hovered {
+                        self.island.hovered = true;
+                        // SAFETY: registers a leave notification for this window.
+                        let mut track = TRACKMOUSEEVENT {
+                            cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                            dwFlags: TME_LEAVE,
+                            hwndTrack: hwnd,
+                            dwHoverTime: 0,
+                        };
+                        let _ = unsafe { TrackMouseEvent(&mut track) };
+                    }
+                    self.island.model.set_hover(true, now);
+                    self.island_update_hover_action(point);
+                } else if self.island.hovered {
+                    self.island.hovered = false;
+                    self.island.hover_action = None;
+                    self.island.model.set_hover(false, now);
+                }
+                self.island_invalidate();
+                return LRESULT(0);
+            }
+            0x02A3 => {
+                // WM_MOUSELEAVE
+                self.island.hovered = false;
+                self.island.hover_action = None;
+                self.island.model.set_hover(false, IslandHost::now_ms());
+                self.island_invalidate();
+                return LRESULT(0);
+            }
+            WM_LBUTTONUP => {
+                let point = client_point_from_lparam(lparam);
+                self.island_handle_click(point, false);
+                return LRESULT(0);
+            }
+            WM_RBUTTONUP => {
+                let point = client_point_from_lparam(lparam);
+                self.island_handle_click(point, true);
+                return LRESULT(0);
+            }
+            WM_DPICHANGED | 0x007E => {
+                let _ = self.island_reposition();
+                self.island_invalidate();
+                return LRESULT(0);
+            }
+            0x031E => {
+                // WM_DISPLAYCHANGE
+                let _ = self.island_reposition();
+                self.island_invalidate();
+                return LRESULT(0);
+            }
+            WM_LBUTTONDOWN => {
+                // Swallow the press so the click does not fall through to the
+                // window underneath the capsule.
+                return LRESULT(0);
+            }
+            _ => {}
+        }
+        let _ = wparam;
+        let _ = lparam;
+        // SAFETY: default handling for unhandled messages.
+        unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+    }
+
+    fn island_update_hover_action(&mut self, point: POINT) {
+        if !self.island.model.expanded {
+            self.island.hover_action = None;
+            return;
+        }
+        let Some(event) = self.island.model.current.as_ref() else {
+            self.island.hover_action = None;
+            return;
+        };
+        let (main, _) = self.island_content_rects();
+        let count = event_actions(event, self.island.media_playing).len();
+        let rects = expanded_action_rects(main, count, self.island.dpi.max(96));
+        self.island.hover_action = rects.iter().position(|rect| point_in_rect(rect, point));
+    }
+
+    fn island_handle_click(&mut self, point: POINT, right_button: bool) {
+        if !self.island.visible || self.island.fullscreen_hidden {
+            return;
+        }
+        let now = IslandHost::now_ms();
+        let Some(event) = self.island.model.current.clone() else {
+            return;
+        };
+        let (main, second) = self.island_content_rects();
+        if !point_hits_island(point, main, second, true) {
+            if self.island.model.expanded {
+                self.island.model.collapse();
+                self.island_invalidate();
+            }
+            return;
+        }
+        if self.island.model.expanded && !right_button {
+            let buttons = event_actions(&event, self.island.media_playing);
+            let rects = expanded_action_rects(main, buttons.len(), self.island.dpi.max(96));
+            if let Some(index) = rects.iter().position(|rect| point_in_rect(rect, point)) {
+                if let Some(button) = buttons.get(index) {
+                    self.island_perform_action(button.action, now);
+                    return;
+                }
+            }
+            self.island.model.collapse();
+            self.island_invalidate();
+            return;
+        }
+        if self.island.model.expanded {
+            self.island.model.collapse();
+        } else {
+            self.island.foreground_at_expand = unsafe { GetForegroundWindow() };
+            self.island.model.expand(now, true);
+        }
+        self.island_invalidate();
+    }
+
+    fn island_perform_action(&mut self, action: IslandAction, now_ms: u64) {
+        let Some(event) = self.island.model.current.clone() else {
+            return;
+        };
+        match action {
+            IslandAction::Collapse => {
+                self.island.model.collapse();
+            }
+            IslandAction::TogglePlayPause => {
+                media_control(IslandAction::TogglePlayPause);
+                self.island.media_playing = !self.island.media_playing;
+                self.island.model.collapse();
+            }
+            IslandAction::NextTrack => {
+                media_control(IslandAction::NextTrack);
+                self.island.model.collapse();
+            }
+            IslandAction::Copy => {
+                let text = event
+                    .copy_text
+                    .clone()
+                    .or_else(|| {
+                        event
+                            .kind
+                            .eq(&EventKind::Clipboard)
+                            .then(|| event.detail.clone())
+                    })
+                    .unwrap_or_default();
+                if !text.is_empty() && write_clipboard_text(&text) {
+                    // SAFETY: plain clipboard sequence query.
+                    self.island.last_clipboard_seq = unsafe { GetClipboardSequenceNumber() };
+                    self.island.last_clipboard_text = text.clone();
+                    let preview = clipboard_preview(&text, 28);
+                    self.island.model.enqueue(
+                        IslandEvent::new(EventKind::Status, "已复制", preview)
+                            .with_priority(Priority::Normal)
+                            .with_source_key("island-copy")
+                            .with_lifetime_ms(1800),
+                        now_ms,
+                    );
+                }
+            }
+            IslandAction::OpenFolder => {
+                if let Some(path) = event.open_path.as_deref() {
+                    open_in_explorer(path);
+                    self.island.model.collapse();
+                }
+            }
+        }
+        self.island.last_render_ms = 0;
+        self.island_invalidate();
+    }
+
+    // ── Tick / polling / fullscreen / monitor ─────────────────────────────
+
+    fn island_ensure_timer(&mut self, interval_ms: u32) {
+        if self.island.timer_interval_ms == interval_ms {
+            return;
+        }
+        let target = self.island_timer_target();
+        if target.0.is_null() {
+            return;
+        }
+        // SAFETY: resets the app-owned timer to the new animation/status rate.
+        unsafe {
+            SetTimer(Some(target), ISLAND_TIMER_ID, interval_ms, None);
+        }
+        self.island.timer_interval_ms = interval_ms;
+    }
+
+    pub(crate) fn island_tick(&mut self) {
+        if !window_valid(self.island.hwnd) || !self.island.settings.enabled {
+            return;
+        }
+        let now = IslandHost::now_ms();
+        let dt_ms = if self.island.last_tick_ms == 0 {
+            16
+        } else {
+            now.saturating_sub(self.island.last_tick_ms).clamp(1, 80)
+        };
+        self.island.last_tick_ms = now;
+        let dt = dt_ms as f32 / 1000.0;
+
+        // Fullscreen/game/exclusive window detection + monitor anchoring.
+        if now.saturating_sub(self.island.last_secondary_poll_ms) >= ISLAND_SECONDARY_POLL_MS {
+            self.island.last_secondary_poll_ms = now;
+            self.island_poll_monitor(now);
+            self.island_refresh_theme(false);
+            self.island_poll_screenshot(now);
+        }
+        if self.island.fullscreen_hidden {
+            self.island_ensure_timer(ISLAND_STATUS_INTERVAL_MS);
+            return;
+        }
+
+        // Reset idle timer interval so the animation loop only runs while
+        // something is moving.
+        self.island_poll_clipboard(now);
+        self.island_poll_media(now);
+        self.island_poll_keys(now);
+
+        // Foreground loss and outside click collapse the expanded card.
+        let foreground = unsafe { GetForegroundWindow() };
+        if foreground != self.island.last_foreground_hwnd {
+            self.island.last_foreground_hwnd = foreground;
+            if self.island.model.expanded
+                && self.island.model.expanded_pinned
+                && foreground != self.island.foreground_at_expand
+            {
+                self.island.model.collapse();
+            }
+        }
+        self.island_poll_outside_click();
+
+        let max_width = self
+            .island
+            .monitor
+            .as_ref()
+            .map(|monitor| self.island_allowed_width_dip(monitor))
+            .unwrap_or_else(|| self.island.settings.max_width_dip as f32);
+        let allow_hover = self.island.settings.hover_expand && !self.island.settings.low_power;
+        let mut dirty = self.island.model.update(now, dt, max_width, allow_hover);
+        if self.island_ensure_formats() {
+            dirty = true;
+        }
+        let animating = self.island.model.is_animating(now);
+        // Content text / clock tick for progress/percent values.
+        let signature = self.island_signature(now);
+        if signature != self.island.last_signature {
+            self.island.last_signature = signature;
+            dirty = true;
+        }
+        let target_interval = if animating {
+            if self.island.settings.low_power {
+                ISLAND_LOW_POWER_INTERVAL_MS
+            } else {
+                ISLAND_ANIM_INTERVAL_MS
+            }
+        } else {
+            ISLAND_STATUS_INTERVAL_MS
+        };
+        self.island_ensure_timer(target_interval);
+        if dirty || animating {
+            self.island.last_render_ms = 0;
+            self.island_invalidate();
+        }
+    }
+
+    fn island_signature(&self, now: u64) -> String {
+        let phase = self.island.model.phase();
+        let event = self.island.model.current.as_ref();
+        let playing = self.island.media_playing;
+        let expanded = self.island.model.expanded;
+        let hover_action = self.island.hover_action.unwrap_or(usize::MAX);
+        let echo = if self.island.model.echo_active(now) {
+            (self.island.model.echo_intensity(now) * 20.0) as u32
+        } else {
+            0
+        };
+        let wave_phase = if playing && matches!(phase, IslandPhase::Split | IslandPhase::Expanded) {
+            (now / 55) % 64
+        } else {
+            0
+        };
+        format!(
+            "{phase:?}|{expanded}|{playing}|{hover_action}|{echo}|{wave_phase}|{}|{}|{}|{:?}|{}",
+            self.island.tokens.light,
+            event.map(|e| e.title.as_str()).unwrap_or(""),
+            event.map(|e| e.detail.as_str()).unwrap_or(""),
+            event.and_then(|e| e.progress).map(|p| (p * 100.0) as i32),
+            event.map(|e| e.expires_at_ms).unwrap_or(0),
+        )
+    }
+
+    fn island_poll_monitor(&mut self, now: u64) {
+        let hwnd = self.island.hwnd;
+        let Some(monitor) = query_target_monitor(&self.island.settings.monitor, hwnd) else {
+            return;
+        };
+        let avoid = foreground_fullscreen_covers(&monitor.monitor);
+        if avoid != self.island.fullscreen_hidden {
+            self.island.fullscreen_hidden = avoid;
+            if avoid {
+                self.island.hovered = false;
+                self.island.hover_action = None;
+                self.island.model.dismiss_current(now);
+                // SAFETY: drop TopMost and hide while a fullscreen/exclusive
+                // window owns the monitor; never activates the island.
+                unsafe {
+                    let _ = SetWindowPos(
+                        hwnd,
+                        Some(HWND_NOTOPMOST),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+                    );
+                    let _ = ShowWindow(hwnd, SW_HIDE);
+                }
+                self.island.backdrop.set_visible(false);
+                self.island.backdrop.set_popup_topmost(false);
+                write_diagnostic_log_entry(
+                    "Island yielded to fullscreen app",
+                    DiagnosticLogLevel::Info,
+                );
+            } else {
+                let _ = self.island_reposition();
+                // SAFETY: restore TopMost and visibility without activating.
+                unsafe {
+                    let _ = SetWindowPos(
+                        hwnd,
+                        Some(HWND_TOPMOST),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+                    );
+                    let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                }
+                self.island.backdrop.set_popup_topmost(true);
+                self.island.backdrop.reattach(hwnd);
+                self.island.backdrop.set_visible(true);
+                self.island.last_render_ms = 0;
+                self.island_invalidate();
+                write_diagnostic_log_entry(
+                    "Island restored after fullscreen app",
+                    DiagnosticLogLevel::Info,
+                );
+            }
+        }
+        // Re-anchor when the active monitor changes (multi-monitor, DPI-aware).
+        if !self.island.fullscreen_hidden && self.island.monitor != Some(monitor) {
+            let _ = self.island_reposition();
+            self.island_invalidate();
+        }
+    }
+
+    fn island_poll_clipboard(&mut self, now: u64) {
+        if !self.island.settings.show_clipboard {
+            // Keep sequence current so re-enabling does not fire stale text.
+            // SAFETY: plain clipboard sequence query.
+            self.island.last_clipboard_seq = unsafe { GetClipboardSequenceNumber() };
+            return;
+        }
+        // SAFETY: plain clipboard sequence query.
+        let seq = unsafe { GetClipboardSequenceNumber() };
+        if seq == self.island.last_clipboard_seq {
+            return;
+        }
+        self.island.last_clipboard_seq = seq;
+        let Some(text) = read_clipboard_text() else {
+            return;
+        };
+        let trimmed = text.trim();
+        if trimmed.is_empty() || text == self.island.last_clipboard_text {
+            return;
+        }
+        self.island.last_clipboard_text = text.clone();
+        let preview = clipboard_preview(trimmed, 34);
+        let event = IslandEvent::new(EventKind::Clipboard, "已复制文本", preview)
+            .with_source_key("clipboard")
+            .with_lifetime_ms(2400)
+            .with_copy_text(text.chars().take(4096).collect::<String>());
+        self.island.model.enqueue(event, now);
+    }
+
+    fn island_poll_media(&mut self, now: u64) {
+        let snapshot = self
+            .island
+            .hub
+            .as_ref()
+            .map(TelemetryHub::snapshot)
+            .unwrap_or_default();
+        let media = snapshot.media;
+        let key = media
+            .as_ref()
+            .filter(|sample| sample.has_session && !sample.title.trim().is_empty())
+            .map(|sample| format!("{}|{}|{}", sample.title, sample.artist, sample.playing))
+            .unwrap_or_default();
+        if key != self.island.last_media_key {
+            self.island.last_media_key = key;
+            if let Some(sample) = media.as_ref() {
+                self.island.media_playing = sample.playing;
+                if sample.has_session
+                    && !sample.title.trim().is_empty()
+                    && self.island.settings.show_media
+                    && !self.island.fullscreen_hidden
+                {
+                    let detail = if !sample.artist.trim().is_empty() {
+                        sample.artist.clone()
+                    } else if sample.playing {
+                        "正在播放".to_string()
+                    } else {
+                        "已暂停".to_string()
+                    };
+                    let event = IslandEvent::new(EventKind::Media, sample.title.clone(), detail)
+                        .with_source_key("media")
+                        .with_lifetime_ms(if sample.playing { 4600 } else { 3200 });
+                    self.island.model.enqueue(event, now);
+                }
+            } else {
+                self.island.media_playing = false;
+            }
+        }
+    }
+
+    fn island_poll_screenshot(&mut self, now: u64) {
+        if !self.island.settings.show_screenshot {
+            return;
+        }
+        if self.island.screenshot_dir.is_none() {
+            self.island.screenshot_dir = screenshot_dir();
+        }
+        let Some(dir) = self.island.screenshot_dir.as_ref() else {
+            return;
+        };
+        let Some((modified, name)) = latest_screenshot(dir) else {
+            return;
+        };
+        let previous = self.island.last_screenshot_mtime;
+        if previous.is_none_or(|old| modified > old) {
+            self.island.last_screenshot_mtime = Some(modified);
+            if previous.is_some() && !self.island.fullscreen_hidden {
+                self.island.screenshot_name = name.clone();
+                let event = IslandEvent::new(EventKind::Screenshot, "已保存截图", name)
+                    .with_source_key("screenshot")
+                    .with_lifetime_ms(3600)
+                    .with_open_path(dir.to_string_lossy().into_owned());
+                self.island.model.enqueue(event, now);
+            }
+        }
+    }
+
+    fn island_poll_keys(&mut self, now: u64) {
+        // SAFETY: plain async key-state queries.
+        let shift = (unsafe { GetAsyncKeyState(VK_SHIFT.0 as i32) } as u16 & 0x8000) != 0;
+        // SAFETY: plain async key-state query.
+        let win = (unsafe { GetAsyncKeyState(VK_LWIN.0 as i32) } as u16 & 0x8000) != 0;
+        // SAFETY: plain async key-state query. Low bit = pressed since last poll.
+        let s_pressed = (unsafe { GetAsyncKeyState(VK_S.0 as i32) } as u16 & 0x0001) != 0;
+        if s_pressed && shift && win && !self.island.fullscreen_hidden {
+            self.island.model.enqueue(
+                IslandEvent::new(EventKind::Hotkey, "截图工具已唤起", "Win + Shift + S")
+                    .with_source_key("hotkey-snip")
+                    .with_lifetime_ms(2200),
+                now,
+            );
+        }
+        let media_keys: [(i32, &str); 4] = [
+            (VK_MEDIA_PLAY_PAUSE.0 as i32, "播放 / 暂停"),
+            (VK_MEDIA_NEXT_TRACK.0 as i32, "下一首"),
+            (VK_MEDIA_PREV_TRACK.0 as i32, "上一首"),
+            (VK_VOLUME_MUTE.0 as i32, "静音"),
+        ];
+        // Note: mute is intentionally not toggled here; the system already
+        // handles multimedia keys. We only surface a restrained hotkey toast.
+        for (index, (vk, label)) in media_keys.iter().enumerate() {
+            // SAFETY: plain async key-state query.
+            let pressed = (unsafe { GetAsyncKeyState(*vk) } as u16 & 0x0001) != 0;
+            let was = self.island.last_media_keys[index];
+            self.island.last_media_keys[index] = pressed;
+            if pressed && !was && !self.island.fullscreen_hidden {
+                self.island.model.enqueue(
+                    IslandEvent::new(EventKind::Hotkey, "媒体键", *label)
+                        .with_source_key("hotkey-media")
+                        .with_lifetime_ms(2000),
+                    now,
+                );
+            }
+        }
+        let _ = mute_default_endpoint;
+    }
+
+    fn island_poll_outside_click(&mut self) {
+        // SAFETY: plain async key-state query.
+        let down = (unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } as u16 & 0x8000) != 0;
+        let was_down = self.island.lbutton_was_down;
+        self.island.lbutton_was_down = down;
+        if !down || was_down || !self.island.model.expanded {
+            return;
+        }
+        let mut cursor = POINT::default();
+        // SAFETY: plain cursor query.
+        if unsafe { GetCursorPos(&mut cursor) }.is_err() {
+            return;
+        }
+        let mut local = cursor;
+        // SAFETY: `local` is writable, hwnd is live.
+        let _ = unsafe { ScreenToClient(self.island.hwnd, &mut local) };
+        if !self.island_hit_test_client(local) {
+            self.island.model.collapse();
+            self.island_invalidate();
+        }
+    }
+}
+
+fn current_time_hint(now_ms: u64) -> String {
+    let _ = now_ms;
+    String::new()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::island::model::{layout_for, EventKind, IslandSprings};
+
+    #[test]
+    fn hit_test_is_local_and_click_through_outside() {
+        let mut springs = IslandSprings::default();
+        let (main, second) = client_island_rects(400, 300, 96, &springs, 6.0);
+        // Idle: nothing interactive.
+        assert!(!point_hits_island(
+            POINT { x: 200, y: 20 },
+            main,
+            second,
+            false
+        ));
+        let layout = layout_for(
+            Some(&IslandEvent::new(EventKind::Media, "Song", "Artist")),
+            false,
+            380.0,
+        );
+        springs.set_layout(&layout, 0.0);
+        springs.main_width.snap(layout.main_width);
+        springs.second_width.snap(layout.second_width);
+        springs.gap.snap(layout.gap);
+        springs.height.snap(layout.height);
+        let (main, second) = client_island_rects(400, 300, 96, &springs, 6.0);
+        // Center of main capsule is interactive.
+        let inside = POINT {
+            x: (main.left + main.right) / 2,
+            y: (main.top + main.bottom) / 2,
+        };
+        assert!(point_hits_island(inside, main, second, true));
+        // Host padding far from the capsule stays HTTRANSPARENT.
+        assert!(!point_hits_island(POINT { x: 4, y: 4 }, main, second, true));
+        assert!(!point_hits_island(
+            POINT { x: 399, y: 299 },
+            main,
+            second,
+            true
+        ));
+        // Inside the split sibling pill too.
+        let sibling = POINT {
+            x: (second.left + second.right) / 2,
+            y: (second.top + second.bottom) / 2,
+        };
+        assert!(point_hits_island(sibling, main, second, true));
+    }
+
+    #[test]
+    fn high_dpi_rects_scale_and_stay_centered() {
+        let mut springs = IslandSprings::default();
+        let layout = layout_for(
+            Some(&IslandEvent::new(
+                EventKind::Clipboard,
+                "已复制文本",
+                "hello",
+            )),
+            false,
+            380.0,
+        );
+        springs.set_layout(&layout, 0.0);
+        springs.main_width.snap(layout.main_width);
+        springs.second_width.snap(layout.second_width);
+        springs.height.snap(layout.height);
+        let (main_96, _) = client_island_rects(400, 300, 96, &springs, 6.0);
+        let (main_144, _) = client_island_rects(600, 450, 144, &springs, 6.0);
+        assert_eq!(rect_width(&main_96), layout.main_width.round() as i32);
+        assert!((rect_width(&main_144) - (layout.main_width * 1.5).round() as i32).abs() <= 1);
+        assert_eq!(
+            main_144.left + main_144.right,
+            600,
+            "capsule stays centered at 150% DPI"
+        );
+    }
+
+    #[test]
+    fn action_rects_fit_inside_expanded_card() {
+        let main = RECT {
+            left: 100,
+            top: 10,
+            right: 440,
+            bottom: 126,
+        };
+        let rects = expanded_action_rects(main, 3, 96);
+        assert_eq!(rects.len(), 3);
+        for rect in &rects {
+            assert!(rect.left >= main.left);
+            assert!(rect.right <= main.right);
+            assert!(rect.top >= main.top);
+            assert!(rect.bottom <= main.bottom);
+        }
+        assert!(rects[0].right < rects[1].left);
+        assert!(rects[1].right < rects[2].left);
+    }
+
+    #[test]
+    fn clipboard_preview_folds_newlines_and_truncates() {
+        assert_eq!(clipboard_preview("  hello\r\n\tworld  ", 40), "hello world");
+        let long = "a".repeat(50);
+        let preview = clipboard_preview(&long, 10);
+        assert_eq!(preview.chars().count(), 10);
+        assert!(preview.ends_with('…'));
+    }
+
+    #[test]
+    fn window_rect_anchors_to_active_monitor_work_area() {
+        let monitor = MonitorRect {
+            monitor: RECT {
+                left: -2560,
+                top: -200,
+                right: -640,
+                bottom: 1240,
+            },
+            work: RECT {
+                left: -2560,
+                top: -160,
+                right: -640,
+                bottom: 1200,
+            },
+            dpi: 144,
+        };
+        let rect = island_window_rect(&monitor, 360.0);
+        assert_eq!(
+            rect.left + rect.right,
+            -3200,
+            "centered on secondary monitor"
+        );
+        assert_eq!(rect.top, -160 + 3);
+        assert_eq!(rect_width(&rect), (408.0_f32 * 1.5).round() as i32);
+    }
+}

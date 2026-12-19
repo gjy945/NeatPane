@@ -1,16 +1,16 @@
 //! Multi-monitor geometry and DPI helpers for the floating capsule bar.
 
 use windows::Win32::Foundation::{HWND, POINT, RECT};
+use windows::Win32::Graphics::Gdi::HMONITOR;
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
-    MONITOR_DEFAULTTONEAREST,
+    GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    MONITOR_DEFAULTTOPRIMARY,
 };
 use windows::Win32::System::WindowsProgramming::MulDiv;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetForegroundWindow};
-use windows::Win32::Graphics::Gdi::HMONITOR;
 
-use crate::top_bar::settings::{MONITOR_ACTIVE_WINDOW, MONITOR_CURSOR};
+use crate::island::settings::{MONITOR_ACTIVE_WINDOW, MONITOR_CURSOR};
 
 /// Physical-pixel monitor bounds plus effective DPI.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -145,7 +145,14 @@ pub fn query_target_monitor(policy: &str, owner_window: HWND) -> Option<MonitorR
 mod tests {
     use super::*;
 
-    fn monitor(left: i32, top: i32, right: i32, bottom: i32, work_top: i32, dpi: u32) -> MonitorRect {
+    fn monitor(
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+        work_top: i32,
+        dpi: u32,
+    ) -> MonitorRect {
         MonitorRect {
             monitor: RECT {
                 left,

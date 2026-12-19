@@ -183,7 +183,6 @@ impl DesktopApp {
         self.virtual_width = unsafe { GetSystemMetrics(SM_CXVIRTUALSCREEN) };
         self.virtual_height = unsafe { GetSystemMetrics(SM_CYVIRTUALSCREEN) };
         self.begin_icon_load_generation();
-        crate::top_bar::taskbar::recover_stale_lease_at_startup();
         unsafe { self.load_dock_settings_and_apply(true) };
         self.load_layout_slots();
         self.update_layout_work_area(true);
@@ -614,7 +613,7 @@ impl DesktopApp {
 
         self.startup_initialization_complete = true;
         self.add_tray_icon(false);
-        self.top_bar_init();
+        self.island_init();
         if self.show_settings_pending {
             if let Some(window) = self.settings_window.as_mut() {
                 self.show_settings_pending = false;
@@ -742,39 +741,9 @@ impl DesktopApp {
             self.instance,
         );
         register(
-            crate::constants::TOP_BAR_WINDOW_CLASS_NAME,
+            crate::constants::ISLAND_WINDOW_CLASS_NAME,
             Default::default(),
-            Some(Self::top_bar_wnd_proc),
-            self.instance,
-        );
-        register(
-            crate::constants::TOP_BAR_CALENDAR_CLASS_NAME,
-            Default::default(),
-            Some(Self::top_bar_calendar_wnd_proc),
-            self.instance,
-        );
-        register(
-            crate::constants::TOP_BAR_VOLUME_CLASS_NAME,
-            Default::default(),
-            Some(Self::top_bar_volume_wnd_proc),
-            self.instance,
-        );
-        register(
-            crate::constants::TOP_BAR_TRAY_CLASS_NAME,
-            Default::default(),
-            Some(Self::top_bar_tray_wnd_proc),
-            self.instance,
-        );
-        register(
-            crate::constants::TOP_BAR_NETWORK_CLASS_NAME,
-            Default::default(),
-            Some(Self::top_bar_network_wnd_proc),
-            self.instance,
-        );
-        register(
-            crate::constants::TOP_BAR_LAUNCHER_CLASS_NAME,
-            Default::default(),
-            Some(Self::top_bar_launcher_wnd_proc),
+            Some(Self::island_wnd_proc),
             self.instance,
         );
         register(

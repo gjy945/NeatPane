@@ -305,7 +305,7 @@ pub struct DesktopApp {
     pub(crate) instance: HINSTANCE,
     pub(crate) self_ptr: Cell<*mut DesktopApp>,
     pub(crate) scheduler: UiAnimationScheduler,
-    pub(crate) top_bar: crate::top_bar::TopBar,
+    pub(crate) island: crate::island::IslandHost,
 
     // ── Window ──────────────────────────────────────────────
     pub(crate) hwnd: HWND,
@@ -881,7 +881,7 @@ impl DesktopApp {
             instance: HINSTANCE::default(),
             self_ptr: Cell::new(std::ptr::null_mut()),
             scheduler: UiAnimationScheduler::new(),
-            top_bar: crate::top_bar::TopBar::default(),
+            island: crate::island::IslandHost::default(),
             hwnd: HWND::default(),
             control_hwnd: HWND::default(),
             input_hwnd: HWND::default(),
@@ -1782,8 +1782,8 @@ impl DesktopApp {
                 }
                 LRESULT(0)
             }
-            crate::constants::TOP_BAR_REFRESH_MESSAGE => {
-                self.top_bar_tick();
+            crate::constants::ISLAND_REFRESH_MESSAGE => {
+                self.island_tick();
                 LRESULT(0)
             }
             crate::constants::SHELL_CHANGE_MESSAGE => {

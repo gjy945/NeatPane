@@ -855,7 +855,7 @@
   "app.settings.wallpaper.rule_stop": "停止（释放内存）",
   "app.settings.wallpaper.applied_ok": "Applied",
   "app.settings.wallpaper.applying": "Applying dynamic wallpaper…",
-  "app.interact.top_bar_toggle": "顶部状态栏",
+  "app.interact.island_toggle": "顶部灵动岛",
   "app.interact.wallpaper_toggle": "壁纸开关",
   "app.interact.wallpaper_running": "运行中",
   "app.interact.wallpaper_stopped": "已停止",

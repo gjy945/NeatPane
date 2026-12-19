@@ -1,0 +1,287 @@
+//! Standalone floating Dynamic Island.
+//!
+//! Replaces the legacy replacement top bar entirely. The island is a
+//! click-through, never-activating, topmost tool window anchored to the top
+//! center of the active monitor. Windows' native taskbar is never hidden,
+//! auto-hidden, or reserved. State machine / queue / spring physics live in
+//! [`model`]; window integration lives in `app/app_island.rs`.
+
+pub mod backdrop;
+pub mod geometry;
+pub mod model;
+pub mod settings;
+pub mod theme;
+pub mod wallpaper;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Instant;
+
+use windows::core::PCWSTR;
+use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
+use windows::Win32::Graphics::DirectComposition::{
+    IDCompositionSurface, IDCompositionTarget, IDCompositionVisual2,
+};
+use windows::Win32::Graphics::DirectWrite::{
+    IDWriteFactory, IDWriteTextFormat, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+    DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_WORD_WRAPPING_NO_WRAP,
+};
+use windows::Win32::System::SystemInformation::GetTickCount64;
+
+use crate::telemetry::hub::TelemetryHub;
+
+use self::geometry::MonitorRect;
+use self::model::IslandModel;
+use self::settings::IslandSettings;
+use self::theme::ThemeTokens;
+
+fn wide_z(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+fn create_format(
+    factory: &IDWriteFactory,
+    family: &[u16],
+    weight: DWRITE_FONT_WEIGHT,
+    size: f32,
+) -> Option<IDWriteTextFormat> {
+    let locale = wide_z("");
+    // SAFETY: both strings are NUL-terminated and live for the call.
+    let format = unsafe {
+        factory
+            .CreateTextFormat(
+                PCWSTR(family.as_ptr()),
+                None,
+                weight,
+                DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                size,
+                PCWSTR(locale.as_ptr()),
+            )
+            .ok()
+    }?;
+    // SAFETY: plain setter on a live text format.
+    let _ = unsafe { format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP) };
+    Some(format)
+}
+
+/// Text formats for the island at one monitor DPI. Numeric layouts apply the
+/// OpenType `tnum` (tabular figures) feature explicitly so countdowns,
+/// percentages and rates never jitter.
+pub(crate) struct IslandTextFormats {
+    pub title: IDWriteTextFormat,
+    pub title_large: IDWriteTextFormat,
+    pub detail: IDWriteTextFormat,
+    pub glyph: IDWriteTextFormat,
+    pub value: IDWriteTextFormat,
+    pub action: IDWriteTextFormat,
+}
+
+impl IslandTextFormats {
+    pub fn create(factory: &IDWriteFactory, dpi: u32) -> Option<Self> {
+        let scale = dpi.max(96) as f32 / 96.0;
+        let family = wide_z("Segoe UI");
+        let glyph_family = wide_z("Segoe MDL2 Assets");
+        Some(Self {
+            title: create_format(factory, &family, DWRITE_FONT_WEIGHT(600), 13.0 * scale)?,
+            title_large: create_format(factory, &family, DWRITE_FONT_WEIGHT(600), 15.0 * scale)?,
+            detail: create_format(factory, &family, DWRITE_FONT_WEIGHT_NORMAL, 11.0 * scale)?,
+            glyph: create_format(
+                factory,
+                &glyph_family,
+                DWRITE_FONT_WEIGHT_NORMAL,
+                14.0 * scale,
+            )?,
+            value: create_format(factory, &family, DWRITE_FONT_WEIGHT(600), 12.0 * scale)?,
+            action: create_format(factory, &family, DWRITE_FONT_WEIGHT(600), 11.5 * scale)?,
+        })
+    }
+}
+
+/// Mutable runtime state of the standalone island owned by `DesktopApp`.
+pub(crate) struct IslandHost {
+    pub settings: IslandSettings,
+    pub hub: Option<TelemetryHub>,
+    pub hwnd: HWND,
+    pub target: Option<IDCompositionTarget>,
+    pub visual: Option<IDCompositionVisual2>,
+    pub surface: Option<IDCompositionSurface>,
+    pub surface_width: u32,
+    pub surface_height: u32,
+    pub monitor: Option<MonitorRect>,
+    pub window_rect: RECT,
+    pub dpi: u32,
+    pub tokens: ThemeTokens,
+    pub formats: Option<IslandTextFormats>,
+    pub formats_dpi: u32,
+    pub model: IslandModel,
+    pub backdrop: crate::app::desktop_backdrop_compositor::DesktopBackdropCompositor,
+    pub backdrop_available: bool,
+    pub visible: bool,
+    pub fullscreen_hidden: bool,
+    pub hovered: bool,
+    pub hover_action: Option<usize>,
+    /// Action button rects in client physical pixels, in button order.
+    pub action_rects: Vec<RECT>,
+    /// Currently interactive rects in client physical pixels (empty = full
+    /// click-through).
+    pub hit_rects: Vec<RECT>,
+    pub last_foreground_hwnd: HWND,
+    pub foreground_at_expand: HWND,
+    pub last_media_key: String,
+    pub media_playing: bool,
+    pub last_clipboard_seq: u32,
+    pub last_clipboard_text: String,
+    pub last_screenshot_mtime: Option<std::time::SystemTime>,
+    pub screenshot_dir: Option<PathBuf>,
+    pub screenshot_name: String,
+    pub last_media_keys: [bool; 4],
+    pub last_snip_hotkey: bool,
+    pub lbutton_was_down: bool,
+    pub last_tick_ms: u64,
+    pub last_render_ms: u64,
+    pub last_signature: String,
+    pub render_error_logged: bool,
+    pub wallpaper_light: Option<bool>,
+    pub wallpaper_busy: f32,
+    pub last_wallpaper_probe: Option<Instant>,
+    pub last_light_theme_poll_ms: u64,
+    pub last_secondary_poll_ms: u64,
+    pub timer_interval_ms: u32,
+    pub spring: IslandSpringsShim,
+}
+
+/// Keeps the spring snapshot accessible without duplicating fields.
+#[derive(Default)]
+pub struct IslandSpringsShim {
+    pub last_main_rect: RECT,
+    pub last_second_rect: RECT,
+}
+
+impl Default for IslandHost {
+    fn default() -> Self {
+        Self {
+            settings: IslandSettings::default(),
+            hub: None,
+            hwnd: HWND::default(),
+            target: None,
+            visual: None,
+            surface: None,
+            surface_width: 0,
+            surface_height: 0,
+            monitor: None,
+            window_rect: RECT::default(),
+            dpi: 96,
+            tokens: ThemeTokens::light(),
+            formats: None,
+            formats_dpi: 0,
+            model: IslandModel::default(),
+            backdrop: crate::app::desktop_backdrop_compositor::DesktopBackdropCompositor::new(),
+            backdrop_available: false,
+            visible: false,
+            fullscreen_hidden: false,
+            hovered: false,
+            hover_action: None,
+            action_rects: Vec::new(),
+            hit_rects: Vec::new(),
+            last_foreground_hwnd: HWND::default(),
+            foreground_at_expand: HWND::default(),
+            last_media_key: String::new(),
+            media_playing: false,
+            last_clipboard_seq: 0,
+            last_clipboard_text: String::new(),
+            last_screenshot_mtime: None,
+            screenshot_dir: None,
+            screenshot_name: String::new(),
+            last_media_keys: [false; 4],
+            last_snip_hotkey: false,
+            lbutton_was_down: false,
+            last_tick_ms: 0,
+            last_render_ms: 0,
+            last_signature: String::new(),
+            render_error_logged: false,
+            wallpaper_light: None,
+            wallpaper_busy: 0.0,
+            last_wallpaper_probe: None,
+            last_light_theme_poll_ms: 0,
+            last_secondary_poll_ms: 0,
+            timer_interval_ms: 0,
+            spring: IslandSpringsShim::default(),
+        }
+    }
+}
+
+impl IslandHost {
+    pub fn now_ms() -> u64 {
+        // SAFETY: monotonic tick query with no pointer arguments.
+        unsafe { GetTickCount64() }
+    }
+
+    pub fn model_mut(&mut self) -> &mut IslandModel {
+        &mut self.model
+    }
+}
+
+/// One-time cleanup for the removed replacement top bar: if a previous
+/// process crashed while holding the legacy "takeover" taskbar auto-hide
+/// lease, restore the captured original auto-hide value. The new island never
+/// creates such a lease and never touches the native taskbar.
+pub(crate) fn restore_legacy_taskbar_lease_once() {
+    let path = crate::data_paths::get_data_file_path("NeatPane.topbar-recovery.json");
+    let Ok(contents) = std::fs::read_to_string(&path) else {
+        return;
+    };
+    let original = serde_json::from_str::<serde_json::Value>(&contents)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("taskbarAutoHide")
+                .and_then(serde_json::Value::as_bool)
+        });
+    let Some(original) = original else {
+        return;
+    };
+    if crate::dock_settings::set_system_taskbar_auto_hide_enabled(original) {
+        let _ = std::fs::remove_file(&path);
+        crate::utils::write_diagnostic_log_entry(
+            &format!("Legacy top bar taskbar lease restored: auto-hide={original}"),
+            crate::utils::DiagnosticLogLevel::Info,
+        );
+    } else {
+        crate::utils::write_diagnostic_log_entry(
+            "Legacy top bar taskbar lease restore failed; marker kept",
+            crate::utils::DiagnosticLogLevel::Warning,
+        );
+    }
+}
+
+pub fn notify_callback(hwnd: HWND, message: u32) -> Arc<dyn Fn() + Send + Sync> {
+    let raw = hwnd.0 as isize;
+    Arc::new(move || {
+        if raw == 0 {
+            return;
+        }
+        let target = HWND(raw as *mut core::ffi::c_void);
+        // SAFETY: best-effort coalesced wake-up posted to a live window owned
+        // by the UI thread; failure is ignored.
+        unsafe {
+            let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                Some(target),
+                message,
+                windows::Win32::Foundation::WPARAM(0),
+                windows::Win32::Foundation::LPARAM(0),
+            );
+        }
+    })
+}
+
+/// Builds a D2D color from an RGBA token with an extra alpha scale.
+pub fn color(token: [f32; 4], alpha_scale: f32) -> D2D1_COLOR_F {
+    D2D1_COLOR_F {
+        r: token[0],
+        g: token[1],
+        b: token[2],
+        a: (token[3] * alpha_scale).clamp(0.0, 1.0),
+    }
+}

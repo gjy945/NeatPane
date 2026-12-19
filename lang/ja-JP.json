@@ -855,7 +855,7 @@
   "app.settings.wallpaper.group_play": "Playback",
   "app.settings.wallpaper.group_power": "Power",
   "app.settings.wallpaper.group_system": "System",
-  "app.interact.top_bar_toggle": "トップステータスバー",
+  "app.interact.island_toggle": "ダイナミックアイランド",
   "app.interact.wallpaper_toggle": "壁紙スイッチ",
   "app.interact.wallpaper_running": "実行中",
   "app.interact.wallpaper_stopped": "停止",

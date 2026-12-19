@@ -8,8 +8,8 @@
 
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Dwm::{
-    DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_TRANSITIONS_FORCEDISABLED,
-    DWMWA_WINDOW_CORNER_PREFERENCE, DWMWA_COLOR_NONE,
+    DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_TRANSITIONS_FORCEDISABLED,
+    DWMWA_WINDOW_CORNER_PREFERENCE,
 };
 
 const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
@@ -70,7 +70,7 @@ pub struct PopupMaterial {
 }
 
 impl PopupMaterial {
-    pub fn from_tokens(tokens: &crate::top_bar::theme::ThemeTokens) -> Self {
+    pub fn from_tokens(tokens: &crate::island::theme::ThemeTokens) -> Self {
         Self {
             light: tokens.light,
             surface_rgba: tokens.surface_rgba,
@@ -92,8 +92,8 @@ mod tests {
 
     #[test]
     fn popup_material_tracks_bar_tokens() {
-        let light = crate::top_bar::theme::ThemeTokens::light();
-        let dark = crate::top_bar::theme::ThemeTokens::dark();
+        let light = crate::island::theme::ThemeTokens::light();
+        let dark = crate::island::theme::ThemeTokens::dark();
         let light_popup = PopupMaterial::from_tokens(&light);
         let dark_popup = PopupMaterial::from_tokens(&dark);
         assert!(light_popup.light && !dark_popup.light);

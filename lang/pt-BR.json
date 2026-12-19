@@ -855,7 +855,7 @@
   "app.settings.wallpaper.group_play": "Playback",
   "app.settings.wallpaper.group_power": "Power",
   "app.settings.wallpaper.group_system": "System",
-  "app.interact.top_bar_toggle": "Barra de status superior",
+  "app.interact.island_toggle": "Ilha dinâmica",
   "app.interact.wallpaper_toggle": "Alternar papel de parede",
   "app.interact.wallpaper_running": "Ativo",
   "app.interact.wallpaper_stopped": "Parado",

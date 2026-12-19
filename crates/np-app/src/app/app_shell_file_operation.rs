@@ -101,6 +101,25 @@ impl DesktopApp {
         if self.shell_file_operation_in_flight > 0 {
             self.shell_file_operation_in_flight -= 1;
         }
+        let now = crate::island::IslandHost::now_ms();
+        let event = if result.succeeded {
+            crate::island::model::IslandEvent::new(
+                crate::island::model::EventKind::TaskComplete,
+                "文件操作完成",
+                "任务已成功完成",
+            )
+        } else {
+            crate::island::model::IslandEvent::new(
+                crate::island::model::EventKind::Alert,
+                "文件操作未完成",
+                "部分或全部步骤失败",
+            )
+            .with_priority(crate::island::model::Priority::High)
+        };
+        self.island
+            .model
+            .enqueue(event.with_source_key("shell-file-op"), now);
+        self.island_invalidate();
         self.restore_desktop_window_layer();
     }
 

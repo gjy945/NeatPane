@@ -91,7 +91,6 @@ impl DesktopApp {
                 self.explorer_desktop_recreate_pending = true;
             }
             unsafe { self.recover_desktop_host_after_explorer_restart() };
-            self.top_bar_on_taskbar_created();
             return LRESULT(0);
         }
 
@@ -104,18 +103,8 @@ impl DesktopApp {
                 self.reconcile_desktop_hover_state();
                 LRESULT(0)
             }
-            crate::constants::TOP_BAR_REFRESH_MESSAGE => {
-                self.top_bar_tick();
-                LRESULT(0)
-            }
-            crate::constants::TOP_BAR_APPBAR_MESSAGE => {
-                if wparam.0 as u32 == windows::Win32::UI::Shell::ABN_POSCHANGED {
-                    self.top_bar_on_appbar_pos_changed();
-                }
-                LRESULT(0)
-            }
-            0x0312 if wparam.0 as i32 == crate::constants::TOP_BAR_HOTKEY_ID => {
-                self.top_bar_emergency_toggle();
+            crate::constants::ISLAND_REFRESH_MESSAGE => {
+                self.island_tick();
                 LRESULT(0)
             }
             SHELL_FILE_OPERATION_COMPLETED_MESSAGE => {

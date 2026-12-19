@@ -75,7 +75,7 @@ impl ActiveWindowSampler {
         let class = window_class(foreground);
         if matches!(
             class.as_str(),
-            "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "NeatPaneTopBar"
+            "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "NeatPaneIsland"
         ) {
             return Ok(ActiveWindowSample::default());
         }

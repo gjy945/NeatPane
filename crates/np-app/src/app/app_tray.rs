@@ -192,10 +192,10 @@ impl DesktopApp {
         ));
 
         items.push(menu_row(
-            crate::constants::TRAY_TOGGLE_TOP_BAR_COMMAND,
+            crate::constants::TRAY_TOGGLE_ISLAND_COMMAND,
             &status_label(
-                &crate::l10n::tr("app.interact.top_bar_toggle"),
-                &crate::l10n::tr(if self.top_bar.settings.enabled {
+                &crate::l10n::tr("app.interact.island_toggle"),
+                &crate::l10n::tr(if self.island.settings.enabled {
                     "app.interact.shown"
                 } else {
                     "app.interact.hidden"
@@ -283,7 +283,7 @@ impl DesktopApp {
         self.restore_desktop_window_layer();
 
         match result.command {
-            crate::constants::TRAY_TOGGLE_TOP_BAR_COMMAND => self.top_bar_toggle(),
+            crate::constants::TRAY_TOGGLE_ISLAND_COMMAND => self.island_toggle(),
             crate::constants::TRAY_TOGGLE_WALLPAPER_COMMAND => {
                 let playing = crate::wallpaper::video_wallpaper_player::DynamicWallpaperManager::is_playing()
                     || crate::wallpaper::web_wallpaper_host::is_web_wallpaper_playing();

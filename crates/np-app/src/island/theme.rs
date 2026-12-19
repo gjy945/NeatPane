@@ -7,7 +7,7 @@
 //! readable over bright windows. No pure black, no saturated neon accents,
 //! square edges and a single 1 px bottom divider.
 
-use crate::top_bar::settings::{THEME_AUTO, THEME_DARK, THEME_LIGHT, THEME_SYSTEM};
+use crate::island::settings::{THEME_AUTO, THEME_DARK, THEME_LIGHT, THEME_SYSTEM};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ThemeTokens {
@@ -168,7 +168,7 @@ pub fn resolve_theme(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::top_bar::settings::THEME_FOLLOW_PERSONALIZATION;
+    use crate::island::settings::THEME_FOLLOW_PERSONALIZATION;
 
     #[test]
     fn theme_resolution_modes() {

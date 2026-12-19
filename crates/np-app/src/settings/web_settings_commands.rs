@@ -32,7 +32,7 @@ use crate::settings_window::SettingsWindow;
 use crate::utils::{json_escape_utf8, write_diagnostic_log_entry, DiagnosticLogLevel};
 use crate::widget_engine::WidgetEngine;
 use crate::widget_spacing_rules;
-use crate::top_bar::settings::TopBarSettings;
+use crate::island::settings::IslandSettings;
 
 pub(crate) fn json_str(value: &str) -> String {
     format!("\"{}\"", json_escape_utf8(value))
@@ -258,40 +258,19 @@ pub(crate) fn bool_str(value: bool) -> &'static str {
     }
 }
 
-fn topbar_provider_json(enabled: bool, interval_ms: u64) -> String {
-    format!("{{\"enabled\":{},\"intervalMs\":{}}}", bool_str(enabled), interval_ms)
-}
-
-fn topbar_settings_json(settings: &TopBarSettings) -> String {
+fn topbar_settings_json(settings: &IslandSettings) -> String {
     format!(
-        "{{\"enabled\":{},\"heightDip\":{},\"monitor\":{},\"taskbarMode\":{},\"theme\":{},\"showActiveWindow\":{},\"showPinnedApps\":{},\"showMediaCenter\":{},\"emergencyHotkey\":{},\"items\":{{\"cpu\":{},\"memory\":{},\"gpu\":{},\"network\":{},\"volume\":{},\"battery\":{},\"ime\":{},\"clock\":{}}},\"providers\":{{\"cpu\":{},\"memory\":{},\"gpu\":{},\"network\":{},\"volume\":{},\"battery\":{},\"ime\":{},\"media\":{},\"clock\":{},\"activeWindow\":{}}}}}",
+        "{{\"enabled\":{},\"monitor\":{},\"theme\":{},\"showMediaCenter\":{},\"showClipboard\":{},\"showScreenshot\":{},\"hoverExpand\":{},\"lowPowerMode\":{},\"edgeEcho\":{},\"maxWidthDip\":{}}}",
         bool_str(settings.enabled),
-        settings.height_dip,
         json_str(&settings.monitor),
-        json_str(&settings.taskbar_mode),
         json_str(&settings.theme),
-        bool_str(settings.show_active_window),
-        bool_str(settings.show_pinned_apps),
-        bool_str(settings.show_media_center),
-        bool_str(settings.emergency_hotkey),
-        bool_str(settings.item_visible("cpu")),
-        bool_str(settings.item_visible("memory")),
-        bool_str(settings.item_visible("gpu")),
-        bool_str(settings.item_visible("network")),
-        bool_str(settings.item_visible("volume")),
-        bool_str(settings.item_visible("battery")),
-        bool_str(settings.item_visible("ime")),
-        bool_str(settings.item_visible("clock")),
-        topbar_provider_json(settings.providers.cpu.enabled, settings.providers.cpu.interval_ms),
-        topbar_provider_json(settings.providers.memory.enabled, settings.providers.memory.interval_ms),
-        topbar_provider_json(settings.providers.gpu.enabled, settings.providers.gpu.interval_ms),
-        topbar_provider_json(settings.providers.network.enabled, settings.providers.network.interval_ms),
-        topbar_provider_json(settings.providers.volume.enabled, settings.providers.volume.interval_ms),
-        topbar_provider_json(settings.providers.battery.enabled, settings.providers.battery.interval_ms),
-        topbar_provider_json(settings.providers.ime.enabled, settings.providers.ime.interval_ms),
-        topbar_provider_json(settings.providers.media.enabled, settings.providers.media.interval_ms),
-        topbar_provider_json(settings.providers.clock.enabled, settings.providers.clock.interval_ms),
-        topbar_provider_json(settings.providers.active_window.enabled, settings.providers.active_window.interval_ms),
+        bool_str(settings.show_media),
+        bool_str(settings.show_clipboard),
+        bool_str(settings.show_screenshot),
+        bool_str(settings.hover_expand),
+        bool_str(settings.low_power),
+        bool_str(settings.edge_echo),
+        settings.max_width_dip,
     )
 }
 
@@ -526,7 +505,7 @@ impl SettingsWindow {
                     d.system_taskbar_shell_ui.content_theme,
                     bool_str(crate::dock_settings::is_windows_system_light_theme_enabled()),
                 );
-                let topbar = TopBarSettings::load();
+                let topbar = IslandSettings::load();
                 let _ = write!(os, "\"topbar\":{},", topbar_settings_json(&topbar));
                 os.push_str("\"category\":{\"tabFontSize\":");
                 let _ = write!(
@@ -575,15 +554,10 @@ impl SettingsWindow {
                 let g = group.string.clone();
 
                 if g == "topbar" {
-                    let mut top = TopBarSettings::load();
+                    let mut top = IslandSettings::load();
                     if let Some(v) = data.find("enabled") {
                         if v.is_boolean() {
                             top.enabled = v.boolean;
-                        }
-                    }
-                    if let Some(v) = data.find("heightDip") {
-                        if v.is_number() {
-                            top.height_dip = v.number.round() as i32;
                         }
                     }
                     if let Some(v) = data.find("theme") {
@@ -596,51 +570,45 @@ impl SettingsWindow {
                             top.monitor = v.string.clone();
                         }
                     }
-                    if let Some(v) = data.find("taskbarMode") {
-                        if v.is_string() {
-                            top.taskbar_mode = v.string.clone();
-                        }
-                    }
-                    if let Some(v) = data.find("showActiveWindow") {
-                        if v.is_boolean() {
-                            top.show_active_window = v.boolean;
-                        }
-                    }
-                    if let Some(v) = data.find("showPinnedApps") {
-                        if v.is_boolean() {
-                            top.show_pinned_apps = v.boolean;
-                        }
-                    }
                     if let Some(v) = data.find("showMediaCenter") {
                         if v.is_boolean() {
-                            top.show_media_center = v.boolean;
+                            top.show_media = v.boolean;
                         }
                     }
-                    if let Some(v) = data.find("emergencyHotkey") {
+                    if let Some(v) = data.find("showClipboard") {
                         if v.is_boolean() {
-                            top.emergency_hotkey = v.boolean;
+                            top.show_clipboard = v.boolean;
                         }
                     }
-                    for (key, item) in [
-                        ("itemCpu", "cpu"),
-                        ("itemMemory", "memory"),
-                        ("itemGpu", "gpu"),
-                        ("itemNetwork", "network"),
-                        ("itemVolume", "volume"),
-                        ("itemBattery", "battery"),
-                        ("itemIme", "ime"),
-                        ("itemClock", "clock"),
-                    ] {
-                        if let Some(v) = data.find(key) {
-                            if v.is_boolean() {
-                                top.set_item_visible(item, v.boolean);
-                            }
+                    if let Some(v) = data.find("showScreenshot") {
+                        if v.is_boolean() {
+                            top.show_screenshot = v.boolean;
+                        }
+                    }
+                    if let Some(v) = data.find("hoverExpand") {
+                        if v.is_boolean() {
+                            top.hover_expand = v.boolean;
+                        }
+                    }
+                    if let Some(v) = data.find("lowPowerMode") {
+                        if v.is_boolean() {
+                            top.low_power = v.boolean;
+                        }
+                    }
+                    if let Some(v) = data.find("edgeEcho") {
+                        if v.is_boolean() {
+                            top.edge_echo = v.boolean;
+                        }
+                    }
+                    if let Some(v) = data.find("maxWidthDip") {
+                        if v.is_number() {
+                            top.max_width_dip = v.number.round() as i32;
                         }
                     }
                     top.normalize();
                     top.save();
                     settings.topbar_settings_dirty_ = true;
-                    return "{\"ok\":true}".to_owned();
+                    return "{\"ok\":true}".to_string();
                 }
 
                 if g == "general" {

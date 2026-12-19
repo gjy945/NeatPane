@@ -138,7 +138,7 @@ impl DesktopApp {
         }));
         window.set_topbar_settings_changed_callback(Box::new(move || unsafe {
             if !app_ptr.is_null() {
-                (*app_ptr).top_bar_reload_settings();
+                (*app_ptr).island_reload_settings();
             }
         }));
         window.set_language_changed_callback(Box::new(move || unsafe {

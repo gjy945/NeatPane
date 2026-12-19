@@ -81,7 +81,7 @@ pub mod app_shell_file_operation;
 pub mod app_text_render;
 pub mod app_timer_dispatch;
 pub mod app_tray;
-pub mod app_top_bar;
+pub mod app_island;
 pub mod app_widget_placement;
 pub mod app_widget_refresh;
 pub mod desktop_app;

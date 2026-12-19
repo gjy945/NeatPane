@@ -63,7 +63,7 @@ pub const TRAY_RESTART_COMMAND: u32 = 40013;
 pub const TRAY_RESTART_EXPLORER_COMMAND: u32 = 40014;
 pub const TRAY_TOGGLE_WALLPAPER_COMMAND: u32 = 40015;
 pub const TRAY_WALLPAPER_NEXT_COMMAND: u32 = 40016;
-pub const TRAY_TOGGLE_TOP_BAR_COMMAND: u32 = 40017;
+pub const TRAY_TOGGLE_ISLAND_COMMAND: u32 = 40017;
 
 // ── 桌面特殊图标CLSID ─────────────────────────
 pub const DESKTOP_ICON_CLSID_THIS_PC: &str = "{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
@@ -191,17 +191,10 @@ pub const SHELL_FILE_OPERATION_COMPLETED_MESSAGE: u32 = WM_APP + 7;
 pub const FOREGROUND_INTERACTION_CHANGED_MESSAGE: u32 = WM_APP + 8;
 pub const FLOATING_DOCK_BACKDROP_COMMIT_MESSAGE: u32 = WM_APP + 9;
 pub const ROTATION_APPLY_MESSAGE: u32 = WM_APP + 10;
-pub const TOP_BAR_REFRESH_MESSAGE: u32 = WM_APP + 11;
-pub const TOP_BAR_APPBAR_MESSAGE: u32 = WM_APP + 12;
-pub const TOP_BAR_HOTKEY_ID: i32 = 0x4E50;
-pub const TOP_BAR_WINDOW_CLASS_NAME: &str = "NeatPaneTopBar";
-pub const TOP_BAR_CALENDAR_CLASS_NAME: &str = "NeatPaneTopBarCalendar";
-pub const TOP_BAR_VOLUME_CLASS_NAME: &str = "NeatPaneTopBarVolume";
-pub const TOP_BAR_TRAY_CLASS_NAME: &str = "NeatPaneTopBarTray";
-pub const TOP_BAR_NETWORK_CLASS_NAME: &str = "NeatPaneTopBarNetwork";
-pub const TOP_BAR_LAUNCHER_CLASS_NAME: &str = "NeatPaneTopBarLauncher";
-pub const TOP_BAR_TIMER_ID: usize = 17;
-pub const TOP_BAR_REFRESH_INTERVAL_MS: u32 = 250;
+pub const ISLAND_REFRESH_MESSAGE: u32 = WM_APP + 11;
+pub const ISLAND_WINDOW_CLASS_NAME: &str = "NeatPaneIsland";
+pub const ISLAND_TIMER_ID: usize = 17;
+pub const ISLAND_STATUS_INTERVAL_MS: u32 = 200;
 pub const SHELL_CHANGE_TIMER_ID: usize = 2;
 pub const SHELL_CHANGE_DEBOUNCE_MS: u32 = 500;
 

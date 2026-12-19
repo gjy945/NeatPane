@@ -855,7 +855,7 @@
   "app.settings.wallpaper.group_play": "Playback",
   "app.settings.wallpaper.group_power": "Power",
   "app.settings.wallpaper.group_system": "System",
-  "app.interact.top_bar_toggle": "상단 상태 표시줄",
+  "app.interact.island_toggle": "다이내믹 아일랜드",
   "app.interact.wallpaper_toggle": "배경화면 켜기/끄기",
   "app.interact.wallpaper_running": "실행 중",
   "app.interact.wallpaper_stopped": "중지됨",

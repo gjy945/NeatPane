@@ -50,7 +50,7 @@ fn pcwstr(text: &[u16]) -> PCWSTR {
 impl DesktopApp {
     /// Releases the resources owned by the desktop overlay window.
     pub(crate) unsafe fn reset_desktop_window_resources(&mut self) {
-        self.top_bar_shutdown();
+        self.island_shutdown();
         if !self.lua_inline_edit.is_invalid() {
             self.commit_lua_inline_text_edit(false);
         }

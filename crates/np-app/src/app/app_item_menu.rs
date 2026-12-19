@@ -42,8 +42,8 @@ impl DesktopApp {
             _ => {
                 // Keep the tray/context menus in the same polarity as the
                 // docked Shell Bar when it is active.
-                if self.top_bar.settings.enabled && !self.top_bar.hwnd.0.is_null() {
-                    self.top_bar.tokens.light
+                if self.island.settings.enabled && !self.island.hwnd.0.is_null() {
+                    self.island.tokens.light
                 } else {
                     crate::app::app_context_commands::is_windows_app_light_theme_enabled()
                 }
