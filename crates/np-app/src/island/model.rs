@@ -430,16 +430,18 @@ fn estimate_text_width_dip(text: &str, size_dip: f32) -> f32 {
 pub fn layout_for(event: Option<&IslandEvent>, expanded: bool, max_width_dip: f32) -> IslandLayout {
     let max_width = max_width_dip.max(160.0);
     let idle = IslandLayout {
-        main_width: 26.0_f32.min(max_width),
+        // Restrained but clearly visible frosted moon anchor. Still far
+        // smaller than the Compact capsule and never occupies visual center.
+        main_width: 60.0_f32.min(max_width),
         second_width: 0.0,
         gap: 0.0,
-        height: 4.0,
-        radius: 2.0,
+        height: 20.0,
+        radius: 10.0,
         pad_x: 0.0,
         pad_y: 0.0,
-        alpha: 0.45,
+        alpha: 0.72,
         content_alpha: 0.0,
-        glow: 0.28,
+        glow: 0.42,
     };
     let Some(event) = event else {
         return idle;
@@ -923,6 +925,16 @@ mod tests {
             "spring must not ring, reversals={reversals}"
         );
         assert!((spring.value - 100.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn idle_anchor_is_small_but_clearly_visible() {
+        let layout = layout_for(None, false, 380.0);
+        assert!(layout.main_width >= 48.0 && layout.main_width <= 72.0);
+        assert!(layout.height >= 16.0 && layout.height <= 24.0);
+        assert!(layout.alpha >= 0.65, "idle anchor must be visible");
+        assert_eq!(layout.content_alpha, 0.0);
+        assert_eq!(layout.second_width, 0.0);
     }
 
     #[test]

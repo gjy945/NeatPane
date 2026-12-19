@@ -113,6 +113,20 @@ fn screen_point_from_lparam(lparam: LPARAM) -> POINT {
     client_point_from_lparam(lparam)
 }
 
+/// Shell/desktop hosts and the Remote Desktop client container are not
+/// fullscreen games/videos; treating them as exclusive windows would hide the
+/// island permanently in RDP/remote sessions.
+fn is_shell_or_remote_container_class(class: &str) -> bool {
+    matches!(
+        class,
+        "Progman"
+            | "WorkerW"
+            | "Shell_TrayWnd"
+            | "Shell_SecondaryTrayWnd"
+            | "TscShellContainerClass"
+    )
+}
+
 /// True when the foreground window is a fullscreen/exclusive app covering the
 /// island's monitor. Maximized windows are excluded: they respect the native
 /// taskbar and work area.
@@ -133,10 +147,7 @@ fn foreground_fullscreen_covers(monitor: &RECT) -> bool {
         return false;
     }
     let class = window_class_name(foreground);
-    if matches!(
-        class.as_str(),
-        "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
-    ) {
+    if is_shell_or_remote_container_class(&class) {
         return false;
     }
     let mut rect = RECT::default();
@@ -972,6 +983,16 @@ impl DesktopApp {
             let _ = self.island_ensure_formats();
         }
         let Some(_) = self.island.formats.as_ref() else {
+            if !self.island.render_error_logged {
+                self.island.render_error_logged = true;
+                write_diagnostic_log_entry(
+                    &format!(
+                        "Island text formats unavailable (dwrite={})",
+                        self.dwrite_factory.is_some()
+                    ),
+                    DiagnosticLogLevel::Warning,
+                );
+            }
             return false;
         };
         if !self.island_ensure_surface() {
@@ -1277,9 +1298,24 @@ impl DesktopApp {
             // Tiny idle moon anchor: a 2 px cool dot in the center of the
             // micro capsule so the island stays discoverable, never in the way.
             if content_alpha <= 0.02 {
-                let dot = dip_to_px(2, dpi).max(1);
+                let dot = dip_to_px(3, dpi).max(2);
+                let halo = dip_to_px(6, dpi).max(3);
                 let cx = (main.left + main.right) / 2;
                 let cy = (main.top + main.bottom) / 2;
+                let halo_rect = RECT {
+                    left: cx - halo,
+                    top: cy - halo,
+                    right: cx + halo,
+                    bottom: cy + halo,
+                };
+                self.draw_d2d_rounded_rectangle_stroke_impl(
+                    target,
+                    halo_rect,
+                    halo as f32,
+                    color([0.74, 0.86, 1.0, 0.16], alpha),
+                    transparent,
+                    0.0,
+                );
                 let dot_rect = RECT {
                     left: cx - dot,
                     top: cy - dot,
@@ -1290,7 +1326,7 @@ impl DesktopApp {
                     target,
                     dot_rect,
                     dot as f32,
-                    color([0.72, 0.84, 1.0, 0.55], alpha),
+                    color([0.74, 0.86, 1.0, 0.86], alpha),
                     transparent,
                     0.0,
                 );
@@ -2575,6 +2611,16 @@ fn current_time_hint(now_ms: u64) -> String {
 mod tests {
     use super::*;
     use crate::island::model::{layout_for, EventKind, IslandSprings};
+
+    #[test]
+    fn shell_and_remote_desktop_containers_are_not_exclusive_fullscreen() {
+        assert!(is_shell_or_remote_container_class("TscShellContainerClass"));
+        assert!(is_shell_or_remote_container_class("Shell_TrayWnd"));
+        assert!(is_shell_or_remote_container_class("Progman"));
+        assert!(is_shell_or_remote_container_class("WorkerW"));
+        assert!(!is_shell_or_remote_container_class("UnityWndClass"));
+        assert!(!is_shell_or_remote_container_class("Chrome_WidgetWin_1"));
+    }
 
     #[test]
     fn hit_test_is_local_and_click_through_outside() {
