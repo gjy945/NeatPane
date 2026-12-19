@@ -75,9 +75,11 @@ use crate::island::expression::{
 };
 use crate::island::face::{self, AccentKind, BrowKind, CheekKind, EyeKind, FaceId};
 use crate::island::geometry::{
-    dip_to_px, dip_to_px_f32, island_shell_geometry, next_applied_region, point_in_rect,
-    query_monitor_at_point, query_monitor_by_key, query_target_monitor, rect_height, rect_width,
-    unified_island_body, MonitorRect,
+    dip_to_px, dip_to_px_f32, expanded_dual_slots, island_shell_geometry, island_visual_radius_px,
+    EXPANDED_EYE_SLOT_DIP,
+    next_applied_region, point_in_rect, query_monitor_at_point, query_monitor_by_key,
+    query_target_monitor, rect_height, rect_width, unified_island_body,
+    ISLAND_REGION_PAD_DIP, ISLAND_SIDE_DOCK_EXPAND_INSET_DIP, MonitorRect,
 };
 use crate::island::model::{
     event_actions, ActionButton, EventKind, IslandAction, IslandEvent, IslandPhase, IslandSprings, CollapseReason,
@@ -85,6 +87,7 @@ use crate::island::model::{
     RESIDENT_EYE_SLOT_DIP, RESIDENT_GLYPH_SLOT_DIP, RESIDENT_MEDIA_SLOT_DIP,
     RESIDENT_PROGRESS_SLOT_DIP, DODGE_TRIGGER_DISTANCE_DIP, EXPANDED_HEIGHT_DIP,
     IDLE_HOVER_TOLERANCE_DIP, MEDIA_PLAYING_KEEPALIVE_MS, resident_has_indicator,
+    RESIDENT_VERTICAL_CROSS_PAD_DIP, RESIDENT_VERTICAL_END_PAD_DIP,
 };
 use crate::island::settings::IslandSettings;
 use crate::island::theme::resolve_theme;
@@ -942,6 +945,16 @@ pub fn client_island_rects_docked(
     let surface_h = surface_height as f32;
     let centered_left = (surface_w - total_w) * 0.5;
     let centered_top = (surface_h - height) * 0.5;
+    // Side-docked horizontal cards slide inward as they expand so the right
+    // end (and its spectrum column / rounded corner) never sits flush against
+    // the screen edge; resident vertical pills keep hugging the edge (mix=0).
+    let side_expand_inset = if edge.is_vertical() {
+        ISLAND_SIDE_DOCK_EXPAND_INSET_DIP
+            * springs.expanded_mix.value.clamp(0.0, 1.0)
+            * scale
+    } else {
+        0.0
+    };
     let (left, top) = match edge {
         DockEdge::Top => {
             let limit = ((surface_w - total_w) * 0.5 - 2.0 * scale).max(0.0);
@@ -953,8 +966,11 @@ pub fn client_island_rects_docked(
             let dodge = (springs.dodge_x.value * scale).clamp(-limit, limit);
             (centered_left + dodge, surface_h - margin - height)
         }
-        DockEdge::Left => (margin, centered_top),
-        DockEdge::Right => (surface_w - margin - total_w, centered_top),
+        DockEdge::Left => ((margin + side_expand_inset).max(margin), centered_top),
+        DockEdge::Right => (
+            (surface_w - margin - side_expand_inset - total_w).max(margin),
+            centered_top,
+        ),
     };
     let main = RECT {
         left: left.round() as i32,
@@ -1755,7 +1771,7 @@ impl DesktopApp {
         self.island_sync_input_region();
         let dpi = self.island.dpi.max(96);
         let scale = dpi as f32 / 96.0;
-        let radius = (self.island.model.springs.radius.value.max(0.0) * scale).max(0.0);
+        let radius = island_visual_radius_px(self.island.model.springs.radius.value, dpi);
 
         let mut update_offset = POINT::default();
         // SAFETY: draws into the live composition surface.
@@ -1935,12 +1951,18 @@ impl DesktopApp {
         blur_active: bool,
         low_power: bool,
         dim: bool,
+        expandedness: f32,
     ) {
         if rect_width(&rect) <= 0 || rect_height(&rect) <= 0 || alpha <= 0.001 {
             return;
         }
         let radius = radius.max(0.0);
         let rounded = island_rounded_rect(rect, radius);
+        // Expanded cards on light wallpapers/pages: soften the outer rim
+        // (thinner, lighter, lower-opacity accent hairline) and rely on a
+        // 1 px inner highlight + the contact shadow drawn before the shell,
+        // instead of a dark thick outline that reads as a pasted sticker.
+        let soft = expandedness.clamp(0.0, 1.0);
         let dim_factor = if dim { 0.50 } else { 1.0 };
         let a = (alpha * dim_factor).clamp(0.0, 1.0);
         let w = rect_width(&rect) as f32;
@@ -2077,6 +2099,15 @@ impl DesktopApp {
             0.90 + 0.10 * accent[1],
             (0.94 + 0.06 * accent[2]).min(1.0),
         ];
+        // Blend the deep middle stop toward the light accent and scale the
+        // whole rim down on expanded cards (never darker/thicker).
+        let rim_scale = 1.0 - 0.48 * soft;
+        let deep_mix = 0.40 * soft;
+        let deep_soft = [
+            accent_deep[0] * (1.0 - deep_mix) + accent_light[0] * deep_mix,
+            accent_deep[1] * (1.0 - deep_mix) + accent_light[1] * deep_mix,
+            accent_deep[2] * (1.0 - deep_mix) + accent_light[2] * deep_mix,
+        ];
         let border_stops = [
             D2D1_GRADIENT_STOP {
                 position: 0.0,
@@ -2084,7 +2115,7 @@ impl DesktopApp {
                     r: accent[0],
                     g: accent[1],
                     b: accent[2],
-                    a: (0.34 * border_strength * a).clamp(0.0, 1.0),
+                    a: (0.34 * border_strength * rim_scale * a).clamp(0.0, 1.0),
                 },
             },
             D2D1_GRADIENT_STOP {
@@ -2093,16 +2124,16 @@ impl DesktopApp {
                     r: accent_light[0],
                     g: accent_light[1],
                     b: accent_light[2],
-                    a: (0.40 * highlight * a).clamp(0.0, 1.0),
+                    a: (0.40 * highlight * (1.0 - 0.20 * soft) * a).clamp(0.0, 1.0),
                 },
             },
             D2D1_GRADIENT_STOP {
                 position: 0.56,
                 color: D2D1_COLOR_F {
-                    r: accent_deep[0],
-                    g: accent_deep[1],
-                    b: accent_deep[2],
-                    a: (0.86 * border_strength * a).clamp(0.0, 1.0),
+                    r: deep_soft[0],
+                    g: deep_soft[1],
+                    b: deep_soft[2],
+                    a: (0.86 * border_strength * rim_scale * a).clamp(0.0, 1.0),
                 },
             },
             D2D1_GRADIENT_STOP {
@@ -2111,16 +2142,16 @@ impl DesktopApp {
                     r: accent[0],
                     g: accent[1],
                     b: accent[2],
-                    a: (0.34 * border_strength * a).clamp(0.0, 1.0),
+                    a: (0.34 * border_strength * rim_scale * a).clamp(0.0, 1.0),
                 },
             },
             D2D1_GRADIENT_STOP {
                 position: 1.0,
                 color: D2D1_COLOR_F {
-                    r: accent[0],
-                    g: accent[1],
-                    b: accent[2],
-                    a: (0.86 * border_strength * a).clamp(0.0, 1.0),
+                    r: deep_soft[0],
+                    g: deep_soft[1],
+                    b: deep_soft[2],
+                    a: (0.86 * border_strength * rim_scale * a).clamp(0.0, 1.0),
                 },
             },
         ];
@@ -2137,12 +2168,46 @@ impl DesktopApp {
             &border_stops,
         ) {
             if let Ok(brush) = brush.cast::<ID2D1Brush>() {
-                let stroke_width = (0.74 + 0.10 * flow_strength) * scale.max(0.75);
+                let stroke_width =
+                    ((0.74 + 0.10 * flow_strength) * (1.0 - 0.26 * soft)).max(0.46)
+                        * scale.max(0.75);
                 // SAFETY: brush and rounded rect outlive the call.
                 unsafe {
                     target.DrawRoundedRectangle(&rounded, &brush, stroke_width, None);
                 }
             }
+        }
+
+        // Layer 2.5: expanded-only 1 px inner highlight (very low contrast) so
+        // the rounded bottom edge separates gently from white pages without a
+        // dark hard line.
+        if soft > 0.02 && w > 4.0 && h > 4.0 {
+            let inner_rect = RECT {
+                left: rect.left + 1,
+                top: rect.top + 1,
+                right: rect.right - 1,
+                bottom: rect.bottom - 1,
+            };
+            let inner_radius = (radius - 1.0).max(0.0);
+            let hairline = D2D1_COLOR_F {
+                r: 0.95,
+                g: 0.98,
+                b: 1.0,
+                a: (0.11 * soft * a).clamp(0.0, 1.0),
+            };
+            self.draw_d2d_rounded_rectangle_stroke_impl(
+                target,
+                inner_rect,
+                inner_radius,
+                D2D1_COLOR_F {
+                    r: 0.0,
+                    g: 0.0,
+                    b: 0.0,
+                    a: 0.0,
+                },
+                hairline,
+                1.0,
+            );
         }
 
         // Layer 3: faint diagonal glass reflection over base + border.
@@ -2237,9 +2302,11 @@ impl DesktopApp {
         }
         let dim_factor = if dim { 0.50 } else { 1.0 };
         let a = (alpha * dim_factor).clamp(0.0, 1.0);
+        // Keep the glow inside the 3 DIP window-region tolerance so its outer
+        // ring can never be clipped into a hard 1 px edge by SetWindowRgn.
         for (step, spread, width) in [
-            (0, 1.2_f32 * scale, 3.4_f32 * scale),
-            (1, 2.5_f32 * scale, 1.5_f32 * scale),
+            (0, 1.1_f32 * scale, 3.0_f32 * scale),
+            (1, 2.0_f32 * scale, 1.3_f32 * scale),
         ] {
             let glow_rect = expand_rect(rect, spread.round() as i32);
             let glow_rounded = island_rounded_rect(glow_rect, radius + spread);
@@ -2925,34 +2992,57 @@ impl DesktopApp {
         let low_power = self.island.settings.low_power;
         let expression = self.island.model.expression.current;
         let dim = expression == EyeExpression::Sleep;
+        let expanded_mix = springs.expanded_mix.value.clamp(0.0, 1.0);
 
-        // Low-saturation soft shadow; grows slightly with expansion.
+        // Layered soft contact shadow (no heavy drop shadow). Expanded cards
+        // get a wider, lower-opacity stack so rounded bottom corners fade into
+        // light wallpapers/pages instead of cutting out as a hard sticker.
+        // Every layer stays within ISLAND_REGION_PAD_DIP (3 DIP) so the window
+        // region never clips the shadow into a 1 px rim.
         let height_ratio = ((springs.height.value - COMPACT_HEIGHT_DIP)
             / (EXPANDED_HEIGHT_DIP - COMPACT_HEIGHT_DIP))
             .clamp(0.0, 1.0);
-        // Very light contact shadow only: no heavy outer drop shadow.
-        let shadow_alpha = (0.08 + 0.07 * height_ratio) * alpha * if dim { 0.5 } else { 1.0 };
-        let spread = 1.8_f32;
-        let offset_y = (1.0 + 0.8 * height_ratio) * scale;
-        let shadow_rect = RECT {
-            left: main.left - (spread * scale).round() as i32,
-            top: main.top - ((spread * 0.25) * scale).round() as i32 + offset_y.round() as i32,
-            right: main.right.max(second.right) + (spread * scale).round() as i32,
-            bottom: main.bottom + (spread * 0.5 * scale).round() as i32 + offset_y.round() as i32,
+        let dim_factor = if dim { 0.5 } else { 1.0 };
+        let shadow_base_alpha = (0.085 + 0.050 * height_ratio) * alpha * dim_factor;
+        let max_spread_dip = (ISLAND_REGION_PAD_DIP as f32 - 0.8).max(1.0);
+        let base_spread_dip = (1.40 + 0.60 * expanded_mix).min(max_spread_dip);
+        let base_offset_y = (0.80 + 0.60 * height_ratio) * scale;
+        let shadow_shell = unified_island_body(main, second);
+        let mut shadow_rgb = tokens.popup_shadow_rgba;
+        shadow_rgb[0] = shadow_rgb[0].min(0.05);
+        shadow_rgb[1] = shadow_rgb[1].min(0.07);
+        shadow_rgb[2] = shadow_rgb[2].min(0.10);
+        let shadow_layers: &[(f32, f32, f32)] = if expanded_mix > 0.05 {
+            &[(1.0, 1.0, 0.50), (0.62, 0.78, 0.30), (0.30, 0.55, 0.18)]
+        } else {
+            &[(1.0, 1.0, 1.0)]
         };
-        let mut shadow = tokens.popup_shadow_rgba;
-        shadow[0] = shadow[0].min(0.05);
-        shadow[1] = shadow[1].min(0.07);
-        shadow[2] = shadow[2].min(0.10);
-        shadow[3] = (shadow[3] * 0.18 * shadow_alpha).clamp(0.0, 1.0);
-        self.draw_d2d_rounded_rectangle_stroke_impl(
-            target,
-            shadow_rect,
-            radius + spread * scale * 0.5,
-            color(shadow, 1.0),
-            transparent,
-            0.0,
-        );
+        for &(spread_scale, offset_scale, alpha_scale) in shadow_layers {
+            let spread = (base_spread_dip * spread_scale * scale).min(max_spread_dip * scale);
+            let offset_y = base_offset_y * offset_scale;
+            let shadow_rect = RECT {
+                left: shadow_shell.left - (spread * 0.55).round() as i32,
+                top: shadow_shell.top - (spread * 0.20).round() as i32 + offset_y.round() as i32,
+                right: shadow_shell.right + (spread * 0.55).round() as i32,
+                bottom: shadow_shell.bottom
+                    + (spread * 0.40).round() as i32
+                    + offset_y.round() as i32,
+            };
+            let shadow_alpha = (shadow_base_alpha * alpha_scale).clamp(0.0, 1.0);
+            self.draw_d2d_rounded_rectangle_stroke_impl(
+                target,
+                shadow_rect,
+                radius + spread * 0.55,
+                D2D1_COLOR_F {
+                    r: shadow_rgb[0],
+                    g: shadow_rgb[1],
+                    b: shadow_rgb[2],
+                    a: shadow_alpha,
+                },
+                transparent,
+                0.0,
+            );
+        }
 
         let flow = springs.border_flow.value.clamp(0.0, 1.0);
         // Unified outer silhouette: when a right column exists, one shell
@@ -2963,8 +3053,18 @@ impl DesktopApp {
         // ghosting through the micro capsule.
         let shell_blur = blur_active && self.island.model.current.is_some();
         self.draw_island_shell(
-            target, shell_rect, radius, scale, now_ms, alpha, glow, flow, shell_blur, low_power,
+            target,
+            shell_rect,
+            radius,
+            scale,
+            now_ms,
+            alpha,
+            glow,
+            flow,
+            shell_blur,
+            low_power,
             dim,
+            expanded_mix,
         );
         // Brief edge echo highlight on trigger.
         let echo = if self.island.settings.edge_echo && !self.island.settings.low_power {
@@ -2973,7 +3073,9 @@ impl DesktopApp {
             0.0
         };
         if echo > 0.01 {
-            let expand = (1.5 + 2.0 * echo) * scale;
+            // Cap echo extent + half stroke inside the region pad (3 DIP) so
+            // clipped corners cannot leave a 1 px ghost line.
+            let expand = (0.7 + 1.3 * echo) * scale;
             let echo_rect = RECT {
                 left: shell_rect.left - expand.round() as i32,
                 top: shell_rect.top - expand.round() as i32,
@@ -2991,8 +3093,12 @@ impl DesktopApp {
             );
         }
 
-        let vertical_shell =
-            rect_height(&main) as f32 > rect_width(&main) as f32 * 1.3;
+        // Authoritative side-dock orientation: the vertical pixel ratio alone
+        // no longer distinguishes the side pill (old 68x72.8 was near-square),
+        // so dock_vertical (resolved when the edge snaps) drives the stacked
+        // eyes + bottom indicator band until the horizontal expansion spring
+        // crosses halfway.
+        let vertical_shell = self.island.model.dock_vertical && expanded_mix < 0.5;
         let Some(event) = self.island.model.current.as_ref() else {
             // Idle / Sleep: two breathing eyes centered in the capsule.
             let eye_alpha = alpha * springs.eye_alpha.value.clamp(0.0, 1.0);
@@ -3040,7 +3146,6 @@ impl DesktopApp {
         }
 
         let resident = self.island.model.phase() == IslandPhase::Resident;
-        let expanded_mix = springs.expanded_mix.value.clamp(0.0, 1.0);
         if expanded_mix < 0.98 && content_alpha > 0.02 {
             if resident {
                 self.draw_island_resident(
@@ -3051,6 +3156,7 @@ impl DesktopApp {
                     event,
                     formats,
                     content_alpha * (1.0 - expanded_mix),
+                    vertical_shell,
                 );
             } else {
                 self.draw_island_capsule(
@@ -3099,15 +3205,19 @@ impl DesktopApp {
         } else {
             main.left as f32 + pad_x + cape_icon * 0.5
         };
-        let capsule_cy = if vertical_shell && !expanded_mix.is_finite() {
-            0.0
-        } else if vertical_shell {
-            main.top as f32 + (main.bottom - main.top) as f32 * 0.40
+        let capsule_cy = if vertical_shell {
+            if resident && !eyes_centered {
+                // Rotated resident: eye slot occupies the top 22 DIP after the
+                // same 12 DIP pad that the horizontal pill uses on the left.
+                main.top as f32 + pad_y + RESIDENT_EYE_SLOT_DIP * 0.5 * scale
+            } else {
+                (main.top + main.bottom) as f32 * 0.5
+            }
         } else {
             (main.top + main.bottom) as f32 * 0.5
         };
-        let expanded_icon = dip_to_px_f32(20.0, dpi);
-        let expanded_cx = main.left as f32 + pad_x + expanded_icon * 0.5;
+        let expanded_cx =
+            main.left as f32 + pad_x + dip_to_px_f32(EXPANDED_EYE_SLOT_DIP * 0.5, dpi);
         let expanded_cy = if dual_expanded {
             // Row 1 is 24 DIP tall: its center sits 12 DIP below inner.top,
             // so the eye pair, title and lightweight status share one line.
@@ -3123,7 +3233,7 @@ impl DesktopApp {
         // Expanded eyes scale from 1.0 down to EXPANDED_EYE_SCALE_DIP (0.94).
         let eye_scale = 1.0 - (1.0 - EXPANDED_EYE_SCALE_DIP) * expanded_mix;
         let eye_alpha = alpha * springs.eye_alpha.value.clamp(0.0, 1.0);
-        let vertical_eyes = vertical_shell && expanded_mix < 0.5;
+        let vertical_eyes = vertical_shell;
         self.draw_island_eyes(
             target,
             eye_cx,
@@ -3184,6 +3294,7 @@ impl DesktopApp {
         event: &IslandEvent,
         formats: &IslandTextFormats,
         alpha: f32,
+        vertical: bool,
     ) {
         if !resident_has_indicator(self.island.model.expression.current, event) {
             if self.island.model.has_unread_alert(now_ms) {
@@ -3191,23 +3302,27 @@ impl DesktopApp {
             }
             return;
         }
-        let vertical = rect_height(&main) as f32 > rect_width(&main) as f32 * 1.3;
-        // Content-fit indicator slot: 26 DIP for 7-bar spectrum, 28 DIP for
+        // Content-fit indicator slot: 42 DIP for 7-bar spectrum, 32 DIP for
         // the progress liquid, 20 DIP for glyphs. Right margin 12 DIP mirrors
         // the 12 DIP left eye-slot padding; the middle gap stays visible
         // (~13-16 DIP) instead of being collapsed, so the eye never hugs the
         // left rounded cap.
         let indicator_w_dip = resident_indicator_slot_dip(event.kind);
         let inner = if vertical {
-            // Side-docked pill: indicator sits below the stacked eyes on the
-            // same vertical axis; margins 6-10 DIP on both sides.
-            let margin = dip_to_px(6, dpi);
-            let band_h = dip_to_px(28, dpi).max(8);
+            // Rotated resident: the horizontal right indicator slot (width
+            // 42/32/20 DIP, 5 DIP cross padding, 12 DIP end padding) maps to
+            // the bottom slot of the 28 DIP wide vertical capsule with the
+            // exact same geometry turned 90°.
+            let pad_cross =
+                dip_to_px(RESIDENT_VERTICAL_CROSS_PAD_DIP.round() as i32, dpi).max(1);
+            let pad_end =
+                dip_to_px(RESIDENT_VERTICAL_END_PAD_DIP.round() as i32, dpi).max(1);
+            let slot_len = dip_to_px(indicator_w_dip.round() as i32, dpi).max(4);
             RECT {
-                left: main.left + margin,
-                top: (main.bottom - margin - band_h).max(main.top + margin),
-                right: main.right - margin,
-                bottom: main.bottom - margin,
+                left: main.left + pad_cross,
+                top: (main.bottom - pad_end - slot_len).max(main.top + pad_cross),
+                right: main.right - pad_cross,
+                bottom: main.bottom - pad_end,
             }
         } else {
             let pad_right = dip_to_px(12, dpi);
@@ -3234,17 +3349,28 @@ impl DesktopApp {
                     alpha,
                     7,
                     false,
+                    vertical,
                 );
             }
             EventKind::Progress => {
                 let progress = event.progress.unwrap_or(0.0).clamp(0.0, 1.0);
-                let track_h = dip_to_px(4, dpi).max(2);
-                let center_y = (inner.top + inner.bottom) / 2;
-                let track = RECT {
-                    left: inner.left,
-                    top: center_y - track_h / 2,
-                    right: inner.right,
-                    bottom: center_y + track_h / 2,
+                let track_t = dip_to_px(4, dpi).max(2);
+                let track = if vertical {
+                    let center_x = (inner.left + inner.right) / 2;
+                    RECT {
+                        left: center_x - track_t / 2,
+                        top: inner.top,
+                        right: center_x + track_t / 2,
+                        bottom: inner.bottom,
+                    }
+                } else {
+                    let center_y = (inner.top + inner.bottom) / 2;
+                    RECT {
+                        left: inner.left,
+                        top: center_y - track_t / 2,
+                        right: inner.right,
+                        bottom: center_y + track_t / 2,
+                    }
                 };
                 self.draw_island_progress_liquid(
                     target,
@@ -3253,6 +3379,7 @@ impl DesktopApp {
                     self.island.model.springs.progress.value,
                     now_ms,
                     alpha,
+                    vertical,
                 );
             }
             EventKind::Alert => {
@@ -3443,6 +3570,7 @@ impl DesktopApp {
                         self.island.model.springs.progress.value,
                         now_ms,
                         alpha,
+                        false,
                     );
                 }
                 EventKind::Alert | EventKind::TaskComplete => {
@@ -3651,26 +3779,21 @@ impl DesktopApp {
         let pad_y = (self.island.model.springs.pad_y.value * scale)
             .max(dip_to_px(7, dpi) as f32)
             .round() as i32;
-        let inner = RECT {
-            left: main.left + pad_x,
-            top: main.top + pad_y,
-            right: main.right - pad_x,
-            bottom: main.bottom - pad_y,
-        };
+        let slots = expanded_dual_slots(main, second, dpi, pad_x, pad_y);
+        let inner = slots.inner;
         let text_color = island_text_rgba(alpha);
         let muted_color = island_muted_rgba(alpha);
         let accent_color = island_accent_rgba(alpha);
 
-        // Row 1 (24 DIP): eye primitive pair + title only. No status dot or
-        // "已暂停" label; the title owns the full remaining row width.
-        let icon_size = dip_to_px(20, dpi);
-        let row1_bottom = (inner.top + dip_to_px(24, dpi)).min(inner.bottom);
-        let title_left = inner.left + icon_size + dip_to_px(8, dpi);
+        // Row 1 (24 DIP): eye primitive pair (20 DIP slot) + 8 DIP gap + title.
+        // No status dot or "已暂停" label; the title owns the full remaining
+        // row width. Shared slots keep eye/title/spectrum margins identical on
+        // every dock edge and DPI.
         let title_rect = RECT {
-            left: title_left,
+            left: slots.title_left,
             top: inner.top,
-            right: inner.right.max(title_left + 1),
-            bottom: row1_bottom,
+            right: slots.title_right,
+            bottom: slots.row1_bottom,
         };
         self.draw_d2d_text_ellipsis(
             target,
@@ -3701,14 +3824,7 @@ impl DesktopApp {
 
         // Right column: 7 slim spectrum bars for media (no percent/dot/empty
         // square); other dual kinds keep their compact complement.
-        let s_pad_x = dip_to_px(10, dpi);
-        let s_pad_y = dip_to_px(8, dpi);
-        let sinner = RECT {
-            left: second.left + s_pad_x,
-            top: second.top + s_pad_y,
-            right: second.right - s_pad_x,
-            bottom: second.bottom - s_pad_y,
-        };
+        let sinner = slots.second_inner;
         match event.kind {
             EventKind::Media => {
                 let wave_rect = RECT {
@@ -3726,6 +3842,7 @@ impl DesktopApp {
                     alpha,
                     7,
                     true,
+                    false,
                 );
             }
             EventKind::Progress => {
@@ -3760,6 +3877,7 @@ impl DesktopApp {
                     self.island.model.springs.progress.value,
                     now_ms,
                     alpha,
+                    false,
                 );
             }
             EventKind::Alert | EventKind::TaskComplete => {
@@ -3971,7 +4089,9 @@ impl DesktopApp {
         playing: bool,
         alpha: f32,
     ) {
-        self.draw_island_waveform_with_bars(target, rect, dpi, now_ms, playing, alpha, 7, false);
+        self.draw_island_waveform_with_bars(
+            target, rect, dpi, now_ms, playing, alpha, 7, false, false,
+        );
     }
 
     /// Thin, equidistant rounded spectrum bars (5~7) with soft edge fade. The
@@ -3992,12 +4112,20 @@ impl DesktopApp {
         alpha: f32,
         bar_count: usize,
         paused_dim: bool,
+        vertical: bool,
     ) {
         if rect_width(&rect) <= 2 || rect_height(&rect) <= 2 || bar_count < 2 {
             return;
         }
         let scale = dpi.max(96) as f32 / 96.0;
-        let available_w = rect_width(&rect) as f32;
+        // Rotated (side-docked resident) bars use the long vertical axis as
+        // the bar layout axis and the short horizontal axis for bar lengths,
+        // i.e. the exact 90° rotation of the horizontal resident spectrum.
+        let available_w = if vertical {
+            rect_height(&rect) as f32
+        } else {
+            rect_width(&rect) as f32
+        };
         let slot_dip = available_w / scale;
         let dense = slot_dip > 52.0;
         // Compact resident bars open their spacing moderately as the media
@@ -4022,9 +4150,21 @@ impl DesktopApp {
         let bar_w = ((target_total - gap * (bar_count - 1) as f32) / bar_count as f32)
             .clamp(1.0 * scale, max_bar_w);
         let total_w = bar_w * bar_count as f32 + gap * (bar_count - 1) as f32;
-        let start_x = rect.left as f32 + (available_w - total_w) * 0.5;
-        let center_y = (rect.top + rect.bottom) as f32 * 0.5;
-        let max_h = rect_height(&rect) as f32 * 0.88;
+        let start_x = if vertical {
+            rect.top as f32 + (available_w - total_w) * 0.5
+        } else {
+            rect.left as f32 + (available_w - total_w) * 0.5
+        };
+        let center_axis = if vertical {
+            (rect.left + rect.right) as f32 * 0.5
+        } else {
+            (rect.top + rect.bottom) as f32 * 0.5
+        };
+        let max_h = if vertical {
+            rect_width(&rect) as f32 * 0.88
+        } else {
+            rect_height(&rect) as f32 * 0.88
+        };
         let paused_style = paused_dim && !playing;
         // Real system-audio spectrum: when the WASAPI loopback tap is live,
         // playing bars follow the 7 live frequency bands instead of the
@@ -4096,12 +4236,21 @@ impl DesktopApp {
                 0.42 + 0.06 * (phase * 0.5 + index as f32 * 0.5).sin()
             };
             let height = (max_h * wave).max(min_h);
-            let x = start_x + index as f32 * (bar_w + gap);
-            let bar = RECT {
-                left: x.round() as i32,
-                top: (center_y - height * 0.5).round() as i32,
-                right: (x + bar_w).round() as i32,
-                bottom: (center_y + height * 0.5).round() as i32,
+            let pos = start_x + index as f32 * (bar_w + gap);
+            let bar = if vertical {
+                RECT {
+                    left: (center_axis - height * 0.5).round() as i32,
+                    top: pos.round() as i32,
+                    right: (center_axis + height * 0.5).round() as i32,
+                    bottom: (pos + bar_w).round() as i32,
+                }
+            } else {
+                RECT {
+                    left: pos.round() as i32,
+                    top: (center_axis - height * 0.5).round() as i32,
+                    right: (pos + bar_w).round() as i32,
+                    bottom: (center_axis + height * 0.5).round() as i32,
+                }
             };
             let bar_alpha = (alpha
                 * (edge_floor + (1.0 - edge_floor) * edge)
@@ -4146,11 +4295,16 @@ impl DesktopApp {
         visual_progress: f32,
         now_ms: u64,
         alpha: f32,
+        vertical: bool,
     ) {
         if rect_width(&track) <= 1 || rect_height(&track) <= 1 {
             return;
         }
-        let radius = rect_height(&track) as f32 * 0.5;
+        let radius = if vertical {
+            rect_width(&track) as f32 * 0.5
+        } else {
+            rect_height(&track) as f32 * 0.5
+        };
         let base = [0.74, 0.90, 1.0, 0.13];
         self.draw_d2d_rounded_rectangle_stroke_impl(
             target,
@@ -4163,15 +4317,28 @@ impl DesktopApp {
         let fraction = visual_progress.clamp(0.0, 1.0);
         // While the target jumps, the spring overshoot reconciles through the
         // clamped fill; liquid surface settles softly.
-        let fill_w = ((rect_width(&track) as f32) * fraction).round() as i32;
-        if fill_w <= 0 {
-            return;
-        }
-        let fill = RECT {
-            left: track.left,
-            top: track.top,
-            right: track.left + fill_w.max(1),
-            bottom: track.bottom,
+        let fill = if vertical {
+            let fill_h = ((rect_height(&track) as f32) * fraction).round() as i32;
+            if fill_h <= 0 {
+                return;
+            }
+            RECT {
+                left: track.left,
+                top: track.top,
+                right: track.right,
+                bottom: track.top + fill_h.max(1),
+            }
+        } else {
+            let fill_w = ((rect_width(&track) as f32) * fraction).round() as i32;
+            if fill_w <= 0 {
+                return;
+            }
+            RECT {
+                left: track.left,
+                top: track.top,
+                right: track.left + fill_w.max(1),
+                bottom: track.bottom,
+            }
         };
         let liquid_fg = clamp_resident_foreground([0.28, 0.80, 1.0], alpha);
         let liquid = [liquid_fg.r, liquid_fg.g, liquid_fg.b, 0.95];
@@ -4183,18 +4350,38 @@ impl DesktopApp {
             color(liquid, 0.0),
             0.0,
         );
-        // Liquid sheen moving with the fill edge.
-        let shimmer_x = track.left as f32 + fraction * rect_width(&track) as f32;
-        let shimmer_w = (rect_height(&track) as f32 * 0.9).max(2.0);
-        let shimmer = RECT {
-            left: (shimmer_x - shimmer_w * 0.5).max(track.left as f32).round() as i32,
-            top: track.top,
-            right: (shimmer_x + shimmer_w * 0.5)
-                .min(track.right as f32)
-                .round() as i32,
-            bottom: track.bottom,
+        // Liquid sheen moving with the fill edge (rotates with the track).
+        let shimmer = if vertical {
+            let shimmer_y = track.top as f32 + fraction * rect_height(&track) as f32;
+            let shimmer_h = (rect_width(&track) as f32 * 0.9).max(2.0);
+            RECT {
+                left: track.left,
+                top: (shimmer_y - shimmer_h * 0.5)
+                    .max(track.top as f32)
+                    .round() as i32,
+                right: track.right,
+                bottom: (shimmer_y + shimmer_h * 0.5)
+                    .min(track.bottom as f32)
+                    .round() as i32,
+            }
+        } else {
+            let shimmer_x = track.left as f32 + fraction * rect_width(&track) as f32;
+            let shimmer_w = (rect_height(&track) as f32 * 0.9).max(2.0);
+            RECT {
+                left: (shimmer_x - shimmer_w * 0.5).max(track.left as f32).round() as i32,
+                top: track.top,
+                right: (shimmer_x + shimmer_w * 0.5)
+                    .min(track.right as f32)
+                    .round() as i32,
+                bottom: track.bottom,
+            }
         };
-        if rect_width(&shimmer) > 1 {
+        let shimmer_span = if vertical {
+            rect_height(&shimmer)
+        } else {
+            rect_width(&shimmer)
+        };
+        if shimmer_span > 1 {
             let pulse = 0.20 + 0.10 * ((now_ms as f32 * 0.004).sin() * 0.5 + 0.5);
             self.draw_d2d_rounded_rectangle_stroke_impl(
                 target,
@@ -5915,10 +6102,14 @@ mod tests {
         springs.second_width.snap(layout.second_width);
         springs.gap.snap(layout.gap);
         springs.height.snap(layout.height);
-        let surface_w = 500;
+        springs.radius.snap(layout.radius);
+        springs.expanded_mix.snap(1.0);
+        // 500 DIP host width at 125% = 625 physical px.
+        let surface_w = 625;
         let surface_h = 200;
         let margin = 6.0_f32;
         let scale = 1.25_f32;
+        let side_gap = ((margin + ISLAND_SIDE_DOCK_EXPAND_INSET_DIP) * scale).round() as i32;
 
         let (main_t, _) = client_island_rects_docked(
             surface_w, surface_h, 120, &springs, margin, DockEdge::Top,
@@ -5935,7 +6126,7 @@ mod tests {
         let (main_l, second_l) = client_island_rects_docked(
             surface_w, surface_h, 120, &springs, margin, DockEdge::Left,
         );
-        assert_eq!(main_l.left, (margin * scale).round() as i32);
+        assert!((main_l.left - side_gap).abs() <= 1, "left expansion slides inward");
         assert!(second_l.right <= surface_w as i32);
         assert!(
             ((main_l.top + main_l.bottom) / 2 - surface_h as i32 / 2).abs() <= 1,
@@ -5946,7 +6137,8 @@ mod tests {
             surface_w, surface_h, 120, &springs, margin, DockEdge::Right,
         );
         assert!(
-            (second_r.right - (surface_w as i32 - (margin * scale).round() as i32)).abs() <= 1
+            (second_r.right - (surface_w as i32 - side_gap)).abs() <= 1,
+            "right expansion keeps the same safe inset as the left edge"
         );
         assert!(main_r.left >= 0);
         assert!(second_r.right <= surface_w as i32);
@@ -6373,5 +6565,200 @@ mod tests {
         assert!((dip_to_px_f32(88.0, 96) - 88.0).abs() < 1e-4);
         assert!((dip_to_px_f32(88.0, 120) - 110.0).abs() < 1e-4);
         assert!((dip_to_px_f32(1.0, 48) - 1.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn side_docked_expanded_slots_stay_clear_of_edges_across_dpi() {
+        let media = IslandEvent::new(EventKind::Media, "Song", "Artist");
+        let layout = crate::island::model::layout_for_docked(Some(&media), true, 380.0, true);
+        let mut springs = IslandSprings::default();
+        springs.main_width.snap(layout.main_width);
+        springs.second_width.snap(layout.second_width);
+        springs.gap.snap(layout.gap);
+        springs.height.snap(layout.height);
+        springs.radius.snap(layout.radius);
+        springs.pad_x.snap(layout.pad_x);
+        springs.pad_y.snap(layout.pad_y);
+        springs.expanded_mix.snap(1.0);
+        let margin_dip = ISLAND_TOP_DIP;
+        for dpi in [96u32, 120, 144, 192] {
+            let scale = dpi as f32 / 96.0;
+            let surface_w = (500.0 * scale).round() as u32;
+            let surface_h = (160.0 * scale).round() as u32;
+            let side_gap = ((margin_dip + ISLAND_SIDE_DOCK_EXPAND_INSET_DIP) * scale).round() as i32;
+            let pad = dip_to_px(ISLAND_REGION_PAD_DIP, dpi);
+            let mut placed = Vec::new();
+            for edge in [DockEdge::Left, DockEdge::Right, DockEdge::Top, DockEdge::Bottom] {
+                let (main, second) = client_island_rects_docked(
+                    surface_w, surface_h, dpi, &springs, margin_dip, edge,
+                );
+                let shell = unified_island_body(main, second);
+                let geom = island_shell_geometry(main, second, springs.radius.value, dpi);
+                // Region stays inside the fixed host box so SetWindowRgn never
+                // clips the expanded shell / shadow on any edge.
+                assert!(geom.region_rect.left >= 0, "{edge:?} @ {dpi} region left");
+                assert!(geom.region_rect.top >= 0, "{edge:?} @ {dpi} region top");
+                assert!(geom.region_rect.right <= surface_w as i32, "{edge:?} @ {dpi} region right");
+                assert!(geom.region_rect.bottom <= surface_h as i32, "{edge:?} @ {dpi} region bottom");
+                if edge.is_vertical() {
+                    // Side-docked expansion slides inward symmetrically.
+                    let edge_gap = match edge {
+                        DockEdge::Left => shell.left,
+                        DockEdge::Right => surface_w as i32 - shell.right,
+                        _ => unreachable!(),
+                    };
+                    assert!(
+                        (edge_gap - side_gap).abs() <= 1,
+                        "{edge:?} @ {dpi}: gap {edge_gap} vs {side_gap}"
+                    );
+                    assert!(geom.region_rect.left >= pad / 2);
+                    assert!(geom.region_rect.right <= surface_w as i32 - pad / 2);
+                }
+                // Shared Expanded-Dual slots: 20 DIP eye slot + 8 DIP gap +
+                // title; right spectrum inset 10 DIP from the shell edge.
+                let pad_x = (springs.pad_x.value * scale)
+                    .max(dip_to_px(10, dpi) as f32)
+                    .round() as i32;
+                let pad_y = (springs.pad_y.value * scale)
+                    .max(dip_to_px(7, dpi) as f32)
+                    .round() as i32;
+                let slots = expanded_dual_slots(main, second, dpi, pad_x, pad_y);
+                assert_eq!(slots.eye_slot.left, slots.inner.left);
+                assert_eq!(rect_width(&slots.eye_slot), dip_to_px(20, dpi));
+                assert_eq!(
+                    slots.title_left - slots.eye_slot.right,
+                    dip_to_px(8, dpi),
+                    "eye slot -> title gap @ {dpi}"
+                );
+                assert!(slots.title_right > slots.title_left);
+                assert!(slots.eye_slot.left - shell.left >= dip_to_px(10, dpi));
+                assert!(slots.inner.top - shell.top >= dip_to_px(7, dpi));
+                assert_eq!(
+                    shell.right - slots.second_inner.right,
+                    dip_to_px(10, dpi),
+                    "spectrum right inset @ {dpi}"
+                );
+                assert!(slots.second_inner.left > slots.title_right);
+                // Vertical padding leaves the 24 DIP header clear of the 22 DIP
+                // corner radius at top-left/top-right.
+                assert!(slots.row1_bottom - slots.inner.top == dip_to_px(24, dpi));
+                assert!(slots.row1_bottom <= main.bottom - pad_y);
+                placed.push(shell);
+            }
+            // Top/Bottom stay centered horizontally in the host box.
+            let (top_l, top_r) = (placed[2].left, surface_w as i32 - placed[2].right);
+            assert!((top_l - top_r).abs() <= 1, "Top centered @ {dpi}");
+            let (bot_l, bot_r) = (placed[3].left, surface_w as i32 - placed[3].right);
+            assert!((bot_l - bot_r).abs() <= 1, "Bottom centered @ {dpi}");
+        }
+    }
+
+    #[test]
+    fn side_docked_resident_pill_keeps_eye_and_indicator_bands_separate_across_dpi() {
+        let media = IslandEvent::new(EventKind::Media, "Song", "Artist");
+        let progress = IslandEvent::new(EventKind::Progress, "Job", "50%").with_progress(0.5);
+        let alert = IslandEvent::new(EventKind::Alert, "Alert", "detail");
+        let done = IslandEvent::new(EventKind::TaskComplete, "Done", "ok");
+        for event in [&media, &progress, &alert, &done] {
+            let layout =
+                crate::island::model::layout_for_docked(Some(event), false, 380.0, true);
+            // Exact 90° rotation of the horizontal pill: 28 DIP wide, length
+            // equals the horizontal width tier, radius stays 14 DIP.
+            assert_eq!(layout.main_width, 28.0);
+            assert_eq!(layout.radius, 14.0);
+            let horizontal = layout_for(Some(event), false, 380.0);
+            assert_eq!(layout.height, horizontal.main_width);
+            assert_eq!(layout.pad_x, horizontal.pad_y);
+            assert_eq!(layout.pad_y, horizontal.pad_x);
+            assert!(
+                layout.height >= layout.main_width * 3.0,
+                "side pill is the slim rotated capsule: {:?} {}x{}",
+                event.kind,
+                layout.main_width,
+                layout.height
+            );
+            let mut springs = IslandSprings::default();
+            springs.main_width.snap(layout.main_width);
+            springs.second_width.snap(layout.second_width);
+            springs.gap.snap(layout.gap);
+            springs.height.snap(layout.height);
+            springs.radius.snap(layout.radius);
+            springs.expanded_mix.snap(0.0);
+            for dpi in [96u32, 120, 144, 192] {
+                let scale = dpi as f32 / 96.0;
+                let (main, second) = client_island_rects_docked(
+                    (500.0 * scale).round() as u32,
+                    (160.0 * scale).round() as u32,
+                    dpi,
+                    &springs,
+                    6.0,
+                    DockEdge::Right,
+                );
+                assert_eq!(rect_width(&second), 0);
+                assert!(rect_height(&main) >= rect_width(&main));
+                assert!((rect_width(&main) as f32 - dip_to_px_f32(28.0, dpi)).abs() <= 1.0);
+                assert!(
+                    (rect_height(&main) as f32 - dip_to_px_f32(layout.height, dpi)).abs() <= 1.0
+                );
+                // Rotated slots: eye slot 22 DIP after the 12 DIP top pad;
+                // indicator slot (42/32/20 DIP) after the 12 DIP bottom pad;
+                // cross padding 5 DIP leaves 18 DIP across the 28 DIP width.
+                let eye_center_y = main.top as f32
+                    + dip_to_px_f32(
+                        layout.pad_y + RESIDENT_EYE_SLOT_DIP * 0.5,
+                        dpi,
+                    );
+                let eye_bottom_bound = eye_center_y + dip_to_px_f32(10.0, dpi);
+                let slot_len = resident_indicator_slot_dip(event.kind);
+                let indicator_top = main.bottom
+                    - dip_to_px(12, dpi)
+                    - dip_to_px(slot_len.round() as i32, dpi);
+                assert!(
+                    indicator_top as f32 - eye_bottom_bound >= dip_to_px_f32(8.0, dpi),
+                    "{:?} @ {dpi}: eye band and indicator overlap",
+                    event.kind
+                );
+                assert!(
+                    indicator_top > main.top + (main.bottom - main.top) / 2,
+                    "{:?} @ {dpi}: indicator slot should sit in the lower half",
+                    event.kind
+                );
+                let cross_pad = dip_to_px(5, dpi);
+                let inner_w = rect_width(&main) - 2 * cross_pad;
+                assert!(
+                    inner_w as f32 >= dip_to_px_f32(18.0, dpi) - 1.0,
+                    "{:?} @ {dpi}: rotated content width squeezed",
+                    event.kind
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn media_recall_retriggers_happy_accent_then_settles_to_idle() {
+        use crate::island::expression::expression_for_event;
+        let media = IslandEvent::new(EventKind::Media, "Song", "Artist")
+            .with_source_key("media")
+            .with_lifetime_ms(1200);
+        assert_eq!(expression_for_event(&media), EyeExpression::Happy);
+        let mut model = crate::island::model::IslandModel::default();
+        model.enqueue(media, 0);
+        // Run through the transient Happy accent (^^) into Resident breathing
+        // eyes (persistent Idle base).
+        for t in (0..3000u64).step_by(16) {
+            model.update(t, 0.016, 380.0, true);
+        }
+        assert_eq!(model.phase(), IslandPhase::Resident);
+        assert_eq!(model.expression.current, EyeExpression::Idle);
+        // Expanding the side resident pill deliberately re-arms the Media ->
+        // Happy transient accent (^^), not a stale transition frame.
+        assert!(model.expand(5000, true));
+        model.update(5000, 0.016, 380.0, true);
+        assert_eq!(model.expression.current, EyeExpression::Happy);
+        // After the accent dwell it returns to Idle breathing eyes.
+        for t in (5000..8000u64).step_by(16) {
+            model.update(t, 0.016, 380.0, true);
+        }
+        assert_eq!(model.expression.current, EyeExpression::Idle);
     }
 }

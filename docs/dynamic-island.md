@@ -52,7 +52,7 @@
 | 状态 | 主宽 | 高 | 圆角 | 右区/频谱宽 | 间距 | 内边距 X/Y | 眼部总缩放* | 说明 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `Idle` 常态 | 88 | 28 | 14 | 0 | 0 | 0 / 0 | 1.24 | 双圆点呼吸眼；`alpha=0.94`，`content_alpha=0`；悬停 1.08×、按压 0.94×；头顶不再绘制单颗移动小白点（方案 A，默认关闭），巡航反馈仅保留双眼低幅微偏 |
-| `Resident` 驻留（Stage 2） | **分层**：纯 Idle/情绪叠加 **88**（=Idle）；Progress/TaskComplete(Done)/表达式指示器 **100**；Alert **92**（独立档位，区别于 100 与 Idle 88）；Media **116**（竖向：宽 `0.62w` 钳 48–68、高 `2.6h` 钳 52–96） | 28 | 14 | 0（右指示槽：Media 42 / Progress 32 / Alert·图标 20） | 0 | 12 / 4 | 1.24 | 高统一 28 DIP（与 Idle 一致，无 26/28 跳动）、圆角 14、`alpha=0.90`；左眼槽固定 22 DIP（中心距左 23），与右指示槽保留 ≥20–24 DIP 呼吸间隙；纯情绪表情双眼居中 |
+| `Resident` 驻留（Stage 2） | **分层**：纯 Idle/情绪叠加 **88**（=Idle）；Progress/TaskComplete(Done)/表达式指示器 **100**；Alert **92**（独立档位，区别于 100 与 Idle 88）；Media **116**（侧边竖向为顶部胶囊顺时针旋转 90°：宽 28、长 = 水平档位宽 88/92/100/116） | 28 | 14 | 0（右指示槽：Media 42 / Progress 32 / Alert·图标 20） | 0 | 12 / 4 | 1.24 | 高统一 28 DIP（与 Idle 一致，无 26/28 跳动）、圆角 14、`alpha=0.90`；左眼槽固定 22 DIP（中心距左 23），与右指示槽保留 ≥20–24 DIP 呼吸间隙；纯情绪表情双眼居中 |
 | `Expanded-Single` | 376（≤ 安全宽） | 60 | 30 | 0 | 0 | 18 / 10 | 1.0→0.94 | 短提示/状态；右侧 62×28 按钮（间距 6、右距 16、垂直居中） |
 | `Expanded-Dual`（单岛合并） | `380 - 64 = 316`（`total=min(380, allowed)`；右宽 `min(64, max(72, .36·total), max(64, total-96))`） | 76 | 22 | **64（占总宽 16.8% ≤ 18%）** | 0 | 14 / 8 | 1.0→0.94 | 单一圆角岛体：DComp 壳、backdrop 面板、GDI Region、命中检测全部使用 `unified_island_body` + `island_shell_geometry`；右区无独立外壳 |
 
@@ -530,7 +530,7 @@ let rect = island_window_rect_docked(&monitor, max_width, edge, offset);
 | Idle | 88×28，r14，pad 0/0，alpha 0.94（高度/圆角与 Resident 统一，避免 26/28 跳动） | `IDLE_*_DIP` |
 | Resident 水平（分层） | 纯 Idle/情绪叠加 **88**；常规指示器 Progress / TaskComplete(Done) / 表达式指示器 **100**；Alert **92**（独立档位）；Media **116**；h28（统一），r14，pad 12/4，alpha 0.90 | `RESIDENT_MEDIA/TASK/ALERT/DONE/DEFAULT_WIDTH_DIP`, `RESIDENT_PAD_*` |
 | Resident 指示槽与眼槽 | 左眼槽 `RESIDENT_EYE_SLOT_DIP=22`（眼中心 = 左 12 + 11 DIP）；右槽 Media `42` / Progress `32` / Alert·图标 `20`；眼-指示器净间距 Media≈30 / Progress≈24 / Alert≈32 DIP；Media 7 柱 gap 随槽宽 26→42 DIP 由 1.8 拉到 ≈2.68 DIP（柱宽 ≤3.0） | `resident_indicator_slot_dip`, `draw_island_waveform_with_bars` |
-| Resident 竖向 | w `(main_width·0.62).clamp(48,68)`，h `(28·2.6).clamp(52,96)`，r `min(w,26)`；Idle 26×56 | `layout_for_docked` |
+| Resident 竖向（侧边磁吸） | 顶部胶囊精确旋转 90°：`w = 水平高 = 28`，`h = 水平宽档位`（Media 116 / Progress·Done 100 / Alert 92 / Default 88），`r = 14`，`pad_x = 水平 pad_y`、`pad_y = 水平 pad_x`；Idle 竖向 28×88（r14） | `layout_for_docked`, `IDLE_VERTICAL_*` |
 | Expanded-Dual | 380×76（主 316 + 频谱 64，0 缝），r22，pad 14/8 | `EXPANDED_DUAL_*` |
 | Expanded-Single | 376×60，r30，pad 18/10 | `EXPANDED_SINGLE_*` |
 | 眼部缩放 | `scale = max(dpi,96)/96 × eye_scale × 1.24`；`eye_scale = 1.0 - (1-0.94)·expanded_mix` | `EYE_VECTOR_SCALE`, `EXPANDED_EYE_SCALE_DIP` |
@@ -621,3 +621,25 @@ let rect = island_window_rect_docked(&monitor, max_width, edge, offset);
 - Idle 小白点：`idle_scan_dot_is_hidden_by_default_but_focus_lock_keeps_its_accent`（Idle/Drift 隐藏、FocusLock 保留、待机档位阈值 15s 触发重绘）。
 - DPI 命中容差：`idle_hit_tolerance_scales_across_dpi_with_96_floor`、`tolerance_hit_only_covers_a_small_edge_margin`。
 - 16ms 升级/回落：`refresh_cadence_prefers_high_rate_while_animating`、`needs_high_rate_covers_overlay_springs_gaze_and_echo`、`frame_metrics_track_gap_draw_present_and_expand_first_frame`。
+
+### 10.7 v5.9 展开态浅色柔化与侧边磁吸精修
+
+**浅色背景展开态视觉柔化**
+- 展开态（`expandedness=expanded_mix`）外描边随展开度收敛：`rim_scale = 1 - 0.48·soft`、线宽 `(0.74+0.10·flow)·(1-0.26·soft)`，深色中间停靠点向浅青高光混合 `40%·soft`，避免浅壁纸/亮色网页上的过暗厚实边与“贴片感”。
+- 新增展开态 1px 内高光细线（`0.11·soft·alpha`、内缩 1px、半径 `r-1`），叠加顶部极淡渐变高光；接触阴影改为按展开度分层的柔和堆叠（展开 3 层，总透明度约 0.13，最大外扩 ≤2.2 DIP 且始终落在 `ISLAND_REGION_PAD_DIP=3` 内），底部圆角向白底柔和过渡。
+- 外缘回波 `expand = (0.7+1.3·echo)` 与外发光 `spread 1.1/2.0 DIP`（第二层线宽 1.3）全部钳制在 3 DIP Region 容差内，`SetWindowRgn` 不再裁出 1px 硬边/残影。
+- `island_visual_radius_px(radius_dip, dpi)` 统一将圆角量化到整像素，D2D 壳描边、backdrop `sync_single_panel` 的 GDI 圆角 Region 与 `corner_key` 使用同一曲线；提交顺序保持 `BeginDraw → D2D 绘制 → EndDraw → backdrop sync → DComp Commit`。
+
+**侧边磁吸展开与竖向驻留**
+- `client_island_rects_docked` 在 Left/Right 边按 `ISLAND_SIDE_DOCK_EXPAND_INSET_DIP=18 DIP × expanded_mix` 平滑内收（顶/底边不变）：侧边展开时卡片右侧/左侧距屏幕边保持 `gap+margin+inset ≈ 26 DIP`，视觉重心不再挤向屏幕边，右侧频谱不贴死圆角边缘；驻留竖向胶囊（`expanded_mix=0`）仍贴边。
+- 竖向判定改为权威 `dock_vertical && expanded_mix < 0.5`（不再依赖宽高比，旧 68×72.8 侧边胶囊误走水平布局导致双眼与 7 根频谱叠在一起）。
+- 侧边驻留/Idle 锚点即顶部胶囊顺时针旋转 90°：细轴 28 DIP、圆角 14、长轴等于水平宽度档位（Idle 88 / Media 116 / Progress·Done 100 / Alert 92 / Default 88）。槽位沿长轴映射：顶部 `12 DIP pad + 22 DIP 眼槽`（双眼沿纵向堆叠），底部 `12 DIP end pad + 42/32/20 DIP 指示槽`（横向边距 5 DIP，净宽 18 DIP），与顶部水平槽位间距完全一致且不重叠。
+- 旋转内容：Media 频谱 7 根柱改为横向条沿纵向排布（由同一 `draw_island_waveform_with_bars(vertical=true)` 交换长/短轴，柱长=短轴 18 DIP×0.88、间隔/宽度沿用 42 DIP 槽公式）；Progress 液态条由左→右改为上→下填充并同步纵向 shimmer；Alert 圆点对称；Done 字形保持正向可读。
+- 展开态眼部槽位/标题/频谱间距抽为 `geometry.rs::expanded_dual_slots`：20 DIP 眼槽 + 8 DIP 间隙 + 标题，右舱频谱 10/8 DIP 内边距；`draw_island_expanded_dual` 与渲染层共用同一结果，所有停靠边与 96–192 DPI 保持一致。
+- 从侧边驻留态（Idle 呼吸眼）展开到媒体卡片时出现的 `^^` 经核对为**预期的媒体→Happy 瞬时表情映射**（`IslandModel::expand` 调 `retrigger_event_accent`，保持 1500ms 后回落到持久 Idle 眼），不是过渡帧残留；`media_recall_retriggers_happy_accent_then_settles_to_idle` 锁定该行为与回落时序。
+
+**回归测试（`cargo test -p np-app --lib` 共 580 项通过）**
+- `side_docked_expanded_slots_stay_clear_of_edges_across_dpi`：96/120/144/192 DPI 下 Left/Right 展开内收对称、Region 不越界、眼槽 20 DIP + 8 DIP 标题间隙、频谱 10 DIP 右内边距、Top/Bottom 居中。
+- `side_docked_resident_pill_keeps_eye_and_indicator_bands_separate_across_dpi`：Media/Progress/Alert/Done 侧边竖向胶囊恒为 28 DIP 宽、长度等于水平宽度档位、圆角 14，`h ≥ 3w`；旋转眼槽中心与底部指示槽净间距 ≥8 DIP、槽宽净 18 DIP（96–192 DPI）。
+- `docked_client_rects_hug_each_edge_and_stay_inside_the_surface`（更新）：125% DPI 真实宿主物理尺寸下侧边展开按 18 DIP inset 对称内收。
+- `media_recall_retriggers_happy_accent_then_settles_to_idle`、`side_docked_layout_switches_resident_to_vertical_pill`（更新）：表达式映射与侧边布局常量回归。

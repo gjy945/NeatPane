@@ -35,6 +35,89 @@ pub fn dip_to_px_f32(value: f32, dpi: u32) -> f32 {
     value * (dpi.max(96) as f32) / 96.0
 }
 
+/// Rounded corner radius in physical pixels shared by the D2D shell stroke
+/// and the backdrop helper panel (rounded to whole pixels so D2D, GDI
+/// `CreateRoundRectRgn` and the backdrop corner key land on the same curve).
+pub fn island_visual_radius_px(radius_dip: f32, dpi: u32) -> f32 {
+    let scale = dpi.max(96) as f32 / 96.0;
+    (radius_dip.max(0.0) * scale).round().max(1.0)
+}
+
+/// Extra inward inset (DIP) applied to horizontally expanded cards docked on
+/// the Left/Right edge, so an expansion near a side edge stays clear of the
+/// rounded screen corner instead of crowding its right end against the edge.
+pub const ISLAND_SIDE_DOCK_EXPAND_INSET_DIP: f32 = 18.0;
+
+/// Expanded-Dual header/footer slot tokens (DIP), shared by the renderer and
+/// geometry tests so eye slot / title gap / right spectrum inset stay in sync.
+pub const EXPANDED_EYE_SLOT_DIP: f32 = 20.0;
+pub const EXPANDED_EYE_TITLE_GAP_DIP: f32 = 8.0;
+pub const EXPANDED_DUAL_HEADER_DIP: f32 = 24.0;
+pub const EXPANDED_DUAL_SIDE_PAD_DIP: i32 = 10;
+pub const EXPANDED_DUAL_VERT_PAD_DIP: i32 = 8;
+
+/// Slots inside an Expanded-Dual card (main + right spectrum column).
+/// All values are physical pixels at `dpi` (floored at 96).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ExpandedDualSlots {
+    pub inner: RECT,
+    /// Eye-pair center X (shared by the outer eye renderer).
+    pub eye_center_x: f32,
+    /// 20 DIP eye slot after the left padding.
+    pub eye_slot: RECT,
+    /// Title starts after the eye slot + 8 DIP gap.
+    pub title_left: i32,
+    pub title_right: i32,
+    pub row1_bottom: i32,
+    /// Right spectrum column inner rect (10/8 DIP padding).
+    pub second_inner: RECT,
+}
+
+/// Computes the expanded dual content columns from the main/second cabins and
+/// already-scaled physical padding. Keeps eye/title/spectrum spacing on one
+/// formula for every dock edge and DPI.
+pub fn expanded_dual_slots(
+    main: RECT,
+    second: RECT,
+    dpi: u32,
+    pad_x_px: i32,
+    pad_y_px: i32,
+) -> ExpandedDualSlots {
+    let dpi = dpi.max(96);
+    let inner = RECT {
+        left: main.left + pad_x_px,
+        top: main.top + pad_y_px,
+        right: main.right - pad_x_px,
+        bottom: main.bottom - pad_y_px,
+    };
+    let eye_slot_w = dip_to_px(EXPANDED_EYE_SLOT_DIP.round() as i32, dpi);
+    let eye_slot = RECT {
+        left: inner.left,
+        top: inner.top,
+        right: inner.left + eye_slot_w,
+        bottom: inner.bottom,
+    };
+    let title_left = inner.left + eye_slot_w + dip_to_px(EXPANDED_EYE_TITLE_GAP_DIP.round() as i32, dpi);
+    let row1_bottom = (inner.top + dip_to_px(EXPANDED_DUAL_HEADER_DIP.round() as i32, dpi)).min(inner.bottom);
+    let s_pad_x = dip_to_px(EXPANDED_DUAL_SIDE_PAD_DIP, dpi);
+    let s_pad_y = dip_to_px(EXPANDED_DUAL_VERT_PAD_DIP, dpi);
+    let second_inner = RECT {
+        left: second.left + s_pad_x,
+        top: second.top + s_pad_y,
+        right: second.right - s_pad_x,
+        bottom: second.bottom - s_pad_y,
+    };
+    ExpandedDualSlots {
+        inner,
+        eye_center_x: inner.left as f32 + dip_to_px_f32(EXPANDED_EYE_SLOT_DIP * 0.5, dpi),
+        eye_slot,
+        title_left,
+        title_right: inner.right.max(title_left + 1),
+        row1_bottom,
+        second_inner,
+    }
+}
+
 pub fn rect_width(rect: &RECT) -> i32 {
     (rect.right - rect.left).max(0)
 }

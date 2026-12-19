@@ -105,8 +105,16 @@ pub const RESIDENT_MEDIA_SLOT_DIP: f32 = 42.0;
 pub const RESIDENT_PROGRESS_SLOT_DIP: f32 = 32.0;
 pub const RESIDENT_GLYPH_SLOT_DIP: f32 = 20.0;
 /// Vertical (left/right edge) Idle anchor: a slim side pill.
-pub const IDLE_VERTICAL_WIDTH_DIP: f32 = 26.0;
-pub const IDLE_VERTICAL_HEIGHT_DIP: f32 = 56.0;
+/// Side-docked anchors are the exact 90° rotation of the top/bottom ones:
+/// a 28 DIP wide vertical capsule whose length equals the horizontal width
+/// (Idle 88, Media 116, Progress/Done 100, Alert 92). Same radius 14.
+pub const IDLE_VERTICAL_WIDTH_DIP: f32 = IDLE_HEIGHT_DIP;
+pub const IDLE_VERTICAL_HEIGHT_DIP: f32 = IDLE_WIDTH_DIP;
+/// Rotated resident slots: eye slot at the top (22 DIP), indicator slot at
+/// the bottom (Media 42 / Progress 32 / glyph 20 DIP), end padding 12 DIP,
+/// cross-axis padding 5 DIP (mirrors the horizontal 12/5 paddings).
+pub const RESIDENT_VERTICAL_END_PAD_DIP: f32 = 12.0;
+pub const RESIDENT_VERTICAL_CROSS_PAD_DIP: f32 = 5.0;
 
 /// Resident TTL (阶段 3 宽容期) before a session is finally recycled.
 /// Media keeps refreshing while playback continues; once paused/stopped it
@@ -913,17 +921,19 @@ pub fn layout_for_docked(
         return layout;
     }
     if event.is_some() {
-        // Resident vertical pill: narrower and taller than the horizontal
-        // 96-116 x 28 anchor so it reads as a side tab, not a wide bar.
-        let height = (layout.height * 2.6).clamp(52.0, 96.0);
+        // Exact 90° rotation of the horizontal resident pill: the thin axis
+        // (28 DIP, radius 14) matches the horizontal height/radius and the
+        // long axis matches the horizontal width tier (88/92/100/116 DIP).
+        // Eye slot sits in the top 22 DIP, indicator slot in the bottom
+        // 42/32/20 DIP, preserving the same gap along the capsule.
         return IslandLayout {
-            main_width: (layout.main_width * 0.62).clamp(48.0, 68.0),
+            main_width: layout.height,
             second_width: 0.0,
             gap: 0.0,
-            height,
-            radius: (layout.main_width * 0.62).clamp(48.0, 68.0).min(26.0),
-            pad_x: 6.0,
-            pad_y: 8.0,
+            height: layout.main_width,
+            radius: layout.radius,
+            pad_x: layout.pad_y,
+            pad_y: layout.pad_x,
             alpha: layout.alpha,
             content_alpha: layout.content_alpha,
             glow: layout.glow,
@@ -934,7 +944,7 @@ pub fn layout_for_docked(
         second_width: 0.0,
         gap: 0.0,
         height: IDLE_VERTICAL_HEIGHT_DIP,
-        radius: IDLE_VERTICAL_WIDTH_DIP * 0.5,
+        radius: IDLE_RADIUS_DIP,
         pad_x: 0.0,
         pad_y: 0.0,
         alpha: layout.alpha,
@@ -2398,14 +2408,35 @@ mod tests {
         let vertical = layout_for_docked(Some(&media), false, 380.0, true);
         assert_eq!(vertical.second_width, 0.0);
         assert!(vertical.main_width < horizontal.main_width);
-        assert!(vertical.main_width >= 48.0 && vertical.main_width <= 72.0);
-        assert!(vertical.height > horizontal.height);
-        assert!(vertical.height >= 52.0 && vertical.height <= 96.0);
-        assert_eq!(vertical.radius, vertical.main_width.min(26.0));
+        // Exact 90° rotation: width = horizontal height (28), height =
+        // horizontal width tier, same radius/padding swapped.
+        assert_eq!(vertical.main_width, horizontal.height);
+        assert_eq!(vertical.height, horizontal.main_width);
+        assert_eq!(vertical.main_width, 28.0);
+        assert_eq!(vertical.height, 116.0);
+        assert_eq!(vertical.radius, horizontal.radius);
+        assert_eq!(vertical.pad_x, horizontal.pad_y);
+        assert_eq!(vertical.pad_y, horizontal.pad_x);
+        assert!(vertical.height >= vertical.main_width * 4.0);
+        for (event, expected_len) in [
+            (IslandEvent::new(EventKind::Media, "Song", "Artist"), 116.0),
+            (IslandEvent::new(EventKind::Progress, "Job", "50%"), 100.0),
+            (IslandEvent::new(EventKind::Alert, "Alert", "detail"), 92.0),
+            (IslandEvent::new(EventKind::TaskComplete, "Done", "ok"), 100.0),
+            (IslandEvent::new(EventKind::Clipboard, "Copied", "text"), 88.0),
+        ] {
+            let rotated = layout_for_docked(Some(&event), false, 380.0, true);
+            assert_eq!(rotated.main_width, 28.0);
+            assert_eq!(rotated.height, expected_len, "{:?}", event.kind);
+            assert_eq!(rotated.radius, 14.0);
+        }
         let idle_h = layout_for_docked(None, false, 380.0, false);
         let idle_v = layout_for_docked(None, false, 380.0, true);
         assert_eq!(idle_v.main_width, IDLE_VERTICAL_WIDTH_DIP);
         assert_eq!(idle_v.height, IDLE_VERTICAL_HEIGHT_DIP);
+        assert_eq!(idle_v.main_width, idle_h.height);
+        assert_eq!(idle_v.height, idle_h.main_width);
+        assert_eq!(idle_v.radius, idle_h.radius);
         assert!(idle_v.height > idle_h.height);
         // Expanded cards always use the horizontal dual cabin shell.
         let expanded = layout_for_docked(Some(&media), true, 380.0, true);
