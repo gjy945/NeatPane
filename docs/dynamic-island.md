@@ -51,8 +51,8 @@
 
 | 状态 | 主宽 | 高 | 圆角 | 右区/频谱宽 | 间距 | 内边距 X/Y | 眼部总缩放* | 说明 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `Idle` 常态 | 76 | 24 | 12 | 0 | 0 | 0 / 0 | 1.24 | 双圆点呼吸眼；`alpha=0.94`，`content_alpha=0`；悬停 1.08×、按压 0.94× |
-| `Resident` 驻留（Stage 2） | **76（全事件类型与 Idle 常态等长）**（竖向 52–96×30–45 侧胶囊：宽 `0.62w` 钳 48–72、高 `2.6h` 钳 52–96） | 28 | 14 | 0（指示器画在右侧内容槽） | 0 | 12 / 4 | 1.24 | 高 28、圆角 14、`alpha=0.90`；纯情绪表情双眼居中 |
+| `Idle` 常态 | 88 | 26 | 13 | 0 | 0 | 0 / 0 | 1.24 | 双圆点呼吸眼；`alpha=0.94`，`content_alpha=0`；悬停 1.08×、按压 0.94× |
+| `Resident` 驻留（Stage 2） | **分层**：纯 Idle/情绪叠加 **88**（=Idle）；Progress/TaskComplete(Done)/表达式指示器 **100**；Alert **96**；Media **116**（竖向：宽 `0.62w` 钳 48–68、高 `2.6h` 钳 52–96） | 28 | 14 | 0（右指示槽：Media 42 / Progress 32 / Alert·图标 20） | 0 | 12 / 4 | 1.24 | 高 28、圆角 14、`alpha=0.90`；左眼槽固定 22 DIP（中心距左 23），与右指示槽保留 ≥20–30 DIP 呼吸间隙；纯情绪表情双眼居中 |
 | `Expanded-Single` | 376（≤ 安全宽） | 60 | 30 | 0 | 0 | 18 / 10 | 1.0→0.94 | 短提示/状态；右侧 62×28 按钮（间距 6、右距 16、垂直居中） |
 | `Expanded-Dual`（单岛合并） | `380 - 64 = 316`（`total=min(380, allowed)`；右宽 `min(64, max(72, .36·total), max(64, total-96))`） | 76 | 22 | **64（占总宽 16.8% ≤ 18%）** | 0 | 14 / 8 | 1.0→0.94 | 单一圆角岛体：DComp 壳、backdrop 面板、GDI Region、命中检测全部使用 `unified_island_body` + `island_shell_geometry`；右区无独立外壳 |
 
@@ -527,9 +527,10 @@ let rect = island_window_rect_docked(&monitor, max_width, edge, offset);
 
 | 项目 | 当前生效值 | 代码真源 |
 | --- | --- | --- |
-| Idle | 76×24，r12，pad 0/0，alpha 0.94 | `IDLE_*_DIP` |
-| Resident 水平 | **76（= `IDLE_WIDTH_DIP`，Media/Progress/Alert/默认统一）**，h28，r14，pad 12/4，alpha 0.90 | `RESIDENT_*_DIP`, `RESIDENT_PAD_*` |
-| Resident 竖向 | w `(main_width·0.62).clamp(48,72)`，h `(28·2.6).clamp(52,96)`，r `min(main_w,26)`；Idle 26×56 | `layout_for_docked` |
+| Idle | 88×26，r13，pad 0/0，alpha 0.94 | `IDLE_*_DIP` |
+| Resident 水平（分层） | 纯 Idle/情绪叠加 **88**；常规指示器 Progress / TaskComplete(Done) / 表达式指示器 **100**；Alert **96**；Media **116**；h28，r14，pad 12/4，alpha 0.90 | `RESIDENT_MEDIA/TASK/ALERT/DONE/DEFAULT_WIDTH_DIP`, `RESIDENT_PAD_*` |
+| Resident 指示槽与眼槽 | 左眼槽 `RESIDENT_EYE_SLOT_DIP=22`（眼中心 = 左 12 + 11 DIP）；右槽 Media `42` / Progress `32` / Alert·图标 `20`；眼-指示器净间距 Media≈30 / Progress≈24 / Alert≈32 DIP；Media 7 柱 gap 随槽宽 26→42 DIP 由 1.8 拉到 ≈2.68 DIP（柱宽 ≤3.0） | `resident_indicator_slot_dip`, `draw_island_waveform_with_bars` |
+| Resident 竖向 | w `(main_width·0.62).clamp(48,68)`，h `(28·2.6).clamp(52,96)`，r `min(w,26)`；Idle 26×56 | `layout_for_docked` |
 | Expanded-Dual | 380×76（主 316 + 频谱 64，0 缝），r22，pad 14/8 | `EXPANDED_DUAL_*` |
 | Expanded-Single | 376×60，r30，pad 18/10 | `EXPANDED_SINGLE_*` |
 | 眼部缩放 | `scale = max(dpi,96)/96 × eye_scale × 1.24`；`eye_scale = 1.0 - (1-0.94)·expanded_mix` | `EYE_VECTOR_SCALE`, `EXPANDED_EYE_SCALE_DIP` |

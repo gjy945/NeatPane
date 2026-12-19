@@ -24,11 +24,11 @@ pub const SAFE_MARGIN_DIP: f32 = 24.0;
 /// Absolute max width of the island (Compact and Split are clamped lower).
 pub const MAX_WIDTH_DIP: f32 = 380.0;
 pub const COMPACT_MAX_WIDTH_DIP: f32 = 320.0;
-/// Enlarged Idle capsule (+26.7% width / +20% height vs. the first version)
-/// so the two idle eyes remain readable at 100% DPI.
-pub const IDLE_WIDTH_DIP: f32 = 76.0;
-pub const IDLE_HEIGHT_DIP: f32 = 24.0;
-pub const IDLE_RADIUS_DIP: f32 = 12.0;
+/// Idle capsule (v5.9): 88x26 keeps the two idle eyes readable and matches
+/// the first resident tier so Idle <-> Resident never changes capsule length.
+pub const IDLE_WIDTH_DIP: f32 = 88.0;
+pub const IDLE_HEIGHT_DIP: f32 = 26.0;
+pub const IDLE_RADIUS_DIP: f32 = 13.0;
 pub const EXPANDED_SINGLE_WIDTH_DIP: f32 = 376.0;
 pub const EXPANDED_SINGLE_HEIGHT_DIP: f32 = 60.0;
 pub const EXPANDED_DUAL_WIDTH_DIP: f32 = 380.0;
@@ -84,13 +84,22 @@ pub const MAX_QUEUE_LEN: usize = 8;
 /// captions or tabs underneath.
 pub const RESIDENT_HEIGHT_DIP: f32 = 28.0;
 pub const RESIDENT_RADIUS_DIP: f32 = 14.0;
-// v5.8: every resident session shares the exact Idle capsule length (76 DIP)
-// so the island never visibly breathes in/out its length between Idle and
-// Stage 2 Resident. Content still fits without a hollow band (12 DIP pads).
-pub const RESIDENT_MEDIA_WIDTH_DIP: f32 = IDLE_WIDTH_DIP;
-pub const RESIDENT_TASK_WIDTH_DIP: f32 = IDLE_WIDTH_DIP;
-pub const RESIDENT_ALERT_WIDTH_DIP: f32 = IDLE_WIDTH_DIP;
+// v5.9 resident width tiers (DIP):
+// - pure Idle / emotion overlay without indicator: 84-88 (exactly Idle 88)
+// - regular indicator (Progress / TaskComplete/Done / expression glyph): 96-104
+// - Alert indicator: 96
+// - Media (eyes + 7-bar spectrum): 112-120 (116)
+pub const RESIDENT_MEDIA_WIDTH_DIP: f32 = 116.0;
+pub const RESIDENT_TASK_WIDTH_DIP: f32 = 100.0;
+pub const RESIDENT_ALERT_WIDTH_DIP: f32 = 96.0;
+pub const RESIDENT_DONE_WIDTH_DIP: f32 = 100.0;
 pub const RESIDENT_DEFAULT_WIDTH_DIP: f32 = IDLE_WIDTH_DIP;
+/// Horizontal eye slot from the left content padding (DIP) and per-kind
+/// indicator slot widths; kept here so drawing and tests share one source.
+pub const RESIDENT_EYE_SLOT_DIP: f32 = 22.0;
+pub const RESIDENT_MEDIA_SLOT_DIP: f32 = 42.0;
+pub const RESIDENT_PROGRESS_SLOT_DIP: f32 = 32.0;
+pub const RESIDENT_GLYPH_SLOT_DIP: f32 = 20.0;
 /// Vertical (left/right edge) Idle anchor: a slim side pill.
 pub const IDLE_VERTICAL_WIDTH_DIP: f32 = 26.0;
 pub const IDLE_VERTICAL_HEIGHT_DIP: f32 = 56.0;
@@ -836,6 +845,7 @@ pub fn layout_for(event: Option<&IslandEvent>, expanded: bool, max_width_dip: f3
         EventKind::Media => RESIDENT_MEDIA_WIDTH_DIP,
         EventKind::Progress => RESIDENT_TASK_WIDTH_DIP,
         EventKind::Alert => RESIDENT_ALERT_WIDTH_DIP,
+        EventKind::TaskComplete => RESIDENT_DONE_WIDTH_DIP,
         _ => RESIDENT_DEFAULT_WIDTH_DIP,
     };
     IslandLayout {
@@ -881,11 +891,11 @@ pub fn layout_for_docked(
         // 96-116 x 28 anchor so it reads as a side tab, not a wide bar.
         let height = (layout.height * 2.6).clamp(52.0, 96.0);
         return IslandLayout {
-            main_width: (layout.main_width * 0.62).clamp(48.0, 72.0),
+            main_width: (layout.main_width * 0.62).clamp(48.0, 68.0),
             second_width: 0.0,
             gap: 0.0,
             height,
-            radius: layout.main_width.min(26.0),
+            radius: (layout.main_width * 0.62).clamp(48.0, 68.0).min(26.0),
             pad_x: 6.0,
             pad_y: 8.0,
             alpha: layout.alpha,
@@ -1643,8 +1653,17 @@ impl IslandModel {
         if !self.expanded && !self.dock_vertical {
             if let Some(event) = self.current.as_ref() {
                 if !resident_has_indicator(self.expression.current, event) {
-                    // Eye-centered resident: symmetric compact capsule.
+                    // Eye-centered resident: tier-1 capsule (same as Idle).
                     layout.main_width = RESIDENT_DEFAULT_WIDTH_DIP.min(layout.main_width);
+                } else if layout.main_width < RESIDENT_TASK_WIDTH_DIP
+                    && !matches!(
+                        event.kind,
+                        EventKind::Media | EventKind::Alert | EventKind::TaskComplete
+                    )
+                {
+                    // Expression-driven glyph indicator (Done / Focus / ...)
+                    // uses the regular indicator tier.
+                    layout.main_width = RESIDENT_TASK_WIDTH_DIP;
                 }
             }
         }
@@ -2293,38 +2312,64 @@ mod tests {
     }
 
     #[test]
-    fn resident_widths_fit_content_without_hollow_band() {
-        let cases = [
-            (EventKind::Media, RESIDENT_MEDIA_WIDTH_DIP),
-            (EventKind::Progress, RESIDENT_TASK_WIDTH_DIP),
-            (EventKind::Alert, RESIDENT_ALERT_WIDTH_DIP),
-            (EventKind::Clipboard, RESIDENT_DEFAULT_WIDTH_DIP),
-            (EventKind::Hotkey, RESIDENT_DEFAULT_WIDTH_DIP),
-            (EventKind::TaskComplete, RESIDENT_DEFAULT_WIDTH_DIP),
-        ];
-        for (kind, expected) in cases {
-            let event = IslandEvent::new(kind, "Title", "Detail");
-            let layout = layout_for(Some(&event), false, 380.0);
-            assert_eq!(layout.main_width, expected, "{kind:?}");
-            assert!(
-                layout.main_width <= RESIDENT_TASK_WIDTH_DIP,
-                "resident width stays content-fit"
-            );
+    fn resident_widths_are_tiered_and_keep_idle_length() {
+        let idle = layout_for(None, false, 380.0);
+        assert_eq!(idle.main_width, IDLE_WIDTH_DIP);
+        assert!((84.0..=88.0).contains(&idle.main_width));
+        assert!((26.0..=28.0).contains(&idle.height));
+
+        let media = IslandEvent::new(EventKind::Media, "Song", "Artist");
+        let progress = IslandEvent::new(EventKind::Progress, "Job", "50%").with_progress(0.5);
+        let alert = IslandEvent::new(EventKind::Alert, "Alert", "detail");
+        let done = IslandEvent::new(EventKind::TaskComplete, "Done", "ok");
+        let clipboard = IslandEvent::new(EventKind::Clipboard, "Copied", "text");
+
+        let media_layout = layout_for(Some(&media), false, 380.0);
+        assert_eq!(media_layout.main_width, 116.0);
+        assert!((112.0..=120.0).contains(&media_layout.main_width));
+
+        for (event, expected) in [
+            (&progress, 100.0_f32),
+            (&alert, 96.0_f32),
+            (&done, 100.0_f32),
+            (&clipboard, IDLE_WIDTH_DIP),
+        ] {
+            let layout = layout_for(Some(event), false, 380.0);
+            assert_eq!(layout.main_width, expected, "{:?}", event.kind);
             assert_eq!(layout.pad_x, 12.0);
-            // Left eye slot + center gap + right indicator must fit inside the
-            // width with no wide empty gradient band.
-            assert!(
-                layout.main_width - 2.0 * layout.pad_x <= 52.0,
-                "content span too hollow for {kind:?}"
-            );
+            assert!((26.0..=28.0).contains(&layout.height));
+            if layout.main_width > IDLE_WIDTH_DIP {
+                assert!((96.0..=104.0).contains(&layout.main_width), "{:?}", event.kind);
+            }
         }
-        // Resident keeps the same capsule length as Idle (no width change on
-        // Stage 1 -> Stage 2 collapse or Idle -> Resident).
-        assert_eq!(RESIDENT_MEDIA_WIDTH_DIP, IDLE_WIDTH_DIP);
-        assert_eq!(RESIDENT_TASK_WIDTH_DIP, IDLE_WIDTH_DIP);
-        assert_eq!(RESIDENT_ALERT_WIDTH_DIP, IDLE_WIDTH_DIP);
+        // Pure Idle / emotion overlay without indicator shares tier 1 (88).
         assert_eq!(RESIDENT_DEFAULT_WIDTH_DIP, IDLE_WIDTH_DIP);
-        assert_eq!(layout_for(None, false, 380.0).main_width, IDLE_WIDTH_DIP);
+        assert!((84.0..=88.0).contains(&RESIDENT_DEFAULT_WIDTH_DIP));
+        let mut model = IslandModel::default();
+        model.enqueue(clipboard.clone(), 1000);
+        model.update(1000, 0.016, 380.0, false);
+        model.collapse();
+        assert!(model.trigger_expression_overlay(
+            EyeExpression::Happy,
+            1200,
+            1500,
+            EyeExpression::Happy.priority()
+        ));
+        model.update(1210, 0.016, 380.0, false);
+        assert_eq!(model.expression.current, EyeExpression::Happy);
+        assert_eq!(model.springs.main_width.target, IDLE_WIDTH_DIP);
+        // Done on Clipboard (expression glyph indicator) uses tier 2 (100).
+        model.expression.overlay = None;
+        model.expression.current = EyeExpression::Idle;
+        assert!(model.trigger_expression_overlay(
+            EyeExpression::Done,
+            1400,
+            1300,
+            EyeExpression::Done.priority()
+        ));
+        model.update(1410, 0.016, 380.0, false);
+        assert_eq!(model.expression.current, EyeExpression::Done);
+        assert_eq!(model.springs.main_width.target, 100.0);
     }
 
     #[test]

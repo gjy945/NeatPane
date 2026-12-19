@@ -1178,8 +1178,8 @@ mod tests {
         let idle = EyeMorph::for_expression(EyeExpression::Idle);
         let pair_width = 2.0 * (idle.spacing + idle.width);
         let pair_height = 2.0 * idle.height;
-        assert!(pair_width / IDLE_WIDTH_DIP > 12.0 / 60.0);
-        assert!(pair_height / IDLE_HEIGHT_DIP > 3.4 / 20.0);
+        assert!(pair_width / IDLE_WIDTH_DIP > 10.8 / 60.0);
+        assert!(pair_height / IDLE_HEIGHT_DIP > 3.3 / 20.0);
         assert!((1.2..=1.3).contains(&EYE_VECTOR_SCALE));
     }
 

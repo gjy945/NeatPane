@@ -80,7 +80,9 @@ use crate::island::geometry::{
 };
 use crate::island::model::{
     event_actions, ActionButton, EventKind, IslandAction, IslandEvent, IslandPhase, IslandSprings, CollapseReason,
-    COMPACT_HEIGHT_DIP, DODGE_SHIFT_DIP, EXPANDED_EYE_SCALE_DIP, EXPANDED_AWAY_COLLAPSE_MS, DODGE_TRIGGER_DISTANCE_DIP, EXPANDED_HEIGHT_DIP,
+    COMPACT_HEIGHT_DIP, DODGE_SHIFT_DIP, EXPANDED_EYE_SCALE_DIP, EXPANDED_AWAY_COLLAPSE_MS,
+    RESIDENT_EYE_SLOT_DIP, RESIDENT_GLYPH_SLOT_DIP, RESIDENT_MEDIA_SLOT_DIP,
+    RESIDENT_PROGRESS_SLOT_DIP, DODGE_TRIGGER_DISTANCE_DIP, EXPANDED_HEIGHT_DIP,
     IDLE_HOVER_TOLERANCE_DIP, MEDIA_PLAYING_KEEPALIVE_MS, resident_has_indicator,
 };
 use crate::island::settings::IslandSettings;
@@ -947,6 +949,17 @@ pub fn single_expanded_action_rects(main: RECT, count: usize, dpi: u32) -> Vec<R
         });
     }
     rects
+}
+
+/// Right-side indicator slot widths (DIP) for the resident capsule. Media
+/// gets the widest slot so its 7 spectrum bars can breathe; Progress uses a
+/// medium liquid bar; Alert/glyph use a compact 20 DIP slot.
+fn resident_indicator_slot_dip(kind: EventKind) -> f32 {
+    match kind {
+        EventKind::Media => RESIDENT_MEDIA_SLOT_DIP,
+        EventKind::Progress => RESIDENT_PROGRESS_SLOT_DIP,
+        _ => RESIDENT_GLYPH_SLOT_DIP,
+    }
 }
 
 fn expanded_action_rects_for(event: &IslandEvent, main: RECT, count: usize, dpi: u32) -> Vec<RECT> {
@@ -2894,6 +2907,11 @@ impl DesktopApp {
             resident && !resident_has_indicator(self.island.model.expression.current, event);
         let capsule_cx = if eyes_centered || vertical_shell {
             (main.left + main.right) as f32 * 0.5
+        } else if resident {
+            // Resident indicator layout: eyes sit in a fixed 22 DIP slot
+            // after the 12 DIP left padding, leaving a generous clear gap
+            // before the right indicator and away from the rounded cap.
+            main.left as f32 + pad_x + RESIDENT_EYE_SLOT_DIP * 0.5 * scale
         } else {
             main.left as f32 + pad_x + cape_icon * 0.5
         };
@@ -2999,11 +3017,7 @@ impl DesktopApp {
         // the 12 DIP left eye-slot padding; the middle gap stays visible
         // (~13-16 DIP) instead of being collapsed, so the eye never hugs the
         // left rounded cap.
-        let indicator_w_dip = match event.kind {
-            EventKind::Media => 26.0,
-            EventKind::Progress => 28.0,
-            _ => 20.0,
-        };
+        let indicator_w_dip = resident_indicator_slot_dip(event.kind);
         let inner = if vertical {
             // Side-docked pill: indicator sits below the stacked eyes on the
             // same vertical axis; margins 6-10 DIP on both sides.
@@ -3804,13 +3818,22 @@ impl DesktopApp {
         }
         let scale = dpi.max(96) as f32 / 96.0;
         let available_w = rect_width(&rect) as f32;
-        let dense = available_w / scale > 52.0;
+        let slot_dip = available_w / scale;
+        let dense = slot_dip > 52.0;
+        // Compact resident bars open their spacing moderately as the media
+        // slot widens (26 -> 42 DIP): gap 1.8 -> ~2.7 DIP, bar <= 3.0 DIP.
         let gap = if dense {
             4.4 * scale
         } else {
-            (1.8 * scale).max(1.0)
+            ((1.8 + (slot_dip - 26.0).clamp(0.0, 16.0) * 0.055) * scale).max(1.0)
         };
-        let max_bar_w = if dense { 5.6 * scale } else { 2.8 * scale };
+        let max_bar_w = if dense {
+            5.6 * scale
+        } else if slot_dip > 34.0 {
+            3.0 * scale
+        } else {
+            2.8 * scale
+        };
         let target_total = if dense {
             available_w * 0.78
         } else {
@@ -5690,7 +5713,9 @@ mod tests {
         assert_eq!(geom.visual_body, main);
         assert_eq!(geom.region_rect.left, main.left - 3);
         assert_eq!(geom.region_rect.right, main.right + 3);
-        assert!((geom.corner_radius_px - (12.0 + 3.0)).abs() < 0.01);
+        assert!(
+            (geom.corner_radius_px - (crate::island::model::IDLE_RADIUS_DIP + 3.0)).abs() < 0.01
+        );
         // Every pixel inside the region rect is interactive (same test used by
         // WM_NCHITTEST via island_hit_test_client).
         assert!(point_in_rect(
@@ -5822,5 +5847,84 @@ mod tests {
         assert_eq!(config.media_interval_ms, ISLAND_MEDIA_POLL_INTERVAL_MS);
         let enabled = telemetry_config_for_island(&IslandSettings::default());
         assert!(enabled.media_enabled);
+    }
+
+    #[test]
+    fn resident_tiers_keep_generous_eye_indicator_gap() {
+        // Idle eye pair half-width in DIP (spacing + width) * EYE_VECTOR_SCALE.
+        let eye_half = (6.0_f32 + 2.1) * EYE_VECTOR_SCALE;
+        let pad = crate::island::model::RESIDENT_PAD_X_DIP;
+        let eye_cx = pad + RESIDENT_EYE_SLOT_DIP * 0.5;
+        for (kind, expected_width, min_gap) in [
+            (EventKind::Media, 116.0_f32, 24.0_f32),
+            (EventKind::Progress, 100.0, 20.0),
+            (EventKind::Alert, 96.0, 24.0),
+            (EventKind::TaskComplete, 100.0, 20.0),
+        ] {
+            let slot = resident_indicator_slot_dip(kind);
+            let indicator_left = expected_width - pad - slot;
+            let gap = indicator_left - (eye_cx + eye_half);
+            assert!(gap >= min_gap, "{kind:?} gap {gap} too tight");
+            // Left cap clearance: eye left edge stays clear of the rounded cap.
+            assert!(eye_cx - eye_half >= crate::island::model::RESIDENT_PAD_X_DIP);
+        }
+        // Media slot widened so the 7 bars breathe (26 -> 42 DIP slot, wider gap).
+        assert!(RESIDENT_MEDIA_SLOT_DIP >= 38.0);
+        assert!(RESIDENT_MEDIA_SLOT_DIP > RESIDENT_PROGRESS_SLOT_DIP);
+    }
+
+    #[test]
+    fn resident_tier_region_and_hit_follow_width_tiers_across_dpi() {
+        for (kind, width_dip) in [
+            (EventKind::Media, 116.0_f32),
+            (EventKind::Progress, 100.0),
+            (EventKind::Alert, 96.0),
+            (EventKind::TaskComplete, 100.0),
+        ] {
+            let event = IslandEvent::new(kind, "Title", "Detail");
+            let layout = layout_for(Some(&event), false, 380.0);
+            assert_eq!(layout.main_width, width_dip);
+            assert!((26.0..=28.0).contains(&layout.height));
+            let mut springs = IslandSprings::default();
+            springs.set_layout(&layout, 0.0);
+            springs.main_width.snap(layout.main_width);
+            springs.second_width.snap(layout.second_width);
+            springs.gap.snap(layout.gap);
+            springs.height.snap(layout.height);
+            springs.radius.snap(layout.radius);
+            for dpi in [96u32, 120, 144, 192] {
+                let scale = dpi as f32 / 96.0;
+                let surface_w = ((width_dip + 120.0) * scale).round() as u32;
+                let surface_h = (160.0 * scale).round() as u32;
+                let (main, second) = client_island_rects(surface_w, surface_h, dpi, &springs, 6.0);
+                let geom = island_shell_geometry(main, second, springs.radius.value, dpi);
+                assert_eq!(
+                    rect_width(&geom.visual_body),
+                    (width_dip * scale).round() as i32,
+                    "{kind:?} @ {dpi} dpi"
+                );
+                let pad = dip_to_px(3, dpi);
+                assert_eq!(rect_width(&geom.region_rect), rect_width(&geom.visual_body) + 2 * pad);
+                let center = POINT {
+                    x: (main.left + main.right) / 2,
+                    y: (main.top + main.bottom) / 2,
+                };
+                assert!(point_in_rect(&geom.region_rect, center));
+                // Edge pixel on the region boundary is interactive; one pixel
+                // outside is click-through (WM_NCHITTEST contract).
+                let edge = POINT {
+                    x: geom.region_rect.left,
+                    y: center.y,
+                };
+                assert!(point_in_rect(&geom.region_rect, edge));
+                assert!(!point_in_rect(
+                    &geom.region_rect,
+                    POINT {
+                        x: geom.region_rect.left - 1,
+                        y: center.y
+                    }
+                ));
+            }
+        }
     }
 }
