@@ -624,6 +624,11 @@ pub struct IslandSprings {
     /// 0 = capsule content, 1 = expanded content; crossfades text/controls
     /// while position/width/height morph via the same spring.
     pub expanded_mix: SpringValue,
+    /// 0 = horizontal top/bottom anchor, 1 = 90° rotated side-dock anchor.
+    /// Driven by the same spring curve as width/height so a top<->side drag
+    /// morphs the capsule and its eye-pair orientation together instead of
+    /// snapping orientation while the rect is still horizontal.
+    pub vertical_mix: SpringValue,
     /// Idle-only pointer micro-interaction (hover inflate, press compress).
     pub hover_mix: SpringValue,
     pub press_mix: SpringValue,
@@ -659,6 +664,7 @@ impl Default for IslandSprings {
             eye_alpha: SpringValue::new(eyes.alpha),
             border_flow: SpringValue::new(eyes.border_flow),
             expanded_mix: SpringValue::new(0.0),
+            vertical_mix: SpringValue::new(0.0),
             hover_mix: SpringValue::new(0.0),
             press_mix: SpringValue::new(0.0),
             dodge_x: SpringValue::new(0.0),
@@ -720,6 +726,7 @@ impl IslandSprings {
             &mut self.eye_alpha,
             &mut self.border_flow,
             &mut self.expanded_mix,
+            &mut self.vertical_mix,
             &mut self.hover_mix,
             &mut self.press_mix,
             &mut self.dodge_x,
@@ -752,6 +759,7 @@ impl IslandSprings {
             && self.glow.is_settled()
             && self.progress.is_settled()
             && self.expanded_mix.is_settled()
+            && self.vertical_mix.is_settled()
             && self.hover_mix.is_settled()
             && self.press_mix.is_settled()
             && self.dodge_x.is_settled()
@@ -781,6 +789,7 @@ impl IslandSprings {
             && self.eye_alpha.is_settled()
             && self.border_flow.is_settled()
             && self.expanded_mix.is_settled()
+            && self.vertical_mix.is_settled()
             && self.hover_mix.is_settled()
             && self.press_mix.is_settled()
             && self.dodge_x.is_settled()
@@ -1788,6 +1797,9 @@ impl IslandModel {
         self.springs
             .expanded_mix
             .set_target(if self.expanded { 1.0 } else { 0.0 });
+        self.springs
+            .vertical_mix
+            .set_target(if self.dock_vertical && !self.expanded { 1.0 } else { 0.0 });
         if !layout_eq(&layout, &targets_before) {
             changed = true;
         }
@@ -1840,6 +1852,22 @@ impl IslandModel {
     pub fn set_dock_vertical(&mut self, vertical: bool) {
         if self.dock_vertical != vertical {
             self.dock_vertical = vertical;
+            if self.last_update_ms == 0 {
+                // Startup / settings reload before the visible loop: start in
+                // the persisted orientation instead of animating from 0.
+                self.springs.vertical_mix.snap(if vertical { 1.0 } else { 0.0 });
+                let layout = layout_for_docked(
+                    self.current.as_ref(),
+                    self.expanded,
+                    self.max_width_dip,
+                    vertical,
+                );
+                self.springs.main_width.snap(layout.main_width);
+                self.springs.height.snap(layout.height);
+                self.springs.radius.snap(layout.radius);
+                self.springs.pad_x.snap(layout.pad_x);
+                self.springs.pad_y.snap(layout.pad_y);
+            }
             self.revision = self.revision.wrapping_add(1);
         }
     }
@@ -2947,5 +2975,52 @@ mod tests {
         model.set_idle_hover(true);
         model.update(1000, 0.016, 380.0, false);
         assert!(model.needs_high_rate(1000));
+    }
+
+    #[test]
+    fn top_to_side_dock_morphs_rect_and_orientation_together() {
+        let mut model = IslandModel::default();
+        model.update(100, 0.016, 380.0, false);
+        assert!((model.springs.main_width.value - 88.0).abs() < 0.2);
+        assert!((model.springs.height.value - 28.0).abs() < 0.2);
+        assert!(model.springs.vertical_mix.value.abs() < 0.01);
+        let total_before = model.springs.main_width.value + model.springs.height.value;
+        // Dragging from top to a side edge flips dock_vertical mid-drag.
+        model.set_dock_vertical(true);
+        let mut saw_mid = false;
+        for t in (116..800u64).step_by(16) {
+            model.update(t, 0.016, 380.0, false);
+            let v = model.springs.vertical_mix.value;
+            let w = model.springs.main_width.value;
+            let h = model.springs.height.value;
+            if v > 0.15 && v < 0.85 {
+                saw_mid = true;
+                // Width/height and the eye-orientation spring move on one
+                // curve: no instant vertical flag while the rect is still
+                // horizontal (which caused the wedge/content glitch).
+                assert!(
+                    (w + h - total_before).abs() < 5.0,
+                    "morph rect should stay on the same capsule morph: w={w} h={h} v={v}"
+                );
+                assert!((w - h).abs() > 15.0 || (v - 0.5).abs() < 0.15);
+                assert!((model.springs.radius.value - 14.0).abs() < 0.75);
+            }
+        }
+        assert!(saw_mid, "expected an intermediate morph frame");
+        assert!(model.springs.vertical_mix.is_settled());
+        assert_eq!(model.springs.vertical_mix.value, 1.0);
+        assert!((model.springs.main_width.value - 28.0).abs() < 0.01);
+        assert!((model.springs.height.value - 88.0).abs() < 0.01);
+        // Same length as the top anchor, rotated 90°.
+        assert!((model.springs.height.value - IDLE_WIDTH_DIP).abs() < 0.01);
+        // And back to top smoothly.
+        model.set_dock_vertical(false);
+        for t in (816..1600u64).step_by(16) {
+            model.update(t, 0.016, 380.0, false);
+        }
+        assert!(model.springs.vertical_mix.is_settled());
+        assert_eq!(model.springs.vertical_mix.value, 0.0);
+        assert!((model.springs.main_width.value - IDLE_WIDTH_DIP).abs() < 0.01);
+        assert!((model.springs.height.value - IDLE_HEIGHT_DIP).abs() < 0.01);
     }
 }

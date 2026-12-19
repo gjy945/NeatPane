@@ -259,6 +259,15 @@ pub fn island_shell_geometry(
     }
 }
 
+/// Corner diameter (physical px) for `CreateRoundRectRgn` of a shell geometry.
+/// Must stay tied to the geometry's own radius even while the transition
+/// envelope spans old + new anchors: inflating the corner by the envelope's
+/// growth turns the region into an oval and clips the moving capsule into a
+/// wedge.
+pub fn region_corner_diameter_px(geometry: &IslandShellGeometry) -> i32 {
+    (geometry.corner_radius_px * 2.0).round().max(2.0) as i32
+}
+
 /// Floating capsule centered horizontally at the top of the monitor's work
 /// area (so a top-docked taskbar is automatically respected).
 pub fn floating_capsule_rect(

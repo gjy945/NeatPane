@@ -78,7 +78,7 @@ use crate::island::geometry::{
     dip_to_px, dip_to_px_f32, expanded_dual_slots, island_shell_geometry, island_visual_radius_px,
     EXPANDED_EYE_SLOT_DIP,
     next_applied_region, point_in_rect, query_monitor_at_point, query_monitor_by_key,
-    query_target_monitor, rect_height, rect_width, unified_island_body,
+    query_target_monitor, rect_height, rect_width, region_corner_diameter_px, unified_island_body,
     ISLAND_REGION_PAD_DIP, ISLAND_SIDE_DOCK_EXPAND_INSET_DIP, MonitorRect,
 };
 use crate::island::model::{
@@ -1659,20 +1659,10 @@ impl DesktopApp {
         ) else {
             return;
         };
-        let extra = if settled {
-            0.0_f32
-        } else {
-            [
-                (geometry.region_rect.left - body.left) as f32,
-                (geometry.region_rect.top - body.top) as f32,
-                (body.right - geometry.region_rect.right) as f32,
-                (body.bottom - geometry.region_rect.bottom) as f32,
-            ]
-            .into_iter()
-            .fold(0.0_f32, f32::max)
-            .max(0.0)
-        };
-        let corner = ((geometry.corner_radius_px + extra) * 2.0).round() as i32;
+        // Corner diameter stays tied to the shared shell radius while the
+        // transition envelope spans old + new anchors; inflating it by the
+        // envelope growth would clip the moving capsule into an oval/wedge.
+        let corner = region_corner_diameter_px(&geometry);
         if rects_equal(&body, &applied) && corner == self.island.applied_region_corner {
             return;
         }
@@ -2421,11 +2411,13 @@ impl DesktopApp {
         now_ms: u64,
         alpha: f32,
         size_scale: f32,
-        vertical: bool,
+        vertical_mix: f32,
     ) {
         if alpha <= 0.01 {
             return;
         }
+        let vertical_mix = vertical_mix.clamp(0.0, 1.0);
+        let vertical = vertical_mix >= 0.5;
         let dpi_scale = dip_to_px_f32(1.0, dpi);
         let scale = dpi_scale * size_scale * EYE_VECTOR_SCALE;
         let springs = &self.island.model.springs;
@@ -2521,13 +2513,12 @@ impl DesktopApp {
         let mut half_w_eff = width * scale;
         let mut half_h_eff = (height * scale * open).max(0.32 * scale);
         for (index, side) in [-1.0_f32, 1.0_f32].into_iter().enumerate() {
-            // Left/Right edge dock: stack the eye pair vertically in the
-            // slim side pill instead of widening it.
-            let (eye_cx, eye_cy) = if vertical {
-                (cx, cy + side * spacing_eff * scale * 0.82)
-            } else {
-                (cx + side * spacing_eff * scale, cy)
-            };
+            // Horizontal pair <-> rotated vertical pair blend with the
+            // vertical_mix spring (same curve as the rect morph).
+            let (eye_cx, eye_cy) = (
+                cx + side * spacing_eff * scale * (1.0 - vertical_mix),
+                cy + side * spacing_eff * scale * 0.82 * vertical_mix,
+            );
             eye_centers[index] = (eye_cx, eye_cy);
             let eye_kind = if side < 0.0 {
                 spec.left_eye
@@ -3052,6 +3043,11 @@ impl DesktopApp {
         // must be nearly opaque there to keep underlying desktop text from
         // ghosting through the micro capsule.
         let shell_blur = blur_active && self.island.model.current.is_some();
+        let vertical_mix = springs.vertical_mix.value.clamp(0.0, 1.0);
+        // When the capsule morphs top<->side its content crossfades out near
+        // the midpoint (square shape) and back in rotated, instead of drawing
+        // horizontal slots inside a shrinking rect.
+        let orientation_clarity = ((vertical_mix * 2.0 - 1.0).abs()).clamp(0.0, 1.0);
         self.draw_island_shell(
             target,
             shell_rect,
@@ -3098,7 +3094,7 @@ impl DesktopApp {
         // so dock_vertical (resolved when the edge snaps) drives the stacked
         // eyes + bottom indicator band until the horizontal expansion spring
         // crosses halfway.
-        let vertical_shell = self.island.model.dock_vertical && expanded_mix < 0.5;
+        let vertical_shell = vertical_mix >= 0.5;
         let Some(event) = self.island.model.current.as_ref() else {
             // Idle / Sleep: two breathing eyes centered in the capsule.
             let eye_alpha = alpha * springs.eye_alpha.value.clamp(0.0, 1.0);
@@ -3112,7 +3108,7 @@ impl DesktopApp {
                 now_ms,
                 eye_alpha,
                 1.0,
-                vertical_shell,
+                vertical_mix,
             );
             if self.island.model.has_unread_alert(now_ms) {
                 self.draw_island_unread_dot(target, main, dpi, alpha);
@@ -3146,7 +3142,9 @@ impl DesktopApp {
         }
 
         let resident = self.island.model.phase() == IslandPhase::Resident;
-        if expanded_mix < 0.98 && content_alpha > 0.02 {
+        let compact_content_alpha =
+            content_alpha * (1.0 - expanded_mix) * orientation_clarity;
+        if expanded_mix < 0.98 && compact_content_alpha > 0.02 {
             if resident {
                 self.draw_island_resident(
                     target,
@@ -3155,7 +3153,7 @@ impl DesktopApp {
                     now_ms,
                     event,
                     formats,
-                    content_alpha * (1.0 - expanded_mix),
+                    compact_content_alpha,
                     vertical_shell,
                 );
             } else {
@@ -3167,7 +3165,7 @@ impl DesktopApp {
                     now_ms,
                     event,
                     formats,
-                    content_alpha * (1.0 - expanded_mix),
+                    compact_content_alpha,
                 );
             }
         }
@@ -3195,8 +3193,13 @@ impl DesktopApp {
         let resident = self.island.model.phase() == IslandPhase::Resident;
         let eyes_centered =
             resident && !resident_has_indicator(self.island.model.expression.current, event);
-        let capsule_cx = if eyes_centered || vertical_shell {
-            (main.left + main.right) as f32 * 0.5
+        let center_x = (main.left + main.right) as f32 * 0.5;
+        let center_y = (main.top + main.bottom) as f32 * 0.5;
+        // Horizontal anchor vs 90°-rotated side anchor, blended by the same
+        // vertical_mix spring that drives the rect so top<->side drags glide
+        // the eye pair from left-top to top-center instead of teleporting.
+        let horizontal_cx = if eyes_centered {
+            center_x
         } else if resident {
             // Resident indicator layout: eyes sit in a fixed 22 DIP slot
             // after the 12 DIP left padding, leaving a generous clear gap
@@ -3205,17 +3208,19 @@ impl DesktopApp {
         } else {
             main.left as f32 + pad_x + cape_icon * 0.5
         };
-        let capsule_cy = if vertical_shell {
-            if resident && !eyes_centered {
-                // Rotated resident: eye slot occupies the top 22 DIP after the
-                // same 12 DIP pad that the horizontal pill uses on the left.
-                main.top as f32 + pad_y + RESIDENT_EYE_SLOT_DIP * 0.5 * scale
-            } else {
-                (main.top + main.bottom) as f32 * 0.5
-            }
+        let horizontal_cy = center_y;
+        let vertical_cx = center_x;
+        let vertical_cy = if resident && !eyes_centered {
+            // Rotated resident: eye slot occupies the top 22 DIP after the same
+            // 12 DIP pad that the horizontal pill uses on the left.
+            main.top as f32 + pad_y + RESIDENT_EYE_SLOT_DIP * 0.5 * scale
         } else {
-            (main.top + main.bottom) as f32 * 0.5
+            center_y
         };
+        let capsule_cx =
+            horizontal_cx + (vertical_cx - horizontal_cx) * vertical_mix;
+        let capsule_cy =
+            horizontal_cy + (vertical_cy - horizontal_cy) * vertical_mix;
         let expanded_cx =
             main.left as f32 + pad_x + dip_to_px_f32(EXPANDED_EYE_SLOT_DIP * 0.5, dpi);
         let expanded_cy = if dual_expanded {
@@ -3233,7 +3238,6 @@ impl DesktopApp {
         // Expanded eyes scale from 1.0 down to EXPANDED_EYE_SCALE_DIP (0.94).
         let eye_scale = 1.0 - (1.0 - EXPANDED_EYE_SCALE_DIP) * expanded_mix;
         let eye_alpha = alpha * springs.eye_alpha.value.clamp(0.0, 1.0);
-        let vertical_eyes = vertical_shell;
         self.draw_island_eyes(
             target,
             eye_cx,
@@ -3242,7 +3246,7 @@ impl DesktopApp {
             now_ms,
             eye_alpha,
             eye_scale,
-            vertical_eyes,
+            vertical_mix,
         );
 
         // Layer 5 (topmost in the fixed stack): outer soft glow (one unified
@@ -4934,6 +4938,7 @@ impl DesktopApp {
         };
         let max_width = self.island_allowed_width_dip(&monitor);
         let edge = dock::snap_edge(&monitor, cursor);
+        let edge_changed = self.island.settings.dock_edge != edge.as_str();
         let scale = monitor.dpi.max(96) as f32 / 96.0;
         // Half of the anchor length along the edge keeps the pill inside
         // the work area at the two ends of every edge.
@@ -4949,6 +4954,13 @@ impl DesktopApp {
         self.island.dpi = monitor.dpi;
         self.island.model.max_width_dip = max_width;
         self.island.model.set_dock_vertical(edge.is_vertical());
+        if edge_changed {
+            // The capsule relocates to another anchor inside the host box;
+            // drop the old client-coordinate region cache so it never unions
+            // stale top/side anchors into a giant oval during the 90° morph.
+            self.island.applied_region_rect = RECT::default();
+            self.island.applied_region_corner = 0;
+        }
         let hwnd = self.island.hwnd;
         if !window_valid(hwnd) {
             return;
@@ -6760,5 +6772,30 @@ mod tests {
             model.update(t, 0.016, 380.0, true);
         }
         assert_eq!(model.expression.current, EyeExpression::Idle);
+    }
+
+    #[test]
+    fn transition_region_corner_never_inflates_into_an_oval() {
+        // Top-centered capsule -> right-docked vertical capsule during a drag.
+        let top = RECT { left: 250, top: 8, right: 360, bottom: 43 };
+        let side = RECT { left: 574, top: 45, right: 609, bottom: 155 };
+        let g_top = island_shell_geometry(top, RECT::default(), 14.0, 120);
+        let g_side = island_shell_geometry(side, RECT::default(), 14.0, 120);
+        let first = next_applied_region(g_top.region_rect, RECT::default(), false, 8)
+            .expect("initial envelope");
+        let union = next_applied_region(g_side.region_rect, first, false, 8)
+            .expect("union envelope across anchors");
+        // The envelope spans both anchors and still fully covers the desired body.
+        assert!(union.left <= g_side.region_rect.left);
+        assert!(union.top <= g_side.region_rect.top);
+        assert!(union.right >= g_side.region_rect.right);
+        assert!(union.bottom >= g_side.region_rect.bottom);
+        // Corner diameter stays the shell corner (14 DIP + 3 DIP pad)*2, not
+        // inflated by the envelope span, so CreateRoundRectRgn cannot clip the
+        // moving capsule into a wedge/oval.
+        let corner = region_corner_diameter_px(&g_side);
+        let expected = ((14.0_f32 * 1.25 + 3.75) * 2.0).round() as i32;
+        assert!((corner - expected).abs() <= 1, "corner {corner} expected {expected}");
+        assert!(corner < 60, "corner must not scale with envelope span");
     }
 }
