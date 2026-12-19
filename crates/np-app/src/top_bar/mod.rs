@@ -10,6 +10,7 @@ pub mod backdrop;
 pub mod calendar;
 pub mod geometry;
 pub mod ime;
+pub mod island;
 pub mod launcher;
 pub mod layout;
 pub mod menu;
@@ -130,7 +131,7 @@ impl TopBarTextFormats {
             label: create_format(factory, &family, DWRITE_FONT_WEIGHT(600), 11.0 * scale)?,
             value: create_format(factory, &family, DWRITE_FONT_WEIGHT(600), 12.0 * scale)?,
             time: create_format(factory, &family, DWRITE_FONT_WEIGHT(600), 12.0 * scale)?,
-            date: create_format(factory, &family, DWRITE_FONT_WEIGHT_NORMAL, 11.0 * scale)?,
+            date: create_format(factory, &family, DWRITE_FONT_WEIGHT(600), 11.0 * scale)?,
             title: create_format(factory, &family, DWRITE_FONT_WEIGHT_NORMAL, 11.0 * scale)?,
             center: create_format(factory, &family, DWRITE_FONT_WEIGHT(600), 12.5 * scale)?,
             glyph: create_format(factory, &glyph_family, DWRITE_FONT_WEIGHT_NORMAL, 14.0 * scale)?,
@@ -297,6 +298,10 @@ pub struct TopBar {
     pub launcher_keyboard_hint: bool,
     /// Persisted launch counts keyed by LauncherEntry::icon_key().
     pub launcher_usage: HashMap<String, u32>,
+    /// Dynamic center island state (hidden by default).
+    pub island: crate::top_bar::island::DynamicIslandState,
+    /// Last observed media track key so track changes trigger the island once.
+    pub last_media_key: String,
     /// Volume flyout popup window and its composition resources.
     pub volume_hwnd: HWND,
     pub volume_visible: bool,
@@ -452,6 +457,8 @@ impl Default for TopBar {
             launcher_icons: HashMap::new(),
             launcher_keyboard_hint: false,
             launcher_usage: HashMap::new(),
+            island: crate::top_bar::island::DynamicIslandState::default(),
+            last_media_key: String::new(),
             volume_hwnd: HWND::default(),
             volume_visible: false,
             volume_rect: RECT::default(),

@@ -16,7 +16,8 @@ pub const LAUNCHER_PAD_DIP: i32 = 12;
 pub const LAUNCHER_SEARCH_H_DIP: i32 = 38;
 pub const LAUNCHER_SEARCH_GAP_DIP: i32 = 8;
 pub const LAUNCHER_ROW_H_DIP: i32 = 44;
-pub const LAUNCHER_ICON_DIP: i32 = 20;
+pub const LAUNCHER_HEADER_H_DIP: i32 = 24;
+pub const LAUNCHER_ICON_DIP: i32 = 24;
 pub const LAUNCHER_FOOTER_H_DIP: i32 = 20;
 pub const LAUNCHER_FOOTER_GAP_DIP: i32 = 6;
 /// 24 + 38 + 8 + rows*44 + 6 + 20 <= 440 => at most 7 visible rows.
@@ -46,6 +47,31 @@ pub enum LauncherKind {
     App,
     Command,
     Power,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LauncherGroup {
+    Recent,
+    App,
+    Command,
+}
+
+impl LauncherGroup {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Recent => "最近使用",
+            Self::App => "应用",
+            Self::Command => "命令",
+        }
+    }
+
+    fn rank(self) -> u8 {
+        match self {
+            Self::Recent => 0,
+            Self::App => 1,
+            Self::Command => 2,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -80,6 +106,50 @@ impl LauncherEntry {
             _ => None,
         }
     }
+
+    pub fn group(&self) -> LauncherGroup {
+        match self.kind {
+            LauncherKind::Recent => LauncherGroup::Recent,
+            LauncherKind::App => LauncherGroup::App,
+            LauncherKind::Command | LauncherKind::Power => LauncherGroup::Command,
+        }
+    }
+
+    /// Compact source tag shown at the row tail (full path stays hidden until
+    /// hover/selection).
+    pub fn source_tag(&self) -> &'static str {
+        match &self.action {
+            LauncherAction::Activate { .. } => "窗口",
+            LauncherAction::Launch(path) => {
+                let lower = path.to_lowercase();
+                if lower.starts_with("http://")
+                    || lower.starts_with("https://")
+                    || lower.starts_with("\\\\")
+                {
+                    "远程"
+                } else {
+                    "应用"
+                }
+            }
+            LauncherAction::Settings
+            | LauncherAction::Reload
+            | LauncherAction::TaskManager => "命令",
+            LauncherAction::Lock
+            | LauncherAction::Logoff
+            | LauncherAction::Restart
+            | LauncherAction::Shutdown => "电源",
+        }
+    }
+
+    /// Path/subtitle shown only for the hovered/selected row.
+    pub fn hover_path(&self) -> Option<&str> {
+        let text = self.subtitle.trim();
+        if text.is_empty() || text.eq_ignore_ascii_case(self.title.trim()) {
+            None
+        } else {
+            Some(text)
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -91,6 +161,8 @@ pub struct LauncherLayout {
     pub list_rect: RECT,
     pub footer_rect: RECT,
     pub rows: [RECT; LAUNCHER_MAX_ROWS],
+    pub headers: [Option<RECT>; LAUNCHER_MAX_ROWS],
+    pub header_kinds: [Option<LauncherGroup>; LAUNCHER_MAX_ROWS],
     pub row_count: usize,
 }
 
@@ -120,10 +192,77 @@ pub fn launcher_panel_height_dip(row_count: usize) -> i32 {
     height.min(LAUNCHER_MAX_HEIGHT_DIP)
 }
 
-/// Lays out the launcher panel at the given client size.
-pub fn layout_launcher(width: i32, height: i32, dpi: u32, row_count: usize) -> LauncherLayout {
+/// Dynamic panel height including section headers.
+pub fn launcher_panel_height_for_headers_dip(headers: &[Option<LauncherGroup>]) -> i32 {
+    let rows = headers.len().clamp(1, LAUNCHER_MAX_ROWS) as i32;
+    let header_count = headers
+        .iter()
+        .take(rows as usize)
+        .filter(|header| header.is_some())
+        .count() as i32;
+    let height = LAUNCHER_PAD_DIP * 2
+        + LAUNCHER_SEARCH_H_DIP
+        + LAUNCHER_SEARCH_GAP_DIP
+        + rows * LAUNCHER_ROW_H_DIP
+        + header_count * LAUNCHER_HEADER_H_DIP
+        + LAUNCHER_FOOTER_GAP_DIP
+        + LAUNCHER_FOOTER_H_DIP;
+    height.min(LAUNCHER_MAX_HEIGHT_DIP)
+}
+
+/// Builds per-result header hints for the visible window starting at `scroll`.
+pub fn grouped_headers(
+    entries: &[LauncherEntry],
+    results: &[usize],
+    scroll: usize,
+    max_rows: usize,
+) -> Vec<Option<LauncherGroup>> {
+    let mut out = Vec::new();
+    let mut previous: Option<LauncherGroup> = None;
+    for offset in 0..max_rows {
+        let result_index = scroll + offset;
+        let Some(&entry_index) = results.get(result_index) else {
+            break;
+        };
+        let Some(entry) = entries.get(entry_index) else {
+            continue;
+        };
+        let group = entry.group();
+        let header = if offset == 0 || previous != Some(group) {
+            Some(group)
+        } else {
+            None
+        };
+        out.push(header);
+        previous = Some(group);
+    }
+    out
+}
+
+/// Fits grouped rows within the maximum panel height.
+pub fn launcher_visible_headers(
+    entries: &[LauncherEntry],
+    results: &[usize],
+    scroll: usize,
+    max_height_dip: i32,
+) -> Vec<Option<LauncherGroup>> {
+    let mut headers = grouped_headers(entries, results, scroll, LAUNCHER_MAX_ROWS);
+    while headers.len() > 1 && launcher_panel_height_for_headers_dip(&headers) > max_height_dip {
+        headers.pop();
+    }
+    headers
+}
+
+/// Lays out the launcher panel with optional section headers.
+pub fn layout_launcher_grouped(
+    width: i32,
+    height: i32,
+    dpi: u32,
+    headers: &[Option<LauncherGroup>],
+) -> LauncherLayout {
     let pad = px(LAUNCHER_PAD_DIP, dpi);
     let search_h = px(LAUNCHER_SEARCH_H_DIP, dpi);
+    let header_h = px(LAUNCHER_HEADER_H_DIP, dpi);
     let row_h = px(LAUNCHER_ROW_H_DIP, dpi);
     let footer_h = px(LAUNCHER_FOOTER_H_DIP, dpi);
     let search_rect = rect(pad, width - pad, pad, pad + search_h);
@@ -152,13 +291,24 @@ pub fn layout_launcher(width: i32, height: i32, dpi: u32, row_count: usize) -> L
     let list_bottom = (footer_top - px(LAUNCHER_FOOTER_GAP_DIP, dpi)).max(list_top);
     let list_rect = rect(pad, width - pad, list_top, list_bottom);
     let mut rows = [RECT::default(); LAUNCHER_MAX_ROWS];
-    let count = row_count.min(LAUNCHER_MAX_ROWS);
+    let mut row_headers = [None; LAUNCHER_MAX_ROWS];
+    let mut header_kinds = [None; LAUNCHER_MAX_ROWS];
+    let mut count = 0usize;
     let mut y = list_top;
-    for row in rows.iter_mut().take(count) {
+    for header in headers.iter().take(LAUNCHER_MAX_ROWS) {
+        if let Some(kind) = header {
+            if y + header_h > list_bottom {
+                break;
+            }
+            row_headers[count] = Some(rect(pad, width - pad, y, y + header_h));
+            header_kinds[count] = Some(*kind);
+            y += header_h;
+        }
         if y + row_h > list_bottom + 1 {
             break;
         }
-        *row = rect(pad, width - pad, y, y + row_h);
+        rows[count] = rect(pad, width - pad, y, y + row_h);
+        count += 1;
         y += row_h;
     }
     LauncherLayout {
@@ -169,8 +319,16 @@ pub fn layout_launcher(width: i32, height: i32, dpi: u32, row_count: usize) -> L
         list_rect,
         footer_rect,
         rows,
+        headers: row_headers,
+        header_kinds,
         row_count: count,
     }
+}
+
+/// Lays out the launcher panel at the given client size.
+pub fn layout_launcher(width: i32, height: i32, dpi: u32, row_count: usize) -> LauncherLayout {
+    let headers = vec![None; row_count.min(LAUNCHER_MAX_ROWS)];
+    layout_launcher_grouped(width, height, dpi, &headers)
 }
 
 /// Returns the index of the visible result row under client `y`.
@@ -219,7 +377,13 @@ pub fn filter_launcher_entries(
             Some((score, std::cmp::Reverse(count), index))
         })
         .collect();
-    matches.sort_by_key(|item| (item.0, item.1, item.2));
+    matches.sort_by_key(|(score, usage_order, index)| {
+        let group_rank = entries
+            .get(*index)
+            .map(|entry| entry.group().rank())
+            .unwrap_or(u8::MAX);
+        (group_rank, *score, *usage_order, *index)
+    });
     matches.into_iter().map(|(_, _, index)| index).collect()
 }
 
@@ -363,15 +527,47 @@ mod tests {
     }
 
     #[test]
-    fn filters_rank_by_match_and_usage() {
+    fn filters_rank_by_group_match_and_usage() {
         let entries = sample_entries();
         let mut usage = HashMap::new();
         assert_eq!(filter_launcher_entries(&entries, "", &usage), vec![0, 1, 2]);
-        usage.insert("cmd:taskmgr".to_string(), 5);
-        assert_eq!(filter_launcher_entries(&entries, "", &usage)[0], 2);
+        usage.insert("launch:c:/apps/wechat.exe".to_string(), 3);
+        assert_eq!(filter_launcher_entries(&entries, "", &usage), vec![0, 1, 2]);
+        usage.insert("launch:c:/windows/notepad.exe".to_string(), 9);
+        assert_eq!(filter_launcher_entries(&entries, "", &usage), vec![1, 0, 2]);
         assert_eq!(filter_launcher_entries(&entries, "任务", &usage)[0], 2);
         assert_eq!(filter_launcher_entries(&entries, "notepad", &usage), vec![1]);
         assert!(filter_launcher_entries(&entries, "zzz", &usage).is_empty());
+    }
+
+    #[test]
+    fn groups_and_source_tags_are_derived() {
+        let entries = sample_entries();
+        let results = vec![0, 1, 2];
+        let headers = grouped_headers(&entries, &results, 0, LAUNCHER_MAX_ROWS);
+        assert_eq!(headers.len(), 3);
+        assert_eq!(headers[0], Some(LauncherGroup::App));
+        assert_eq!(headers[1], None);
+        assert_eq!(headers[2], Some(LauncherGroup::Command));
+        assert_eq!(entries[0].source_tag(), "应用");
+        let mut window = entries[0].clone();
+        window.action = LauncherAction::Activate {
+            exe_path: "C:/Apps/WeChat.exe".into(),
+            title: "微信".into(),
+        };
+        assert_eq!(window.source_tag(), "窗口");
+        let mut remote = entries[0].clone();
+        remote.action = LauncherAction::Launch("https://example.com".into());
+        assert_eq!(remote.source_tag(), "远程");
+        let height = launcher_panel_height_for_headers_dip(&[Some(LauncherGroup::App), None, Some(LauncherGroup::Command)]);
+        assert!(height <= LAUNCHER_MAX_HEIGHT_DIP);
+        assert!(height > launcher_panel_height_dip(3));
+        let layout = layout_launcher_grouped(560, height, 96, &[Some(LauncherGroup::App), None, Some(LauncherGroup::Command)]);
+        assert_eq!(layout.row_count, 3);
+        assert!(layout.headers[0].is_some());
+        assert!(layout.headers[1].is_none());
+        assert!(layout.rows[0].top >= layout.headers[0].unwrap().bottom);
+        assert_eq!(launcher_row_at(&layout, layout.headers[0].unwrap().top + 1), None);
     }
 
     #[test]

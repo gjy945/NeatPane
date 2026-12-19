@@ -91,6 +91,8 @@ pub struct TopBarLayout {
     pub app_rects: Vec<RECT>,
     pub overflow_rect: Option<RECT>,
     pub center_text_rect: Option<RECT>,
+    /// Elastic center zone available to the dynamic island (safe margins applied).
+    pub center_slot_rect: RECT,
     /// Subtle pill behind the optional center title/clock.
     pub center_capsule_rect: Option<RECT>,
     pub cells: Vec<HardwareCellLayout>,
@@ -118,6 +120,7 @@ const PINNED_ICON_DIP: i32 = 24;
 const PINNED_MAX_ICONS: usize = 6;
 const OVERFLOW_SIZE_DIP: i32 = 28;
 const CENTER_BREATHING_DIP: i32 = 48;
+const CENTER_ISLAND_SAFE_DIP: i32 = 24;
 const CENTER_MIN_W_DIP: i32 = 120;
 const CENTER_TITLE_MAX_W_DIP: i32 = 280;
 const CENTER_CLOCK_MAX_W_DIP: i32 = 240;
@@ -140,9 +143,9 @@ const BATTERY_VALUE_W_DIP: i32 = 34;
 const NETWORK_LABEL_W_DIP: i32 = 24;
 const NETWORK_VALUE_W_DIP: i32 = 44;
 const NETWORK_VALUE_GAP_DIP: i32 = 4;
-const SYS_ICON_SIZE_DIP: i32 = 20;
+const SYS_ICON_SIZE_DIP: i32 = 24;
 const SYS_IME_W_DIP: i32 = 24;
-const SYS_ICON_GAP_DIP: i32 = 4;
+const SYS_ICON_GAP_DIP: i32 = 6;
 const SYS_ICON_H_DIP: i32 = 24;
 const CLOCK_TIME_W_DIP: i32 = 36;
 const CLOCK_TIME_SECONDS_W_DIP: i32 = 60;
@@ -451,6 +454,9 @@ pub fn layout_top_bar(
         .unwrap_or(launcher_rect.right);
 
     // ── Center zone ────────────────────────────────────────────────────
+    let center_slot_left = left_zone_right + px(CENTER_ISLAND_SAFE_DIP, dpi);
+    let center_slot_right = right_zone_left - px(CENTER_ISLAND_SAFE_DIP, dpi);
+    let center_slot_rect = rect(center_slot_left, center_slot_right, bar.top, bar.bottom);
     let center_left = left_zone_right + px(CENTER_BREATHING_DIP, dpi);
     let center_right = right_zone_left - px(CENTER_BREATHING_DIP, dpi);
     let center_available = center_right - center_left;
@@ -498,6 +504,7 @@ pub fn layout_top_bar(
         app_rects,
         overflow_rect,
         center_text_rect,
+        center_slot_rect,
         center_capsule_rect,
         cells,
         telemetry_capsules: capsules,
@@ -579,17 +586,19 @@ mod tests {
         }
         let net_capsule = layout.telemetry_capsules[1];
         assert_eq!(net_capsule.right - net_capsule.left, 4 + 24 + 4 + 44 + 4 + 44 + 4);
-        // Status icons live in one capsule with tight 4 DIP gaps.
+        // Status icons share one 24x24 container height with 6 DIP gaps.
         assert_eq!(layout.system_icons.len(), 4);
         let status_capsule = layout.system_capsule_rect.unwrap();
         assert_eq!(status_capsule.bottom - status_capsule.top, 28);
         assert_eq!(layout.system_icons[0].rect.left - status_capsule.left, 4);
         for pair in layout.system_icons.windows(2) {
-            assert_eq!(pair[1].rect.left - pair[0].rect.right, 4);
+            assert_eq!(pair[1].rect.left - pair[0].rect.right, 6);
         }
         assert_eq!(status_capsule.right - layout.system_icons[3].rect.right, 4);
-        assert_eq!(layout.system_icons[0].rect.right - layout.system_icons[0].rect.left, 20);
-        assert_eq!(layout.system_icons[3].rect.right - layout.system_icons[3].rect.left, 24);
+        for icon in &layout.system_icons {
+            assert_eq!(icon.rect.right - icon.rect.left, 24);
+            assert_eq!(icon.rect.bottom - icon.rect.top, 24);
+        }
         let clock = layout.clock_rect.unwrap();
         assert_eq!(clock.right, 1920 - 12);
         assert_eq!(layout.clock_date_rect.right - layout.clock_date_rect.left, 34);

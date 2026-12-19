@@ -394,6 +394,73 @@ impl DesktopApp {
         )
     }
 
+    fn top_bar_island_rect(&self) -> Option<RECT> {
+        if !self.top_bar.island.is_active()
+            || self.top_bar.fullscreen_hidden
+            || self.top_bar.emergency_hidden
+        {
+            return None;
+        }
+        let layout = self.top_bar_layout();
+        crate::top_bar::island::island_rect(
+            layout.center_slot_rect,
+            self.top_bar.dpi,
+            &self.top_bar.island.title,
+            &self.top_bar.island.detail,
+            self.top_bar.island.progress,
+        )
+    }
+
+    fn top_bar_island_show(
+        &mut self,
+        kind: crate::top_bar::island::IslandKind,
+        title: impl Into<String>,
+        detail: impl Into<String>,
+        progress: Option<f32>,
+        duration_ms: u64,
+    ) {
+        if self.top_bar.fullscreen_hidden || self.top_bar.emergency_hidden {
+            return;
+        }
+        // SAFETY: plain tick-count query.
+        let now_ms = unsafe { GetTickCount64() };
+        if self
+            .top_bar
+            .island
+            .show(kind, title, detail, progress, now_ms, duration_ms)
+        {
+            self.refresh_top_bar_hit_rects();
+            self.top_bar_invalidate();
+        }
+    }
+
+    fn top_bar_island_dismiss(&mut self) {
+        if self.top_bar.island.dismiss() {
+            self.refresh_top_bar_hit_rects();
+            self.top_bar_invalidate();
+        }
+    }
+
+    fn top_bar_island_copy_notice(&mut self, text: &str) {
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let compact: String = trimmed.chars().take(30).collect();
+        let detail = if trimmed.chars().count() > 30 {
+            format!("{compact}…")
+        } else {
+            compact
+        };
+        self.top_bar_island_show(
+            crate::top_bar::island::IslandKind::Clipboard,
+            "已复制到剪贴板",
+            detail,
+            None,
+            crate::top_bar::island::ISLAND_DURATION_MS,
+        );
+    }
+
     /// Polls running windows, caches icons and invalidates when the task strip
     /// changed. Cheap enough for a 1 s cadence (EnumWindows only).
     fn top_bar_refresh_tasks(&mut self) {
@@ -815,7 +882,7 @@ impl DesktopApp {
         }
         let mut x = anchor.x - width;
         x = x.clamp(bar_rect.left + dip_to_px(4, dpi), (bar_rect.right - width - dip_to_px(4, dpi)).max(bar_rect.left));
-        let y = bar_rect.bottom + dip_to_px(4, dpi);
+        let y = bar_rect.bottom + dip_to_px(6, dpi);
         let rect = RECT {
             left: x,
             top: y,
@@ -1696,6 +1763,14 @@ impl DesktopApp {
             self.top_bar.volume_display.volume
         };
         self.top_bar_apply_volume(volume, muted);
+        let title = if muted { "已静音" } else { "已取消静音" };
+        self.top_bar_island_show(
+            crate::top_bar::island::IslandKind::Status,
+            title,
+            "",
+            None,
+            crate::top_bar::island::ISLAND_DURATION_MS,
+        );
     }
 
     fn top_bar_volume_apply_point(&mut self, point: POINT) {
@@ -4454,6 +4529,9 @@ impl DesktopApp {
         // Unified interactive rects (launcher, pinned, overflow, telemetry,
         // system status icons, clock) used by NCHITTEST and hover mapping.
         self.top_bar.cell_rects = layout.interactive_rects;
+        if let Some(island) = self.top_bar_island_rect() {
+            self.top_bar.cell_rects.push(island);
+        }
     }
 
     /// Registers/updates the AppBar reservation and moves the window to the
@@ -4980,51 +5058,8 @@ impl DesktopApp {
         let icon_color = color(tokens.icon_rgba, 0.80);
         let launcher_ink = color(tokens.icon_rgba, 0.74);
 
-        // Capsule material: lightly stronger fill/border in blur fallback.
-        let mut capsule_fill = tokens.capsule_rgba;
-        let mut capsule_border = tokens.capsule_border_rgba;
-        if !backdrop_available {
-            capsule_fill[3] = (capsule_fill[3] + 0.20).min(0.92);
-            capsule_border[3] = (capsule_border[3] + 0.08).min(0.55);
-        }
-        let capsule_fill = color(capsule_fill, 1.0);
-        let capsule_border = color(capsule_border, 1.0);
-        let capsule_radius = dip_to_px(9, dpi) as f32;
         let hairline = dip_to_px(1, dpi) as f32;
-
-        // ── Grouped capsule backgrounds ─────────────────────────────────
-        for capsule in &layout.telemetry_capsules {
-            self.draw_d2d_rounded_rectangle_stroke_impl(
-                target,
-                *capsule,
-                capsule_radius,
-                capsule_fill,
-                capsule_border,
-                hairline,
-            );
-        }
-        if let Some(capsule) = layout.system_capsule_rect {
-            self.draw_d2d_rounded_rectangle_stroke_impl(
-                target,
-                capsule,
-                capsule_radius,
-                capsule_fill,
-                capsule_border,
-                hairline,
-            );
-        }
-        if let Some(capsule) = layout.center_capsule_rect {
-            let mut fill = tokens.capsule_rgba;
-            fill[3] *= 0.72;
-            self.draw_d2d_rounded_rectangle_stroke_impl(
-                target,
-                capsule,
-                capsule_radius,
-                color(fill, 1.0),
-                capsule_border,
-                hairline,
-            );
-        }
+        let capsule_border = color(tokens.capsule_border_rgba, 1.0);
 
         // ── Left anchor: 28x28 target with a 24 DIP line glyph, no plate ──
         let slot_radius = dip_to_px(8, dpi) as f32;
@@ -5114,6 +5149,15 @@ impl DesktopApp {
                         .is_some_and(|group| group.active),
                 ),
             };
+            let window_count = match slot {
+                TopBarAppSlot::Running(index) => self
+                    .top_bar
+                    .task_groups
+                    .get(*index)
+                    .map(|group| group.windows.len())
+                    .unwrap_or(1),
+                TopBarAppSlot::Pinned(_) => 1,
+            };
             if active {
                 // Active slot gets only a very faint highlight, no plate.
                 self.draw_d2d_rounded_rectangle_stroke_impl(
@@ -5182,6 +5226,45 @@ impl DesktopApp {
                     0.0,
                 );
             }
+            if window_count > 1 {
+                // Minimal multi-window badge in the top-right corner.
+                let badge = dip_to_px(12, dpi).max(10);
+                let inset = dip_to_px(1, dpi);
+                let badge_rect = RECT {
+                    left: rect.right - badge - inset,
+                    top: rect.top + inset,
+                    right: rect.right - inset,
+                    bottom: rect.top + inset + badge,
+                };
+                self.draw_d2d_rounded_rectangle_stroke_impl(
+                    target,
+                    badge_rect,
+                    badge as f32 / 2.0,
+                    color(tokens.accent_rgba, 0.88),
+                    transparent,
+                    0.0,
+                );
+                let label = if window_count > 9 {
+                    "9+".to_string()
+                } else {
+                    window_count.to_string()
+                };
+                self.draw_d2d_text_ellipsis(
+                    target,
+                    &label,
+                    badge_rect,
+                    Some(&formats.ime_badge),
+                    D2D1_COLOR_F {
+                        r: 1.0,
+                        g: 1.0,
+                        b: 1.0,
+                        a: 1.0,
+                    },
+                    DWRITE_TEXT_ALIGNMENT_CENTER,
+                    DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                    false,
+                );
+            }
         }
         // Standard expand chevron glyph replaces the old text/dot overflow.
         if let Some(overflow) = layout.overflow_rect {
@@ -5197,9 +5280,125 @@ impl DesktopApp {
             );
         }
 
-        // ── Center: blank by default; optional title/clock pill ──────────
-        let center_kind = TopBarCenterKind::from_setting(&self.top_bar.settings.center_mode);
-        if let Some(center_rect) = layout.center_text_rect {
+        // ── Center: elastic dynamic island (hidden by default) ───────────
+        let island_rect = self.top_bar_island_rect();
+        if let (Some(rect), Some(kind)) = (island_rect, self.top_bar.island.kind) {
+            let mut fill = tokens.island_surface_rgba;
+            if !backdrop_available {
+                fill[3] = (fill[3] + 0.20).min(0.92);
+            }
+            let island_radius = dip_to_px(crate::top_bar::island::ISLAND_RADIUS_DIP, dpi) as f32;
+            self.draw_d2d_rounded_rectangle_stroke_impl(
+                target,
+                rect,
+                island_radius,
+                color(fill, 1.0),
+                capsule_border,
+                hairline,
+            );
+            let pad_x = dip_to_px(crate::top_bar::island::ISLAND_PAD_X_DIP, dpi);
+            let icon_px = dip_to_px(16, dpi);
+            let icon_rect = RECT {
+                left: rect.left + pad_x,
+                top: rect.top + (rect.bottom - rect.top - icon_px) / 2,
+                right: rect.left + pad_x + icon_px,
+                bottom: rect.top + (rect.bottom - rect.top - icon_px) / 2 + icon_px,
+            };
+            self.draw_d2d_text_ellipsis(
+                target,
+                kind.glyph(),
+                icon_rect,
+                Some(&formats.glyph),
+                color(tokens.icon_rgba, 0.86),
+                DWRITE_TEXT_ALIGNMENT_CENTER,
+                DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                false,
+            );
+            let text_left = icon_rect.right + dip_to_px(8, dpi);
+            let text_right = (rect.right - pad_x).max(text_left);
+            let title_w = ((self.top_bar.island.title.chars().count() as i32)
+                * 8
+                * dpi as i32
+                / 96)
+                .clamp(dip_to_px(32, dpi), dip_to_px(180, dpi));
+            let detail = self.top_bar.island.detail.trim();
+            let title_right = if detail.is_empty() {
+                text_right
+            } else {
+                (text_left + title_w).min(text_right)
+            };
+            let title_rect = RECT {
+                left: text_left,
+                right: title_right,
+                top: rect.top,
+                bottom: rect.bottom,
+            };
+            self.draw_d2d_text_ellipsis(
+                target,
+                &self.top_bar.island.title,
+                title_rect,
+                Some(&formats.value),
+                text_color,
+                DWRITE_TEXT_ALIGNMENT_LEADING,
+                DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                true,
+            );
+            if !detail.is_empty() {
+                let detail_left = title_right + dip_to_px(8, dpi);
+                if detail_left + dip_to_px(24, dpi) <= text_right {
+                    let detail_rect = RECT {
+                        left: detail_left,
+                        right: text_right,
+                        top: rect.top,
+                        bottom: rect.bottom,
+                    };
+                    self.draw_d2d_text_ellipsis(
+                        target,
+                        detail,
+                        detail_rect,
+                        Some(&formats.title),
+                        color(tokens.muted_rgba, 0.82),
+                        DWRITE_TEXT_ALIGNMENT_LEADING,
+                        DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                        true,
+                    );
+                }
+            }
+            if let Some(progress) = self.top_bar.island.progress {
+                let pad = dip_to_px(12, dpi);
+                let thickness = dip_to_px(2, dpi).max(2);
+                let track = RECT {
+                    left: rect.left + pad,
+                    right: (rect.right - pad).max(rect.left + pad),
+                    top: rect.bottom - thickness - dip_to_px(2, dpi),
+                    bottom: rect.bottom - dip_to_px(2, dpi),
+                };
+                self.draw_d2d_rounded_rectangle_stroke_impl(
+                    target,
+                    track,
+                    thickness as f32 / 2.0,
+                    color(tokens.divider_rgba, 0.9),
+                    transparent,
+                    0.0,
+                );
+                let width = track.right - track.left;
+                let fill_w = (width as f32 * progress.clamp(0.0, 1.0)).round() as i32;
+                if fill_w > 0 {
+                    self.draw_d2d_rounded_rectangle_stroke_impl(
+                        target,
+                        RECT {
+                            right: track.left + fill_w,
+                            ..track
+                        },
+                        thickness as f32 / 2.0,
+                        color(tokens.accent_rgba, 0.92),
+                        transparent,
+                        0.0,
+                    );
+                }
+            }
+        } else if let Some(center_rect) = layout.center_text_rect {
+            let center_kind = TopBarCenterKind::from_setting(&self.top_bar.settings.center_mode);
             let clock_text = match snapshot.clock.as_ref() {
                 Some(clock) => {
                     let time = if self.top_bar.settings.clock_show_seconds {
@@ -5230,7 +5429,7 @@ impl DesktopApp {
                     &text,
                     center_rect,
                     Some(&formats.center),
-                    color(tokens.text_rgba, 0.86),
+                    color(tokens.text_rgba, 0.82),
                     DWRITE_TEXT_ALIGNMENT_CENTER,
                     DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
                     false,
@@ -5238,7 +5437,7 @@ impl DesktopApp {
             }
         }
 
-        // ── Right: hardware telemetry in 1-2 micro-rounded capsules ───────
+        // ── Right: hardware telemetry, directly on the bar glass ──────────
         for cell in &layout.cells {
             let (label, value, placeholder) = match cell.kind {
                 TopBarCellKind::Cpu => ("CPU", cpu_text.as_str(), cpu_placeholder),
@@ -5282,10 +5481,9 @@ impl DesktopApp {
             }
         }
 
-        // ── Right: system status capsule (tray / volume / network / IME) ──
+        // ── Right: system status, plain glyphs on glass (no white block) ──
         let volume_muted = self.top_bar.volume_display.muted;
         let network_connected = snapshot.network.map(|sample| sample.connected).unwrap_or(true);
-        let badge_radius = dip_to_px(5, dpi) as f32;
         for icon in &layout.system_icons {
             match icon.kind {
                 SystemIconKind::Tray => {
@@ -5327,27 +5525,14 @@ impl DesktopApp {
                     );
                 }
                 SystemIconKind::Ime => {
-                    // Compact badge chip for 中 / EN.
-                    let badge = RECT {
-                        left: icon.rect.left + dip_to_px(2, dpi),
-                        top: icon.rect.top + dip_to_px(4, dpi),
-                        right: icon.rect.right - dip_to_px(2, dpi),
-                        bottom: icon.rect.bottom - dip_to_px(4, dpi),
-                    };
-                    self.draw_d2d_rounded_rectangle_stroke_impl(
-                        target,
-                        badge,
-                        badge_radius,
-                        color(tokens.badge_rgba, 1.0),
-                        color(tokens.badge_border_rgba, 1.0),
-                        hairline,
-                    );
+                    // Plain text 中 / EN, no background frame; same weight and
+                    // baseline as the surrounding status items.
                     self.draw_d2d_text_ellipsis(
                         target,
                         &ime_text,
-                        badge,
-                        Some(&formats.ime_badge),
-                        color(tokens.text_rgba, 0.92),
+                        icon.rect,
+                        Some(&formats.value),
+                        color(tokens.text_rgba, 0.88),
                         DWRITE_TEXT_ALIGNMENT_CENTER,
                         DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
                         false,
@@ -5358,7 +5543,7 @@ impl DesktopApp {
 
         // ── Right: clock, fixed right margin, aligned time + date ─────────
         if layout.clock_rect.is_some() {
-            let value_color = if clock_placeholder { label_color } else { text_color };
+            let value_color = if clock_placeholder { label_color } else { color(tokens.text_rgba, 0.94) };
             let time_display = snapshot
                 .clock
                 .as_ref()
@@ -5385,7 +5570,7 @@ impl DesktopApp {
                 &date_text,
                 layout.clock_date_rect,
                 Some(&formats.date),
-                color(tokens.muted_rgba, 0.82),
+                color(tokens.text_rgba, 0.60),
                 DWRITE_TEXT_ALIGNMENT_TRAILING,
                 DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
                 false,
@@ -5440,6 +5625,42 @@ impl DesktopApp {
                 }
             }
         }
+        if self.top_bar.island.expire_if_due(now_ms) {
+            self.refresh_top_bar_hit_rects();
+            dirty = true;
+        }
+        let media_key = snapshot
+            .media
+            .as_ref()
+            .filter(|media| media.has_session && !media.title.trim().is_empty())
+            .map(|media| format!("{}|{}|{}", media.title, media.artist, media.playing))
+            .unwrap_or_default();
+        if media_key != self.top_bar.last_media_key {
+            self.top_bar.last_media_key = media_key;
+            if let Some(media) = snapshot.media.as_ref() {
+                if media.has_session
+                    && !media.title.trim().is_empty()
+                    && !self.top_bar.fullscreen_hidden
+                    && !self.top_bar.emergency_hidden
+                {
+                    let detail = if !media.artist.trim().is_empty() {
+                        media.artist.clone()
+                    } else if media.playing {
+                        "正在播放".to_string()
+                    } else {
+                        "已暂停".to_string()
+                    };
+                    self.top_bar_island_show(
+                        crate::top_bar::island::IslandKind::Media,
+                        media.title.clone(),
+                        detail,
+                        None,
+                        crate::top_bar::island::ISLAND_DURATION_MS,
+                    );
+                    dirty = true;
+                }
+            }
+        }
         let signature = top_bar_signature(&snapshot, self.top_bar.tokens.light, self.top_bar.settings.clock_show_seconds);
         if signature != self.top_bar.last_signature {
             self.top_bar.last_signature = signature;
@@ -5463,6 +5684,8 @@ impl DesktopApp {
         }
         self.top_bar.fullscreen_hidden = avoid;
         if avoid {
+            self.top_bar.island.dismiss();
+            self.refresh_top_bar_hit_rects();
             self.top_bar_calendar_hide();
             self.top_bar_volume_hide();
             self.top_bar_tray_hide();
@@ -5539,6 +5762,8 @@ impl DesktopApp {
             self.top_bar_invalidate();
             write_diagnostic_log_entry("TopBar emergency restore", DiagnosticLogLevel::Info);
         } else {
+            self.top_bar.island.dismiss();
+            self.refresh_top_bar_hit_rects();
             self.top_bar_calendar_hide();
             self.top_bar_volume_hide();
             self.top_bar_tray_hide();
@@ -5982,12 +6207,27 @@ impl DesktopApp {
         unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
     }
 
+    fn top_bar_launcher_visible_headers(&self) -> Vec<Option<crate::top_bar::launcher::LauncherGroup>> {
+        crate::top_bar::launcher::launcher_visible_headers(
+            &self.top_bar.launcher_entries,
+            &self.top_bar.launcher_results,
+            self.top_bar.launcher_scroll,
+            crate::top_bar::launcher::LAUNCHER_MAX_HEIGHT_DIP,
+        )
+    }
+
     fn top_bar_launcher_visible_count(&self) -> usize {
-        self.top_bar
-            .launcher_results
-            .len()
-            .saturating_sub(self.top_bar.launcher_scroll)
-            .min(crate::top_bar::launcher::LAUNCHER_MAX_ROWS)
+        self.top_bar_launcher_visible_headers().len()
+    }
+
+    fn top_bar_launcher_layout(
+        &self,
+        width: i32,
+        height: i32,
+        dpi: u32,
+    ) -> crate::top_bar::launcher::LauncherLayout {
+        let headers = self.top_bar_launcher_visible_headers();
+        crate::top_bar::launcher::layout_launcher_grouped(width, height, dpi, &headers)
     }
 
     fn top_bar_launcher_apply_filter(&mut self) {
@@ -6312,7 +6552,7 @@ impl DesktopApp {
             };
             let backdrop = &mut self.top_bar.launcher_backdrop;
             backdrop.begin_frame(true);
-            backdrop.add_panel(frame, dip_to_px(8, dpi) as f32, blur);
+            backdrop.add_panel(frame, dip_to_px(10, dpi) as f32, blur);
             backdrop.end_frame(true);
         }
         let mut update_offset = POINT::default();
@@ -6367,7 +6607,7 @@ impl DesktopApp {
         height: i32,
         dpi: u32,
     ) {
-        use crate::top_bar::launcher::{layout_launcher, LauncherKind};
+        use crate::top_bar::launcher::LauncherKind;
         let tokens = self.top_bar.popup_tokens();
         let transparent = D2D1_COLOR_F {
             r: 0.0,
@@ -6383,40 +6623,34 @@ impl DesktopApp {
         };
         let mut surface = tokens.popup_surface_rgba;
         if !self.top_bar.launcher_backdrop.is_available() {
-            let boost = if tokens.light { 0.06 } else { 0.05 };
-            surface[3] = (surface[3] + boost).min(0.98);
+            let boost = if tokens.light { 0.04 } else { 0.04 };
+            surface[3] = (surface[3] + boost).min(0.96);
         }
-        let radius = dip_to_px(8, dpi) as f32;
+        let radius = dip_to_px(10, dpi) as f32;
         self.draw_d2d_rounded_rectangle_stroke_impl(
             target,
             full,
             radius,
             color(surface, 1.0),
-            color(tokens.popup_border_rgba, 1.0),
+            color(tokens.popup_border_rgba, 0.9),
             dip_to_px(1, dpi).max(1) as f32,
         );
         let Some(formats) = self.top_bar.formats.as_ref() else {
             return;
         };
         let text_color = color(tokens.text_rgba, 1.0);
-        let muted_color = color(tokens.muted_rgba, 1.0);
-        let row_count = self.top_bar_launcher_visible_count();
-        let layout = layout_launcher(width, height, dpi, row_count);
-        // Search field: 38 DIP, search icon on the left, clear button on the right.
-        self.draw_d2d_rounded_rectangle_stroke_impl(
-            target,
-            layout.search_rect,
-            dip_to_px(6, dpi) as f32,
-            color(tokens.hover_tint_rgba, 0.9),
-            color(tokens.popup_border_rgba, 0.85),
-            dip_to_px(1, dpi).max(1) as f32,
-        );
+        let layout = self.top_bar_launcher_layout(width, height, dpi);
+        let row_count = layout.row_count;
+        let hairline = dip_to_px(1, dpi).max(1) as f32;
+
+        // Search field: borderless, integrated into the frosted panel; only a
+        // faint bottom hairline separates it from the results.
         self.draw_d2d_text_ellipsis(
             target,
             "\u{E721}",
             layout.search_icon_rect,
             Some(&formats.glyph),
-            muted_color,
+            color(tokens.icon_rgba, 0.72),
             DWRITE_TEXT_ALIGNMENT_CENTER,
             DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
             false,
@@ -6424,10 +6658,10 @@ impl DesktopApp {
         if self.top_bar.launcher_query.is_empty() {
             self.draw_d2d_text_ellipsis(
                 target,
-                "搜索应用、最近使用与命令…",
+                "搜索应用、窗口与命令…",
                 layout.search_text_rect,
                 Some(&formats.value),
-                muted_color,
+                color(tokens.muted_rgba, 0.82),
                 DWRITE_TEXT_ALIGNMENT_LEADING,
                 DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
                 true,
@@ -6449,20 +6683,32 @@ impl DesktopApp {
                 "\u{E711}",
                 layout.clear_rect,
                 Some(&formats.glyph),
-                muted_color,
+                color(tokens.icon_rgba, 0.66),
                 DWRITE_TEXT_ALIGNMENT_CENTER,
                 DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
                 false,
             );
         }
-        // Result rows: 44 DIP tall, 20 DIP icon, single-line title + muted path.
-        if row_count == 0 {
+        let sep_y = layout.search_rect.bottom;
+        self.draw_d2d_filled_rectangle(
+            target,
+            RECT {
+                left: layout.search_rect.left,
+                right: layout.search_rect.right,
+                top: sep_y,
+                bottom: sep_y + hairline as i32,
+            },
+            color(tokens.divider_rgba, 0.72),
+            transparent,
+        );
+
+        if self.top_bar.launcher_results.is_empty() {
             self.draw_d2d_text_ellipsis(
                 target,
                 "没有匹配的结果",
                 layout.list_rect,
                 Some(&formats.value),
-                muted_color,
+                color(tokens.muted_rgba, 0.76),
                 DWRITE_TEXT_ALIGNMENT_CENTER,
                 DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
                 false,
@@ -6470,7 +6716,30 @@ impl DesktopApp {
         }
         let icon_px = dip_to_px(crate::top_bar::launcher::LAUNCHER_ICON_DIP, dpi).max(8);
         let row_pad = dip_to_px(12, dpi);
+        let tag_h = dip_to_px(20, dpi);
+        let tag_w = dip_to_px(40, dpi);
         for visible_index in 0..row_count {
+            if let (Some(header_rect), Some(group)) = (
+                layout.headers[visible_index],
+                layout.header_kinds[visible_index],
+            ) {
+                let header_text_rect = RECT {
+                    left: header_rect.left + row_pad,
+                    right: header_rect.right - row_pad,
+                    top: header_rect.top,
+                    bottom: header_rect.bottom,
+                };
+                self.draw_d2d_text_ellipsis(
+                    target,
+                    group.label(),
+                    header_text_rect,
+                    Some(&formats.label),
+                    color(tokens.muted_rgba, 0.72),
+                    DWRITE_TEXT_ALIGNMENT_LEADING,
+                    DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                    false,
+                );
+            }
             let result_index = self.top_bar.launcher_scroll + visible_index;
             let Some(entry_index) = self.top_bar.launcher_results.get(result_index).copied() else {
                 break;
@@ -6484,8 +6753,8 @@ impl DesktopApp {
                 self.draw_d2d_rounded_rectangle_stroke_impl(
                     target,
                     row,
-                    dip_to_px(5, dpi) as f32,
-                    color(tokens.hover_tint_rgba, 1.0),
+                    dip_to_px(6, dpi) as f32,
+                    color(tokens.hover_tint_rgba, 0.62),
                     transparent,
                     0.0,
                 );
@@ -6508,7 +6777,7 @@ impl DesktopApp {
                     let _ = target.DrawBitmap(
                         &bitmap,
                         Some(&dest),
-                        0.98,
+                        1.0,
                         D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
                         None,
                     );
@@ -6516,6 +6785,7 @@ impl DesktopApp {
             } else {
                 let badge = match entry.kind {
                     LauncherKind::Power => "\u{E7E8}",
+                    LauncherKind::Command => "\u{E756}",
                     _ => "\u{E756}",
                 };
                 self.draw_d2d_text_ellipsis(
@@ -6523,20 +6793,82 @@ impl DesktopApp {
                     badge,
                     icon_rect,
                     Some(&formats.glyph),
-                    muted_color,
+                    color(tokens.icon_rgba, 0.72),
                     DWRITE_TEXT_ALIGNMENT_CENTER,
                     DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
                     false,
                 );
             }
+            // Compact source tag at the row tail (应用 / 窗口 / 远程 / 命令 / 电源).
+            let tag_rect = RECT {
+                left: row.right - row_pad - tag_w,
+                right: row.right - row_pad,
+                top: row.top + (row.bottom - row.top - tag_h) / 2,
+                bottom: row.top + (row.bottom - row.top - tag_h) / 2 + tag_h,
+            };
+            self.draw_d2d_rounded_rectangle_stroke_impl(
+                target,
+                tag_rect,
+                dip_to_px(5, dpi) as f32,
+                color(tokens.hover_tint_rgba, 0.78),
+                transparent,
+                0.0,
+            );
+            self.draw_d2d_text_ellipsis(
+                target,
+                entry.source_tag(),
+                tag_rect,
+                Some(&formats.label),
+                color(tokens.muted_rgba, 0.86),
+                DWRITE_TEXT_ALIGNMENT_CENTER,
+                DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                false,
+            );
             let text_left = icon_rect.right + dip_to_px(10, dpi);
-            let text_right = row.right - row_pad;
+            let text_right = (tag_rect.left - dip_to_px(8, dpi)).max(text_left);
             let mid = row.top + (row.bottom - row.top) / 2;
+            if selected {
+                if let Some(path) = entry.hover_path() {
+                    let title_rect = RECT {
+                        left: text_left,
+                        right: text_right,
+                        top: row.top + dip_to_px(4, dpi),
+                        bottom: mid + dip_to_px(1, dpi),
+                    };
+                    self.draw_d2d_text_ellipsis(
+                        target,
+                        &entry.title,
+                        title_rect,
+                        Some(&formats.value),
+                        text_color,
+                        DWRITE_TEXT_ALIGNMENT_LEADING,
+                        DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                        true,
+                    );
+                    let path_rect = RECT {
+                        left: text_left,
+                        right: text_right,
+                        top: mid - dip_to_px(1, dpi),
+                        bottom: row.bottom - dip_to_px(4, dpi),
+                    };
+                    self.draw_d2d_text_ellipsis(
+                        target,
+                        path,
+                        path_rect,
+                        Some(&formats.title),
+                        color(tokens.muted_rgba, 0.58),
+                        DWRITE_TEXT_ALIGNMENT_LEADING,
+                        DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                        true,
+                    );
+                    continue;
+                }
+            }
             let title_rect = RECT {
                 left: text_left,
                 right: text_right,
-                top: row.top + dip_to_px(4, dpi),
-                bottom: mid + dip_to_px(1, dpi),
+                top: row.top,
+                bottom: row.bottom,
             };
             self.draw_d2d_text_ellipsis(
                 target,
@@ -6548,24 +6880,6 @@ impl DesktopApp {
                 DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
                 true,
             );
-            if !entry.subtitle.is_empty() {
-                let subtitle_rect = RECT {
-                    left: text_left,
-                    right: text_right,
-                    top: mid - dip_to_px(1, dpi),
-                    bottom: row.bottom - dip_to_px(4, dpi),
-                };
-                self.draw_d2d_text_ellipsis(
-                    target,
-                    &entry.subtitle,
-                    subtitle_rect,
-                    Some(&formats.title),
-                    color(tokens.muted_rgba, 0.78),
-                    DWRITE_TEXT_ALIGNMENT_LEADING,
-                    DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-                    true,
-                );
-            }
         }
         // Footer hint: only shown once the user navigates with the keyboard.
         if self.top_bar.launcher_keyboard_hint {
@@ -6574,7 +6888,7 @@ impl DesktopApp {
                 "↑↓ 选择   Enter 打开   Ctrl+Enter 管理员   Esc 关闭",
                 layout.footer_rect,
                 Some(&formats.title),
-                color(tokens.muted_rgba, 0.72),
+                color(tokens.muted_rgba, 0.62),
                 DWRITE_TEXT_ALIGNMENT_CENTER,
                 DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
                 false,
@@ -6589,10 +6903,9 @@ impl DesktopApp {
         }
         let dpi = self.top_bar.dpi.max(96);
         let width = dip_to_px(crate::top_bar::launcher::LAUNCHER_WIDTH_DIP, dpi);
+        let headers = self.top_bar_launcher_visible_headers();
         let height = dip_to_px(
-            crate::top_bar::launcher::launcher_panel_height_dip(
-                self.top_bar_launcher_visible_count(),
-            ),
+            crate::top_bar::launcher::launcher_panel_height_for_headers_dip(&headers),
             dpi,
         );
         let layout = self.top_bar_layout();
@@ -6807,12 +7120,16 @@ impl DesktopApp {
         let current = self.top_bar.launcher_selected.min(total - 1) as i32;
         let next = (current + delta).clamp(0, total as i32 - 1) as usize;
         self.top_bar.launcher_selected = next;
-        self.top_bar.launcher_scroll = crate::top_bar::launcher::clamp_scroll(
-            next,
-            self.top_bar.launcher_scroll,
-            total,
-        );
-        let _ = self.render_top_bar_launcher_frame();
+        let visible_rows = self.top_bar_launcher_visible_count().max(1);
+        let mut scroll = self.top_bar.launcher_scroll;
+        if next < scroll {
+            scroll = next;
+        } else if next >= scroll + visible_rows {
+            scroll = next + 1 - visible_rows;
+        }
+        let max_scroll = total.saturating_sub(visible_rows);
+        self.top_bar.launcher_scroll = scroll.min(max_scroll);
+        self.top_bar_launcher_relayout();
     }
 
     fn top_bar_launcher_save_state(&self) {
@@ -6975,8 +7292,9 @@ impl DesktopApp {
                     let total_hwnd = self.top_bar.hwnd;
                     crate::app::app_context_commands::copy_paths_to_clipboard(
                         total_hwnd,
-                        &[resolved],
+                        &[resolved.clone()],
                     );
+                    self.top_bar_island_copy_notice(&resolved);
                 }
             }
             _ => {}
@@ -6998,12 +7316,7 @@ impl DesktopApp {
         let width = self.top_bar.launcher_surface_width.max(1) as i32;
         let height = self.top_bar.launcher_surface_height.max(1) as i32;
         let dpi = self.top_bar.launcher_dpi.max(96);
-        let layout = crate::top_bar::launcher::layout_launcher(
-            width,
-            height,
-            dpi,
-            self.top_bar_launcher_visible_count(),
-        );
+        let layout = self.top_bar_launcher_layout(width, height, dpi);
         if !self.top_bar.launcher_query.is_empty() && point_in_rect(&layout.clear_rect, point) {
             self.top_bar.launcher_query.clear();
             self.top_bar_launcher_apply_filter();
@@ -7021,12 +7334,7 @@ impl DesktopApp {
         let width = self.top_bar.launcher_surface_width.max(1) as i32;
         let height = self.top_bar.launcher_surface_height.max(1) as i32;
         let dpi = self.top_bar.launcher_dpi.max(96);
-        let layout = crate::top_bar::launcher::layout_launcher(
-            width,
-            height,
-            dpi,
-            self.top_bar_launcher_visible_count(),
-        );
+        let layout = self.top_bar_launcher_layout(width, height, dpi);
         if let Some(row) = crate::top_bar::launcher::launcher_row_at(&layout, point.y) {
             let result_index = self.top_bar.launcher_scroll + row;
             if self.top_bar.launcher_selected != result_index {
@@ -7040,12 +7348,7 @@ impl DesktopApp {
         let width = self.top_bar.launcher_surface_width.max(1) as i32;
         let height = self.top_bar.launcher_surface_height.max(1) as i32;
         let dpi = self.top_bar.launcher_dpi.max(96);
-        let layout = crate::top_bar::launcher::layout_launcher(
-            width,
-            height,
-            dpi,
-            self.top_bar_launcher_visible_count(),
-        );
+        let layout = self.top_bar_launcher_layout(width, height, dpi);
         let Some(row) = crate::top_bar::launcher::launcher_row_at(&layout, point.y) else {
             return;
         };
@@ -7481,7 +7784,8 @@ impl DesktopApp {
             }
             2 => {
                 let ip = local_ipv4_text();
-                crate::app::app_context_commands::copy_paths_to_clipboard(hwnd, &[ip]);
+                crate::app::app_context_commands::copy_paths_to_clipboard(hwnd, &[ip.clone()]);
+                self.top_bar_island_copy_notice(&ip);
             }
             3 => {
                 let _ = crate::shell_launch::open_shell_path(hwnd, "ncpa.cpl");
@@ -7541,7 +7845,8 @@ impl DesktopApp {
                     "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
                     now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond
                 );
-                crate::app::app_context_commands::copy_paths_to_clipboard(hwnd, &[line]);
+                crate::app::app_context_commands::copy_paths_to_clipboard(hwnd, &[line.clone()]);
+                self.top_bar_island_copy_notice(&line);
             }
             2 => {
                 let _ = crate::shell_launch::open_shell_path(hwnd, "ms-settings:dateandtime");
@@ -7716,6 +8021,13 @@ impl DesktopApp {
             }
             WM_LBUTTONUP => {
                 let point = client_point_from_lparam(lparam);
+                if self
+                    .top_bar_island_rect()
+                    .is_some_and(|island| point_in_rect(&island, point))
+                {
+                    self.top_bar_island_dismiss();
+                    return LRESULT(0);
+                }
                 let layout = self.top_bar_layout();
                 let slots = self.top_bar_app_slots();
                 let on_launcher = point_in_rect(&layout.launcher_rect, point);

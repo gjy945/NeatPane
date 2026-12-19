@@ -50,6 +50,8 @@ pub struct ThemeTokens {
     pub badge_border_rgba: [f32; 4],
     /// Faint scrim layered over busy/bright wallpaper areas for readability.
     pub scrim_rgba: [f32; 4],
+    /// Temporary dynamic island capsule fill (same frosted family as the bar).
+    pub island_surface_rgba: [f32; 4],
     /// Solid-ish fallback surface used when the native blur backdrop is unavailable.
     pub fallback_surface_rgba: [f32; 4],
     /// Backdrop Gaussian blur radius in DIP.
@@ -84,9 +86,10 @@ impl ThemeTokens {
             badge_rgba: [1.0, 1.0, 1.0, 0.46],
             badge_border_rgba: [15.0 / 255.0, 23.0 / 255.0, 42.0 / 255.0, 0.08],
             scrim_rgba: [1.0, 1.0, 1.0, 0.10],
+            island_surface_rgba: [255.0 / 255.0, 255.0 / 255.0, 255.0 / 255.0, 0.44],
             fallback_surface_rgba: [244.0 / 255.0, 247.0 / 255.0, 251.0 / 255.0, 0.90],
-            // rgba(236, 240, 245, 0.90): opaque enough to prevent ghosting.
-            popup_surface_rgba: [236.0 / 255.0, 240.0 / 255.0, 245.0 / 255.0, 0.90],
+            // rgba(244, 247, 251, 0.90): same cool-white hue as the bar, opaque enough to prevent ghosting.
+            popup_surface_rgba: [244.0 / 255.0, 247.0 / 255.0, 251.0 / 255.0, 0.90],
             // rgba(15, 23, 42, 0.14)
             popup_border_rgba: [15.0 / 255.0, 23.0 / 255.0, 42.0 / 255.0, 0.14],
             popup_shadow_rgba: [15.0 / 255.0, 23.0 / 255.0, 42.0 / 255.0, 0.16],
@@ -120,9 +123,10 @@ impl ThemeTokens {
             badge_rgba: [1.0, 1.0, 1.0, 0.11],
             badge_border_rgba: [1.0, 1.0, 1.0, 0.12],
             scrim_rgba: [0.0, 0.0, 0.0, 0.14],
+            island_surface_rgba: [1.0, 1.0, 1.0, 0.10],
             fallback_surface_rgba: [18.0 / 255.0, 22.0 / 255.0, 30.0 / 255.0, 0.90],
-            // rgba(18, 22, 30, 0.92): dark frosted popup material.
-            popup_surface_rgba: [18.0 / 255.0, 22.0 / 255.0, 30.0 / 255.0, 0.92],
+            // rgba(18, 22, 30, 0.90): dark frosted popup material.
+            popup_surface_rgba: [18.0 / 255.0, 22.0 / 255.0, 30.0 / 255.0, 0.90],
             // rgba(255, 255, 255, 0.14)
             popup_border_rgba: [1.0, 1.0, 1.0, 0.14],
             popup_shadow_rgba: [0.0, 0.0, 0.0, 0.36],
@@ -219,11 +223,13 @@ mod tests {
         assert!(dark.capsule_rgba[3] > 0.04 && dark.capsule_rgba[3] < 0.15);
         assert!(light.fallback_surface_rgba[3] >= 0.86);
         assert!(dark.fallback_surface_rgba[3] >= 0.86);
-        assert!((light.popup_surface_rgba[0] - 236.0 / 255.0).abs() < 1e-4);
-        assert!((light.popup_surface_rgba[1] - 240.0 / 255.0).abs() < 1e-4);
-        assert!((light.popup_surface_rgba[2] - 245.0 / 255.0).abs() < 1e-4);
+        assert!((light.popup_surface_rgba[0] - 244.0 / 255.0).abs() < 1e-4);
+        assert!((light.popup_surface_rgba[1] - 247.0 / 255.0).abs() < 1e-4);
+        assert!((light.popup_surface_rgba[2] - 251.0 / 255.0).abs() < 1e-4);
         assert!((light.popup_surface_rgba[3] - 0.90).abs() < 1e-4);
-        assert!((dark.popup_surface_rgba[3] - 0.92).abs() < 1e-4);
+        assert!((dark.popup_surface_rgba[3] - 0.90).abs() < 1e-4);
+        assert!(light.island_surface_rgba[3] > 0.3 && light.island_surface_rgba[3] < 0.6);
+        assert!(dark.island_surface_rgba[3] > 0.06 && dark.island_surface_rgba[3] < 0.2);
         assert!(light.popup_surface_rgba[3] > light.surface_rgba[3]);
         assert!(dark.popup_surface_rgba[3] > dark.surface_rgba[3]);
         assert!((light.popup_border_rgba[3] - 0.14).abs() < 1e-4);
