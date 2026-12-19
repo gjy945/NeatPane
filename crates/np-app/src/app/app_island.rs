@@ -48,8 +48,9 @@ use windows::Win32::System::Ole::CF_UNICODETEXT;
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_LBUTTON, VK_LWIN,
-    VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK, VK_S, VK_SHIFT, VK_VOLUME_MUTE,
+    GetAsyncKeyState, GetCapture, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE,
+    TRACKMOUSEEVENT, VK_LBUTTON, VK_LWIN, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE,
+    VK_MEDIA_PREV_TRACK, VK_S, VK_SHIFT, VK_VOLUME_MUTE,
 };
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -66,13 +67,14 @@ use windows_numerics::{Matrix3x2, Vector2};
 
 use crate::app::desktop_app::DesktopApp;
 use crate::constants::{ISLAND_REFRESH_MESSAGE, ISLAND_TIMER_ID, ISLAND_WINDOW_CLASS_NAME};
-use crate::island::expression::EyeExpression;
+use crate::island::expression::{EyeExpression, EYE_VECTOR_SCALE};
 use crate::island::geometry::{
     dip_to_px, point_in_rect, query_target_monitor, rect_height, rect_width, MonitorRect,
 };
 use crate::island::model::{
     event_actions, EventKind, IslandAction, IslandEvent, IslandPhase, IslandSprings, Priority,
-    COMPACT_HEIGHT_DIP, EXPANDED_HEIGHT_DIP,
+    COMPACT_HEIGHT_DIP, EXPANDED_HEIGHT_DIP, IDLE_HEIGHT_DIP, IDLE_HOVER_TOLERANCE_DIP,
+    IDLE_WIDTH_DIP,
 };
 use crate::island::settings::IslandSettings;
 use crate::island::theme::resolve_theme;
@@ -660,9 +662,9 @@ pub fn expanded_action_rects(main: RECT, count: usize, dpi: u32) -> Vec<RECT> {
     }
     let scale = dpi.max(96) as f32 / 96.0;
     let pad_x = 16.0 * scale;
-    let pad_bottom = 12.0 * scale;
-    let gap = 8.0 * scale;
-    let height = 26.0 * scale;
+    let pad_bottom = 8.0 * scale;
+    let gap = 6.0 * scale;
+    let height = 24.0 * scale;
     let usable = (main.right - main.left) as f32 - pad_x * 2.0;
     let width = ((usable - gap * (count.saturating_sub(1)) as f32) / count as f32).max(1.0);
     let top = main.bottom as f32 - pad_bottom - height;
@@ -717,6 +719,56 @@ fn expanded_action_rects_for(event: &IslandEvent, main: RECT, count: usize, dpi:
 /// Local hit-test: active content only, never the transparent host padding.
 pub fn point_hits_island(point: POINT, main: RECT, second: RECT, active: bool) -> bool {
     active && (point_in_rect(&main, point) || point_in_rect(&second, point))
+}
+
+/// Same as [`point_hits_island`] with a small DPI-scaled edge tolerance used
+/// by Idle hover/press feedback. The window region already pads the visible
+/// capsule by 3 DIP; the rest of the host window stays fully click-through.
+pub fn point_hits_island_with_tolerance(
+    point: POINT,
+    main: RECT,
+    second: RECT,
+    tolerance_px: i32,
+    active: bool,
+) -> bool {
+    if !active {
+        return false;
+    }
+    let tolerance = tolerance_px.max(0);
+    let near = |rect: RECT| -> bool {
+        rect_width(&rect) > 0
+            && rect_height(&rect) > 0
+            && point.x >= rect.left - tolerance
+            && point.x < rect.right + tolerance
+            && point.y >= rect.top - tolerance
+            && point.y < rect.bottom + tolerance
+    };
+    near(main) || (rect_width(&second) > 1 && near(second))
+}
+
+/// Removes self-descriptive/demo subtitles (e.g. “灵动岛青蓝发光胶囊·眼部
+/// 表情”) from rendered detail text; real context such as copied-text
+/// previews, artist names, sync percentages or shortcut labels is preserved.
+pub fn island_visible_detail(detail: &str) -> &str {
+    let trimmed = detail.trim();
+    if trimmed.is_empty() {
+        return "";
+    }
+    const SELF_DESCRIPTIVE: [&str; 5] = [
+        "青蓝发光胶囊",
+        "眼部表情",
+        "眼部精修",
+        "动态岛",
+        "发光胶囊",
+    ];
+    if SELF_DESCRIPTIVE
+        .iter()
+        .any(|needle| trimmed.contains(needle))
+    {
+        ""
+    } else {
+        trimmed
+    }
 }
 
 fn estimate_text_width_dip(text: &str, size_dip: f32) -> f32 {
@@ -811,7 +863,9 @@ impl DesktopApp {
             let _ = self.island_reposition();
         }
         if hover_changed && !self.island.settings.hover_expand {
-            self.island.model.collapse();
+            self.island.model.set_idle_hover(false);
+            self.island.model.set_idle_pressed(false);
+            self.island.model.gaze.clear_target();
         }
         if mute_changed {
             let now = IslandHost::now_ms();
@@ -1569,7 +1623,7 @@ impl DesktopApp {
             &border_stops,
         ) {
             if let Ok(brush) = brush.cast::<ID2D1Brush>() {
-                let stroke_width = (0.95 + 0.28 * flow_strength) * scale.max(0.75);
+                let stroke_width = (0.82 + 0.22 * flow_strength) * scale.max(0.75);
                 // SAFETY: brush and rounded rect outlive the call.
                 unsafe {
                     target.DrawRoundedRectangle(&rounded, &brush, stroke_width, None);
@@ -1662,37 +1716,38 @@ impl DesktopApp {
         let dim_factor = if dim { 0.50 } else { 1.0 };
         let a = (alpha * dim_factor).clamp(0.0, 1.0);
         for (step, spread, width) in [
-            (0, 1.4_f32 * scale, 3.6_f32 * scale),
-            (1, 2.9_f32 * scale, 1.6_f32 * scale),
+            (0, 1.2_f32 * scale, 3.4_f32 * scale),
+            (1, 2.5_f32 * scale, 1.5_f32 * scale),
         ] {
             let glow_rect = expand_rect(rect, spread.round() as i32);
             let glow_rounded = island_rounded_rect(glow_rect, radius + spread);
-            let glow_alpha = (0.10 * glow / (1.0 + step as f32) * a).clamp(0.0, 1.0);
+            // Slightly desaturated outer glow so enlarged eyes keep contrast.
+            let glow_alpha = (0.085 * glow / (1.0 + step as f32) * a).clamp(0.0, 1.0);
             let stops = [
                 D2D1_GRADIENT_STOP {
                     position: 0.0,
                     color: D2D1_COLOR_F {
-                        r: 0.22,
-                        g: 0.78,
-                        b: 1.0,
+                        r: 0.36,
+                        g: 0.74,
+                        b: 0.94,
                         a: glow_alpha,
                     },
                 },
                 D2D1_GRADIENT_STOP {
                     position: 0.55,
                     color: D2D1_COLOR_F {
-                        r: 0.30,
-                        g: 0.55,
-                        b: 1.0,
+                        r: 0.44,
+                        g: 0.64,
+                        b: 0.86,
                         a: glow_alpha * 0.72,
                     },
                 },
                 D2D1_GRADIENT_STOP {
                     position: 1.0,
                     color: D2D1_COLOR_F {
-                        r: 0.20,
-                        g: 0.80,
-                        b: 1.0,
+                        r: 0.34,
+                        g: 0.74,
+                        b: 0.92,
                         a: glow_alpha * 0.35,
                     },
                 },
@@ -1757,7 +1812,7 @@ impl DesktopApp {
         if alpha <= 0.01 {
             return;
         }
-        let scale = (dpi.max(96) as f32 / 96.0) * size_scale;
+        let scale = (dpi.max(96) as f32 / 96.0) * size_scale * EYE_VECTOR_SCALE;
         let springs = &self.island.model.springs;
         let width = springs.eye_width.value.max(0.08);
         let height = springs.eye_height.value.max(0.04);
@@ -1766,30 +1821,37 @@ impl DesktopApp {
         let spacing = springs.eye_spacing.value.max(0.0);
         let y_offset = springs.eye_y.value;
         let gaze = springs.eye_gaze.value;
+        let follow_x = self.island.model.gaze.x.value;
+        let follow_y = self.island.model.gaze.y.value;
         let glow = springs.eye_glow.value.clamp(0.0, 1.0);
         let sparkle = springs.eye_sparkle.value.clamp(0.0, 1.0);
         let expression = self.island.model.expression.current;
         // Never mask Happy / Focus / Surprised: only Idle uses the gentle
-        // periodic blink, and even then eyes stay open (>= 45% height).
+        // periodic blink (plus click accent), and even then eyes stay open
+        // (>= 45% height). Gaze follow is applied as an independent additive
+        // offset so it composes cleanly with the blink curve.
         let blink = if expression == EyeExpression::Idle {
             self.island.model.expression.blink_at(now_ms)
         } else {
             0.0
         };
         let open = (1.0 - blink * 0.55).clamp(0.45, 1.0);
-        let cx = center_x + gaze * scale;
-        let cy = center_y + y_offset * scale;
+        // Pointer gaze offset is specified in DIP scaled only by monitor DPI
+        // (2.6 DIP peak), independent of the eye-vector 1.24× emphasis.
+        let dpi_scale = dpi.max(96) as f32 / 96.0;
+        let cx = center_x + gaze * scale + follow_x * dpi_scale;
+        let cy = center_y + y_offset * scale + follow_y * dpi_scale;
         let bright = D2D1_COLOR_F {
-            r: 0.93,
-            g: 0.99,
+            r: 0.97,
+            g: 1.0,
             b: 1.0,
             a: alpha.clamp(0.0, 1.0),
         };
         let glow_color = D2D1_COLOR_F {
-            r: 0.20,
-            g: 0.82,
+            r: 0.23,
+            g: 0.86,
             b: 1.0,
-            a: (alpha * (0.20 + 0.30 * glow)).clamp(0.0, 1.0),
+            a: (alpha * (0.22 + 0.34 * glow)).clamp(0.0, 1.0),
         };
         for side in [-1.0_f32, 1.0_f32] {
             let eye_cx = cx + side * spacing * scale;
@@ -2061,7 +2123,7 @@ impl DesktopApp {
         let text_left = inner_left + icon_size as i32 + dip_to_px(7, dpi);
         let text_width = (inner_right - text_left).max(1);
         let split = rect_width(&second) > 1;
-        let detail = event.detail.trim();
+        let detail = island_visible_detail(&event.detail);
         let title_w = (estimate_text_width_dip(&event.title, 13.0) * scale)
             .clamp(20.0, (text_width as f32 * 0.62).max(20.0)) as i32;
         let title_rect = RECT {
@@ -2277,13 +2339,25 @@ impl DesktopApp {
             .min(buttons_left - dip_to_px(6, dpi))
             .max(inner.left);
         let content_right = (buttons_left - dip_to_px(8, dpi)).max(title_left + 1);
+        let detail = island_visible_detail(&event.detail);
         let inner_height = rect_height(&inner).max(2);
         let mid = inner.top + (inner_height * 55) / 100;
-        let title_rect = RECT {
-            left: title_left,
-            top: inner.top,
-            right: content_right,
-            bottom: mid,
+        // With no subtitle the title centers vertically in the capsule;
+        // self-descriptive demo lines are filtered out by `island_visible_detail`.
+        let title_rect = if detail.is_empty() {
+            RECT {
+                left: title_left,
+                top: inner.top,
+                right: content_right,
+                bottom: inner.bottom,
+            }
+        } else {
+            RECT {
+                left: title_left,
+                top: inner.top,
+                right: content_right,
+                bottom: mid,
+            }
         };
         self.draw_d2d_text_ellipsis(
             target,
@@ -2295,7 +2369,7 @@ impl DesktopApp {
             DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
             true,
         );
-        if !event.detail.trim().is_empty() {
+        if !detail.is_empty() {
             let detail_rect = RECT {
                 left: title_left,
                 top: mid,
@@ -2304,7 +2378,7 @@ impl DesktopApp {
             };
             self.draw_d2d_text_ellipsis(
                 target,
-                &event.detail,
+                detail,
                 detail_rect,
                 Some(&formats.detail),
                 muted_color,
@@ -2371,7 +2445,8 @@ impl DesktopApp {
             DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
             true,
         );
-        if !event.detail.trim().is_empty() {
+        let detail = island_visible_detail(&event.detail);
+        if !detail.is_empty() {
             let detail_rect = RECT {
                 left: title_left,
                 top: inner.top + dip_to_px(19, dpi),
@@ -2380,7 +2455,7 @@ impl DesktopApp {
             };
             self.draw_d2d_text_ellipsis(
                 target,
-                &event.detail,
+                detail,
                 detail_rect,
                 Some(&formats.detail),
                 muted_color,
@@ -2407,7 +2482,7 @@ impl DesktopApp {
 
         // Right cabin: always populated with the matching complement.
         let s_pad_x = dip_to_px(14, dpi);
-        let s_pad_y = dip_to_px(12, dpi);
+        let s_pad_y = dip_to_px(8, dpi);
         let sinner = RECT {
             left: second.left + s_pad_x,
             top: second.top + s_pad_y,
@@ -2904,8 +2979,10 @@ impl DesktopApp {
                 return LRESULT(0);
             }
             WM_MOUSEMOVE => {
+                if self.island.fullscreen_hidden {
+                    return LRESULT(0);
+                }
                 let point = client_point_from_lparam(lparam);
-                let now = IslandHost::now_ms();
                 let inside = self.island_hit_test_client(point);
                 if inside {
                     if !self.island.hovered {
@@ -2919,31 +2996,73 @@ impl DesktopApp {
                         };
                         let _ = unsafe { TrackMouseEvent(&mut track) };
                     }
-                    self.island.model.set_hover(true, now);
                     self.island_update_hover_action(point);
                 } else if self.island.hovered {
                     self.island.hovered = false;
                     self.island.hover_action = None;
-                    self.island.model.set_hover(false, now);
                 }
                 self.island_invalidate();
+                return LRESULT(0);
+            }
+            0x0215 => {
+                // WM_CAPTURECHANGED: never leave the Idle press latched if
+                // capture is lost while the button is held.
+                if self.island.model.idle_pressed {
+                    self.island.model.set_idle_pressed(false);
+                    self.island_invalidate();
+                }
                 return LRESULT(0);
             }
             0x02A3 => {
                 // WM_MOUSELEAVE
                 self.island.hovered = false;
                 self.island.hover_action = None;
-                self.island.model.set_hover(false, IslandHost::now_ms());
+                self.island.model.set_idle_hover(false);
                 self.island_invalidate();
                 return LRESULT(0);
             }
             WM_LBUTTONUP => {
                 let point = client_point_from_lparam(lparam);
+                let now = IslandHost::now_ms();
+                if self.island.model.current.is_none() {
+                    if self.island.model.idle_pressed {
+                        let (main, second) = self.island_content_rects();
+                        let scale = self.island.dpi.max(96) as f32 / 96.0;
+                        let tolerance = (IDLE_HOVER_TOLERANCE_DIP * scale).round() as i32;
+                        let hit = point_hits_island_with_tolerance(
+                            point, main, second, tolerance, true,
+                        );
+                        self.island.model.set_idle_pressed(false);
+                        if hit && self.island.visible && !self.island.fullscreen_hidden {
+                            self.island.model.trigger_idle_click(now);
+                        }
+                        self.island_invalidate();
+                    }
+                    // Release only our own capture (a lost press may have
+                    // been cleared by WM_CAPTURECHANGED/reset).
+                    // SAFETY: plain capture ownership query.
+                    if unsafe { GetCapture() } == hwnd {
+                        // SAFETY: this window currently owns the capture.
+                        let _ = unsafe { ReleaseCapture() };
+                    }
+                    return LRESULT(0);
+                }
+                // If an event arrived mid-press, the Idle branch above is
+                // skipped; still release our capture before handling the
+                // active click.
+                // SAFETY: plain capture ownership query.
+                if unsafe { GetCapture() } == hwnd {
+                    // SAFETY: this window currently owns the capture.
+                    let _ = unsafe { ReleaseCapture() };
+                }
                 self.island_handle_click(point, false);
                 return LRESULT(0);
             }
             WM_RBUTTONUP => {
                 let point = client_point_from_lparam(lparam);
+                if self.island.model.current.is_none() {
+                    return LRESULT(0);
+                }
                 self.island_handle_click(point, true);
                 return LRESULT(0);
             }
@@ -2959,8 +3078,27 @@ impl DesktopApp {
                 return LRESULT(0);
             }
             WM_LBUTTONDOWN => {
-                // Swallow the press so the click does not fall through to the
-                // window underneath the capsule.
+                // Idle press starts the elastic compression + click blink
+                // feedback; active capsules still only swallow the press.
+                let point = client_point_from_lparam(lparam);
+                if self.island.model.current.is_none()
+                    && self.island.visible
+                    && !self.island.fullscreen_hidden
+                    && !self.island.model.expression_dormant
+                {
+                    let (main, second) = self.island_content_rects();
+                    let scale = self.island.dpi.max(96) as f32 / 96.0;
+                    let tolerance = (IDLE_HOVER_TOLERANCE_DIP * scale).round() as i32;
+                    if point_hits_island_with_tolerance(point, main, second, tolerance, true) {
+                        self.island.model.set_idle_pressed(true);
+                        // Capture during the press so release is delivered
+                        // even if the cursor leaves the shrunk capsule; this
+                        // window is non-activating so focus is unaffected.
+                        // SAFETY: hwnd is live and the button is down.
+                        let _ = unsafe { SetCapture(hwnd) };
+                        self.island_invalidate();
+                    }
+                }
                 return LRESULT(0);
             }
             _ => {}
@@ -3124,6 +3262,11 @@ impl DesktopApp {
             .model
             .set_expression_dormant(self.island.settings.mute);
 
+        // Idle-only pointer interaction: gaze follow and hover/press micro
+        // feedback. Skipped entirely while fullscreen-hidden (early return
+        // above) or while an event card is active.
+        self.island_poll_pointer(now);
+
         // Reset idle timer interval so the animation loop only runs while
         // something is moving.
         self.island_poll_clipboard(now);
@@ -3219,6 +3362,7 @@ impl DesktopApp {
             if avoid {
                 self.island.hovered = false;
                 self.island.hover_action = None;
+                self.island.model.reset_pointer_interaction();
                 self.island.model.clear_events(now);
                 self.island.model.set_expression_dormant(true);
                 // SAFETY: drop TopMost and hide while a fullscreen/exclusive
@@ -3275,6 +3419,65 @@ impl DesktopApp {
             let _ = self.island_reposition();
             self.island_invalidate();
         }
+    }
+
+    /// Polls the global cursor once per tick for Idle-only micro interaction:
+    /// gaze follow within `GAZE_RADIUS_DIP` and hover-magnify only when the
+    /// cursor truly enters the capsule outer edge (+3 DIP tolerance). Full
+    /// screen/hidden, mute/dormant and active-event states clear targets
+    /// immediately and perform no hover computation.
+    fn island_poll_pointer(&mut self, now: u64) {
+        if self.island.fullscreen_hidden {
+            self.island.model.reset_pointer_interaction();
+            return;
+        }
+        if self.island.settings.mute
+            || !self.island.settings.hover_expand
+            || self.island.model.current.is_some()
+            || self.island.model.expanded
+            || self.island.model.expression_dormant
+        {
+            self.island.model.set_idle_hover(false);
+            self.island.model.set_idle_pressed(false);
+            self.island.model.gaze.clear_target();
+            return;
+        }
+        let mut cursor = POINT::default();
+        // SAFETY: plain cursor query.
+        if unsafe { GetCursorPos(&mut cursor) }.is_err() {
+            self.island.model.set_idle_hover(false);
+            self.island.model.gaze.update_cursor(now, None, None, 1.0);
+            return;
+        }
+        let dpi = self.island.dpi.max(96);
+        let scale = dpi as f32 / 96.0;
+        let (main, _) = self.island_content_rects();
+        let center_x = (main.left + main.right) / 2;
+        let base_top = main.top as f32;
+        let base_width = IDLE_WIDTH_DIP * scale;
+        let base_height = IDLE_HEIGHT_DIP * scale;
+        let tolerance = IDLE_HOVER_TOLERANCE_DIP * scale;
+        let idle_hover_rect = RECT {
+            left: (center_x as f32 - base_width * 0.5 - tolerance).round() as i32,
+            top: (base_top - tolerance).round() as i32,
+            right: (center_x as f32 + base_width * 0.5 + tolerance).round() as i32,
+            bottom: (base_top + base_height + tolerance).round() as i32,
+        };
+        let mut local = cursor;
+        // SAFETY: `local` is writable and hwnd is live.
+        let _ = unsafe { ScreenToClient(self.island.hwnd, &mut local) };
+        let hovered = point_in_rect(&idle_hover_rect, local);
+        self.island.model.set_idle_hover(hovered);
+        let center = (
+            center_x,
+            (base_top + base_height * 0.5).round() as i32,
+        );
+        // Both cursor and center use client physical pixels here; GazeFollow
+        // converts the offset to DIP with `scale`.
+        self.island
+            .model
+            .gaze
+            .update_cursor(now, Some((local.x, local.y)), Some(center), scale);
     }
 
     fn island_poll_clipboard(&mut self, now: u64) {
@@ -3563,6 +3766,39 @@ mod tests {
             assert!(rect.bottom <= single_main.bottom);
         }
         assert!(single_rects[0].right < single_rects[1].left);
+    }
+
+    #[test]
+    fn detail_filter_removes_self_descriptive_demo_subtitles() {
+        assert_eq!(
+            island_visible_detail("灵动岛青蓝发光胶囊 · 眼部表情"),
+            ""
+        );
+        assert_eq!(island_visible_detail("青蓝发光胶囊"), "");
+        assert_eq!(island_visible_detail("   "), "");
+        assert_eq!(island_visible_detail("同步 62%"), "同步 62%");
+        assert_eq!(island_visible_detail(" 夜航星 - 歌手 "), "夜航星 - 歌手");
+        assert_eq!(island_visible_detail("Win + Shift + S"), "Win + Shift + S");
+    }
+
+    #[test]
+    fn tolerance_hit_only_covers_a_small_edge_margin() {
+        let main = RECT {
+            left: 100,
+            top: 10,
+            right: 200,
+            bottom: 40,
+        };
+        let second = RECT::default();
+        let edge = POINT { x: 97, y: 15 };
+        let outside = POINT { x: 96, y: 15 };
+        let far = POINT { x: 4, y: 4 };
+        assert!(point_hits_island_with_tolerance(edge, main, second, 3, true));
+        assert!(!point_hits_island_with_tolerance(
+            outside, main, second, 3, true
+        ));
+        assert!(!point_hits_island_with_tolerance(far, main, second, 3, true));
+        assert!(!point_hits_island_with_tolerance(edge, main, second, 3, false));
     }
 
     #[test]

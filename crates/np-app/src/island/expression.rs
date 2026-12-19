@@ -29,6 +29,12 @@ pub const EXPRESSION_GAZE_PERIOD_MS: f32 = 5200.0;
 pub const EXPRESSION_IDLE_BLINK_PERIOD_MS: u64 = 4800;
 pub const EXPRESSION_IDLE_BLINK_MS: u64 = 150;
 pub const EXPRESSION_HAPPY_BOUNCE_MS: f32 = 26.0;
+/// Extra visual scale applied to the whole parametric eye vector in the
+/// renderer (Idle + expanded top-left eyes) so expressions read clearly at
+/// real monitor DPI without inflating the shell itself.
+pub const EYE_VECTOR_SCALE: f32 = 1.24;
+/// Short closed-eye accent triggered by an Idle click/tap.
+pub const EXPRESSION_CLICK_BLINK_MS: u64 = 180;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum EyeExpression {
@@ -222,6 +228,7 @@ pub struct ExpressionMachine {
     pub current: EyeExpression,
     pub started_at_ms: u64,
     pub last_switch_ms: u64,
+    pub manual_blink_started_ms: Option<u64>,
     pub revision: u64,
     /// Current event identity (avoids allocating tokens every frame).
     event_kind: Option<EventKind>,
@@ -240,6 +247,7 @@ impl Default for ExpressionMachine {
             current: EyeExpression::Idle,
             started_at_ms: 0,
             last_switch_ms: 0,
+            manual_blink_started_ms: None,
             revision: 0,
             event_kind: None,
             event_source: String::new(),
@@ -389,7 +397,14 @@ impl ExpressionMachine {
     /// cleared on mute/fullscreen).
     pub fn reset(&mut self, now_ms: u64) {
         self.clear_event();
+        self.manual_blink_started_ms = None;
         self.switch_to(EyeExpression::Idle, now_ms);
+    }
+
+    /// Starts a short click/tap blink feedback. Only Idle renders it; it is
+    /// combined with (not substituted for) the periodic natural blink.
+    pub fn trigger_blink(&mut self, now_ms: u64) {
+        self.manual_blink_started_ms = Some(now_ms);
     }
 
     /// Snapshot of the eye morph targets at `now_ms`, including deterministic
@@ -435,12 +450,25 @@ impl ExpressionMachine {
         // Pseudo-random start offset per cycle (1.25–2.3 s) so blinks feel
         // natural instead of metronomic.
         let start = 1250 + (cycle.wrapping_mul(37) % 4) * 350;
-        if position >= start && position < start + EXPRESSION_IDLE_BLINK_MS {
+        let periodic = if position >= start && position < start + EXPRESSION_IDLE_BLINK_MS {
             let t = (position - start) as f32 / EXPRESSION_IDLE_BLINK_MS as f32;
             (PI * t).sin().powf(0.65).clamp(0.0, 1.0)
         } else {
             0.0
-        }
+        };
+        let manual = self
+            .manual_blink_started_ms
+            .map(|start_ms| {
+                let elapsed = now_ms.saturating_sub(start_ms);
+                if elapsed < EXPRESSION_CLICK_BLINK_MS {
+                    let t = elapsed as f32 / EXPRESSION_CLICK_BLINK_MS as f32;
+                    (PI * t).sin().powf(0.65).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                }
+            })
+            .unwrap_or(0.0);
+        periodic.max(manual)
     }
 
     /// Continuous gentle animation keeps Idle breathing/blinking alive.
@@ -641,5 +669,23 @@ mod tests {
         // v1 anchor was 60x20 DIP with a 12.0 DIP eye pair and 3.7 DIP height.
         assert!(pair_width / IDLE_WIDTH_DIP > 12.0 / 60.0);
         assert!(pair_height / IDLE_HEIGHT_DIP > 3.7 / 20.0);
+        assert!((1.2..=1.3).contains(&EYE_VECTOR_SCALE));
+    }
+
+    #[test]
+    fn click_blink_is_an_idle_accent_and_composes_with_natural_blink() {
+        let mut machine = ExpressionMachine::default();
+        machine.trigger_blink(1000);
+        assert_eq!(machine.blink_at(1000), 0.0);
+        let peak = machine.blink_at(1000 + EXPRESSION_CLICK_BLINK_MS / 2);
+        assert!(peak > 0.9, "click blink peaks mid-way: {peak}");
+        assert!(peak <= 1.0);
+        assert_eq!(machine.blink_at(1000 + EXPRESSION_CLICK_BLINK_MS + 1), 0.0);
+        // Non-Idle expressions are never masked by the click accent.
+        machine.current = EyeExpression::Happy;
+        machine.trigger_blink(2000);
+        assert_eq!(machine.blink_at(2000 + EXPRESSION_CLICK_BLINK_MS / 2), 0.0);
+        machine.current = EyeExpression::Sleep;
+        assert_eq!(machine.blink_at(2000 + EXPRESSION_CLICK_BLINK_MS / 2), 1.0);
     }
 }

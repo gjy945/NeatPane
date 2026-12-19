@@ -320,7 +320,7 @@ fn build_general(
             switch("topbar.showMediaCenter", "媒体卡片（切歌 / 频谱 / 快捷控制）", tbool("showMediaCenter")),
             switch("topbar.showClipboard", "剪贴板复制提示", tbool("showClipboard")),
             switch("topbar.showScreenshot", "截图保存提示", tbool("showScreenshot")),
-            switch("topbar.hoverExpand", "悬停展开快捷操作卡", tbool("hoverExpand")),
+            switch("topbar.hoverExpand", "空载悬停微扩与视线跟随（不展开大卡片）", tbool("hoverExpand")),
             switch("topbar.edgeEcho", "触发瞬间边缘回波高光", tbool("edgeEcho")),
             switch("topbar.mute", "免打扰（收拢为低亮度微光）", tbool("mute")),
             switch("topbar.lowPowerMode", "低功耗 / 无模糊降级模式", tbool("lowPowerMode")),

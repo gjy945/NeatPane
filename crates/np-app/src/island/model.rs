@@ -30,7 +30,7 @@ pub const IDLE_RADIUS_DIP: f32 = 12.0;
 pub const EXPANDED_SINGLE_WIDTH_DIP: f32 = 376.0;
 pub const EXPANDED_SINGLE_HEIGHT_DIP: f32 = 60.0;
 pub const EXPANDED_DUAL_WIDTH_DIP: f32 = 380.0;
-pub const EXPANDED_DUAL_HEIGHT_DIP: f32 = 92.0;
+pub const EXPANDED_DUAL_HEIGHT_DIP: f32 = 84.0;
 pub const EXPANDED_DUAL_SECOND_WIDTH_DIP: f32 = 124.0;
 /// Kept for callers/tests that refer to the maximum expanded footprint.
 pub const EXPANDED_WIDTH_DIP: f32 = EXPANDED_DUAL_WIDTH_DIP;
@@ -38,9 +38,22 @@ pub const EXPANDED_HEIGHT_DIP: f32 = EXPANDED_DUAL_HEIGHT_DIP;
 pub const SPLIT_HEIGHT_DIP: f32 = 48.0;
 pub const COMPACT_HEIGHT_DIP: f32 = 40.0;
 pub const SPLIT_GAP_DIP: f32 = 10.0;
-/// Hover-in expansion dwell and hover-out collapse grace.
-pub const HOVER_EXPAND_DELAY_MS: u64 = 240;
-pub const HOVER_COLLAPSE_DELAY_MS: u64 = 180;
+/// Idle-only pointer micro-interaction. Hover gently inflates the resting
+/// capsule; pressing compresses it for an elastic release rebound. Hover never
+/// opens the large dual-cabin card.
+pub const IDLE_HOVER_SCALE: f32 = 1.08;
+pub const IDLE_PRESS_SCALE: f32 = 0.94;
+pub const IDLE_HOVER_TOLERANCE_DIP: f32 = 3.0;
+/// Gaze follow tuning (DIP unless noted). The sensing radius and max eye
+/// offset are scaled by monitor DPI in physical pixels.
+pub const GAZE_RADIUS_DIP: f32 = 192.0;
+pub const GAZE_MAX_OFFSET_DIP: f32 = 2.6;
+pub const GAZE_VERTICAL_FACTOR: f32 = 0.55;
+pub const GAZE_STILL_TIMEOUT_MS: u64 = 1200;
+pub const GAZE_STIFFNESS: f32 = 80.0;
+pub const GAZE_DAMPING_RATIO: f32 = 0.62;
+pub const GAZE_MASS: f32 = 1.0;
+pub const GAZE_SUBSTEP_SECONDS: f32 = 1.0 / 120.0;
 pub const EXPANDED_TIMEOUT_MS: u64 = 6000;
 pub const ECHO_DURATION_MS: u64 = 560;
 pub const MAX_QUEUE_LEN: usize = 8;
@@ -58,6 +71,16 @@ pub const ISLAND_SPRING: SpringConfig = SpringConfig {
     damping_ratio: SPRING_DAMPING_RATIO,
     mass: SPRING_MASS,
     substep_seconds: SPRING_SUBSTEP_SECONDS,
+};
+
+/// Low-damping smoothing used by the Idle gaze follower and its return to
+/// center. Kept separate from the shell spring so the eyes can lag softly
+/// behind the cursor without affecting capsule geometry.
+pub const GAZE_SPRING: SpringConfig = SpringConfig {
+    stiffness: GAZE_STIFFNESS,
+    damping_ratio: GAZE_DAMPING_RATIO,
+    mass: GAZE_MASS,
+    substep_seconds: GAZE_SUBSTEP_SECONDS,
 };
 
 /// One damped harmonic oscillator channel.
@@ -113,6 +136,114 @@ impl SpringValue {
             self.value = self.target;
             self.velocity = 0.0;
         }
+    }
+}
+
+/// Smooth gaze target from a cursor offset in DIP. Zero at the capsule center
+/// and at/beyond the sensing radius, peaking at half the radius with a
+/// continuous `4·s·(1-s)` envelope so the eyes never snap at the boundary.
+pub fn gaze_offset_dip(dx_dip: f32, dy_dip: f32) -> (f32, f32) {
+    let radius = GAZE_RADIUS_DIP.max(1.0);
+    let distance = (dx_dip * dx_dip + dy_dip * dy_dip).sqrt();
+    if distance <= 0.001 || distance >= radius {
+        return (0.0, 0.0);
+    }
+    let s = distance / radius;
+    let amplitude = 4.0 * s * (1.0 - s);
+    let ux = dx_dip / distance;
+    let uy = dy_dip / distance;
+    (
+        GAZE_MAX_OFFSET_DIP * ux * amplitude,
+        GAZE_MAX_OFFSET_DIP * uy * amplitude * GAZE_VERTICAL_FACTOR,
+    )
+}
+
+/// Stateful Idle gaze follower: tracks global cursor movement, returns to
+/// center after the cursor stays still or leaves the sensing radius, and
+/// integrates with the low-damping `GAZE_SPRING`.
+#[derive(Clone, Debug)]
+pub struct GazeFollow {
+    pub x: SpringValue,
+    pub y: SpringValue,
+    last_cursor_px: Option<(i32, i32)>,
+    last_moved_ms: u64,
+}
+
+impl Default for GazeFollow {
+    fn default() -> Self {
+        Self {
+            x: SpringValue::new(0.0),
+            y: SpringValue::new(0.0),
+            last_cursor_px: None,
+            last_moved_ms: 0,
+        }
+    }
+}
+
+impl GazeFollow {
+    /// Clears the current target but lets the spring glide back to center.
+    pub fn clear_target(&mut self) {
+        self.x.set_target(0.0);
+        self.y.set_target(0.0);
+        self.last_cursor_px = None;
+    }
+
+    /// Snaps back to center immediately (fullscreen / dormancy reset).
+    pub fn reset(&mut self) {
+        self.x.snap(0.0);
+        self.y.snap(0.0);
+        self.last_cursor_px = None;
+        self.last_moved_ms = 0;
+    }
+
+    /// Feeds one cursor sample in physical pixels. `center_px` is the Idle
+    /// capsule center; positions are converted to DIP with `scale`.
+    pub fn update_cursor(
+        &mut self,
+        now_ms: u64,
+        cursor_px: Option<(i32, i32)>,
+        center_px: Option<(i32, i32)>,
+        scale: f32,
+    ) {
+        let Some(cursor) = cursor_px else {
+            self.clear_target();
+            return;
+        };
+        let moved = match self.last_cursor_px {
+            Some(previous) => previous != cursor,
+            None => true,
+        };
+        self.last_cursor_px = Some(cursor);
+        if moved {
+            self.last_moved_ms = now_ms;
+        }
+        let Some(center) = center_px else {
+            self.x.set_target(0.0);
+            self.y.set_target(0.0);
+            return;
+        };
+        if now_ms.saturating_sub(self.last_moved_ms) >= GAZE_STILL_TIMEOUT_MS {
+            self.x.set_target(0.0);
+            self.y.set_target(0.0);
+            return;
+        }
+        let scale = scale.max(0.5);
+        let dx_dip = (cursor.0 - center.0) as f32 / scale;
+        let dy_dip = (cursor.1 - center.1) as f32 / scale;
+        let (target_x, target_y) = gaze_offset_dip(dx_dip, dy_dip);
+        self.x.set_target(target_x);
+        self.y.set_target(target_y);
+    }
+
+    pub fn step(&mut self, dt_seconds: f32) -> bool {
+        let before = (self.x.value, self.x.velocity, self.y.value, self.y.velocity);
+        self.x.step(dt_seconds, GAZE_SPRING);
+        self.y.step(dt_seconds, GAZE_SPRING);
+        before != (self.x.value, self.x.velocity, self.y.value, self.y.velocity)
+    }
+
+    pub fn is_settled(&self) -> bool {
+        self.x.is_settled() && self.y.is_settled()
     }
 }
 
@@ -297,7 +428,12 @@ pub struct ActionButton {
     pub label: &'static str,
 }
 
-/// Quick actions shown inside the Expanded card. Always ends with Collapse.
+/// Contextual quick actions shown inside the Expanded card. Kept minimal to
+/// preserve the transient-capsule feel: Media only exposes play/pause and
+/// next-track; other events expose only the real contextual action (copy /
+/// open folder) when available. Collapse lives on the capsule click, right
+/// click, outside click, focus loss and timeout rather than a permanent
+/// bottom button.
 pub fn event_actions(event: &IslandEvent, media_playing: bool) -> Vec<ActionButton> {
     let mut actions = Vec::new();
     match event.kind {
@@ -326,10 +462,6 @@ pub fn event_actions(event: &IslandEvent, media_playing: bool) -> Vec<ActionButt
             }
         }
     }
-    actions.push(ActionButton {
-        action: IslandAction::Collapse,
-        label: "收起",
-    });
     actions
 }
 
@@ -378,6 +510,9 @@ pub struct IslandSprings {
     /// 0 = capsule content, 1 = expanded content; crossfades text/controls
     /// while position/width/height morph via the same spring.
     pub expanded_mix: SpringValue,
+    /// Idle-only pointer micro-interaction (hover inflate, press compress).
+    pub hover_mix: SpringValue,
+    pub press_mix: SpringValue,
 }
 
 impl Default for IslandSprings {
@@ -408,6 +543,8 @@ impl Default for IslandSprings {
             eye_alpha: SpringValue::new(eyes.alpha),
             border_flow: SpringValue::new(eyes.border_flow),
             expanded_mix: SpringValue::new(0.0),
+            hover_mix: SpringValue::new(0.0),
+            press_mix: SpringValue::new(0.0),
         }
     }
 }
@@ -466,6 +603,8 @@ impl IslandSprings {
             &mut self.eye_alpha,
             &mut self.border_flow,
             &mut self.expanded_mix,
+            &mut self.hover_mix,
+            &mut self.press_mix,
         ];
         let mut moved = false;
         for channel in channels {
@@ -502,6 +641,8 @@ impl IslandSprings {
             && self.eye_alpha.is_settled()
             && self.border_flow.is_settled()
             && self.expanded_mix.is_settled()
+            && self.hover_mix.is_settled()
+            && self.press_mix.is_settled()
     }
 }
 
@@ -552,9 +693,9 @@ pub fn layout_for(event: Option<&IslandEvent>, expanded: bool, max_width_dip: f3
                 second_width,
                 gap,
                 height: EXPANDED_DUAL_HEIGHT_DIP,
-                radius: 26.0,
+                radius: 24.0,
                 pad_x: 16.0,
-                pad_y: 12.0,
+                pad_y: 8.0,
                 alpha: 1.0,
                 content_alpha: 1.0,
                 glow: 0.9,
@@ -632,8 +773,10 @@ pub struct IslandModel {
     pub expanded_pinned: bool,
     pub expanded_at_ms: u64,
     pub expanded_timeout_ms: u64,
-    pub hover_since_ms: Option<u64>,
-    pub hover_left_since_ms: Option<u64>,
+    /// Idle-only micro interaction booleans driven by global cursor polling.
+    pub idle_hover: bool,
+    pub idle_pressed: bool,
+    pub gaze: GazeFollow,
     pub echo_started_ms: Option<u64>,
     pub max_width_dip: f32,
     pub springs: IslandSprings,
@@ -653,8 +796,9 @@ impl Default for IslandModel {
             expanded_pinned: false,
             expanded_at_ms: 0,
             expanded_timeout_ms: EXPANDED_TIMEOUT_MS,
-            hover_since_ms: None,
-            hover_left_since_ms: None,
+            idle_hover: false,
+            idle_pressed: false,
+            gaze: GazeFollow::default(),
             echo_started_ms: None,
             max_width_dip: MAX_WIDTH_DIP,
             springs: IslandSprings::default(),
@@ -732,6 +876,9 @@ impl IslandModel {
             self.current = Some(event);
             self.expanded = false;
             self.expanded_pinned = false;
+            self.idle_hover = false;
+            self.idle_pressed = false;
+            self.gaze.clear_target();
             self.trigger_echo(now_ms);
             self.revision = self.revision.wrapping_add(1);
             return EnqueueOutcome::Started;
@@ -748,6 +895,9 @@ impl IslandModel {
             self.current = Some(event);
             self.expanded = false;
             self.expanded_pinned = false;
+            self.idle_hover = false;
+            self.idle_pressed = false;
+            self.gaze.clear_target();
             self.trigger_echo(now_ms);
             self.revision = self.revision.wrapping_add(1);
             return EnqueueOutcome::Preempted;
@@ -802,8 +952,6 @@ impl IslandModel {
             self.current = None;
             self.expanded = false;
             self.expanded_pinned = false;
-            self.hover_since_ms = None;
-            self.hover_left_since_ms = None;
             return;
         }
         let index = self
@@ -821,7 +969,9 @@ impl IslandModel {
         self.current = Some(self.queue.remove(index));
         self.expanded = false;
         self.expanded_pinned = false;
-        self.hover_since_ms = None;
+        self.idle_hover = false;
+        self.idle_pressed = false;
+        self.gaze.clear_target();
         self.trigger_echo(now_ms);
         self.revision = self.revision.wrapping_add(1);
     }
@@ -842,8 +992,6 @@ impl IslandModel {
         self.queue.clear();
         self.expanded = false;
         self.expanded_pinned = false;
-        self.hover_since_ms = None;
-        self.hover_left_since_ms = None;
         let _ = now_ms;
         self.revision = self.revision.wrapping_add(1);
     }
@@ -853,8 +1001,34 @@ impl IslandModel {
     pub fn set_expression_dormant(&mut self, dormant: bool) {
         if self.expression_dormant != dormant {
             self.expression_dormant = dormant;
+            if dormant {
+                self.reset_pointer_interaction();
+            }
             self.revision = self.revision.wrapping_add(1);
         }
+    }
+
+    pub fn set_idle_hover(&mut self, hovered: bool) {
+        self.idle_hover = hovered;
+    }
+
+    pub fn set_idle_pressed(&mut self, pressed: bool) {
+        self.idle_pressed = pressed;
+    }
+
+    /// Triggers the click/tap eye blink accent on the resting island.
+    pub fn trigger_idle_click(&mut self, now_ms: u64) {
+        self.idle_pressed = false;
+        self.expression.trigger_blink(now_ms);
+    }
+
+    /// Stops gaze/hover/press work immediately (fullscreen avoidance / mute).
+    pub fn reset_pointer_interaction(&mut self) {
+        self.idle_hover = false;
+        self.idle_pressed = false;
+        self.gaze.reset();
+        self.springs.hover_mix.snap(0.0);
+        self.springs.press_mix.snap(0.0);
     }
 
     pub fn expand(&mut self, now_ms: u64, pinned: bool) -> bool {
@@ -864,7 +1038,6 @@ impl IslandModel {
         self.expanded = true;
         self.expanded_pinned = pinned;
         self.expanded_at_ms = now_ms;
-        self.hover_left_since_ms = None;
         self.trigger_echo(now_ms);
         self.revision = self.revision.wrapping_add(1);
         true
@@ -876,7 +1049,6 @@ impl IslandModel {
         }
         self.expanded = false;
         self.expanded_pinned = false;
-        self.hover_left_since_ms = None;
         self.revision = self.revision.wrapping_add(1);
         true
     }
@@ -889,30 +1061,16 @@ impl IslandModel {
         }
     }
 
-    pub fn set_hover(&mut self, hovered: bool, now_ms: u64) {
-        if hovered {
-            self.hover_left_since_ms = None;
-            if self.hover_since_ms.is_none() {
-                self.hover_since_ms = Some(now_ms);
-            }
-        } else {
-            self.hover_since_ms = None;
-            if self.expanded && !self.expanded_pinned && self.hover_left_since_ms.is_none() {
-                self.hover_left_since_ms = Some(now_ms);
-            } else if !self.expanded {
-                self.hover_left_since_ms = None;
-            }
-        }
-    }
-
     /// Advances timers, updates spring targets and integrates one frame.
-    /// Returns true when a repaint is needed.
+    /// Returns true when a repaint is needed. Hover is intentionally a visual
+    /// micro-interaction only; `_allow_hover_expand` is kept for call-site
+    /// compatibility and never auto-opens the large expanded card.
     pub fn update(
         &mut self,
         now_ms: u64,
         dt_seconds: f32,
         max_width_dip: f32,
-        allow_hover_expand: bool,
+        _allow_hover_expand: bool,
     ) -> bool {
         let mut changed = false;
         self.last_update_ms = now_ms;
@@ -932,34 +1090,42 @@ impl IslandModel {
         {
             changed = true;
         }
-        let eye_target = self.expression.eye_target(now_ms);
+
+        let idle_active = self.current.is_none();
+        let hover_target = if idle_active && self.idle_hover {
+            1.0
+        } else {
+            0.0
+        };
+        let press_target = if idle_active && self.idle_pressed {
+            1.0
+        } else {
+            0.0
+        };
+        self.springs.hover_mix.set_target(hover_target);
+        self.springs.press_mix.set_target(press_target);
+
+        let mut eye_target = self.expression.eye_target(now_ms);
+        if idle_active
+            && self.expression.current == EyeExpression::Idle
+            && !self.expression_dormant
+        {
+            eye_target.y_offset -= 0.62 * hover_target;
+            eye_target.height *= (1.0 + 0.05 * hover_target) * (1.0 - 0.10 * press_target);
+            eye_target.width *= 1.0 + 0.02 * hover_target;
+        }
         self.springs.set_eye_morph(&eye_target);
 
-        if allow_hover_expand
-            && !self.expanded
-            && self.current.is_some()
-            && self
-                .hover_since_ms
-                .is_some_and(|since| now_ms.saturating_sub(since) >= HOVER_EXPAND_DELAY_MS)
+        if idle_active && !self.expression_dormant && self.expression.current == EyeExpression::Idle
         {
-            self.expanded = true;
-            self.expanded_pinned = false;
-            self.expanded_at_ms = now_ms;
-            self.trigger_echo(now_ms);
-            self.revision = self.revision.wrapping_add(1);
+            // Target is fed by app cursor polling; keep integrating here.
+        } else {
+            self.gaze.clear_target();
+        }
+        if self.gaze.step(dt_seconds) {
             changed = true;
         }
-        if self.expanded
-            && !self.expanded_pinned
-            && self
-                .hover_left_since_ms
-                .is_some_and(|since| now_ms.saturating_sub(since) >= HOVER_COLLAPSE_DELAY_MS)
-        {
-            self.expanded = false;
-            self.hover_left_since_ms = None;
-            self.revision = self.revision.wrapping_add(1);
-            changed = true;
-        }
+
         if self.expanded
             && self.expanded_timeout_ms > 0
             && now_ms.saturating_sub(self.expanded_at_ms) >= self.expanded_timeout_ms
@@ -970,7 +1136,21 @@ impl IslandModel {
             changed = true;
         }
 
-        let layout = layout_for(self.current.as_ref(), self.expanded, self.max_width_dip);
+        let mut layout = layout_for(self.current.as_ref(), self.expanded, self.max_width_dip);
+        if idle_active {
+            // Press takes precedence over hover so the capsule clearly
+            // compresses from its hover-inflated size before springing back.
+            let scale = if press_target > 0.5 {
+                1.0 - (1.0 - IDLE_PRESS_SCALE) * press_target
+            } else {
+                1.0 + (IDLE_HOVER_SCALE - 1.0) * hover_target
+            };
+            layout.main_width *= scale;
+            layout.height *= scale;
+            layout.radius *= scale;
+            layout.alpha = (layout.alpha + 0.04 * hover_target + 0.02 * press_target).clamp(0.0, 1.0);
+            layout.glow = (layout.glow + 0.20 * hover_target - 0.05 * press_target).max(0.18);
+        }
         let progress = self
             .current
             .as_ref()
@@ -1007,7 +1187,10 @@ impl IslandModel {
     }
 
     pub fn is_animating(&self, now_ms: u64) -> bool {
-        !self.springs.is_settled() || self.echo_active(now_ms) || self.expression.is_animating()
+        !self.springs.is_settled()
+            || !self.gaze.is_settled()
+            || self.echo_active(now_ms)
+            || self.expression.is_animating()
     }
 
     pub fn current_phase_layout(&self) -> IslandLayout {
@@ -1200,17 +1383,112 @@ mod tests {
     }
 
     #[test]
-    fn hover_expands_after_dwell_and_collapses_on_leave() {
+    fn hover_never_auto_expands_and_only_micro_inflates_idle() {
         let mut model = IslandModel::default();
-        model.enqueue(event(EventKind::Clipboard, "copy"), 0);
-        model.set_hover(true, 100);
-        model.update(100 + HOVER_EXPAND_DELAY_MS - 1, 0.016, 380.0, true);
+        model.set_idle_hover(true);
+        model.update(100, 0.016, 380.0, true);
+        assert_eq!(model.phase(), IslandPhase::Idle);
+        assert!(
+            (model.springs.main_width.target - IDLE_WIDTH_DIP * IDLE_HOVER_SCALE).abs() < 0.01
+        );
+        assert!((model.springs.height.target - IDLE_HEIGHT_DIP * IDLE_HOVER_SCALE).abs() < 0.01);
+        assert!((model.springs.radius.target - IDLE_RADIUS_DIP * IDLE_HOVER_SCALE).abs() < 0.01);
+        assert!(model.springs.glow.target > 0.6);
+        assert!(model.springs.alpha.target > 0.97);
+
+        // Active events ignore the Idle hover state and never auto-expand.
+        model.enqueue(event(EventKind::Clipboard, "copy"), 200);
+        for step in 0..80 {
+            model.update(200 + step * 16, 0.016, 380.0, true);
+        }
         assert_eq!(model.phase(), IslandPhase::Compact);
-        model.update(100 + HOVER_EXPAND_DELAY_MS, 0.016, 380.0, true);
+        // Expansion still happens only through explicit click/right-click.
+        assert!(model.expand(2000, true));
+        model.update(2016, 0.016, 380.0, true);
         assert_eq!(model.phase(), IslandPhase::Expanded);
-        model.set_hover(false, 500);
-        model.update(500 + HOVER_COLLAPSE_DELAY_MS, 0.016, 380.0, true);
-        assert_eq!(model.phase(), IslandPhase::Compact);
+        assert!(model.collapse());
+    }
+
+    #[test]
+    fn idle_press_compresses_and_release_rebounds_toward_base() {
+        let mut model = IslandModel::default();
+        model.set_idle_pressed(true);
+        model.update(100, 0.016, 380.0, false);
+        assert!(
+            (model.springs.main_width.target - IDLE_WIDTH_DIP * IDLE_PRESS_SCALE).abs() < 0.01
+        );
+        assert!((model.springs.height.target - IDLE_HEIGHT_DIP * IDLE_PRESS_SCALE).abs() < 0.01);
+        assert!(model.springs.press_mix.target > 0.99);
+        assert!(model.springs.hover_mix.target < 0.01);
+        // Press still wins while the cursor remains over the capsule (hover true).
+        model.set_idle_hover(true);
+        model.set_idle_pressed(true);
+        model.update(120, 0.016, 380.0, false);
+        assert!(
+            (model.springs.main_width.target - IDLE_WIDTH_DIP * IDLE_PRESS_SCALE).abs() < 0.01
+        );
+        assert!((model.springs.alpha.target - 1.0).abs() < 0.001);
+        model.set_idle_hover(false);
+        model.set_idle_pressed(false);
+        model.update(200, 0.016, 380.0, false);
+        assert!((model.springs.main_width.target - IDLE_WIDTH_DIP).abs() < 0.01);
+        assert!(model.springs.press_mix.target < 0.01);
+    }
+
+    #[test]
+    fn gaze_offset_is_zero_at_center_and_boundary_and_soft_inside() {
+        assert_eq!(gaze_offset_dip(0.0, 0.0), (0.0, 0.0));
+        assert_eq!(gaze_offset_dip(GAZE_RADIUS_DIP, 0.0), (0.0, 0.0));
+        assert_eq!(gaze_offset_dip(0.0, -GAZE_RADIUS_DIP), (0.0, 0.0));
+        let (x, y) = gaze_offset_dip(GAZE_RADIUS_DIP * 0.5, 0.0);
+        assert!((x - GAZE_MAX_OFFSET_DIP).abs() < 0.001);
+        assert!(y.abs() < 0.001);
+        let (_, vertical) = gaze_offset_dip(0.0, GAZE_RADIUS_DIP * 0.5);
+        assert!((vertical - GAZE_MAX_OFFSET_DIP * GAZE_VERTICAL_FACTOR).abs() < 0.001);
+        let (near_edge, _) = gaze_offset_dip(GAZE_RADIUS_DIP * 0.99, 0.0);
+        assert!(near_edge.abs() < 0.2, "smoothly fades out at radius edge");
+        let (left, _) = gaze_offset_dip(-GAZE_RADIUS_DIP * 0.5, 0.0);
+        assert!((left + GAZE_MAX_OFFSET_DIP).abs() < 0.001);
+    }
+
+    #[test]
+    fn gaze_follow_tracks_cursor_still_timeout_and_returns_smoothly() {
+        let mut gaze = GazeFollow::default();
+        gaze.update_cursor(1000, Some((96, 0)), Some((0, 0)), 1.0);
+        assert!((gaze.x.target - GAZE_MAX_OFFSET_DIP).abs() < 0.001);
+        assert_eq!(gaze.y.target, 0.0);
+        for _ in 0..40 {
+            gaze.step(1.0 / 60.0);
+        }
+        assert!(gaze.x.value > 1.0, "eyes ease toward the cursor");
+        // Stationary cursor longer than the timeout returns the target to 0.
+        gaze.update_cursor(
+            1000 + GAZE_STILL_TIMEOUT_MS + 1,
+            Some((96, 0)),
+            Some((0, 0)),
+            1.0,
+        );
+        assert_eq!(gaze.x.target, 0.0);
+        let before = gaze.x.value;
+        for _ in 0..6 {
+            gaze.step(1.0 / 60.0);
+        }
+        assert!(gaze.x.value < before, "returns smoothly, not snapping");
+        // Leaving the sensing radius also returns to center.
+        gaze.update_cursor(3000, Some((GAZE_RADIUS_DIP as i32 + 40, 0)), Some((0, 0)), 1.0);
+        assert_eq!(gaze.x.target, 0.0);
+        gaze.reset();
+        assert_eq!(gaze.x.value, 0.0);
+    }
+
+    #[test]
+    fn expanded_dual_is_slimmer_with_tighter_vertical_padding() {
+        let progress = IslandEvent::new(EventKind::Progress, "Download", "62%").with_progress(0.62);
+        let dual = layout_for(Some(&progress), true, 380.0);
+        assert_eq!(dual.height, 84.0);
+        assert_eq!(dual.pad_y, 8.0);
+        assert_eq!(dual.radius, 24.0);
+        assert_eq!(dual.gap, SPLIT_GAP_DIP);
     }
 
     #[test]
@@ -1235,18 +1513,27 @@ mod tests {
     }
 
     #[test]
-    fn progress_clamps_and_actions_include_collapse() {
+    fn progress_clamps_and_actions_are_contextual_without_permanent_collapse() {
         let event = IslandEvent::new(EventKind::Progress, "Download", "50%")
             .with_progress(2.0)
             .with_open_path("C:\\Downloads");
         assert_eq!(event.progress, Some(1.0));
         let actions = event_actions(&event, true);
         assert!(actions.iter().any(|a| a.action == IslandAction::OpenFolder));
-        assert_eq!(actions.last().unwrap().action, IslandAction::Collapse);
+        assert!(actions
+            .iter()
+            .all(|a| a.action != IslandAction::Collapse));
         let media = event_actions(&IslandEvent::new(EventKind::Media, "Song", "Artist"), true);
+        assert_eq!(media.len(), 2);
         assert_eq!(media[0].label, "暂停");
+        assert_eq!(media[1].label, "下一首");
         let media = event_actions(&IslandEvent::new(EventKind::Media, "Song", "Artist"), false);
         assert_eq!(media[0].label, "播放");
+        let clipboard = event_actions(&IslandEvent::new(EventKind::Clipboard, "Copied", "hi"), false);
+        assert_eq!(clipboard.len(), 1);
+        assert_eq!(clipboard[0].action, IslandAction::Copy);
+        let alert = event_actions(&IslandEvent::new(EventKind::Alert, "Alert", "disk"), false);
+        assert!(alert.is_empty());
     }
 
     #[test]
