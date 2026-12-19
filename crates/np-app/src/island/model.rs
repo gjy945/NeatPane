@@ -65,10 +65,10 @@ pub const RESIDENT_HEIGHT_DIP: f32 = 28.0;
 pub const RESIDENT_RADIUS_DIP: f32 = 14.0;
 // Content-fit resident widths: no hollow gradient band between the eye slot
 // and the right indicator. Even DIP values keep DPI-scaled centering exact.
-pub const RESIDENT_MEDIA_WIDTH_DIP: f32 = 64.0;
-pub const RESIDENT_TASK_WIDTH_DIP: f32 = 68.0;
-pub const RESIDENT_ALERT_WIDTH_DIP: f32 = 56.0;
-pub const RESIDENT_DEFAULT_WIDTH_DIP: f32 = 56.0;
+pub const RESIDENT_MEDIA_WIDTH_DIP: f32 = 72.0;
+pub const RESIDENT_TASK_WIDTH_DIP: f32 = 76.0;
+pub const RESIDENT_ALERT_WIDTH_DIP: f32 = 68.0;
+pub const RESIDENT_DEFAULT_WIDTH_DIP: f32 = 68.0;
 /// Vertical (left/right edge) Idle anchor: a slim side pill.
 pub const IDLE_VERTICAL_WIDTH_DIP: f32 = 26.0;
 pub const IDLE_VERTICAL_HEIGHT_DIP: f32 = 56.0;
@@ -819,7 +819,9 @@ pub fn layout_for(event: Option<&IslandEvent>, expanded: bool, max_width_dip: f3
         gap: 0.0,
         height: RESIDENT_HEIGHT_DIP,
         radius: RESIDENT_RADIUS_DIP,
-        pad_x: 8.0,
+        // 12 DIP keeps the eye pair clear of the 14 DIP rounded cap and
+        // mirrors the 12 DIP right margin around the indicator.
+        pad_x: 12.0,
         pad_y: 4.0,
         alpha: 0.90,
         content_alpha: 0.9,
@@ -2154,7 +2156,7 @@ mod tests {
                 layout.main_width <= RESIDENT_TASK_WIDTH_DIP,
                 "resident width stays content-fit"
             );
-            assert_eq!(layout.pad_x, 8.0);
+            assert_eq!(layout.pad_x, 12.0);
             // Left eye slot + center gap + right indicator must fit inside the
             // width with no wide empty gradient band.
             assert!(
@@ -2162,10 +2164,10 @@ mod tests {
                 "content span too hollow for {kind:?}"
             );
         }
-        assert_eq!(RESIDENT_MEDIA_WIDTH_DIP, 64.0);
-        assert_eq!(RESIDENT_TASK_WIDTH_DIP, 68.0);
-        assert_eq!(RESIDENT_ALERT_WIDTH_DIP, 56.0);
-        assert_eq!(RESIDENT_DEFAULT_WIDTH_DIP, 56.0);
+        assert_eq!(RESIDENT_MEDIA_WIDTH_DIP, 72.0);
+        assert_eq!(RESIDENT_TASK_WIDTH_DIP, 76.0);
+        assert_eq!(RESIDENT_ALERT_WIDTH_DIP, 68.0);
+        assert_eq!(RESIDENT_DEFAULT_WIDTH_DIP, 68.0);
     }
 
     #[test]

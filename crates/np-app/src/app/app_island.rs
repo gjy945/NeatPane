@@ -2388,7 +2388,7 @@ impl DesktopApp {
         let resident = self.island.model.phase() == IslandPhase::Resident;
         let eyes_centered =
             resident && !resident_has_indicator(self.island.model.expression.current, event);
-        let capsule_cx = if eyes_centered {
+        let capsule_cx = if eyes_centered || vertical_shell {
             (main.left + main.right) as f32 * 0.5
         } else {
             main.left as f32 + pad_x + cape_icon * 0.5
@@ -2486,9 +2486,10 @@ impl DesktopApp {
         }
         let vertical = rect_height(&main) as f32 > rect_width(&main) as f32 * 1.3;
         // Content-fit indicator slot: 26 DIP for 7-bar spectrum, 28 DIP for
-        // the progress liquid, 20 DIP for glyphs. Right margin 8 DIP mirrors
-        // the 8 DIP left eye-slot padding so the resident capsule stays
-        // balanced with no hollow middle band.
+        // the progress liquid, 20 DIP for glyphs. Right margin 12 DIP mirrors
+        // the 12 DIP left eye-slot padding; the middle gap stays visible
+        // (~13-16 DIP) instead of being collapsed, so the eye never hugs the
+        // left rounded cap.
         let indicator_w_dip = match event.kind {
             EventKind::Media => 26.0,
             EventKind::Progress => 28.0,
@@ -2506,7 +2507,7 @@ impl DesktopApp {
                 bottom: main.bottom - margin,
             }
         } else {
-            let pad_right = dip_to_px(8, dpi);
+            let pad_right = dip_to_px(12, dpi);
             let indicator_w = (indicator_w_dip * dpi.max(96) as f32 / 96.0).round() as i32;
             let pad_y = dip_to_px(5, dpi);
             RECT {
