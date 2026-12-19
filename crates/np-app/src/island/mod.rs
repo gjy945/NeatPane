@@ -149,9 +149,7 @@ pub(crate) struct IslandHost {
     pub last_light_theme_poll_ms: u64,
     pub last_secondary_poll_ms: u64,
     pub timer_interval_ms: u32,
-    /// Whole-window click-through flag (`WS_EX_TRANSPARENT`) used in Idle.
-    pub input_transparent: bool,
-    /// Last capsule rectangles applied to the host window region.
+    /// Last visible island body rectangles applied to the host window region.
     pub input_region_main: RECT,
     pub input_region_second: RECT,
     pub spring: IslandSpringsShim,
@@ -212,7 +210,6 @@ impl Default for IslandHost {
             last_light_theme_poll_ms: 0,
             last_secondary_poll_ms: 0,
             timer_interval_ms: 0,
-            input_transparent: false,
             input_region_main: RECT::default(),
             input_region_second: RECT::default(),
             spring: IslandSpringsShim::default(),

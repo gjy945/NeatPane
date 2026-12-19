@@ -51,12 +51,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetClassNameW, GetClientRect, GetCursorPos,
     GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsWindow,
     IsWindowVisible, IsZoomed, KillTimer, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    GWLP_USERDATA, GWL_EXSTYLE, HTCLIENT, HTTRANSPARENT, HWND_NOTOPMOST, HWND_TOPMOST,
-    MA_NOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE,
-    SW_SHOW, SW_SHOWNOACTIVATE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCCREATE, WM_NCHITTEST, WM_PAINT,
-    WM_RBUTTONUP, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    GWLP_USERDATA, HTCLIENT, HTTRANSPARENT, HWND_NOTOPMOST, HWND_TOPMOST, MA_NOACTIVATE,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOW,
+    SW_SHOWNOACTIVATE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCCREATE, WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP,
+    WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows_numerics::{Matrix3x2, Vector2};
 
@@ -957,76 +956,20 @@ impl DesktopApp {
         true
     }
 
-    /// Restricts OS hit-testing to the animated capsule itself. The host
-    /// window is intentionally larger than the capsule (to hold shadow and
-    /// morphing frames without resizing the HWND); without a window region
-    /// that padding becomes a cross-process drag dead zone over the top-center
-    /// of other windows. Idle uses `WS_EX_TRANSPARENT` so the moon anchor is
-    /// visible but fully click-through.
+    /// Restricts OS hit-testing to the visible island body itself (active
+    /// capsule or Idle moon anchor). The host window is intentionally larger
+    /// than the capsule (to hold shadow and morphing frames without resizing
+    /// the HWND); without a window region that padding becomes a cross-process
+    /// drag dead zone over the top-center of other windows. The island body
+    /// itself always stays interactive so clicks and drags never fall through
+    /// to the window underneath.
     fn island_sync_input_region(&mut self) {
         let hwnd = self.island.hwnd;
         if !window_valid(hwnd) {
             return;
         }
-        let interactive = self.island.visible
-            && !self.island.fullscreen_hidden
-            && self.island.model.current.is_some();
-        if !interactive {
-            if !self.island.input_transparent {
-                // SAFETY: plain extended-style update on the live island host.
-                let style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) };
-                // WS_EX_LAYERED + WS_EX_TRANSPARENT is the reliable
-                // cross-process click-through combination; a plain
-                // HTTRANSPARENT result is only honored for same-thread
-                // underlying windows. The DComp surface still displays.
-                let pass_through = WS_EX_TRANSPARENT.0 as isize | WS_EX_LAYERED.0 as isize;
-                if (style & pass_through) != pass_through {
-                    // SAFETY: plain extended-style update on the live island host.
-                    unsafe {
-                        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | pass_through);
-                    }
-                }
-                self.island.input_transparent = true;
-                self.island.input_region_main = RECT::default();
-                self.island.input_region_second = RECT::default();
-                // SAFETY: clearing the region lets the Idle anchor paint
-                // without clipping while WS_EX_TRANSPARENT passes input.
-                unsafe {
-                    let _ = SetWindowRgn(hwnd, None, true);
-                    let _ = SetWindowPos(
-                        hwnd,
-                        None,
-                        0,
-                        0,
-                        0,
-                        0,
-                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
-                    );
-                }
-            }
+        if !self.island.visible || self.island.fullscreen_hidden {
             return;
-        }
-        if self.island.input_transparent {
-            // SAFETY: plain extended-style update on the live island host.
-            let style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) };
-            // SAFETY: plain extended-style update on the live island host.
-            unsafe {
-                SetWindowLongPtrW(
-                    hwnd,
-                    GWL_EXSTYLE,
-                    style & !(WS_EX_TRANSPARENT.0 as isize | WS_EX_LAYERED.0 as isize),
-                );
-                let _ = SetWindowPos(
-                    hwnd,
-                    None,
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
-                );
-            }
-            self.island.input_transparent = false;
         }
         let (main, second) = self.island_content_rects();
         if rects_equal(&main, &self.island.input_region_main)
@@ -1098,10 +1041,7 @@ impl DesktopApp {
     }
 
     fn island_hit_test_client(&self, point: POINT) -> bool {
-        if !self.island.visible
-            || self.island.fullscreen_hidden
-            || self.island.model.current.is_none()
-        {
+        if !self.island.visible || self.island.fullscreen_hidden {
             return false;
         }
         let (main, second) = self.island_content_rects();
@@ -1150,8 +1090,7 @@ impl DesktopApp {
         if self.island.backdrop.is_available() {
             if self.island.settings.low_power || self.island.model.current.is_none() {
                 // Low-power fallback or Idle: keep the blur helper hidden so
-                // its own topmost window cannot form a tiny drag dead zone
-                // while the Idle anchor is click-through.
+                // its own topmost window cannot form a tiny drag dead zone.
                 self.island.backdrop.set_visible(false);
             } else if !self.island.fullscreen_hidden {
                 let blur = (self.island.tokens.blur_radius * scale).clamp(8.0, 48.0);
@@ -2199,8 +2138,8 @@ impl DesktopApp {
     ) -> LRESULT {
         match message {
             WM_NCHITTEST => {
-                // Only the animated capsule area is interactive; all padding
-                // and the idle anchor are transparent to clicks.
+                // Only the visible island body is interactive; host padding
+                // outside it passes through via the window region.
                 let mut point = screen_point_from_lparam(lparam);
                 // SAFETY: `point` is writable and hwnd is live.
                 let _ = unsafe { ScreenToClient(hwnd, &mut point) };
@@ -2761,13 +2700,13 @@ mod tests {
     fn hit_test_is_local_and_click_through_outside() {
         let mut springs = IslandSprings::default();
         let (main, second) = client_island_rects(400, 300, 96, &springs, 6.0);
-        // Idle: nothing interactive.
-        assert!(!point_hits_island(
-            POINT { x: 200, y: 20 },
-            main,
-            second,
-            false
-        ));
+        // Idle: the visible moon anchor itself is interactive.
+        let idle_anchor = POINT {
+            x: (main.left + main.right) / 2,
+            y: (main.top + main.bottom) / 2,
+        };
+        assert!(point_hits_island(idle_anchor, main, second, true));
+        assert!(!point_hits_island(POINT { x: 4, y: 4 }, main, second, true));
         let layout = layout_for(
             Some(&IslandEvent::new(EventKind::Media, "Song", "Artist")),
             false,
