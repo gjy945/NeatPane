@@ -521,9 +521,9 @@
   "app.interact.search_box": "検索ボックス",
   "app.interact.shown": "表示",
   "app.interact.hidden": "非表示",
-
   "app.interact.show_widget_title": "コンポーネントのタイトルを表示",
-  "app.interact.hide_widget_title": "コンポーネントのタイトルを非表示",  "app.interact.hide_date_header": "日付グループを非表示",
+  "app.interact.hide_widget_title": "コンポーネントのタイトルを非表示",
+  "app.interact.hide_date_header": "日付グループを非表示",
   "app.interact.show_date_header": "日付グループを表示",
   "app.interact.show_file_categories": "カテゴリバーを表示",
   "app.interact.hide_file_categories": "カテゴリバーを非表示にする",
@@ -859,5 +859,6 @@
   "app.interact.wallpaper_toggle": "壁紙スイッチ",
   "app.interact.wallpaper_running": "実行中",
   "app.interact.wallpaper_stopped": "停止",
-  "app.interact.wallpaper_next": "次の壁紙"
+  "app.interact.wallpaper_next": "次の壁紙",
+  "app.interact.island_reset_position": "アイランドを上部中央に戻す"
 }

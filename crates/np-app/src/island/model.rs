@@ -31,13 +31,13 @@ pub const EXPANDED_SINGLE_WIDTH_DIP: f32 = 376.0;
 pub const EXPANDED_SINGLE_HEIGHT_DIP: f32 = 60.0;
 pub const EXPANDED_DUAL_WIDTH_DIP: f32 = 380.0;
 pub const EXPANDED_DUAL_HEIGHT_DIP: f32 = 84.0;
-pub const EXPANDED_DUAL_SECOND_WIDTH_DIP: f32 = 124.0;
+pub const EXPANDED_DUAL_SECOND_WIDTH_DIP: f32 = 76.0;
 /// Kept for callers/tests that refer to the maximum expanded footprint.
 pub const EXPANDED_WIDTH_DIP: f32 = EXPANDED_DUAL_WIDTH_DIP;
 pub const EXPANDED_HEIGHT_DIP: f32 = EXPANDED_DUAL_HEIGHT_DIP;
 pub const SPLIT_HEIGHT_DIP: f32 = 48.0;
 pub const COMPACT_HEIGHT_DIP: f32 = 40.0;
-pub const SPLIT_GAP_DIP: f32 = 10.0;
+pub const SPLIT_GAP_DIP: f32 = 8.0;
 /// Idle-only pointer micro-interaction. Hover gently inflates the resting
 /// capsule; pressing compresses it for an elastic release rebound. Hover never
 /// opens the large dual-cabin card.
@@ -63,10 +63,13 @@ pub const MAX_QUEUE_LEN: usize = 8;
 /// captions or tabs underneath.
 pub const RESIDENT_HEIGHT_DIP: f32 = 28.0;
 pub const RESIDENT_RADIUS_DIP: f32 = 14.0;
-pub const RESIDENT_MEDIA_WIDTH_DIP: f32 = 116.0;
-pub const RESIDENT_TASK_WIDTH_DIP: f32 = 108.0;
-pub const RESIDENT_ALERT_WIDTH_DIP: f32 = 92.0;
-pub const RESIDENT_DEFAULT_WIDTH_DIP: f32 = 96.0;
+pub const RESIDENT_MEDIA_WIDTH_DIP: f32 = 104.0;
+pub const RESIDENT_TASK_WIDTH_DIP: f32 = 96.0;
+pub const RESIDENT_ALERT_WIDTH_DIP: f32 = 80.0;
+pub const RESIDENT_DEFAULT_WIDTH_DIP: f32 = 80.0;
+/// Vertical (left/right edge) Idle anchor: a slim side pill.
+pub const IDLE_VERTICAL_WIDTH_DIP: f32 = 26.0;
+pub const IDLE_VERTICAL_HEIGHT_DIP: f32 = 56.0;
 
 /// Resident TTL (阶段 3 宽容期) before a session is finally recycled.
 /// Media keeps refreshing while playback continues; once paused/stopped it
@@ -727,6 +730,23 @@ fn estimate_text_width_dip(text: &str, size_dip: f32) -> f32 {
 /// Computes the target layout for a phase in DIP, clamped to the configured
 /// max width (which the host already clamped to monitor work area minus safe
 /// margins).
+/// Whether the resident slim anchor shows a compact right-side indicator
+/// (waveform / progress bar / glyph). Emotional-only overlays keep the eye
+/// pair centered instead of leaving one side empty.
+pub fn resident_has_indicator(expression: EyeExpression, event: &IslandEvent) -> bool {
+    matches!(
+        event.kind,
+        EventKind::Media | EventKind::Progress | EventKind::TaskComplete | EventKind::Hotkey
+    ) || matches!(
+        expression,
+        EyeExpression::Focus
+            | EyeExpression::Loading
+            | EyeExpression::Listening
+            | EyeExpression::Warning
+            | EyeExpression::Done
+    )
+}
+
 pub fn layout_for(event: Option<&IslandEvent>, expanded: bool, max_width_dip: f32) -> IslandLayout {
     let max_width = max_width_dip.max(160.0);
     let idle = IslandLayout {
@@ -814,6 +834,50 @@ pub struct SuspendedBase {
     pub remaining_stage1_ms: u64,
 }
 
+/// Edge-docked layout: same shell tokens as [`layout_for`], but the Idle and
+/// Resident anchors become a compact vertical capsule hugging the screen edge.
+/// Expanded cards keep the normal horizontal shell (they slide inward).
+pub fn layout_for_docked(
+    event: Option<&IslandEvent>,
+    expanded: bool,
+    max_width_dip: f32,
+    vertical: bool,
+) -> IslandLayout {
+    let layout = layout_for(event, expanded, max_width_dip);
+    if !vertical || expanded {
+        return layout;
+    }
+    if event.is_some() {
+        // Resident vertical pill: narrower and taller than the horizontal
+        // 96-116 x 28 anchor so it reads as a side tab, not a wide bar.
+        let height = (layout.height * 2.6).clamp(52.0, 96.0);
+        return IslandLayout {
+            main_width: (layout.main_width * 0.62).clamp(48.0, 72.0),
+            second_width: 0.0,
+            gap: 0.0,
+            height,
+            radius: layout.main_width.min(26.0),
+            pad_x: 6.0,
+            pad_y: 8.0,
+            alpha: layout.alpha,
+            content_alpha: layout.content_alpha,
+            glow: layout.glow,
+        };
+    }
+    IslandLayout {
+        main_width: IDLE_VERTICAL_WIDTH_DIP,
+        second_width: 0.0,
+        gap: 0.0,
+        height: IDLE_VERTICAL_HEIGHT_DIP,
+        radius: IDLE_VERTICAL_WIDTH_DIP * 0.5,
+        pad_x: 0.0,
+        pad_y: 0.0,
+        alpha: layout.alpha,
+        content_alpha: 0.0,
+        glow: layout.glow,
+    }
+}
+
 /// Runtime state machine + queue + springs.
 pub struct IslandModel {
     pub current: Option<IslandEvent>,
@@ -847,6 +911,12 @@ pub struct IslandModel {
     pub dodge_hold_until_ms: u64,
     pub dodge_cooldown_until_ms: u64,
     pub dodge_direction: f32,
+    /// Docked on a left/right edge: Idle/Resident anchors are vertical.
+    pub dock_vertical: bool,
+    /// True while the user drags the capsule along the edge; Stage 1 timer is
+    /// frozen and restored on release.
+    pub dragging: bool,
+    pub drag_paused_stage1_remaining_ms: Option<u64>,
     pub revision: u64,
     pub last_update_ms: u64,
 }
@@ -878,6 +948,9 @@ impl Default for IslandModel {
             dodge_hold_until_ms: 0,
             dodge_cooldown_until_ms: 0,
             dodge_direction: 1.0,
+            dock_vertical: false,
+            dragging: false,
+            drag_paused_stage1_remaining_ms: None,
             revision: 0,
             last_update_ms: 0,
         }
@@ -1356,6 +1429,7 @@ impl IslandModel {
         }
         if self.expanded
             && self.stage1_until_ms > 0
+            && !self.dragging
             && now_ms >= self.stage1_until_ms
         {
             // Stage 1 -> Stage 2: collapse to the slim resident anchor. Never
@@ -1438,7 +1512,20 @@ impl IslandModel {
         } else {
             0.0
         });
-        let mut layout = layout_for(self.current.as_ref(), self.expanded, self.max_width_dip);
+        let mut layout = layout_for_docked(
+            self.current.as_ref(),
+            self.expanded,
+            self.max_width_dip,
+            self.dock_vertical,
+        );
+        if !self.expanded && !self.dock_vertical {
+            if let Some(event) = self.current.as_ref() {
+                if !resident_has_indicator(self.expression.current, event) {
+                    // Eye-centered resident: symmetric compact capsule.
+                    layout.main_width = RESIDENT_DEFAULT_WIDTH_DIP.min(layout.main_width);
+                }
+            }
+        }
         if idle_active {
             // Press takes precedence over hover so the capsule clearly
             // compresses from its hover-inflated size before springing back.
@@ -1477,6 +1564,7 @@ impl IslandModel {
     /// cannot chatter the capsule.
     pub fn request_dodge(&mut self, direction: f32, now_ms: u64) {
         if !self.expanded
+            && !self.dock_vertical
             && self.current.is_none()
             && !self.expression_dormant
             && now_ms >= self.dodge_hold_until_ms
@@ -1511,6 +1599,42 @@ impl IslandModel {
         }
     }
 
+    pub fn set_dock_vertical(&mut self, vertical: bool) {
+        if self.dock_vertical != vertical {
+            self.dock_vertical = vertical;
+            self.revision = self.revision.wrapping_add(1);
+        }
+    }
+
+    /// Starts an edge drag: freezes the Stage 1 auto-collapse countdown so the
+    /// card does not fold while the user is still holding the capsule.
+    pub fn begin_drag(&mut self, now_ms: u64) {
+        if self.dragging {
+            return;
+        }
+        self.dragging = true;
+        if self.expanded && self.stage1_until_ms > now_ms {
+            self.drag_paused_stage1_remaining_ms = Some(self.stage1_until_ms - now_ms);
+        }
+        self.idle_pressed = false;
+        self.springs.press_mix.snap(0.0);
+    }
+
+    /// Ends the edge drag and resumes the paused Stage 1 countdown from the
+    /// remaining time (never restarting it, so dragging cannot keep a card
+    /// open indefinitely).
+    pub fn end_drag(&mut self, now_ms: u64) {
+        if !self.dragging {
+            return;
+        }
+        self.dragging = false;
+        if let Some(remaining) = self.drag_paused_stage1_remaining_ms.take() {
+            if self.expanded {
+                self.stage1_until_ms = now_ms.saturating_add(remaining);
+            }
+        }
+    }
+
     fn current_layout_targets(&self) -> IslandLayout {
         let s = &self.springs;
         IslandLayout {
@@ -1535,7 +1659,12 @@ impl IslandModel {
     }
 
     pub fn current_phase_layout(&self) -> IslandLayout {
-        layout_for(self.current.as_ref(), self.expanded, self.max_width_dip)
+        layout_for_docked(
+            self.current.as_ref(),
+            self.expanded,
+            self.max_width_dip,
+            self.dock_vertical,
+        )
     }
 
     /// Clamps the allowed island width given the monitor work width in DIP.
@@ -1958,6 +2087,99 @@ mod tests {
         assert_eq!(gaze.x.target, 0.0);
         gaze.reset();
         assert_eq!(gaze.x.value, 0.0);
+    }
+
+    #[test]
+    fn edge_magnet_drag_pauses_and_resumes_stage1_countdown() {
+        let mut model = IslandModel::default();
+        let media = IslandEvent::new(EventKind::Media, "Song", "Artist").with_lifetime_ms(4000);
+        model.enqueue(media, 1000);
+        assert!(model.expanded);
+        let expiry = model.stage1_until_ms;
+        assert!(expiry > 1500);
+        model.begin_drag(1500);
+        assert!(model.dragging);
+        model.update(expiry + 600, 16.0, 380.0, false);
+        assert!(model.expanded, "Stage 1 timer must be frozen while dragging");
+        model.end_drag(expiry + 600);
+        assert!(!model.dragging);
+        assert_eq!(
+            model.stage1_until_ms,
+            expiry + 600 + (expiry - 1500),
+            "remaining Stage 1 time resumes instead of restarting"
+        );
+        model.update(model.stage1_until_ms, 16.0, 380.0, false);
+        assert!(!model.expanded, "release resumes collapse at the paused remainder");
+    }
+
+    #[test]
+    fn side_docked_layout_switches_resident_to_vertical_pill() {
+        let media = IslandEvent::new(EventKind::Media, "Song", "Artist");
+        let horizontal = layout_for_docked(Some(&media), false, 380.0, false);
+        let vertical = layout_for_docked(Some(&media), false, 380.0, true);
+        assert_eq!(vertical.second_width, 0.0);
+        assert!(vertical.main_width < horizontal.main_width);
+        assert!(vertical.main_width >= 48.0 && vertical.main_width <= 72.0);
+        assert!(vertical.height > horizontal.height);
+        assert!(vertical.height >= 52.0 && vertical.height <= 96.0);
+        assert_eq!(vertical.radius, vertical.main_width.min(26.0));
+        let idle_h = layout_for_docked(None, false, 380.0, false);
+        let idle_v = layout_for_docked(None, false, 380.0, true);
+        assert_eq!(idle_v.main_width, IDLE_VERTICAL_WIDTH_DIP);
+        assert_eq!(idle_v.height, IDLE_VERTICAL_HEIGHT_DIP);
+        assert!(idle_v.height > idle_h.height);
+        // Expanded cards always use the horizontal dual cabin shell.
+        let expanded = layout_for_docked(Some(&media), true, 380.0, true);
+        assert_eq!(expanded.second_width, EXPANDED_DUAL_SECOND_WIDTH_DIP);
+        assert_eq!(expanded.height, EXPANDED_DUAL_HEIGHT_DIP);
+    }
+
+    #[test]
+    fn resident_indicator_table_keeps_emotional_states_eye_centered() {
+        let clipboard = IslandEvent::new(EventKind::Clipboard, "Copied", "text");
+        let media = IslandEvent::new(EventKind::Media, "Song", "Artist");
+        let progress = IslandEvent::new(EventKind::Progress, "Job", "50%").with_progress(0.5);
+        for expression in [
+            EyeExpression::Focus,
+            EyeExpression::Loading,
+            EyeExpression::Listening,
+            EyeExpression::Warning,
+            EyeExpression::Done,
+        ] {
+            assert!(resident_has_indicator(expression, &clipboard), "{expression:?}");
+        }
+        for expression in [
+            EyeExpression::Happy,
+            EyeExpression::Surprised,
+            EyeExpression::Sleep,
+            EyeExpression::Peek,
+            EyeExpression::Dizzy,
+            EyeExpression::Pocket,
+        ] {
+            assert!(
+                !resident_has_indicator(expression, &clipboard),
+                "{expression:?} must stay eye-centered"
+            );
+        }
+        assert!(resident_has_indicator(EyeExpression::Happy, &media));
+        assert!(resident_has_indicator(EyeExpression::Focus, &progress));
+        assert!(!resident_has_indicator(
+            EyeExpression::Idle,
+            &IslandEvent::new(EventKind::Alert, "Alert", "detail")
+        ));
+    }
+
+    #[test]
+    fn expanded_dual_right_cabin_is_about_sixty_percent_of_original() {
+        let progress = IslandEvent::new(EventKind::Progress, "Download", "62%").with_progress(0.62);
+        let dual = layout_for(Some(&progress), true, 380.0);
+        // Legacy second cabin was 124 DIP; new right cabin is 76 DIP (61%).
+        let ratio = dual.second_width / 124.0;
+        assert!((0.55..=0.65).contains(&ratio), "ratio={ratio}");
+        assert_eq!(dual.second_width, 76.0);
+        assert_eq!(dual.gap, 8.0);
+        assert_eq!(dual.main_width, 296.0);
+        assert!(dual.gap >= 6.0 && dual.gap <= 10.0);
     }
 
     #[test]

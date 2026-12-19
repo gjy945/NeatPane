@@ -1,0 +1,249 @@
+//! Edge docking for the Dynamic Island: the capsule may only rest on one of
+//! the four monitor edges and slides along it. Pure geometry so snapping,
+//! normalized offsets and multi-monitor/DPI clamping stay unit-testable.
+//!
+//! The island host window is a fixed-size transparent box; it is moved so the
+//! visible capsule lands on the requested edge. Inside the box the capsule is
+//! placed flush to that edge (see `client_island_rects_docked` in
+//! `app/app_island.rs`).
+
+use windows::Win32::Foundation::{POINT, RECT};
+
+use super::geometry::{rect_height, rect_width, MonitorRect};
+
+/// The four allowed resting edges. The center of the screen is never valid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DockEdge {
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
+
+impl DockEdge {
+    pub const ALL: [DockEdge; 4] = [
+        DockEdge::Top,
+        DockEdge::Bottom,
+        DockEdge::Left,
+        DockEdge::Right,
+    ];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Top => "top",
+            Self::Bottom => "bottom",
+            Self::Left => "left",
+            Self::Right => "right",
+        }
+    }
+
+    pub fn from_str(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "top" => Some(Self::Top),
+            "bottom" => Some(Self::Bottom),
+            "left" => Some(Self::Left),
+            "right" => Some(Self::Right),
+            _ => None,
+        }
+    }
+
+    pub const fn is_vertical(self) -> bool {
+        matches!(self, Self::Left | Self::Right)
+    }
+}
+
+/// Normalized offset along the edge: 0 = start (left/top), 1 = end
+/// (right/bottom), 0.5 = centered.
+pub fn clamp_offset(offset: f32) -> f32 {
+    if offset.is_finite() {
+        offset.clamp(0.0, 1.0)
+    } else {
+        0.5
+    }
+}
+
+/// Nearest monitor edge to `point`, measured to the work area. Used on drop:
+/// the capsule always snaps to one edge, never stays free-floating.
+pub fn snap_edge(monitor: &MonitorRect, point: POINT) -> DockEdge {
+    let work = &monitor.work;
+    let distances = [
+        (DockEdge::Top, (point.y - work.top).abs() as i64),
+        (DockEdge::Bottom, (work.bottom - point.y).abs() as i64),
+        (DockEdge::Left, (point.x - work.left).abs() as i64),
+        (DockEdge::Right, (work.right - point.x).abs() as i64),
+    ];
+    distances
+        .into_iter()
+        .min_by_key(|(_, distance)| *distance)
+        .map(|(edge, _)| edge)
+        .unwrap_or(DockEdge::Top)
+}
+
+/// Normalized offset of `point` along `edge`, clamped so the capsule body
+/// (`half_span_px` from each side) always stays inside the work area.
+pub fn edge_offset(monitor: &MonitorRect, edge: DockEdge, point: POINT, half_span_px: i32) -> f32 {
+    let work = &monitor.work;
+    let half = half_span_px.max(0);
+    match edge {
+        DockEdge::Top | DockEdge::Bottom => {
+            let span = (rect_width(work) - half * 2).max(1) as f32;
+            clamp_offset((point.x - work.left - half) as f32 / span)
+        }
+        DockEdge::Left | DockEdge::Right => {
+            let span = (rect_height(work) - half * 2).max(1) as f32;
+            clamp_offset((point.y - work.top - half) as f32 / span)
+        }
+    }
+}
+
+/// Host-window rect for an edge placement. `host_w`/`host_h` are physical
+/// pixels; `offset` is normalized along the edge. The host is clamped inside
+/// the monitor work area for every DPI and monitor layout.
+pub fn docked_window_rect(
+    monitor: &MonitorRect,
+    host_w: i32,
+    host_h: i32,
+    edge: DockEdge,
+    offset: f32,
+    gap_px: i32,
+) -> RECT {
+    let work = &monitor.work;
+    let host_w = host_w.max(1).min(rect_width(work).max(1));
+    let host_h = host_h.max(1).min(rect_height(work).max(1));
+    let offset = clamp_offset(offset);
+    let gap = gap_px.max(0);
+    let work_w = rect_width(work);
+    let work_h = rect_height(work);
+    match edge {
+        DockEdge::Top | DockEdge::Bottom => {
+            let span = (work_w - host_w).max(0) as f32;
+            let left = work.left + (offset * span).round() as i32;
+            let top = match edge {
+                DockEdge::Top => work.top + gap,
+                _ => work.bottom - gap - host_h,
+            };
+            RECT {
+                left,
+                top,
+                right: left + host_w,
+                bottom: top + host_h,
+            }
+        }
+        DockEdge::Left | DockEdge::Right => {
+            let span = (work_h - host_h).max(0) as f32;
+            let top = work.top + (offset * span).round() as i32;
+            let left = match edge {
+                DockEdge::Left => work.left + gap,
+                _ => work.right - gap - host_w,
+            };
+            RECT {
+                left,
+                top,
+                right: left + host_w,
+                bottom: top + host_h,
+            }
+        }
+    }
+}
+
+/// Stable identity of the monitor work area for placement persistence.
+pub fn monitor_key(monitor: &MonitorRect) -> String {
+    format!(
+        "{},{},{},{}",
+        monitor.work.left, monitor.work.top, monitor.work.right, monitor.work.bottom
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn monitor(left: i32, top: i32, right: i32, bottom: i32, dpi: u32) -> MonitorRect {
+        MonitorRect {
+            monitor: RECT {
+                left,
+                top,
+                right,
+                bottom,
+            },
+            work: RECT {
+                left,
+                top,
+                right,
+                bottom,
+            },
+            dpi,
+        }
+    }
+
+    #[test]
+    fn edge_roundtrips_through_settings_strings() {
+        for edge in DockEdge::ALL {
+            assert_eq!(DockEdge::from_str(edge.as_str()), Some(edge));
+        }
+        assert_eq!(DockEdge::from_str(" LEFT "), Some(DockEdge::Left));
+        assert_eq!(DockEdge::from_str("center"), None);
+        assert!(DockEdge::Left.is_vertical());
+        assert!(!DockEdge::Top.is_vertical());
+    }
+
+    #[test]
+    fn drop_snaps_to_nearest_edge_only() {
+        let mon = monitor(0, 0, 1920, 1080, 96);
+        assert_eq!(snap_edge(&mon, POINT { x: 960, y: 12 }), DockEdge::Top);
+        assert_eq!(snap_edge(&mon, POINT { x: 960, y: 1070 }), DockEdge::Bottom);
+        assert_eq!(snap_edge(&mon, POINT { x: 8, y: 540 }), DockEdge::Left);
+        assert_eq!(snap_edge(&mon, POINT { x: 1912, y: 540 }), DockEdge::Right);
+        // Even a drop in the middle resolves to the nearest edge.
+        assert_eq!(snap_edge(&mon, POINT { x: 960, y: 500 }), DockEdge::Top);
+    }
+
+    #[test]
+    fn offset_is_normalized_and_clamped() {
+        let mon = monitor(0, 0, 1000, 800, 96);
+        assert!((edge_offset(&mon, DockEdge::Top, POINT { x: 0, y: 0 }, 100) - 0.0).abs() < 0.001);
+        assert!((edge_offset(&mon, DockEdge::Top, POINT { x: 1000, y: 0 }, 100) - 1.0).abs() < 0.001);
+        assert!((edge_offset(&mon, DockEdge::Top, POINT { x: 500, y: 0 }, 100) - 0.5).abs() < 0.001);
+        assert!((edge_offset(&mon, DockEdge::Left, POINT { x: 0, y: 400 }, 50) - 0.5).abs() < 0.001);
+        assert_eq!(edge_offset(&mon, DockEdge::Right, POINT { x: 0, y: 0 }, 100), 0.0);
+    }
+
+    #[test]
+    fn docked_window_rect_stays_inside_work_area_for_every_edge_and_dpi() {
+        let monitors = [
+            monitor(0, 0, 1920, 1080, 96),
+            monitor(-2560, -200, -640, 1240, 144),
+            monitor(0, 0, 1280, 800, 120),
+        ];
+        for mon in monitors {
+            for edge in DockEdge::ALL {
+                for offset in [0.0, 0.37, 0.5, 1.0] {
+                    let rect = docked_window_rect(&mon, 600, 200, edge, offset, 3);
+                    assert!(rect.left >= mon.work.left);
+                    assert!(rect.top >= mon.work.top);
+                    assert!(rect.right <= mon.work.right);
+                    assert!(rect.bottom <= mon.work.bottom);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn bottom_and_right_edges_flush_against_work_area() {
+        let mon = monitor(0, 0, 1000, 800, 96);
+        let bottom = docked_window_rect(&mon, 400, 160, DockEdge::Bottom, 0.5, 3);
+        assert_eq!(bottom.bottom, 797);
+        assert_eq!(bottom.left + bottom.right, 1000);
+        let right = docked_window_rect(&mon, 400, 160, DockEdge::Right, 0.5, 3);
+        assert_eq!(right.right, 997);
+        assert_eq!(right.top + right.bottom, 800);
+    }
+
+    #[test]
+    fn monitor_key_distinguishes_work_areas() {
+        let a = monitor(0, 0, 1920, 1080, 96);
+        let b = monitor(-1920, 0, 0, 1080, 96);
+        assert_ne!(monitor_key(&a), monitor_key(&b));
+        assert_eq!(monitor_key(&a), "0,0,1920,1080");
+    }
+}

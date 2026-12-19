@@ -859,5 +859,6 @@
   "app.interact.wallpaper_toggle": "Wallpaper Switch",
   "app.interact.wallpaper_running": "Running",
   "app.interact.wallpaper_stopped": "Stopped",
-  "app.interact.wallpaper_next": "Next Wallpaper"
+  "app.interact.wallpaper_next": "Next Wallpaper",
+  "app.interact.island_reset_position": "Reset island to top center"
 }

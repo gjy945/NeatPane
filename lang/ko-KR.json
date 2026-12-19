@@ -521,9 +521,9 @@
   "app.interact.search_box": "검색창",
   "app.interact.shown": "표시됨",
   "app.interact.hidden": "숨겨진",
-
   "app.interact.show_widget_title": "이블릿 제목 표시",
-  "app.interact.hide_widget_title": "이블릿 제목 숨기기",  "app.interact.hide_date_header": "날짜 그룹 끄기",
+  "app.interact.hide_widget_title": "이블릿 제목 숨기기",
+  "app.interact.hide_date_header": "날짜 그룹 끄기",
   "app.interact.show_date_header": "날짜 그룹 켜기",
   "app.interact.show_file_categories": "카테고리 표시줄 표시",
   "app.interact.hide_file_categories": "카테고리 표시줄 숨기기",
@@ -859,5 +859,6 @@
   "app.interact.wallpaper_toggle": "배경화면 켜기/끄기",
   "app.interact.wallpaper_running": "실행 중",
   "app.interact.wallpaper_stopped": "중지됨",
-  "app.interact.wallpaper_next": "다음 배경화면"
+  "app.interact.wallpaper_next": "다음 배경화면",
+  "app.interact.island_reset_position": "아일랜드를 상단 중앙으로 되돌리기"
 }

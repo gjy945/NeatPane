@@ -102,6 +102,49 @@ fn monitor_rect_from_handle(monitor: HMONITOR) -> Option<MonitorRect> {
     })
 }
 
+/// Monitor under a screen point (used while dragging the island between
+/// monitors). Falls back to the nearest monitor.
+pub fn query_monitor_at_point(point: POINT) -> Option<MonitorRect> {
+    // SAFETY: nearest-monitor lookup for a plain screen point.
+    let monitor = unsafe { MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST) };
+    monitor_rect_from_handle(monitor)
+}
+
+/// Finds a monitor whose work-area key matches `key` (see
+/// `island::dock::monitor_key`). Used to keep the persisted edge placement
+/// when the monitor policy changes the active monitor.
+pub fn query_monitor_by_key(key: &str) -> Option<MonitorRect> {
+    use windows::Win32::Foundation::{LPARAM, RECT};
+    use windows::Win32::Graphics::Gdi::{
+        EnumDisplayMonitors, HDC, HMONITOR,
+    };
+    struct Search<'a> {
+        key: &'a str,
+        found: Option<MonitorRect>,
+    }
+    unsafe extern "system" fn callback(
+        monitor: HMONITOR,
+        _hdc: HDC,
+        _clip: *mut RECT,
+        lparam: LPARAM,
+    ) -> windows::core::BOOL {
+        // SAFETY: lparam carries the live Search pointer for this call.
+        let search = unsafe { &mut *(lparam.0 as *mut Search<'_>) };
+        if let Some(rect) = monitor_rect_from_handle(monitor) {
+            if crate::island::dock::monitor_key(&rect) == search.key {
+                search.found = Some(rect);
+            }
+        }
+        windows::core::BOOL(1)
+    }
+    let mut search = Search { key, found: None };
+    // SAFETY: callback and lparam live for the duration of the enumeration.
+    let _ = unsafe {
+        EnumDisplayMonitors(None, None, Some(callback), LPARAM(&mut search as *mut _ as isize))
+    };
+    search.found
+}
+
 /// Resolves the target monitor for the configured policy. Falls back to the
 /// primary monitor when the active window / cursor cannot be resolved.
 pub fn query_target_monitor(policy: &str, owner_window: HWND) -> Option<MonitorRect> {

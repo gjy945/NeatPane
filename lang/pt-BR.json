@@ -521,9 +521,9 @@
   "app.interact.search_box": "Caixa de pesquisa",
   "app.interact.shown": "Mostrado",
   "app.interact.hidden": "Oculto",
-
   "app.interact.show_widget_title": "Mostrar título do componente",
-  "app.interact.hide_widget_title": "Ocultar título do componente",  "app.interact.hide_date_header": "Desativar grupos de datas",
+  "app.interact.hide_widget_title": "Ocultar título do componente",
+  "app.interact.hide_date_header": "Desativar grupos de datas",
   "app.interact.show_date_header": "Ativar grupos de datas",
   "app.interact.show_file_categories": "Mostrar barra de categorias",
   "app.interact.hide_file_categories": "Ocultar barra de categoria",
@@ -859,5 +859,6 @@
   "app.interact.wallpaper_toggle": "Alternar papel de parede",
   "app.interact.wallpaper_running": "Ativo",
   "app.interact.wallpaper_stopped": "Parado",
-  "app.interact.wallpaper_next": "Próximo papel de parede"
+  "app.interact.wallpaper_next": "Próximo papel de parede",
+  "app.interact.island_reset_position": "Recentralizar a ilha no topo"
 }

@@ -452,3 +452,140 @@ collapse():                                       # 自动超时或手动收口�
 - `cargo test -p np-app --lib`：**515 项通过，0 失败**（新增三段式生命周期、驻留/重唤、P0 插队回原底盘、媒体续期、彩蛋开关与 Dizzy 节流/冷却、dodge 冷却与渲染钳制、13 种表情 morph 区分度等测试）。
 - 真机调试运行（125% DPI）截图确认：剪贴板触发 0.4s 展开 Happy 单舱 → 2.9s 自动收口为 28 DIP 驻留胶囊（呼吸眼 + 小图标）→ 4.6s TTL 结束回到 Idle；阶段 2 驻留态以 `WM_LBUTTONDOWN/UP` 点击后重新拉出完整卡片；媒体暂停态初始展开为双舱 + 9 根细频谱（无“播放中”文字），阶段 1 超时后收口为 5 根迷你频谱驻留胶囊。
 - 设置页新增“性格彩蛋…”与“空载微闪避…”开关并写入 `NeatPane.topbar.json`（`easterEggs` / `dodgePointer`）。
+
+## 9. v5：四边磁吸拖拽、驻留态与展开态精修
+
+本节只描述增量改动；第 8 节的三段式生命周期、表情状态机与四边磁吸几何保持不变。
+
+### 9.1 四边磁吸拖拽（最小改动方案与核心代码）
+
+**最小改动方案**
+
+1. 新增纯几何模块 `island/dock.rs`：`DockEdge { Top, Bottom, Left, Right }`、
+   `snap_edge(monitor, point)`（总是取工作区最近的一条边，不存在自由坐标）、
+   `edge_offset(...)`（0.0~1.0 归一化偏移）、`docked_window_rect(...)`（多屏/高 DPI
+   钳制在显示器工作区内）、`monitor_key(monitor)`（`L,T,R,B` 工作区键）。
+2. `IslandSettings` 增加 `dockEdge / dockOffset / dockMonitor / dockDpi`，`normalize()`
+   校验边缘枚举并钳制偏移；`island_reposition` 优先按 `dockMonitor` 找回原显示器，
+   重启/状态切换时沿用持久化的边缘与偏移，不会弹回顶边居中。
+3. 命中窗口只增加拖拽待定态：`WM_LBUTTONDOWN` 记录起点并捕获鼠标（按钮区除外）；
+   `WM_MOUSEMOVE` 位移超过 `5 DIP`（`island_drag_threshold_dip()`，位于 4~6px 规范内）
+   才进入贴边拖拽；`WM_LBUTTONUP` 区分“轻点走原点击/按钮逻辑”与“结束拖拽”。
+4. 拖拽开始时 `IslandModel::begin_drag(now)` 冻结 Stage 1 剩余时长；`end_drag(now)`
+   以剩余时长恢复 `stage1_until_ms`（不是重新计时），避免拖拽期间卡片自动收起。
+5. 吸附到 `Left / Right` 时 `model.set_dock_vertical(true)`，Idle/驻留态改用
+   `layout_for_docked(..., vertical=true)` 的紧凑竖向胶囊；宽度/高度/圆角仍走既有
+   弹簧通道平滑过渡，展开态自动回到横向双舱。眼部矢量在竖向壳体中改为上下堆叠。
+6. 托盘菜单新增「灵动岛回正到顶边居中」（命令 `40018`），调用
+   `island_reset_position()`：`edge=top, offset=0.5`，清空 `dockMonitor/dockDpi` 后保存并重排。
+7. “不做自动闪避/逃跑”：`dodgePointer` 默认改为 `false`（保留为显式可选项），
+   且竖向贴边驻留与拖拽过程中均不触发闪避。
+
+**核心磁吸代码（`crates/np-app/src/island/dock.rs`）**
+
+```rust
+pub fn snap_edge(monitor: &MonitorRect, point: POINT) -> DockEdge {
+    let w = &monitor.work;
+    let d = [
+        (DockEdge::Top, (point.y - w.top).abs()),
+        (DockEdge::Bottom, (w.bottom - point.y).abs()),
+        (DockEdge::Left, (point.x - w.left).abs()),
+        (DockEdge::Right, (w.right - point.x).abs()),
+    ];
+    d.into_iter().min_by_key(|(_, v)| *v).map(|(e, _)| e).unwrap_or(DockEdge::Top)
+}
+```
+
+```rust
+// 归一化偏移后，窗口矩形始终钳制在工作区内（多屏 / 125% / 150% DPI 安全）
+let edge = dock::snap_edge(&monitor, cursor);
+let offset = dock::edge_offset(&monitor, edge, cursor, half_span);
+self.island.settings.dock_edge = edge.as_str().to_string();
+self.island.settings.dock_offset = offset;
+self.island.settings.dock_monitor = dock::monitor_key(&monitor);
+self.island.settings.dock_dpi = monitor.dpi;
+let rect = island_window_rect_docked(&monitor, max_width, edge, offset);
+```
+
+**边界自检清单（四边磁吸）**
+
+- [x] 任意拖拽位置只落在 Top/Bottom/Left/Right 之一，无法停在屏幕中央。
+- [x] 轻点（< 5 DIP）仍触发原有点击/展开/按钮逻辑；超过阈值才进入拖拽。
+- [x] 拖拽中 Stage 1 倒计时冻结，松手后按剩余时间恢复；拖拽中跳过外部点击收起。
+- [x] 多显示器负坐标、混合 DPI 下窗口始终钳制在工作区内，不越界。
+- [x] Left/Right 吸附后为竖向紧凑形态，展开/唤回平滑回横向；上下堆叠眼睛。
+- [x] 持久化 `(monitor_id, dpi_scale, edge, offset)`，重启与状态切换不弹回。
+- [x] 托盘「一键回正到顶边居中」清除持久化并回到顶边居中。
+- [x] 默认不做自动闪避/逃跑（`dodgePointer` 默认关闭）。
+
+### 9.2 收口驻留态精修（参数表与自检）
+
+**驻留态全表情宽度 / 指示器表（水平顶/底边）**
+
+| 表情 / 场景 | 驻留宽度 (DIP) | 高度 | 右侧指示器 | 眼部位置 |
+|---|---:|---:|---|---|
+| Idle / Sleep | 80（Idle 常量） | 28 | 无 | 居中 |
+| Media（含 Happy 叠加） | 104 | 28 | 7 根等距细圆角频谱（对称边缘淡出） | 左内边距 6~10 DIP |
+| Progress / Focus / Loading | 96 | 28 | 液体进度条 / 低饱和图标 | 左内边距 6~10 DIP |
+| Hotkey / Listening | 80 | 28 | 图标 | 左内边距 6~10 DIP |
+| TaskComplete / Done | 96 | 28 | 完成图标 | 左内边距 6~10 DIP |
+| Warning | 80 | 28 | 低饱和警示图标 | 左内边距 6~10 DIP |
+| Happy / Surprised / Sleep / Peek / Dizzy / Pocket（情绪叠加） | 80 | 28 | 无（不再留单侧空白） | 居中 |
+
+Side（Left/Right）竖向驻留：宽度 = 水平宽度 × 0.62（48~72 DIP），高度 = 水平高度 × 2.6
+（52~96 DIP），圆角 `min(width, 26)`，指示器移到眼睛下方。
+
+**材质与描边克制参数**
+
+| 参数 | v4 | v5 |
+|---|---:|---:|
+| 外框渐变描边 alpha（主/高光/弱） | 0.86 / 0.92 / 0.72 | 0.62 / 0.72 / 0.50 |
+| 描边宽度 (DIP) | 0.82 + 0.22·flow | 0.78 + 0.14·flow |
+| 斜向玻璃高光 alpha | 0.072（静态） | 0.048 × (0.80 + 0.20·sin(now/4200)) 弱呼吸 |
+| 外发光 alpha | 0.085 | 0.055 |
+| 驻留频谱柱数 / 最小柱高 / 暂停幅度 | 5 根 / 2.0 DIP / 0.20 | 7 根 / 2.6 DIP / 0.30+0.05·sin |
+| 副标题不透明度 | 0.78 | 0.70 |
+
+**视觉自检清单（驻留态）**
+
+- [x] 无大空胶囊：纯情绪表情宽 80 DIP 且双眼居中，无单侧空白。
+- [x] 眼睛左内边距与右侧指示器右边距均在 6~10 DIP（pad 10 + 图标半径）。
+- [x] 媒体驻留为 7 根等距细圆角条，对称边缘淡出，暂停时仍是短线而非圆点。
+- [x] Focus/Loading/Listening/Warning/Done 复用同一紧凑骨架，仅换指示器/颜色。
+- [x] 青色外描边与高光收敛，深色弹幕/浅色页面上不刺眼。
+
+### 9.3 展开态精修（参数表、宽度规范与防遮挡自检）
+
+**样式 / 绘制参数调整表**
+
+| 参数 | v4 | v5 |
+|---|---:|---:|
+| 双舱总宽 / 高 (DIP) | 380 / 84 | 380 / 84 |
+| 右舱宽 (DIP) | 124 | 76（原宽度 61%，规范 55~65%） |
+| 双舱间距 SPLIT_GAP_DIP | 10 | 8（规范 6~10） |
+| 右舱内边距 | 14 DIP | 11 DIP（9 柱频谱约占内宽 79%） |
+| 外圆角 / 按钮圆角 | 24 / pill | 24 / pill（外大内小阶梯统一） |
+| 主标题字号（title_large） | 15 | 14 |
+| 副标题字号（detail） | 11 | 10，alpha 0.70 |
+| 左舱标题行 | title 顶内侧 -2~+21 | inner.top-1 ~ +21，与眼睛中心线齐平 |
+| 按钮填充 alpha（悬停/常态） | 0.34 / 0.26 | 0.26 / 0.18 |
+| 按钮描边 alpha（悬停/常态） | 0.68 / 0.38 | 0.50 / 0.26 |
+
+**各表情展开态骨架**
+
+| 场景 | 左舱 | 右舱（宽 76 DIP） | 总宽 |
+|---|---|---:|---:|
+| Media（含情绪叠加） | `^^` + 标题/副标题 + 2 按钮 | 9 柱全高细频谱 | 380 |
+| Progress（Focus/Loading） | `^^` + 标题/副标题 + 按钮 | 百分比 + 液体进度条 | 380 |
+| Hotkey（Listening） | `^^` + 标题/副标题 | 图标 + 快捷键徽章 | 380 |
+| Alert（Surprised）/ TaskComplete（Done） | `^^` + 标题/副标题 | 警示/完成图标 + 文案 | 380 |
+| Happy/Surprised/Sleep/Peek/Dizzy/Pocket 单舱 | 居中双眼 + 标题/副标题 + 按钮 | 无 | 单舱宽 |
+
+**全屏 / 弹幕防遮挡自检清单**
+
+- [x] 展开态只在主动唤起或悬停/`expanded_pinned` 时维持完整双舱。
+- [x] 指针移出灵动岛 ≥ 900ms 自动 `collapse()` 回到三段式 Stage 1 结束后的驻留态。
+- [x] 全屏/免打扰仍走既有 `expression_dormant` 休眠路径，不新增遮挡。
+- [x] 右舱 76 DIP 且频谱 79% 内宽，双舱间距 8 DIP，整体不溢出 max_width。
+- [x] 按钮为柔和半透明填充，命中区域不缩小（高度 24 DIP、间距 6 DIP）。
+- [x] 未改动四边磁吸几何、三段式生命周期与状态机核心。

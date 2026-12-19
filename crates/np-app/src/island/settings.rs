@@ -24,7 +24,7 @@ pub const MAX_WIDTH_MIN_DIP: i32 = 240;
 pub const MAX_WIDTH_MAX_DIP: i32 = 380;
 pub const MAX_WIDTH_DEFAULT_DIP: i32 = 380;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct IslandSettings {
     /// Island enabled (on by default for the new standalone island).
     pub enabled: bool,
@@ -51,6 +51,14 @@ pub struct IslandSettings {
     pub easter_eggs: bool,
     /// Idle-only playful micro-dodge when the cursor approaches the capsule.
     pub dodge_pointer: bool,
+    /// Docked edge: "top" | "bottom" | "left" | "right".
+    pub dock_edge: String,
+    /// Normalized offset (0..1) along the docked edge.
+    pub dock_offset: f32,
+    /// Monitor work-area key the dock placement belongs to ("" = any).
+    pub dock_monitor: String,
+    /// Effective DPI the placement was recorded at.
+    pub dock_dpi: u32,
     /// Strict maximum island width in DIP (also clamped by monitor safe area).
     pub max_width_dip: i32,
 }
@@ -69,7 +77,11 @@ impl Default for IslandSettings {
             edge_echo: true,
             mute: false,
             easter_eggs: true,
-            dodge_pointer: true,
+            dodge_pointer: false,
+            dock_edge: "top".to_string(),
+            dock_offset: 0.5,
+            dock_monitor: String::new(),
+            dock_dpi: 0,
             max_width_dip: MAX_WIDTH_DEFAULT_DIP,
         }
     }
@@ -107,6 +119,18 @@ impl IslandSettings {
             mute: read_bool("mute", defaults.mute),
             easter_eggs: read_bool("easterEggs", defaults.easter_eggs),
             dodge_pointer: read_bool("dodgePointer", defaults.dodge_pointer),
+            dock_edge: read_str("dockEdge", &defaults.dock_edge),
+            dock_offset: value
+                .get("dockOffset")
+                .and_then(serde_json::Value::as_f64)
+                .map(|v| v as f32)
+                .unwrap_or(defaults.dock_offset),
+            dock_monitor: read_str("dockMonitor", &defaults.dock_monitor),
+            dock_dpi: value
+                .get("dockDpi")
+                .and_then(serde_json::Value::as_u64)
+                .map(|v| v.min(u32::MAX as u64) as u32)
+                .unwrap_or(defaults.dock_dpi),
             max_width_dip: value
                 .get("maxWidthDip")
                 .and_then(serde_json::Value::as_i64)
@@ -129,6 +153,10 @@ impl IslandSettings {
             "mute": self.mute,
             "easterEggs": self.easter_eggs,
             "dodgePointer": self.dodge_pointer,
+            "dockEdge": self.dock_edge,
+            "dockOffset": self.dock_offset,
+            "dockMonitor": self.dock_monitor,
+            "dockDpi": self.dock_dpi,
             "maxWidthDip": self.max_width_dip,
         })
     }
@@ -152,6 +180,10 @@ impl IslandSettings {
         self.max_width_dip = self
             .max_width_dip
             .clamp(MAX_WIDTH_MIN_DIP, MAX_WIDTH_MAX_DIP);
+        if crate::island::dock::DockEdge::from_str(&self.dock_edge).is_none() {
+            self.dock_edge = "top".to_string();
+        }
+        self.dock_offset = crate::island::dock::clamp_offset(self.dock_offset);
     }
 
     pub fn load() -> Self {
@@ -217,9 +249,38 @@ mod tests {
         let json = serde_json::to_string(&settings.to_json()).unwrap();
         assert!(json.contains("\"mute\":false"));
         assert!(settings.easter_eggs);
-        assert!(settings.dodge_pointer);
+        // Four-edge magnet mode never auto-dodges by default; the idle
+        // micro-dodge stays an explicit opt-in switch.
+        assert!(!settings.dodge_pointer);
+        assert_eq!(settings.dock_edge, "top");
+        assert_eq!(settings.dock_offset, 0.5);
         assert!(json.contains("\"easterEggs\":true"));
-        assert!(json.contains("\"dodgePointer\":true"));
+        assert!(json.contains("\"dodgePointer\":false"));
+    }
+
+    #[test]
+    fn dock_placement_roundtrips_through_settings_file() {
+        let mut settings = IslandSettings::default();
+        settings.dock_edge = "right".into();
+        settings.dock_offset = 0.25;
+        settings.dock_monitor = "0,0,2560,1400".into();
+        settings.dock_dpi = 144;
+        settings.normalize();
+        let path = std::env::temp_dir().join(format!(
+            "neatpane-island-dock-{}-{}.json",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        settings.save_to(&path).expect("save dock placement");
+        let loaded = IslandSettings::load_from(&path);
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(loaded.dock_edge, "right");
+        assert!((loaded.dock_offset - 0.25).abs() < 1e-6);
+        assert_eq!(loaded.dock_monitor, "0,0,2560,1400");
+        assert_eq!(loaded.dock_dpi, 144);
     }
 
     #[test]
@@ -236,7 +297,11 @@ mod tests {
         assert_eq!(settings.max_width_dip, MAX_WIDTH_MAX_DIP);
         settings.max_width_dip = 1;
         settings.theme = THEME_FOLLOW_PERSONALIZATION.into();
+        settings.dock_edge = "center".into();
+        settings.dock_offset = f32::NAN;
         settings.normalize();
+        assert_eq!(settings.dock_edge, "top");
+        assert_eq!(settings.dock_offset, 0.5);
         assert_eq!(settings.max_width_dip, MAX_WIDTH_MIN_DIP);
         assert_eq!(settings.theme, THEME_AUTO);
     }

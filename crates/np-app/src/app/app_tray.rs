@@ -203,6 +203,11 @@ impl DesktopApp {
             ),
             "\u{f359}",
         ));
+        items.push(menu_row(
+            crate::constants::TRAY_RESET_ISLAND_POSITION_COMMAND,
+            &crate::l10n::tr("app.interact.island_reset_position"),
+            "\u{f3c1}",
+        ));
 
         let wallpaper_playing = crate::wallpaper::video_wallpaper_player::DynamicWallpaperManager::is_playing()
             || crate::wallpaper::web_wallpaper_host::is_web_wallpaper_playing();
@@ -284,6 +289,7 @@ impl DesktopApp {
 
         match result.command {
             crate::constants::TRAY_TOGGLE_ISLAND_COMMAND => self.island_toggle(),
+            crate::constants::TRAY_RESET_ISLAND_POSITION_COMMAND => self.island_reset_position(),
             crate::constants::TRAY_TOGGLE_WALLPAPER_COMMAND => {
                 let playing = crate::wallpaper::video_wallpaper_player::DynamicWallpaperManager::is_playing()
                     || crate::wallpaper::web_wallpaper_host::is_web_wallpaper_playing();

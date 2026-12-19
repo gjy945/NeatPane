@@ -7,6 +7,7 @@
 //! [`model`]; window integration lives in `app/app_island.rs`.
 
 pub mod backdrop;
+pub mod dock;
 pub mod expression;
 pub mod geometry;
 pub mod model;
@@ -19,7 +20,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use windows::core::PCWSTR;
-use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 use windows::Win32::Graphics::DirectComposition::{
     IDCompositionSurface, IDCompositionTarget, IDCompositionVisual2,
@@ -86,8 +87,8 @@ impl IslandTextFormats {
         let glyph_family = wide_z("Segoe MDL2 Assets");
         Some(Self {
             title: create_format(factory, &family, DWRITE_FONT_WEIGHT(600), 13.0 * scale)?,
-            title_large: create_format(factory, &family, DWRITE_FONT_WEIGHT(600), 15.0 * scale)?,
-            detail: create_format(factory, &family, DWRITE_FONT_WEIGHT_NORMAL, 11.0 * scale)?,
+            title_large: create_format(factory, &family, DWRITE_FONT_WEIGHT(600), 14.0 * scale)?,
+            detail: create_format(factory, &family, DWRITE_FONT_WEIGHT_NORMAL, 10.0 * scale)?,
             glyph: create_format(
                 factory,
                 &glyph_family,
@@ -95,7 +96,7 @@ impl IslandTextFormats {
                 14.0 * scale,
             )?,
             value: create_format(factory, &family, DWRITE_FONT_WEIGHT(600), 12.0 * scale)?,
-            action: create_format(factory, &family, DWRITE_FONT_WEIGHT(600), 11.5 * scale)?,
+            action: create_format(factory, &family, DWRITE_FONT_WEIGHT(600), 11.0 * scale)?,
         })
     }
 }
@@ -132,6 +133,15 @@ pub(crate) struct IslandHost {
     pub foreground_at_expand: HWND,
     pub last_peek_ms: u64,
     pub last_warning_ms: u64,
+    /// Edge-drag state. `drag_pending` is a press that has not yet exceeded
+    /// the 4-6 px threshold (so it still resolves as a normal click);
+    /// `drag_active` means the capsule is sliding along a docked edge.
+    pub drag_pending: bool,
+    pub drag_active: bool,
+    pub drag_start_cursor: POINT,
+    pub drag_start_window: RECT,
+    /// Last time the pinned expanded card had the pointer outside it.
+    pub expanded_away_since_ms: u64,
     pub last_media_key: String,
     pub media_playing: bool,
     pub last_clipboard_seq: u32,
@@ -195,6 +205,11 @@ impl Default for IslandHost {
             foreground_at_expand: HWND::default(),
             last_peek_ms: 0,
             last_warning_ms: 0,
+            drag_pending: false,
+            drag_active: false,
+            drag_start_cursor: POINT::default(),
+            drag_start_window: RECT::default(),
+            expanded_away_since_ms: 0,
             last_media_key: String::new(),
             media_playing: false,
             last_clipboard_seq: 0,

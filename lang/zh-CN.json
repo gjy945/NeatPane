@@ -859,5 +859,6 @@
   "app.interact.wallpaper_toggle": "壁纸开关",
   "app.interact.wallpaper_running": "运行中",
   "app.interact.wallpaper_stopped": "已停止",
-  "app.interact.wallpaper_next": "下一张壁纸"
+  "app.interact.wallpaper_next": "下一张壁纸",
+  "app.interact.island_reset_position": "灵动岛回正到顶边居中"
 }
