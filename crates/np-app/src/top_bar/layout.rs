@@ -2,10 +2,10 @@
 //!
 //! Every value is a logical DIP scaled by monitor DPI through `MulDiv`.
 //! Visual grouping follows the left-to-right reading order:
-//! - Left anchor: launcher 24x24 (6 DIP micro-rounded button), 10 DIP gap,
-//!   then one frosted capsule containing up to 6 pinned/running slots 24x24
-//!   (4 DIP gaps, 4 DIP side padding / 2 DIP vertical padding, 28 DIP tall)
-//!   followed by a vector MoreHorizontal overflow button in the same capsule.
+//! - Left anchor: launcher 28x28 with a 24 DIP glyph (67% of the 36 DIP bar),
+//!   12 DIP gap, then up to 6 pinned/running slots 28x28 with 24 DIP icons and
+//!   8 DIP gaps laid directly on the frosted bar (no outer capsule), followed
+//!   by a 28x28 expand (chevron) overflow button.
 //! - Center: blank by default; optional single-line active window title
 //!   (max 280 DIP) or centered date/time (which hides the right clock).
 //! - Right: hardware telemetry grouped into 1-2 micro-rounded capsules
@@ -88,8 +88,6 @@ pub struct SystemIconLayout {
 pub struct TopBarLayout {
     pub launcher_rect: RECT,
     pub launcher_icon_rect: RECT,
-    /// Frosted capsule wrapping the pinned/running app slots and overflow button.
-    pub left_capsule_rect: Option<RECT>,
     pub app_rects: Vec<RECT>,
     pub overflow_rect: Option<RECT>,
     pub center_text_rect: Option<RECT>,
@@ -109,16 +107,16 @@ pub struct TopBarLayout {
 }
 
 const EDGE_PAD_DIP: i32 = 12;
-const LAUNCHER_SIZE_DIP: i32 = 24;
-const LAUNCHER_ICON_DIP: i32 = 16;
-const LAUNCHER_GAP_DIP: i32 = 10;
+const LAUNCHER_SIZE_DIP: i32 = 28;
+const LAUNCHER_ICON_DIP: i32 = 24;
+const LAUNCHER_GAP_DIP: i32 = 12;
 const CAPSULE_PAD_X_DIP: i32 = 4;
 const CAPSULE_PAD_Y_DIP: i32 = 2;
-const PINNED_GAP_DIP: i32 = 4;
-const PINNED_SIZE_DIP: i32 = 24;
-const PINNED_ICON_DIP: i32 = 16;
+const PINNED_GAP_DIP: i32 = 8;
+const PINNED_SIZE_DIP: i32 = 28;
+const PINNED_ICON_DIP: i32 = 24;
 const PINNED_MAX_ICONS: usize = 6;
-const OVERFLOW_SIZE_DIP: i32 = 24;
+const OVERFLOW_SIZE_DIP: i32 = 28;
 const CENTER_BREATHING_DIP: i32 = 48;
 const CENTER_MIN_W_DIP: i32 = 120;
 const CENTER_TITLE_MAX_W_DIP: i32 = 280;
@@ -412,41 +410,32 @@ pub fn layout_top_bar(
         icon_size,
         icon_size,
     );
-    let capsule_left = launcher_rect.right + px(LAUNCHER_GAP_DIP, dpi);
+    let apps_left = launcher_rect.right + px(LAUNCHER_GAP_DIP, dpi);
     let app_size = px(PINNED_SIZE_DIP, dpi);
     let app_gap = px(PINNED_GAP_DIP, dpi);
     let overflow_size = px(OVERFLOW_SIZE_DIP, dpi);
-    let capsule_pad_x = px(CAPSULE_PAD_X_DIP, dpi);
     let left_limit = right_zone_left - edge_pad;
 
-    let mut left_capsule_rect = None;
     let mut app_rects = Vec::new();
     let mut overflow_rect = None;
     if show_apps && app_count > 0 {
         let has_overflow = app_count > PINNED_MAX_ICONS;
         let mut icons_to_show = app_count.min(PINNED_MAX_ICONS);
         let fits = |count: usize| -> i32 {
-            let mut w = capsule_pad_x * 2;
-            if count > 0 {
-                w += app_size * count as i32 + app_gap * (count as i32 - 1);
+            if count == 0 {
+                return 0;
             }
+            let mut w = app_size * count as i32 + app_gap * (count as i32 - 1);
             if has_overflow {
-                w += if count > 0 { app_gap } else { 0 } + overflow_size;
+                w += app_gap + overflow_size;
             }
             w
         };
-        while icons_to_show > 0 && capsule_left + fits(icons_to_show) > left_limit {
+        while icons_to_show > 0 && apps_left + fits(icons_to_show) > left_limit {
             icons_to_show -= 1;
         }
         if icons_to_show > 0 {
-            let width = fits(icons_to_show);
-            let capsule = rect(
-                capsule_left,
-                capsule_left + width,
-                cy - capsule_half_h,
-                cy - capsule_half_h + capsule_h,
-            );
-            let mut app_cursor = capsule.left + capsule_pad_x;
+            let mut app_cursor = apps_left;
             for _ in 0..icons_to_show {
                 app_rects.push(slot(app_cursor, cy, app_size, app_size));
                 app_cursor += app_size + app_gap;
@@ -454,11 +443,11 @@ pub fn layout_top_bar(
             if has_overflow {
                 overflow_rect = Some(slot(app_cursor, cy, overflow_size, overflow_size));
             }
-            left_capsule_rect = Some(capsule);
         }
     }
-    let left_zone_right = left_capsule_rect
-        .map(|capsule| capsule.right)
+    let left_zone_right = overflow_rect
+        .map(|rect| rect.right)
+        .or_else(|| app_rects.last().map(|rect| rect.right))
         .unwrap_or(launcher_rect.right);
 
     // ── Center zone ────────────────────────────────────────────────────
@@ -506,7 +495,6 @@ pub fn layout_top_bar(
     TopBarLayout {
         launcher_rect,
         launcher_icon_rect,
-        left_capsule_rect,
         app_rects,
         overflow_rect,
         center_text_rect,
@@ -566,20 +554,17 @@ mod tests {
             TopBarCenterKind::None,
             false,
         );
-        // Left anchor is an independent 24x24 button with a 10 DIP gap.
+        // Left anchor is an independent 28x28 target with a 24 DIP glyph.
         assert_eq!(layout.launcher_rect.left, 12);
-        assert_eq!(layout.launcher_rect.right - layout.launcher_rect.left, 24);
-        assert_eq!(layout.launcher_rect.top, 6);
-        assert_eq!(layout.launcher_rect.bottom, 30);
-        assert_eq!(layout.launcher_icon_rect.right - layout.launcher_icon_rect.left, 16);
-        let capsule = layout.left_capsule_rect.unwrap();
-        assert_eq!(capsule.left - layout.launcher_rect.right, 10);
-        assert_eq!(capsule.bottom - capsule.top, 28);
+        assert_eq!(layout.launcher_rect.right - layout.launcher_rect.left, 28);
+        assert_eq!(layout.launcher_rect.top, 4);
+        assert_eq!(layout.launcher_rect.bottom, 32);
+        assert_eq!(layout.launcher_icon_rect.right - layout.launcher_icon_rect.left, 24);
         assert_eq!(layout.app_rects.len(), 2);
-        assert_eq!(layout.app_rects[0].left - capsule.left, 4);
-        assert_eq!(layout.app_rects[0].right - layout.app_rects[0].left, 24);
-        assert_eq!(layout.app_rects[1].left - layout.app_rects[0].right, 4);
-        assert_eq!(capsule.right - layout.app_rects[1].right, 4);
+        assert_eq!(layout.app_rects[0].left - layout.launcher_rect.right, 12);
+        assert_eq!(layout.app_rects[0].right - layout.app_rects[0].left, 28);
+        assert_eq!(layout.app_rects[0].bottom - layout.app_rects[0].top, 28);
+        assert_eq!(layout.app_rects[1].left - layout.app_rects[0].right, 8);
         // Telemetry is grouped into hardware + NET capsules.
         assert_eq!(layout.cells.len(), 3);
         assert_eq!(layout.telemetry_capsules.len(), 2);
@@ -628,7 +613,11 @@ mod tests {
             );
             let center = layout.center_text_rect.unwrap();
             let center_pad = px(CENTER_BREATHING_DIP, dpi);
-            let left_right = layout.left_capsule_rect.unwrap().right;
+            let left_right = layout
+                .overflow_rect
+                .map(|rect| rect.right)
+                .or_else(|| layout.app_rects.last().map(|rect| rect.right))
+                .unwrap_or(layout.launcher_rect.right);
             assert!(center.left >= left_right + center_pad);
             let first_right = layout
                 .cells
@@ -636,17 +625,16 @@ mod tests {
                 .map(|c| c.rect.left)
                 .unwrap_or_else(|| layout.system_icons[0].rect.left);
             assert!(center.right <= first_right - center_pad);
-            let capsule = layout.left_capsule_rect.unwrap();
-            let mut prev = capsule.left;
+            let mut prev = layout.launcher_rect.right + px(LAUNCHER_GAP_DIP, dpi);
             for rect in &layout.app_rects {
                 assert!(rect.left >= prev);
-                assert!(rect.right <= capsule.right);
                 prev = rect.right;
             }
             if let Some(overflow) = layout.overflow_rect {
                 assert!(overflow.left >= prev);
-                assert!(overflow.right <= capsule.right);
+                prev = overflow.right;
             }
+            assert!(prev <= layout.system_capsule_rect.unwrap().left);
             for pair in layout.cells.windows(2) {
                 assert!(pair[0].rect.right <= pair[1].rect.left);
             }
@@ -675,10 +663,9 @@ mod tests {
         );
         assert_eq!(layout.app_rects.len(), 6);
         let overflow = layout.overflow_rect.unwrap();
-        let capsule = layout.left_capsule_rect.unwrap();
-        assert_eq!(overflow.right - overflow.left, 24);
-        assert_eq!(overflow.left - layout.app_rects.last().unwrap().right, 4);
-        assert_eq!(capsule.right - overflow.right, 4);
+        assert_eq!(overflow.right - overflow.left, 28);
+        assert_eq!(overflow.bottom - overflow.top, 28);
+        assert_eq!(overflow.left - layout.app_rects.last().unwrap().right, 8);
         let no_overflow = layout_top_bar(
             bar(1920, 96),
             96,

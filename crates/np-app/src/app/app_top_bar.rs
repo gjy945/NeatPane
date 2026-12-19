@@ -28,7 +28,10 @@ use windows::Win32::Graphics::Gdi::{
     MonitorFromWindow, ScreenToClient, MONITORINFO, MONITOR_DEFAULTTONEAREST, PAINTSTRUCT,
 };
 use windows::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES;
-use windows::Win32::UI::Shell::{SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON};
+use windows::Win32::UI::Shell::{
+    SHGetFileInfoW, SHGetImageList, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGFI_SYSICONINDEX,
+    SHIL_EXTRALARGE, SHIL_JUMBO, SHIL_LARGE,
+};
 use windows::Win32::System::SystemInformation::{GetLocalTime, GetTickCount64};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
@@ -36,8 +39,9 @@ use windows::Win32::System::Diagnostics::ToolHelp::{
 use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
 use windows::Win32::System::Threading::{GetCurrentProcessId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ};
 use windows::Win32::UI::Controls::{
-    TOOLTIPS_CLASSW, TTF_ABSOLUTE, TTF_TRACK, TTM_ADDTOOLW, TTM_SETMAXTIPWIDTH, TTM_TRACKACTIVATE,
-    TTM_TRACKPOSITION, TTM_UPDATETIPTEXTW, TTTOOLINFOW, WM_MOUSELEAVE,
+    IImageList, ILD_PRESERVEALPHA, ILD_TRANSPARENT, TOOLTIPS_CLASSW, TTF_ABSOLUTE, TTF_TRACK,
+    TTM_ADDTOOLW, TTM_SETMAXTIPWIDTH, TTM_TRACKACTIVATE, TTM_TRACKPOSITION, TTM_UPDATETIPTEXTW,
+    TTTOOLINFOW, WM_MOUSELEAVE,
 };
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -225,8 +229,66 @@ fn telemetry_config_from(providers: &TopBarProviders) -> TelemetryConfig {
 }
 
 impl DesktopApp {
+    fn top_bar_icon_to_bitmap(
+        &self,
+        hicon: windows::Win32::UI::WindowsAndMessaging::HICON,
+        target_px: i32,
+    ) -> Option<ID2D1Bitmap> {
+        crate::utils::create_alpha_bitmap_from_icon(Some(hicon), target_px, target_px).and_then(
+            |(hbitmap, _)| {
+                let bitmap = self.create_d2d_bitmap_from_hbitmap(hbitmap, false);
+                // SAFETY: the temporary alpha bitmap is owned here.
+                unsafe {
+                    let _ = DeleteObject(hbitmap.into());
+                }
+                bitmap.and_then(|bitmap| {
+                    windows::core::Interface::cast::<ID2D1Bitmap>(&bitmap).ok()
+                })
+            },
+        )
+    }
+
+    /// Loads an app/shell icon at the exact physical pixel size needed for
+    /// the current DPI (24 DIP) from the shell image list, avoiding the old
+    /// 32px → 16px double downscale.
     fn top_bar_load_icon_bitmap(&self, path: &str) -> Option<ID2D1Bitmap> {
         let wide = wide_z(path);
+        let target_px = crate::top_bar::layout::pinned_icon_size_px(self.top_bar.dpi).max(16);
+        let mut info = SHFILEINFOW::default();
+        // SAFETY: path is NUL-terminated and `info` is writable.
+        let indexed = unsafe {
+            SHGetFileInfoW(
+                PCWSTR(wide.as_ptr()),
+                FILE_FLAGS_AND_ATTRIBUTES(0),
+                Some(&mut info),
+                std::mem::size_of::<SHFILEINFOW>() as u32,
+                SHGFI_SYSICONINDEX,
+            )
+        };
+        if indexed != 0 && info.iIcon >= 0 {
+            let flags = ILD_TRANSPARENT.0 | ILD_PRESERVEALPHA.0;
+            for size in [SHIL_JUMBO, SHIL_EXTRALARGE, SHIL_LARGE] {
+                // SAFETY: shell image list query; the COM interface is owned here.
+                let Ok(image_list) = (unsafe { SHGetImageList::<IImageList>(size as i32) }) else {
+                    continue;
+                };
+                // SAFETY: COM call on a live image list; the icon is owned here.
+                let Ok(hicon) = (unsafe { image_list.GetIcon(info.iIcon, flags) }) else {
+                    continue;
+                };
+                if hicon.0.is_null() {
+                    continue;
+                }
+                let created = self.top_bar_icon_to_bitmap(hicon, target_px);
+                // SAFETY: icon returned by GetIcon is owned here.
+                unsafe {
+                    let _ = DestroyIcon(hicon);
+                }
+                if created.is_some() {
+                    return created;
+                }
+            }
+        }
         let mut info = SHFILEINFOW::default();
         // SAFETY: path is NUL-terminated and `info` is writable.
         let _ = unsafe {
@@ -238,26 +300,15 @@ impl DesktopApp {
                 SHGFI_ICON | SHGFI_LARGEICON,
             )
         };
-        let mut icon = None;
-        if !info.hIcon.0.is_null() {
-            let created = crate::utils::create_alpha_bitmap_from_icon(Some(info.hIcon), 32, 32)
-                .and_then(|(hbitmap, _)| {
-                    let bitmap = self.create_d2d_bitmap_from_hbitmap(hbitmap, false);
-                    // SAFETY: the temporary alpha bitmap is owned here.
-                    unsafe {
-                        let _ = DeleteObject(hbitmap.into());
-                    }
-                    bitmap.and_then(|bitmap| {
-                        windows::core::Interface::cast::<ID2D1Bitmap>(&bitmap).ok()
-                    })
-                });
-            // SAFETY: icon returned by SHGetFileInfoW is owned here.
-            unsafe {
-                let _ = DestroyIcon(info.hIcon);
-            }
-            icon = created;
+        if info.hIcon.0.is_null() {
+            return None;
         }
-        icon
+        let created = self.top_bar_icon_to_bitmap(info.hIcon, target_px);
+        // SAFETY: icon returned by SHGetFileInfoW is owned here.
+        unsafe {
+            let _ = DestroyIcon(info.hIcon);
+        }
+        created
     }
 
     fn top_bar_load_pinned_apps(&mut self) {
@@ -4501,6 +4552,9 @@ impl DesktopApp {
         };
         if old_dpi != effective_dpi {
             self.top_bar.dpi = effective_dpi;
+            // Icons are extracted at exact physical pixels for the DPI.
+            self.top_bar.task_icons.clear();
+            self.top_bar_load_pinned_apps();
         }
         self.refresh_top_bar_hit_rects();
         if size_changed || old_width != width || old_height != height || old_dpi != effective_dpi {
@@ -4939,16 +4993,6 @@ impl DesktopApp {
         let hairline = dip_to_px(1, dpi) as f32;
 
         // ── Grouped capsule backgrounds ─────────────────────────────────
-        if let Some(capsule) = layout.left_capsule_rect {
-            self.draw_d2d_rounded_rectangle_stroke_impl(
-                target,
-                capsule,
-                capsule_radius,
-                capsule_fill,
-                capsule_border,
-                hairline,
-            );
-        }
         for capsule in &layout.telemetry_capsules {
             self.draw_d2d_rounded_rectangle_stroke_impl(
                 target,
@@ -4982,20 +5026,20 @@ impl DesktopApp {
             );
         }
 
-        // ── Left anchor: independent 24x24 micro-rounded launcher button ──
-        let launcher_radius = dip_to_px(6, dpi) as f32;
-        let mut launcher_fill = tokens.capsule_rgba;
-        launcher_fill[3] *= 0.62;
-        self.draw_d2d_rounded_rectangle_stroke_impl(
-            target,
-            layout.launcher_rect,
-            launcher_radius,
-            color(launcher_fill, 1.0),
-            capsule_border,
-            hairline,
-        );
+        // ── Left anchor: 28x28 target with a 24 DIP line glyph, no plate ──
+        let slot_radius = dip_to_px(8, dpi) as f32;
+        if self.top_bar.launcher_visible {
+            self.draw_d2d_rounded_rectangle_stroke_impl(
+                target,
+                layout.launcher_rect,
+                slot_radius,
+                color(tokens.active_tint_rgba, 0.65),
+                transparent,
+                0.0,
+            );
+        }
 
-        // Hover micro-tint: 6 DIP radius, 140 ms fade, no outline, drawn above
+        // Hover micro-tint: 8 DIP radius, 140 ms fade, no outline, drawn above
         // capsule backgrounds and below icons/text.
         if let Some(hover_index) = self.top_bar.hover_cell {
             if self.top_bar.hover_progress > 0.01 {
@@ -5004,7 +5048,7 @@ impl DesktopApp {
                     self.draw_d2d_rounded_rectangle_stroke_impl(
                         target,
                         rect,
-                        launcher_radius,
+                        slot_radius,
                         color(tokens.hover_tint_rgba, progress),
                         transparent,
                         0.0,
@@ -5040,10 +5084,9 @@ impl DesktopApp {
             }
         }
 
-        // ── Left capsule: pinned/running icons with consistent rounded mask ─
-        let icon_size = dip_to_px(16, dpi).max(8);
-        let icon_radius = dip_to_px(4, dpi) as f32;
-        let tile_size = dip_to_px(20, dpi).max(icon_size);
+        // ── Left app strip: 24 DIP icons directly on the frosted bar ─────
+        let icon_size = dip_to_px(24, dpi).max(8);
+        let icon_radius = dip_to_px(5, dpi) as f32;
         let indicator_h = dip_to_px(2, dpi).max(2);
         let active_w = dip_to_px(12, dpi).max(8);
         let dot_w = dip_to_px(4, dpi).max(2);
@@ -5071,25 +5114,17 @@ impl DesktopApp {
                         .is_some_and(|group| group.active),
                 ),
             };
-            // Consistent rounded tile backing gives mixed app icons the same
-            // visual footprint without heavy boxes.
-            let tile_left = rect.left + (rect.right - rect.left - tile_size) / 2;
-            let tile_top = rect.top + (rect.bottom - rect.top - tile_size) / 2;
-            let mut tile_fill = tokens.capsule_rgba;
-            tile_fill[3] *= if active { 0.52 } else { 0.28 };
-            self.draw_d2d_rounded_rectangle_stroke_impl(
-                target,
-                RECT {
-                    left: tile_left,
-                    top: tile_top,
-                    right: tile_left + tile_size,
-                    bottom: tile_top + tile_size,
-                },
-                dip_to_px(5, dpi) as f32,
-                color(tile_fill, 1.0),
-                transparent,
-                0.0,
-            );
+            if active {
+                // Active slot gets only a very faint highlight, no plate.
+                self.draw_d2d_rounded_rectangle_stroke_impl(
+                    target,
+                    *rect,
+                    slot_radius,
+                    color(tokens.active_tint_rgba, 0.55),
+                    transparent,
+                    0.0,
+                );
+            }
             let left = rect.left + (rect.right - rect.left - icon_size) / 2;
             let top = rect.top + (rect.bottom - rect.top - icon_size) / 2;
             if let Some(bitmap) = bitmap {
@@ -5099,7 +5134,7 @@ impl DesktopApp {
                     right: (left + icon_size) as f32,
                     bottom: (top + icon_size) as f32,
                 };
-                self.draw_top_bar_rounded_bitmap(target, bitmap, dest, icon_radius, 0.97);
+                self.draw_top_bar_rounded_bitmap(target, bitmap, dest, icon_radius, 1.0);
             } else {
                 let pad = dip_to_px(4, dpi);
                 self.draw_d2d_rounded_rectangle_stroke_impl(
@@ -5110,7 +5145,7 @@ impl DesktopApp {
                         right: rect.right - pad,
                         bottom: rect.bottom - pad,
                     },
-                    dip_to_px(4, dpi) as f32,
+                    dip_to_px(5, dpi) as f32,
                     color(tokens.hover_tint_rgba, 0.9),
                     transparent,
                     0.0,
@@ -5148,28 +5183,18 @@ impl DesktopApp {
                 );
             }
         }
-        // Vector MoreHorizontal overflow glyph (three dots) inside the capsule.
+        // Standard expand chevron glyph replaces the old text/dot overflow.
         if let Some(overflow) = layout.overflow_rect {
-            let dot = dip_to_px(3, dpi).max(2);
-            let spacing = dip_to_px(5, dpi).max(3);
-            let cx = overflow.left + (overflow.right - overflow.left) / 2;
-            let cy = overflow.top + (overflow.bottom - overflow.top) / 2;
-            for offset in [-1, 0, 1] {
-                let x = cx + offset * spacing - dot / 2;
-                self.draw_d2d_rounded_rectangle_stroke_impl(
-                    target,
-                    RECT {
-                        left: x,
-                        top: cy - dot / 2,
-                        right: x + dot,
-                        bottom: cy - dot / 2 + dot,
-                    },
-                    dot as f32 / 2.0,
-                    icon_color,
-                    transparent,
-                    0.0,
-                );
-            }
+            self.draw_d2d_text_ellipsis(
+                target,
+                "\u{E70D}",
+                overflow,
+                Some(&formats.expand),
+                icon_color,
+                DWRITE_TEXT_ALIGNMENT_CENTER,
+                DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                false,
+            );
         }
 
         // ── Center: blank by default; optional title/clock pill ──────────

@@ -852,3 +852,11 @@ crates/np-app/src/
 - **第 6 段 系统状态与时间**：托盘/音量/网络/IME 装入同一状态胶囊（间距 4）；系统 glyph 统一 0.80 透明度；IME 绘制为小徽章（圆角 5、1 px 边框）；时间/日期保持固定 12 DIP 右边距与 8 DIP 间距，右对齐。
 - **壁纸兜底**：`wallpaper.rs` 新增 `WallpaperTone`（亮度/饱和度/对比度），`busyness()` 驱动顶栏底色不透明度提升与极淡 scrim；每 20 s 或主题刷新时重采样。
 - **低配降级（关闭模糊/backdrop 不可用）**：改用 `fallback_surface_rgba`（约 0.90 不透明），胶囊底色 +0.20、描边 +0.08，使分组仍然清晰干净。
+
+## 13. 左侧应用启动器原生比例修正（v6 落地说明）
+
+- **图标尺寸**：顶栏 36 DIP 下应用图标提升至 `24 DIP`（66.7%，位于 65%–75% 区间），槽位 `28×28` 与右侧 28 DIP 监控/状态胶囊同高，保持同一行高基线；随 DPI 通过 `MulDiv` 缩放（100%=24px、125%=30px、150%=36px）。
+- **高 DPI 一次渲染**：`top_bar_load_icon_bitmap` 改为通过 `SHGetFileInfoW(SHGFI_SYSICONINDEX)` + `SHGetImageList(SHIL_JUMBO / EXTRALARGE / LARGE)` 获取高分辨率图标，并直接 `DrawIconEx` 到当前 DPI 的精确物理像素尺寸；绘制时 1:1 落到同尺寸目标矩形，不再经历旧的 32px→16px 二次缩小。DPI 变化时自动重载固定应用与任务图标。
+- **移除发闷底托**：删除左侧应用外层胶囊背景与 20 DIP 圆角底板；应用图标直接叠在顶栏毛玻璃上，仅在 hover 时绘制极淡 `hover_tint` 高亮，active 槽位绘制极淡 `active_tint` 高亮。
+- **间距与折叠按钮**：启动器独立命中区 `28×28`，与首个常驻图标间距 `12 DIP`；常驻图标间 `8 DIP`，最多 6 个；折叠按钮 `28×28` 位于尾部，使用 `Segoe MDL2 Assets` `U+E70D`（ChevronDown）标准展开图标替换原三圆点/文本。
+- **低配降级**：无 backdrop 模糊时沿用 `fallback_surface_rgba`（约 0.90 不透明）与增强后的胶囊描边；启动器图标仍为 24 DIP 单色线框，仅 hover/active 高亮，分组关系由间距与右对齐边距维持。

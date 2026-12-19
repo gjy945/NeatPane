@@ -65,6 +65,8 @@ pub struct TopBarTextFormats {
     pub glyph: IDWriteTextFormat,
     /// 10 px SemiBold IME badge label (`中` / `EN`).
     pub ime_badge: IDWriteTextFormat,
+    /// 16 px Segoe MDL2 Assets chevron glyph for the overflow expand button.
+    pub expand: IDWriteTextFormat,
 }
 
 fn wide_z(text: &str) -> Vec<u16> {
@@ -133,6 +135,7 @@ impl TopBarTextFormats {
             center: create_format(factory, &family, DWRITE_FONT_WEIGHT(600), 12.5 * scale)?,
             glyph: create_format(factory, &glyph_family, DWRITE_FONT_WEIGHT_NORMAL, 14.0 * scale)?,
             ime_badge: create_format(factory, &family, DWRITE_FONT_WEIGHT(600), 10.0 * scale)?,
+            expand: create_format(factory, &glyph_family, DWRITE_FONT_WEIGHT_NORMAL, 16.0 * scale)?,
         })
     }
 }
