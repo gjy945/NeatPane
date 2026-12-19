@@ -120,6 +120,62 @@ fn island_accent_rgba(alpha: f32) -> D2D1_COLOR_F {
     }
 }
 
+/// Minimum relative luminance for resident-state foregrounds (bars, glyphs,
+/// progress liquid, alert dot) and the minimum opacity fraction they keep
+/// relative to the capsule alpha. Guarantees readable contrast on both white
+/// sakura/illustration wallpapers and dark wallpapers even when the glass
+/// blur picks up a bright background.
+const RESIDENT_FG_MIN_LUMINANCE: f32 = 0.68;
+const RESIDENT_FG_MIN_ALPHA_FRACTION: f32 = 0.82;
+
+fn srgb_channel_to_linear(channel: f32) -> f32 {
+    let c = channel.clamp(0.0, 1.0);
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+pub(crate) fn relative_luminance(rgb: [f32; 3]) -> f32 {
+    0.2126 * srgb_channel_to_linear(rgb[0])
+        + 0.7152 * srgb_channel_to_linear(rgb[1])
+        + 0.0722 * srgb_channel_to_linear(rgb[2])
+}
+
+/// Lifts a resident foreground color toward white until its relative
+/// luminance reaches `RESIDENT_FG_MIN_LUMINANCE`. Used by every resident
+/// indicator (bars, glyphs, progress liquid, alert dot) so all expressions
+/// share one brightness-clamp rule; alpha is kept as passed (callers enforce
+/// the `RESIDENT_FG_MIN_ALPHA_FRACTION` opacity floor).
+fn clamp_resident_foreground(rgb: [f32; 3], alpha: f32) -> D2D1_COLOR_F {
+    let mut out = [
+        rgb[0].clamp(0.0, 1.0),
+        rgb[1].clamp(0.0, 1.0),
+        rgb[2].clamp(0.0, 1.0),
+    ];
+    let mut luminance = relative_luminance(out);
+    let mut steps = 0;
+    while luminance < RESIDENT_FG_MIN_LUMINANCE && steps < 12 {
+        let lift = 0.08;
+        for channel in &mut out {
+            *channel += (1.0 - *channel) * lift;
+        }
+        luminance = relative_luminance(out);
+        steps += 1;
+    }
+    D2D1_COLOR_F {
+        r: out[0],
+        g: out[1],
+        b: out[2],
+        a: alpha.clamp(0.0, 1.0),
+    }
+}
+
+fn island_resident_accent_rgba(alpha: f32) -> D2D1_COLOR_F {
+    clamp_resident_foreground([0.34, 0.86, 1.0], alpha)
+}
+
 /// Per-expression accent glow color (micro light color of the overlay). Keeps
 /// the familiar cyan for Idle/Media/Focus and shifts subtly for emotional,
 /// warning or easter-egg overlays.
@@ -1594,7 +1650,10 @@ impl DesktopApp {
 
         // Layer 1: deep glass base. Nearly opaque when blur is unavailable or
         // when Idle/do-not-disturb deliberately hides the blur helper.
-        let base_alpha = if blur_active { 0.82 } else { 0.96 };
+        // Light/illustration wallpapers: slightly softer base so the capsule
+        // reads as glass instead of a hard black sticker, while the top inner
+        // highlight and rim keep the edge transition gentle.
+        let base_alpha = if blur_active { 0.80 } else { 0.94 };
         let top = D2D1_COLOR_F {
             r: 0.075,
             g: 0.125,
@@ -1645,6 +1704,84 @@ impl DesktopApp {
                     target.FillRoundedRectangle(&rounded, &brush);
                 }
             }
+        }
+
+        // Layer 1.5: extremely weak top inner highlight (glass sheen from the
+        // top rim) plus a faint inner rim for soft edge transition.
+        let top_highlight_stops = [
+            D2D1_GRADIENT_STOP {
+                position: 0.0,
+                color: D2D1_COLOR_F {
+                    r: 0.78,
+                    g: 0.92,
+                    b: 1.0,
+                    a: (0.085 * a).clamp(0.0, 1.0),
+                },
+            },
+            D2D1_GRADIENT_STOP {
+                position: 0.45,
+                color: D2D1_COLOR_F {
+                    r: 0.70,
+                    g: 0.88,
+                    b: 1.0,
+                    a: (0.022 * a).clamp(0.0, 1.0),
+                },
+            },
+            D2D1_GRADIENT_STOP {
+                position: 1.0,
+                color: D2D1_COLOR_F {
+                    r: 0.60,
+                    g: 0.86,
+                    b: 1.0,
+                    a: 0.0,
+                },
+            },
+        ];
+        if let Some(brush) = island_linear_gradient_brush(
+            target,
+            Vector2 {
+                X: cx,
+                Y: rect.top as f32,
+            },
+            Vector2 {
+                X: cx,
+                Y: rect.top as f32 + h * 0.62,
+            },
+            &top_highlight_stops,
+        ) {
+            if let Ok(brush) = brush.cast::<ID2D1Brush>() {
+                // SAFETY: brush and rounded rect outlive the call.
+                unsafe {
+                    target.FillRoundedRectangle(&rounded, &brush);
+                }
+            }
+        }
+        let rim_inset = scale.max(1.0);
+        let rim_rect = RECT {
+            left: rect.left + rim_inset.round() as i32,
+            top: rect.top + rim_inset.round() as i32,
+            right: rect.right - rim_inset.round() as i32,
+            bottom: rect.bottom - rim_inset.round() as i32,
+        };
+        if rect_width(&rim_rect) > 2 && rect_height(&rim_rect) > 2 {
+            self.draw_d2d_rounded_rectangle_stroke_impl(
+                target,
+                rim_rect,
+                (radius - rim_inset).max(0.0),
+                D2D1_COLOR_F {
+                    r: 0.0,
+                    g: 0.0,
+                    b: 0.0,
+                    a: 0.0,
+                },
+                D2D1_COLOR_F {
+                    r: 0.78,
+                    g: 0.92,
+                    b: 1.0,
+                    a: (0.075 * a).clamp(0.0, 1.0),
+                },
+                1.0,
+            );
         }
 
         // Layer 2: cyan-blue gradient border, slightly thinner than v1 so the
@@ -2348,11 +2485,20 @@ impl DesktopApp {
             return;
         }
         let vertical = rect_height(&main) as f32 > rect_width(&main) as f32 * 1.3;
+        // Content-fit indicator slot: 26 DIP for 7-bar spectrum, 28 DIP for
+        // the progress liquid, 20 DIP for glyphs. Right margin 8 DIP mirrors
+        // the 8 DIP left eye-slot padding so the resident capsule stays
+        // balanced with no hollow middle band.
+        let indicator_w_dip = match event.kind {
+            EventKind::Media => 26.0,
+            EventKind::Progress => 28.0,
+            _ => 20.0,
+        };
         let inner = if vertical {
             // Side-docked pill: indicator sits below the stacked eyes on the
             // same vertical axis; margins 6-10 DIP on both sides.
             let margin = dip_to_px(6, dpi);
-            let band_h = dip_to_px(30, dpi).max(8);
+            let band_h = dip_to_px(28, dpi).max(8);
             RECT {
                 left: main.left + margin,
                 top: (main.bottom - margin - band_h).max(main.top + margin),
@@ -2360,9 +2506,9 @@ impl DesktopApp {
                 bottom: main.bottom - margin,
             }
         } else {
-            let pad_right = dip_to_px(10, dpi);
-            let indicator_w = dip_to_px(38, dpi);
-            let pad_y = dip_to_px(6, dpi);
+            let pad_right = dip_to_px(8, dpi);
+            let indicator_w = (indicator_w_dip * dpi.max(96) as f32 / 96.0).round() as i32;
+            let pad_y = dip_to_px(5, dpi);
             RECT {
                 left: main.right - pad_right - indicator_w,
                 top: main.top + pad_y,
@@ -2382,7 +2528,7 @@ impl DesktopApp {
                     now_ms,
                     self.island.media_playing,
                     alpha,
-                    if vertical { 5 } else { 7 },
+                    7,
                 );
             }
             EventKind::Progress => {
@@ -2408,20 +2554,27 @@ impl DesktopApp {
                 let radius = dip_to_px(5, dpi).max(3);
                 let cx = (inner.left + inner.right) / 2;
                 let cy = (inner.top + inner.bottom) / 2;
-                let pulse = 0.65
-                    + 0.35 * ((now_ms as f32 * 0.006).sin() * 0.5 + 0.5);
+                let pulse = 0.85
+                    + 0.15 * ((now_ms as f32 * 0.006).sin() * 0.5 + 0.5);
                 let dot = RECT {
                     left: cx - radius,
                     top: cy - radius,
                     right: cx + radius,
                     bottom: cy + radius,
                 };
+                let floor = alpha * RESIDENT_FG_MIN_ALPHA_FRACTION;
+                let amber_fill = clamp_resident_foreground(
+                    [1.0, 0.68, 0.28],
+                    (alpha * 0.66 * pulse).max(floor),
+                );
+                let amber_stroke =
+                    clamp_resident_foreground([1.0, 0.80, 0.48], (alpha * pulse).max(floor));
                 self.draw_d2d_rounded_rectangle_stroke_impl(
                     target,
                     dot,
                     radius as f32,
-                    color([1.0, 0.68, 0.28, 0.52 * pulse], alpha),
-                    color([1.0, 0.74, 0.36, 0.90 * pulse], alpha),
+                    amber_fill,
+                    amber_stroke,
                     1.0,
                 );
             }
@@ -2431,7 +2584,7 @@ impl DesktopApp {
                     "\u{E930}",
                     inner,
                     Some(&formats.glyph),
-                    island_accent_rgba(alpha),
+                    island_resident_accent_rgba(alpha),
                     DWRITE_TEXT_ALIGNMENT_CENTER,
                     DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
                     false,
@@ -2454,7 +2607,7 @@ impl DesktopApp {
                     glyph,
                     inner,
                     Some(&formats.glyph),
-                    island_accent_rgba(alpha),
+                    island_resident_accent_rgba(alpha),
                     DWRITE_TEXT_ALIGNMENT_CENTER,
                     DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
                     false,
@@ -3076,7 +3229,7 @@ impl DesktopApp {
             return;
         }
         let scale = dpi.max(96) as f32 / 96.0;
-        let gap = (2.2 * scale).max(1.0);
+        let gap = (1.8 * scale).max(1.0);
         let max_bar_w = 2.8 * scale;
         let available_w = rect_width(&rect) as f32;
         let bar_w = ((available_w - gap * (bar_count - 1) as f32) / bar_count as f32)
@@ -3085,38 +3238,49 @@ impl DesktopApp {
         let start_x = rect.left as f32 + (available_w - total_w) * 0.5;
         let center_y = (rect.top + rect.bottom) as f32 * 0.5;
         let max_h = rect_height(&rect) as f32 * 0.88;
-        let min_h = (2.6 * scale).min(max_h);
+        let min_h = (max_h * 0.30).max(2.6 * scale).min(max_h);
         let phase = now_ms as f32 * 0.006;
-        let accent = expression_accent_rgb(EyeExpression::Happy);
-        let _ = accent;
-        let bar_color = [0.52, 0.90, 1.0, 0.95];
+        let bar_rgb = [0.62, 0.94, 1.0];
+        // Global fade still applies to the whole capsule (`alpha`), but each
+        // bar keeps a minimum contrast floor relative to it so light/illustration
+        // wallpapers never wash bars into ghost dots.
+        let alpha_floor = alpha * RESIDENT_FG_MIN_ALPHA_FRACTION;
         for index in 0..bar_count {
             let t = index as f32 / (bar_count - 1) as f32;
-            // 0 at both edges, 1 in the middle: bars fade toward the ends.
-            let edge = (std::f32::consts::PI * t).sin().powf(0.75);
+            // 1 at the center, 0 at the ends; only a gentle alpha taper and
+            // NEVER a height collapse, so edge bars stay real rounded bars.
+            let edge = (std::f32::consts::PI * t).sin().sqrt();
             let wave = if playing {
                 let primary = (phase + index as f32 * 0.86).sin() * 0.5 + 0.5;
                 let secondary = (phase * 0.61 + index as f32 * 1.63).cos() * 0.5 + 0.5;
-                (0.18 + 0.62 * primary * secondary + 0.16 * edge).clamp(0.14, 1.0)
+                (0.34 + 0.52 * primary * secondary + 0.14 * edge).clamp(0.32, 1.0)
             } else {
-                // Paused: calm low breathing line, still clearly a bar (not a dot).
-                0.30 + 0.05 * (phase * 0.5 + index as f32 * 0.5).sin()
+                // Paused: calm low breathing bars, still clearly not dots.
+                0.42 + 0.06 * (phase * 0.5 + index as f32 * 0.5).sin()
             };
-            let height = (max_h * wave * (0.45 + 0.55 * edge)).max(min_h);
-            let x = start_x + index as f32 * (bar_w + gap) + (bar_w + gap) * 0.0;
+            let height = (max_h * wave).max(min_h);
+            let x = start_x + index as f32 * (bar_w + gap);
             let bar = RECT {
                 left: x.round() as i32,
                 top: (center_y - height * 0.5).round() as i32,
                 right: (x + bar_w).round() as i32,
                 bottom: (center_y + height * 0.5).round() as i32,
             };
-            let bar_alpha = alpha * (0.26 + 0.68 * edge) * (0.72 + 0.28 * wave);
+            let bar_alpha = (alpha * (0.78 + 0.22 * edge) * (0.86 + 0.14 * wave))
+                .max(alpha_floor)
+                .min(alpha);
+            let clamped = clamp_resident_foreground(bar_rgb, bar_alpha);
             self.draw_d2d_rounded_rectangle_stroke_impl(
                 target,
                 bar,
                 bar_w * 0.5,
-                color(bar_color, bar_alpha),
-                color(bar_color, 0.0),
+                clamped,
+                D2D1_COLOR_F {
+                    r: clamped.r,
+                    g: clamped.g,
+                    b: clamped.b,
+                    a: 0.0,
+                },
                 0.0,
             );
         }
@@ -3157,7 +3321,8 @@ impl DesktopApp {
             right: track.left + fill_w.max(1),
             bottom: track.bottom,
         };
-        let liquid = [0.28, 0.80, 1.0, 0.92];
+        let liquid_fg = clamp_resident_foreground([0.28, 0.80, 1.0], alpha);
+        let liquid = [liquid_fg.r, liquid_fg.g, liquid_fg.b, 0.95];
         self.draw_d2d_rounded_rectangle_stroke_impl(
             target,
             fill,
@@ -4663,5 +4828,46 @@ mod tests {
         assert_eq!(rect_width(&second), 0);
         assert!(rect_height(&main) > rect_width(&main));
         assert!(main.right < 200, "slim pill hugs right edge with margin");
+    }
+
+    #[test]
+    fn resident_foreground_clamp_meets_contrast_floor_on_light_and_dark_backdrops() {
+        let contrast = |a: f32, b: f32| {
+            let hi = a.max(b);
+            let lo = a.min(b);
+            (hi + 0.05) / (lo + 0.05)
+        };
+        // Worst-case light backdrop: glass base top tint composited at the
+        // resident effective opacity (0.80 base x 0.90 capsule alpha = 0.72).
+        let base = [0.075_f32, 0.125, 0.20];
+        let effective_alpha = 0.80 * 0.90;
+        for rgb in [
+            [0.34_f32, 0.86, 1.0],
+            [0.62, 0.94, 1.0],
+            [1.0, 0.68, 0.28],
+            [0.28, 0.80, 1.0],
+            [1.0, 0.80, 0.48],
+        ] {
+            let fg = clamp_resident_foreground(rgb, 1.0);
+            let fg_rgb = [fg.r, fg.g, fg.b];
+            let fg_lum = relative_luminance(fg_rgb);
+            assert!(
+                fg_lum >= RESIDENT_FG_MIN_LUMINANCE - 1e-3,
+                "luminance {fg_lum} for {rgb:?}"
+            );
+            for backdrop in [0.0_f32, 1.0] {
+                let composite = [
+                    base[0] * effective_alpha + backdrop * (1.0 - effective_alpha),
+                    base[1] * effective_alpha + backdrop * (1.0 - effective_alpha),
+                    base[2] * effective_alpha + backdrop * (1.0 - effective_alpha),
+                ];
+                let ratio = contrast(fg_lum, relative_luminance(composite));
+                assert!(ratio >= 4.5, "contrast {ratio} on {backdrop} for {rgb:?}");
+            }
+        }
+        // Alpha passes through untouched; callers enforce the 0.82 floor.
+        let dim = clamp_resident_foreground([0.34, 0.86, 1.0], 0.5);
+        assert!((dim.a - 0.5).abs() < 1e-6);
+        assert!((RESIDENT_FG_MIN_ALPHA_FRACTION - 0.82).abs() < 1e-6);
     }
 }

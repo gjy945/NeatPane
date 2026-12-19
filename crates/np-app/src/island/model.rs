@@ -63,10 +63,12 @@ pub const MAX_QUEUE_LEN: usize = 8;
 /// captions or tabs underneath.
 pub const RESIDENT_HEIGHT_DIP: f32 = 28.0;
 pub const RESIDENT_RADIUS_DIP: f32 = 14.0;
-pub const RESIDENT_MEDIA_WIDTH_DIP: f32 = 104.0;
-pub const RESIDENT_TASK_WIDTH_DIP: f32 = 96.0;
-pub const RESIDENT_ALERT_WIDTH_DIP: f32 = 80.0;
-pub const RESIDENT_DEFAULT_WIDTH_DIP: f32 = 80.0;
+// Content-fit resident widths: no hollow gradient band between the eye slot
+// and the right indicator. Even DIP values keep DPI-scaled centering exact.
+pub const RESIDENT_MEDIA_WIDTH_DIP: f32 = 64.0;
+pub const RESIDENT_TASK_WIDTH_DIP: f32 = 68.0;
+pub const RESIDENT_ALERT_WIDTH_DIP: f32 = 56.0;
+pub const RESIDENT_DEFAULT_WIDTH_DIP: f32 = 56.0;
 /// Vertical (left/right edge) Idle anchor: a slim side pill.
 pub const IDLE_VERTICAL_WIDTH_DIP: f32 = 26.0;
 pub const IDLE_VERTICAL_HEIGHT_DIP: f32 = 56.0;
@@ -817,7 +819,7 @@ pub fn layout_for(event: Option<&IslandEvent>, expanded: bool, max_width_dip: f3
         gap: 0.0,
         height: RESIDENT_HEIGHT_DIP,
         radius: RESIDENT_RADIUS_DIP,
-        pad_x: 10.0,
+        pad_x: 8.0,
         pad_y: 4.0,
         alpha: 0.90,
         content_alpha: 0.9,
@@ -2132,6 +2134,38 @@ mod tests {
         let expanded = layout_for_docked(Some(&media), true, 380.0, true);
         assert_eq!(expanded.second_width, EXPANDED_DUAL_SECOND_WIDTH_DIP);
         assert_eq!(expanded.height, EXPANDED_DUAL_HEIGHT_DIP);
+    }
+
+    #[test]
+    fn resident_widths_fit_content_without_hollow_band() {
+        let cases = [
+            (EventKind::Media, RESIDENT_MEDIA_WIDTH_DIP),
+            (EventKind::Progress, RESIDENT_TASK_WIDTH_DIP),
+            (EventKind::Alert, RESIDENT_ALERT_WIDTH_DIP),
+            (EventKind::Clipboard, RESIDENT_DEFAULT_WIDTH_DIP),
+            (EventKind::Hotkey, RESIDENT_DEFAULT_WIDTH_DIP),
+            (EventKind::TaskComplete, RESIDENT_DEFAULT_WIDTH_DIP),
+        ];
+        for (kind, expected) in cases {
+            let event = IslandEvent::new(kind, "Title", "Detail");
+            let layout = layout_for(Some(&event), false, 380.0);
+            assert_eq!(layout.main_width, expected, "{kind:?}");
+            assert!(
+                layout.main_width <= RESIDENT_TASK_WIDTH_DIP,
+                "resident width stays content-fit"
+            );
+            assert_eq!(layout.pad_x, 8.0);
+            // Left eye slot + center gap + right indicator must fit inside the
+            // width with no wide empty gradient band.
+            assert!(
+                layout.main_width - 2.0 * layout.pad_x <= 52.0,
+                "content span too hollow for {kind:?}"
+            );
+        }
+        assert_eq!(RESIDENT_MEDIA_WIDTH_DIP, 64.0);
+        assert_eq!(RESIDENT_TASK_WIDTH_DIP, 68.0);
+        assert_eq!(RESIDENT_ALERT_WIDTH_DIP, 56.0);
+        assert_eq!(RESIDENT_DEFAULT_WIDTH_DIP, 56.0);
     }
 
     #[test]
