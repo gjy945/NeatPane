@@ -75,12 +75,12 @@ use crate::island::expression::{
 };
 use crate::island::face::{self, AccentKind, BrowKind, CheekKind, EyeKind, FaceId};
 use crate::island::geometry::{
-    dip_to_px, point_in_rect, query_monitor_at_point, query_monitor_by_key, query_target_monitor,
-    rect_height, rect_width, MonitorRect,
+    dip_to_px, island_shell_geometry, point_in_rect, query_monitor_at_point, query_monitor_by_key,
+    query_target_monitor, rect_height, rect_width, unified_island_body, MonitorRect,
 };
 use crate::island::model::{
-    event_actions, ActionButton, EventKind, IslandAction, IslandEvent, IslandPhase, IslandSprings,
-    COMPACT_HEIGHT_DIP, DODGE_SHIFT_DIP, DODGE_TRIGGER_DISTANCE_DIP, EXPANDED_HEIGHT_DIP,
+    event_actions, ActionButton, EventKind, IslandAction, IslandEvent, IslandPhase, IslandSprings, CollapseReason,
+    COMPACT_HEIGHT_DIP, DODGE_SHIFT_DIP, EXPANDED_EYE_SCALE_DIP, EXPANDED_AWAY_COLLAPSE_MS, DODGE_TRIGGER_DISTANCE_DIP, EXPANDED_HEIGHT_DIP,
     IDLE_HOVER_TOLERANCE_DIP, MEDIA_PLAYING_KEEPALIVE_MS, resident_has_indicator,
 };
 use crate::island::settings::IslandSettings;
@@ -159,20 +159,83 @@ fn clamp_resident_foreground(rgb: [f32; 3], alpha: f32) -> D2D1_COLOR_F {
         rgb[2].clamp(0.0, 1.0),
     ];
     let mut luminance = relative_luminance(out);
-    let mut steps = 0;
-    while luminance < RESIDENT_FG_MIN_LUMINANCE && steps < 12 {
-        let lift = 0.08;
-        for channel in &mut out {
-            *channel += (1.0 - *channel) * lift;
+    if luminance >= RESIDENT_FG_MIN_LUMINANCE {
+        return D2D1_COLOR_F {
+            r: out[0],
+            g: out[1],
+            b: out[2],
+            a: alpha.clamp(0.0, 1.0),
+        };
+    }
+    // Step 1: scale in linear light while no channel clips (keeps hue and
+    // saturation ratio, lifts darker accents toward the floor).
+    let max_channel = out[0].max(out[1]).max(out[2]);
+    if luminance > 1e-4 && max_channel > 1e-4 {
+        let max_gain = (1.0 / max_channel).max(1.0);
+        let gain = (RESIDENT_FG_MIN_LUMINANCE / luminance).min(max_gain);
+        if gain > 1.0 {
+            let scaled_lin = [
+                srgb_channel_to_linear(out[0]) * gain,
+                srgb_channel_to_linear(out[1]) * gain,
+                srgb_channel_to_linear(out[2]) * gain,
+            ];
+            if scaled_lin.iter().all(|c| *c <= 1.0) {
+                out = [
+                    linear_to_srgb(scaled_lin[0]),
+                    linear_to_srgb(scaled_lin[1]),
+                    linear_to_srgb(scaled_lin[2]),
+                ];
+                luminance = relative_luminance(out);
+            } else {
+                // Scale up to the clipping point first so the remaining lift
+                // starts from the most saturated legal color.
+                out = [
+                    linear_to_srgb(scaled_lin[0].min(1.0)),
+                    linear_to_srgb(scaled_lin[1].min(1.0)),
+                    linear_to_srgb(scaled_lin[2].min(1.0)),
+                ];
+                luminance = relative_luminance(out);
+            }
         }
-        luminance = relative_luminance(out);
-        steps += 1;
+    }
+    // Step 2: minimal white mix for whatever luminance is still missing. This
+    // is the closest legal color to the original hue at the contrast floor.
+    if luminance < RESIDENT_FG_MIN_LUMINANCE {
+        let mut low = 0.0_f32;
+        let mut high = 1.0_f32;
+        for _ in 0..18 {
+            let mid = 0.5 * (low + high);
+            let mixed = [
+                out[0] + (1.0 - out[0]) * mid,
+                out[1] + (1.0 - out[1]) * mid,
+                out[2] + (1.0 - out[2]) * mid,
+            ];
+            if relative_luminance(mixed) >= RESIDENT_FG_MIN_LUMINANCE {
+                high = mid;
+            } else {
+                low = mid;
+            }
+        }
+        out = [
+            out[0] + (1.0 - out[0]) * high,
+            out[1] + (1.0 - out[1]) * high,
+            out[2] + (1.0 - out[2]) * high,
+        ];
     }
     D2D1_COLOR_F {
         r: out[0],
         g: out[1],
         b: out[2],
         a: alpha.clamp(0.0, 1.0),
+    }
+}
+
+fn linear_to_srgb(channel: f32) -> f32 {
+    let c = channel.clamp(0.0, 1.0);
+    if c <= 0.003_130_8 {
+        12.92 * c
+    } else {
+        1.055 * c.powf(1.0 / 2.4) - 0.055
     }
 }
 
@@ -403,9 +466,12 @@ const ISLAND_SECONDARY_POLL_MS: u64 = 500;
 /// Media play/pause debounce + minimum expanded dwell guard. Toggles within a
 /// 1.2s window are not committed from polling, and an expanded card stays open
 /// for at least 1.6s after the last user media action before Stage 1 may fold.
-const MEDIA_STATE_DEBOUNCE_MS: u64 = 1200;
-const MEDIA_KEY_DEBOUNCE_MS: u64 = 1200;
-const MEDIA_TOGGLE_STABILITY_MS: u64 = 1600;
+const MEDIA_STATE_DEBOUNCE_MS: u64 = 450;
+const MEDIA_KEY_DEBOUNCE_MS: u64 = 500;
+const MEDIA_TOGGLE_STABILITY_MS: u64 = 1400;
+/// Local click guard after TogglePlayPause/NextTrack: OS readback inside this
+/// window is ignored so the local flip is never bounced back.
+const MEDIA_LOCAL_TOGGLE_GUARD_MS: u64 = 700;
 
 fn wide_z(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
@@ -513,33 +579,12 @@ fn foreground_fullscreen_covers(monitor: &RECT) -> bool {
     width >= mon_w.saturating_sub(2) && height >= mon_h.saturating_sub(2)
 }
 
+/// Poll interval for the island's media-only telemetry (short so external
+/// play/pause and track changes feel responsive).
+const ISLAND_MEDIA_POLL_INTERVAL_MS: u64 = 300;
+
 fn telemetry_config_for_island(settings: &IslandSettings) -> TelemetryConfig {
-    TelemetryConfig {
-        media_enabled: settings.show_media,
-        media_interval_ms: 600,
-        ..TelemetryConfig {
-            cpu_enabled: false,
-            cpu_interval_ms: 10_000,
-            memory_enabled: false,
-            memory_interval_ms: 10_000,
-            gpu_enabled: false,
-            gpu_interval_ms: 10_000,
-            network_enabled: false,
-            network_interval_ms: 10_000,
-            volume_enabled: false,
-            volume_interval_ms: 10_000,
-            battery_enabled: false,
-            battery_interval_ms: 10_000,
-            ime_enabled: false,
-            ime_interval_ms: 10_000,
-            media_enabled: false,
-            media_interval_ms: 600,
-            clock_enabled: false,
-            clock_interval_ms: 10_000,
-            active_window_enabled: false,
-            active_window_interval_ms: 10_000,
-        }
-    }
+    TelemetryConfig::island_media(settings.show_media, ISLAND_MEDIA_POLL_INTERVAL_MS)
 }
 
 /// Preview shown in the clipboard capsule, folding whitespace.
@@ -1487,34 +1532,21 @@ impl DesktopApp {
         }
         self.island.input_region_main = main;
         self.island.input_region_second = second;
-        let dpi = self.island.dpi.max(96);
-        let scale = dpi as f32 / 96.0;
-        // Small pad keeps the 1px echo/shadow visible without restoring a
-        // meaningful drag dead zone around the capsule.
-        let pad = dip_to_px(3, dpi);
-        let radius =
-            ((self.island.model.springs.radius.value.max(0.0) * scale) + pad as f32).max(1.0);
-        let corner = (radius * 2.0).round() as i32;
-        // One rounded region for the whole island silhouette. Combining two
-        // per-column round-rect regions would clip rounded notches at the
-        // seam and make a single body look like two separate cabins.
-        let body = if rect_width(&second) > 1 {
-            RECT {
-                left: main.left.min(second.left),
-                top: main.top.min(second.top),
-                right: main.right.max(second.right),
-                bottom: main.bottom.max(second.bottom),
-            }
-        } else {
-            main
-        };
+        let geometry = island_shell_geometry(
+            main,
+            second,
+            self.island.model.springs.radius.value,
+            self.island.dpi.max(96),
+        );
+        let corner = (geometry.corner_radius_px * 2.0).round() as i32;
+        let body = geometry.region_rect;
         // SAFETY: creates a GDI region for the unified island body.
         let region = unsafe {
             CreateRoundRectRgn(
-                body.left - pad,
-                body.top - pad,
-                body.right + pad,
-                body.bottom + pad,
+                body.left,
+                body.top,
+                body.right,
+                body.bottom,
                 corner,
                 corner,
             )
@@ -1547,8 +1579,17 @@ impl DesktopApp {
         if !self.island.visible || self.island.fullscreen_hidden {
             return false;
         }
+        // Same geometry function as SetWindowRgn / backdrop / shell: every
+        // pixel inside the window region is interactive (no visible-but-dead
+        // edge) and nothing outside it is.
         let (main, second) = self.island_content_rects();
-        point_hits_island(point, main, second, true)
+        let geometry = island_shell_geometry(
+            main,
+            second,
+            self.island.model.springs.radius.value,
+            self.island.dpi.max(96),
+        );
+        point_in_rect(&geometry.region_rect, point)
     }
 
     // ── Rendering ─────────────────────────────────────────────────────────
@@ -1602,23 +1643,13 @@ impl DesktopApp {
             } else if !self.island.fullscreen_hidden {
                 let blur = (self.island.tokens.blur_radius * scale).clamp(8.0, 48.0);
                 let draw_panel = !self.island_alpha_hidden() && rect_width(&main) > 1;
-                let second_w = rect_width(&second);
                 let backdrop = &mut self.island.backdrop;
                 backdrop.set_visible(true);
                 backdrop.begin_frame(true);
                 if draw_panel {
                     // One unified backdrop panel for the whole island body:
                     // never two separate blurred cabins/panels.
-                    let panel = if second_w > 1 {
-                        RECT {
-                            left: main.left.min(second.left),
-                            top: main.top.min(second.top),
-                            right: main.right.max(second.right),
-                            bottom: main.bottom.max(second.bottom),
-                        }
-                    } else {
-                        main
-                    };
+                    let panel = unified_island_body(main, second);
                     backdrop.add_panel(panel, radius, blur);
                 }
                 backdrop.end_frame(true);
@@ -2729,17 +2760,7 @@ impl DesktopApp {
         let flow = springs.border_flow.value.clamp(0.0, 1.0);
         // Unified outer silhouette: when a right column exists, one shell
         // spans main + seam + second instead of two separated cabins.
-        let split = rect_width(&second) > 1;
-        let shell_rect = if split {
-            RECT {
-                left: main.left.min(second.left),
-                top: main.top.min(second.top),
-                right: main.right.max(second.right),
-                bottom: main.bottom.max(second.bottom),
-            }
-        } else {
-            main
-        };
+        let shell_rect = unified_island_body(main, second);
         // Idle and do-not-disturb hide the blur helper, so the shell itself
         // must be nearly opaque there to keep underlying desktop text from
         // ghosting through the micro capsule.
@@ -2901,7 +2922,8 @@ impl DesktopApp {
         // Expanded top-left eyes use only a mild scale-down (0.94) instead
         // of an extra enlargement so they sit centered on the title baseline
         // without pushing row height.
-        let eye_scale = 1.0 - 0.06 * expanded_mix;
+        // Expanded eyes scale from 1.0 down to EXPANDED_EYE_SCALE_DIP (0.94).
+        let eye_scale = 1.0 - (1.0 - EXPANDED_EYE_SCALE_DIP) * expanded_mix;
         let eye_alpha = alpha * springs.eye_alpha.value.clamp(0.0, 1.0);
         let vertical_eyes = vertical_shell && expanded_mix < 0.5;
         self.draw_island_eyes(
@@ -4365,10 +4387,10 @@ impl DesktopApp {
         let Some(event) = self.island.model.current.clone() else {
             return;
         };
-        let (main, second) = self.island_content_rects();
-        if !point_hits_island(point, main, second, true) {
+        let (main, _) = self.island_content_rects();
+        if !self.island_hit_test_client(point) {
             if self.island.model.expanded {
-                self.island.model.collapse();
+                self.island.model.arbitrate_collapse(now, CollapseReason::Manual);
                 self.island_invalidate();
             }
             return;
@@ -4383,12 +4405,12 @@ impl DesktopApp {
                     return;
                 }
             }
-            self.island.model.collapse();
+            self.island.model.arbitrate_collapse(now, CollapseReason::Manual);
             self.island_invalidate();
             return;
         }
         if self.island.model.expanded {
-            self.island.model.collapse();
+            self.island.model.arbitrate_collapse(now, CollapseReason::Manual);
         } else if right_button {
             // Right-click on a resident capsule manually clears the session
             // (alert "已读/手动清除" path) instead of re-expanding it, and
@@ -4725,7 +4747,9 @@ impl DesktopApp {
                 && self.island.model.expanded_pinned
                 && foreground != self.island.foreground_at_expand
             {
-                self.island.model.collapse();
+                self.island
+                    .model
+                    .arbitrate_collapse(now, CollapseReason::FocusLoss);
             }
         }
         self.island_poll_outside_click();
@@ -4746,12 +4770,16 @@ impl DesktopApp {
                 self.island.expanded_away_since_ms = 0;
             } else if self.island.expanded_away_since_ms == 0 {
                 self.island.expanded_away_since_ms = now;
-            } else if now.saturating_sub(self.island.expanded_away_since_ms) >= 900
-                && now.saturating_sub(self.island.last_media_toggle_ms)
-                    >= MEDIA_TOGGLE_STABILITY_MS
+            } else if now.saturating_sub(self.island.expanded_away_since_ms)
+                >= EXPANDED_AWAY_COLLAPSE_MS
             {
-                self.island.model.collapse();
-                self.island.expanded_away_since_ms = 0;
+                // Single arbitration funnel: the model's collapse guard
+                // (extended by media/action holds) decides whether the card
+                // may actually fold now.
+                self.island.model.arbitrate_collapse(now, CollapseReason::HoverLeave);
+                if !self.island.model.expanded {
+                    self.island.expanded_away_since_ms = 0;
+                }
             }
         } else {
             self.island.expanded_away_since_ms = 0;
@@ -5075,7 +5103,7 @@ impl DesktopApp {
         // observed state must stay stable for MEDIA_STATE_DEBOUNCE_MS before
         // it is committed, and a recent user click suppresses poll overrides.
         let recent_toggle =
-            now.saturating_sub(self.island.last_media_toggle_ms) < MEDIA_STATE_DEBOUNCE_MS;
+            now.saturating_sub(self.island.last_media_toggle_ms) < MEDIA_LOCAL_TOGGLE_GUARD_MS;
         if let Some(sample) = sample {
             let observed = sample.playing;
             if observed == self.island.media_playing || recent_toggle {
@@ -5312,8 +5340,10 @@ impl DesktopApp {
         // SAFETY: `local` is writable, hwnd is live.
         let _ = unsafe { ScreenToClient(self.island.hwnd, &mut local) };
         if !self.island_hit_test_client(local) {
-            self.island.model.collapse();
-            self.island_invalidate();
+            let now = IslandHost::now_ms();
+            if self.island.model.arbitrate_collapse(now, CollapseReason::OutsideClick) {
+                self.island_invalidate();
+            }
         }
     }
 }
@@ -5649,5 +5679,148 @@ mod tests {
         let dim = clamp_resident_foreground([0.34, 0.86, 1.0], 0.5);
         assert!((dim.a - 0.5).abs() < 1e-6);
         assert!((RESIDENT_FG_MIN_ALPHA_FRACTION - 0.82).abs() < 1e-6);
+    }
+
+    #[test]
+    fn region_backdrop_shell_and_hittest_share_one_geometry() {
+        // Idle shell.
+        let mut springs = IslandSprings::default();
+        let (main, second) = client_island_rects(400, 300, 96, &springs, 6.0);
+        let geom = island_shell_geometry(main, second, springs.radius.value, 96);
+        assert_eq!(geom.visual_body, main);
+        assert_eq!(geom.region_rect.left, main.left - 3);
+        assert_eq!(geom.region_rect.right, main.right + 3);
+        assert!((geom.corner_radius_px - (12.0 + 3.0)).abs() < 0.01);
+        // Every pixel inside the region rect is interactive (same test used by
+        // WM_NCHITTEST via island_hit_test_client).
+        assert!(point_in_rect(
+            &geom.region_rect,
+            POINT { x: geom.region_rect.left, y: geom.region_rect.top }
+        ));
+        assert!(!point_in_rect(
+            &geom.region_rect,
+            POINT { x: geom.region_rect.left - 1, y: geom.region_rect.top }
+        ));
+
+        // Expanded unified body: region/backdrop/shell all wrap the same union.
+        let layout = layout_for(
+            Some(&IslandEvent::new(EventKind::Media, "Song", "Artist")),
+            true,
+            380.0,
+        );
+        springs.main_width.snap(layout.main_width);
+        springs.second_width.snap(layout.second_width);
+        springs.gap.snap(layout.gap);
+        springs.height.snap(layout.height);
+        springs.radius.snap(layout.radius);
+        for dpi in [96u32, 120, 144, 192] {
+            let (main, second) = client_island_rects(800, 500, dpi, &springs, 6.0);
+            let geom = island_shell_geometry(main, second, springs.radius.value, dpi);
+            let expected = unified_island_body(main, second);
+            assert_eq!(geom.visual_body, expected);
+            // Seamless: body spans from main.left to second.right.
+            assert_eq!(geom.visual_body.left, main.left);
+            assert_eq!(geom.visual_body.right, second.right);
+            assert_eq!(geom.visual_body.top, main.top);
+            assert_eq!(geom.visual_body.bottom, main.bottom);
+            let pad = dip_to_px(3, dpi);
+            assert_eq!(geom.region_rect, crate::island::geometry::inflate_rect(expected, pad, pad));
+            let scale = dpi as f32 / 96.0;
+            let expected_radius = layout.radius * scale + pad as f32;
+            assert!((geom.corner_radius_px - expected_radius).abs() < 0.01);
+        }
+        // DPI floor 96: lower DPI never shrinks padding/radius below 96 baseline.
+        let low = island_shell_geometry(main, second, 22.0, 48);
+        let base = island_shell_geometry(main, second, 22.0, 96);
+        assert_eq!(low, base);
+    }
+
+    #[test]
+    fn shell_geometry_stays_clamped_for_wide_dpi_and_docked_edges() {
+        // Max-width expanded island at 192 DPI on a small work area still
+        // fits inside the host surface and leaves safe horizontal room.
+        let mut springs = IslandSprings::default();
+        let layout = layout_for(
+            Some(&IslandEvent::new(EventKind::Media, "Song", "Artist")),
+            true,
+            380.0,
+        );
+        springs.main_width.snap(layout.main_width);
+        springs.second_width.snap(layout.second_width);
+        springs.gap.snap(layout.gap);
+        springs.height.snap(layout.height);
+        springs.radius.snap(layout.radius);
+        let (host_w_dip, host_h_dip) = island_host_size_dip(380.0);
+        for edge in [DockEdge::Top, DockEdge::Bottom, DockEdge::Left, DockEdge::Right] {
+            let (main, second) = client_island_rects_docked(
+                (host_w_dip * 2.0) as u32,
+                (host_h_dip * 2.0) as u32,
+                192,
+                &springs,
+                ISLAND_TOP_DIP,
+                edge,
+            );
+            let geom = island_shell_geometry(main, second, springs.radius.value, 192);
+            assert!(geom.visual_body.left >= 0);
+            assert!(geom.visual_body.right <= (host_w_dip * 2.0) as i32);
+            assert!(geom.region_rect.top >= 0);
+            assert!(geom.region_rect.bottom <= (host_h_dip * 2.0) as i32);
+        }
+        // Compact bar keeps a bounded host width on small monitors too.
+        assert!(island_host_size_dip(160.0).0 >= 300.0);
+        assert!(island_host_size_dip(900.0).0 <= 520.0);
+    }
+
+    #[test]
+    fn resident_clamp_keeps_cool_amber_and_pink_distinguishable() {
+        let colors = [
+            [0.34_f32, 0.86, 1.0],  // cold cyan
+            [1.0, 0.74, 0.36],      // amber warning
+            [0.96, 0.72, 0.78],     // soft pink happy
+        ];
+        let clamped: Vec<[f32; 3]> = colors
+            .iter()
+            .map(|rgb| {
+                let fg = clamp_resident_foreground(*rgb, 1.0);
+                [fg.r, fg.g, fg.b]
+            })
+            .collect();
+        for (rgb, out) in colors.iter().zip(clamped.iter()) {
+            assert!(relative_luminance(*out) >= RESIDENT_FG_MIN_LUMINANCE - 1e-3);
+            // Saturated casts survive: channel delta must not collapse to a
+            // near-white strip.
+            let spread = out[0].max(out[1]).max(out[2]) - out[0].min(out[1]).min(out[2]);
+            let original_spread = rgb[0].max(rgb[1]).max(rgb[2]) - rgb[0].min(rgb[1]).min(rgb[2]);
+            assert!(
+                spread >= original_spread * 0.45,
+                "chroma collapsed for {rgb:?} -> {out:?}"
+            );
+        }
+        // Pairwise separation stays clearly above perceptual noise.
+        for i in 0..clamped.len() {
+            for j in i + 1..clamped.len() {
+                let dist = ((clamped[i][0] - clamped[j][0]).powi(2)
+                    + (clamped[i][1] - clamped[j][1]).powi(2)
+                    + (clamped[i][2] - clamped[j][2]).powi(2))
+                .sqrt();
+                assert!(dist >= 0.12, "colors converged: {clamped:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn island_telemetry_config_only_enables_media() {
+        let settings = IslandSettings {
+            show_media: false,
+            ..IslandSettings::default()
+        };
+        let config = telemetry_config_for_island(&settings);
+        assert!(!config.media_enabled);
+        assert!(!config.cpu_enabled && !config.memory_enabled && !config.gpu_enabled);
+        assert!(!config.network_enabled && !config.volume_enabled && !config.battery_enabled);
+        assert!(!config.ime_enabled && !config.clock_enabled && !config.active_window_enabled);
+        assert_eq!(config.media_interval_ms, ISLAND_MEDIA_POLL_INTERVAL_MS);
+        let enabled = telemetry_config_for_island(&IslandSettings::default());
+        assert!(enabled.media_enabled);
     }
 }

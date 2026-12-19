@@ -40,6 +40,28 @@ pub struct TelemetryConfig {
     pub active_window_interval_ms: u64,
 }
 
+impl TelemetryConfig {
+    /// Island-only config: media sampling on/off with a short interval, all
+    /// other providers off. Single constructor avoids field-by-field
+    /// overwrites at the island call site.
+    pub fn island_media(enabled: bool, interval_ms: u64) -> Self {
+        Self {
+            cpu_enabled: false,
+            memory_enabled: false,
+            gpu_enabled: false,
+            network_enabled: false,
+            volume_enabled: false,
+            battery_enabled: false,
+            ime_enabled: false,
+            clock_enabled: false,
+            active_window_enabled: false,
+            media_enabled: enabled,
+            media_interval_ms: interval_ms.max(200),
+            ..Self::default()
+        }
+    }
+}
+
 impl Default for TelemetryConfig {
     fn default() -> Self {
         Self {

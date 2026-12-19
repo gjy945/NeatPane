@@ -57,6 +57,64 @@ pub fn offset_rect(rect: RECT, dx: i32, dy: i32) -> RECT {
     }
 }
 
+/// DIP padding added around the visible capsule for the native window region
+/// (keeps the 1px echo/shadow visible without a drag dead zone).
+pub const ISLAND_REGION_PAD_DIP: i32 = 3;
+
+/// Shared shell geometry (client physical px) consumed by every silhouette
+/// producer: DComp/D2D shell, native backdrop panel, GDI `SetWindowRgn` and
+/// `WM_NCHITTEST`/hit-testing. One function, one silhouette.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct IslandShellGeometry {
+    /// Exact visible capsule silhouette (main + second union, no region pad).
+    pub visual_body: RECT,
+    /// Window-region / interaction rect (visual body inflated by
+    /// `ISLAND_REGION_PAD_DIP` scaled to physical px).
+    pub region_rect: RECT,
+    /// Corner radius in physical px for `region_rect` (shell radius + pad).
+    pub corner_radius_px: f32,
+}
+
+/// Union of the main and (optional) second capsule into one continuous body.
+pub fn unified_island_body(main: RECT, second: RECT) -> RECT {
+    if rect_width(&second) > 1 || rect_height(&second) > 1 {
+        RECT {
+            left: main.left.min(second.left),
+            top: main.top.min(second.top),
+            right: main.right.max(second.right),
+            bottom: main.bottom.max(second.bottom),
+        }
+    } else {
+        main
+    }
+}
+
+/// Computes the single shell geometry used by region, backdrop, shell and
+/// hit-testing. DPI is floored at 96 everywhere.
+pub fn island_shell_geometry(
+    main: RECT,
+    second: RECT,
+    radius_dip: f32,
+    dpi: u32,
+) -> IslandShellGeometry {
+    let dpi = dpi.max(96);
+    let scale = dpi as f32 / 96.0;
+    let visual_body = unified_island_body(main, second);
+    let pad = dip_to_px(ISLAND_REGION_PAD_DIP, dpi);
+    let region_rect = RECT {
+        left: visual_body.left - pad,
+        top: visual_body.top - pad,
+        right: visual_body.right + pad,
+        bottom: visual_body.bottom + pad,
+    };
+    let corner_radius_px = ((radius_dip.max(0.0) * scale) + pad as f32).max(1.0);
+    IslandShellGeometry {
+        visual_body,
+        region_rect,
+        corner_radius_px,
+    }
+}
+
 /// Floating capsule centered horizontally at the top of the monitor's work
 /// area (so a top-docked taskbar is automatically respected).
 pub fn floating_capsule_rect(

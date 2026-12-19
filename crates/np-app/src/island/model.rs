@@ -36,6 +36,21 @@ pub const EXPANDED_DUAL_HEIGHT_DIP: f32 = 76.0;
 /// Right spectrum strip: a narrow 64 DIP strip at the far right of the 380 DIP
 /// single island (16.8% <= 18% total width). There is no separate cabin shell.
 pub const EXPANDED_DUAL_SECOND_WIDTH_DIP: f32 = 64.0;
+/// Single source of truth for the rounded shell radii and inner paddings
+/// (DIP). `layout_for` and every renderer measure use these tokens.
+pub const EXPANDED_DUAL_RADIUS_DIP: f32 = 22.0;
+pub const EXPANDED_DUAL_PAD_X_DIP: f32 = 14.0;
+pub const EXPANDED_DUAL_PAD_Y_DIP: f32 = 8.0;
+pub const EXPANDED_SINGLE_RADIUS_DIP: f32 = 30.0;
+pub const EXPANDED_SINGLE_PAD_X_DIP: f32 = 18.0;
+pub const EXPANDED_SINGLE_PAD_Y_DIP: f32 = 10.0;
+pub const RESIDENT_PAD_X_DIP: f32 = 12.0;
+pub const RESIDENT_PAD_Y_DIP: f32 = 4.0;
+/// Expanded eyes scale down mildly to 0.94 of the resident vector.
+pub const EXPANDED_EYE_SCALE_DIP: f32 = 0.94;
+/// Expanded card yields back automatically when the pointer stays away this
+/// long (only for user-pinned expanded cards).
+pub const EXPANDED_AWAY_COLLAPSE_MS: u64 = 900;
 /// Kept for callers/tests that refer to the maximum expanded footprint.
 pub const EXPANDED_WIDTH_DIP: f32 = EXPANDED_DUAL_WIDTH_DIP;
 pub const EXPANDED_HEIGHT_DIP: f32 = EXPANDED_DUAL_HEIGHT_DIP;
@@ -91,10 +106,13 @@ pub const ALERT_UNREAD_TTL_MS: u64 = 45_000;
 pub const HOTKEY_TTL_MS: u64 = 4_000;
 
 /// Dizzy easter egg: 4 triggers within 1 s + short input throttle/cooldown.
+/// Dizzy is a rare explicit burst egg (v5.8): 6 clicks inside 1 s and a long
+/// cooldown so ordinary rapid clicks only renew the Held smile instead of
+/// flickering into DizzyOverload.
 pub const DIZZY_BURST_WINDOW_MS: u64 = 1_000;
-pub const DIZZY_BURST_COUNT: usize = 4;
-pub const DIZZY_COOLDOWN_MS: u64 = 2_500;
-pub const DIZZY_INPUT_THROTTLE_MS: u64 = 300;
+pub const DIZZY_BURST_COUNT: usize = 6;
+pub const DIZZY_COOLDOWN_MS: u64 = 5_000;
+pub const DIZZY_INPUT_THROTTLE_MS: u64 = 250;
 /// "调皮微闪避" (idle-only spring dodge) tuning in DIP / ms.
 pub const DODGE_TRIGGER_DISTANCE_DIP: f32 = 18.0;
 pub const DODGE_SHIFT_DIP: f32 = 46.0;
@@ -790,9 +808,9 @@ pub fn layout_for(event: Option<&IslandEvent>, expanded: bool, max_width_dip: f3
                 second_width,
                 gap,
                 height: EXPANDED_DUAL_HEIGHT_DIP,
-                radius: 22.0,
-                pad_x: 14.0,
-                pad_y: 8.0,
+                radius: EXPANDED_DUAL_RADIUS_DIP,
+                pad_x: EXPANDED_DUAL_PAD_X_DIP,
+                pad_y: EXPANDED_DUAL_PAD_Y_DIP,
                 alpha: 1.0,
                 content_alpha: 1.0,
                 glow: 0.9,
@@ -805,9 +823,9 @@ pub fn layout_for(event: Option<&IslandEvent>, expanded: bool, max_width_dip: f3
             second_width: 0.0,
             gap: 0.0,
             height: EXPANDED_SINGLE_HEIGHT_DIP,
-            radius: 30.0,
-            pad_x: 18.0,
-            pad_y: 10.0,
+            radius: EXPANDED_SINGLE_RADIUS_DIP,
+            pad_x: EXPANDED_SINGLE_PAD_X_DIP,
+            pad_y: EXPANDED_SINGLE_PAD_Y_DIP,
             alpha: 1.0,
             content_alpha: 1.0,
             glow: 0.9,
@@ -827,8 +845,8 @@ pub fn layout_for(event: Option<&IslandEvent>, expanded: bool, max_width_dip: f3
         radius: RESIDENT_RADIUS_DIP,
         // 12 DIP keeps the eye pair clear of the 14 DIP rounded cap and
         // mirrors the 12 DIP right margin around the indicator.
-        pad_x: 12.0,
-        pad_y: 4.0,
+        pad_x: RESIDENT_PAD_X_DIP,
+        pad_y: RESIDENT_PAD_Y_DIP,
         alpha: 0.90,
         content_alpha: 0.9,
         glow: 0.36,
@@ -888,6 +906,23 @@ pub fn layout_for_docked(
     }
 }
 
+/// Why an expanded card is asked to collapse. Every source funnels through
+/// [`IslandModel::arbitrate_collapse`] so there is one time source and one
+/// guard policy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CollapseReason {
+    /// Stage 1 dwell elapsed (auto fold; may restore a suspended base).
+    Stage1Timeout,
+    /// User click/right-click inside the expanded card.
+    Manual,
+    /// Global mouse click outside the card.
+    OutsideClick,
+    /// Foreground window changed away from the one captured at expand.
+    FocusLoss,
+    /// Pinned card: pointer stayed away for `EXPANDED_AWAY_COLLAPSE_MS`.
+    HoverLeave,
+}
+
 /// Runtime state machine + queue + springs.
 pub struct IslandModel {
     pub current: Option<IslandEvent>,
@@ -930,6 +965,10 @@ pub struct IslandModel {
     /// SquintGrip stays locked through a press/drag and for a short buffer
     /// (350 ms) after release so the release does not flicker back to Idle.
     pub squint_until_ms: u64,
+    /// Single arbitration guard shared by Stage 1 timeout, hover-leave,
+    /// outside-click and focus-loss collapse. Media/action holds extend it via
+    /// `defer_stage1_collapse` so independent timers can never fight.
+    pub collapse_guard_until_ms: u64,
     pub revision: u64,
     pub last_update_ms: u64,
 }
@@ -965,6 +1004,7 @@ impl Default for IslandModel {
             dragging: false,
             drag_paused_stage1_remaining_ms: None,
             squint_until_ms: 0,
+            collapse_guard_until_ms: 0,
             revision: 0,
             last_update_ms: 0,
         }
@@ -1401,6 +1441,7 @@ impl IslandModel {
         self.expanded_pinned = pinned;
         self.expanded_at_ms = now_ms;
         self.stage1_until_ms = now_ms.saturating_add(dwell);
+        self.collapse_guard_until_ms = 0;
         if let Some(current) = self.current.as_mut() {
             current.resident_until_ms = current
                 .resident_until_ms
@@ -1422,8 +1463,69 @@ impl IslandModel {
         }
         self.expanded = false;
         self.expanded_pinned = false;
+        self.stage1_until_ms = 0;
+        self.collapse_guard_until_ms = 0;
         self.revision = self.revision.wrapping_add(1);
         true
+    }
+
+    /// Single collapse arbitration funnel. All collapse sources (Stage 1
+    /// timeout, outside click, focus loss, hover-leave) pass through here and
+    /// share `collapse_guard_until_ms` (extended by media/action holds) and
+    /// the drag freeze. `Manual` always wins. Returns true when the card was
+    /// actually collapsed.
+    pub fn arbitrate_collapse(&mut self, now_ms: u64, reason: CollapseReason) -> bool {
+        if !self.expanded || self.dragging {
+            return false;
+        }
+        if reason != CollapseReason::Manual && now_ms < self.collapse_guard_until_ms {
+            return false;
+        }
+        match reason {
+            CollapseReason::Manual => self.collapse(),
+            CollapseReason::OutsideClick | CollapseReason::FocusLoss => self.collapse(),
+            CollapseReason::HoverLeave => {
+                if !self.expanded_pinned {
+                    return false;
+                }
+                self.collapse()
+            }
+            CollapseReason::Stage1Timeout => {
+                if self.stage1_until_ms == 0 || now_ms < self.stage1_until_ms {
+                    return false;
+                }
+                self.expanded = false;
+                self.expanded_pinned = false;
+                self.stage1_until_ms = 0;
+                self.revision = self.revision.wrapping_add(1);
+                if let Some(suspended) = self.suspended_base.take() {
+                    // P0 short insert ends: restore the original base session
+                    // instead of dropping to Idle.
+                    let inserted_kind = self.current.as_ref().map(|event| event.kind);
+                    if inserted_kind == Some(EventKind::Alert) {
+                        self.unread_alert_until_ms = now_ms.saturating_add(ALERT_UNREAD_TTL_MS);
+                    }
+                    let ttl = suspended.event.kind.resident_ttl_ms();
+                    let restored_remaining = suspended.remaining_stage1_ms.max(1200);
+                    self.current = Some(suspended.event);
+                    if suspended.was_expanded {
+                        self.expanded = true;
+                        self.expanded_pinned = false;
+                        self.expanded_at_ms = now_ms;
+                        self.stage1_until_ms = now_ms.saturating_add(restored_remaining);
+                    } else {
+                        self.stage1_until_ms = now_ms;
+                    }
+                    if let Some(current) = self.current.as_mut() {
+                        current.resident_until_ms = current
+                            .resident_until_ms
+                            .max(now_ms.saturating_add(ttl));
+                    }
+                    self.revision = self.revision.wrapping_add(1);
+                }
+                true
+            }
+        }
     }
 
     /// Minimum-dwell guard for media play/pause/track actions: keeps the
@@ -1439,6 +1541,7 @@ impl IslandModel {
             return false;
         }
         self.stage1_until_ms = target;
+        self.collapse_guard_until_ms = self.collapse_guard_until_ms.max(target);
         if let Some(current) = self.current.as_mut() {
             let ttl = current.kind.resident_ttl_ms();
             current.resident_until_ms = current
@@ -1480,43 +1583,8 @@ impl IslandModel {
             self.advance(now_ms);
             changed = true;
         }
-        if self.expanded
-            && self.stage1_until_ms > 0
-            && !self.dragging
-            && now_ms >= self.stage1_until_ms
-        {
-            // Stage 1 -> Stage 2: collapse to the slim resident anchor. Never
-            // clear the event or fall straight back to Idle here.
-            self.expanded = false;
-            self.expanded_pinned = false;
-            self.revision = self.revision.wrapping_add(1);
+        if self.arbitrate_collapse(now_ms, CollapseReason::Stage1Timeout) {
             changed = true;
-            if let Some(suspended) = self.suspended_base.take() {
-                // P0 short insert ends: restore the original base session
-                // instead of dropping to Idle.
-                let inserted_kind = self.current.as_ref().map(|event| event.kind);
-                if inserted_kind == Some(EventKind::Alert) {
-                    self.unread_alert_until_ms =
-                        now_ms.saturating_add(ALERT_UNREAD_TTL_MS);
-                }
-                let ttl = suspended.event.kind.resident_ttl_ms();
-                let restored_remaining = suspended.remaining_stage1_ms.max(1200);
-                self.current = Some(suspended.event);
-                if suspended.was_expanded {
-                    self.expanded = true;
-                    self.expanded_pinned = false;
-                    self.expanded_at_ms = now_ms;
-                    self.stage1_until_ms = now_ms.saturating_add(restored_remaining);
-                } else {
-                    self.stage1_until_ms = now_ms;
-                }
-                if let Some(current) = self.current.as_mut() {
-                    current.resident_until_ms = current
-                        .resident_until_ms
-                        .max(now_ms.saturating_add(ttl));
-                }
-                self.revision = self.revision.wrapping_add(1);
-            }
         }
         if self
             .expression
@@ -2034,20 +2102,27 @@ mod tests {
         assert!(model.trigger_expression_overlay(EyeExpression::Peek, 1000, 1100, 1));
         assert_eq!(model.expression_overlay(1100), Some(EyeExpression::Peek));
         assert_eq!(model.expression_overlay(2200), None);
-        // Four triggers within one second fire Dizzy + short input throttle.
+        // v5.8: three or four quick clicks never trip Dizzy; six triggers
+        // within one second do, with a long 5 s cooldown.
         model.recent_trigger_times.clear();
         for offset in [0, 100, 200, 300] {
             model.note_trigger(5000 + offset);
+            assert_eq!(model.expression_overlay(5000 + offset), None);
         }
-        assert_eq!(model.expression_overlay(5400), Some(EyeExpression::Dizzy));
-        assert!(model.input_throttled(5400));
-        // During cooldown another burst does not re-fire.
+        model.recent_trigger_times.clear();
+        for offset in [0, 100, 200, 300, 400, 500] {
+            model.note_trigger(7000 + offset);
+        }
+        assert_eq!(model.expression_overlay(7500), Some(EyeExpression::Dizzy));
+        assert!(model.input_throttled(7500));
+        // During the 5 s cooldown another burst does not re-fire.
         model.expression.overlay = None;
         model.expression.current = EyeExpression::Idle;
-        for offset in [0, 100, 200, 300] {
-            model.note_trigger(5600 + offset);
+        for offset in [0, 100, 200, 300, 400, 500] {
+            model.note_trigger(11_000 + offset);
         }
-        assert_eq!(model.expression_overlay(5800), None);
+        assert_eq!(model.expression_overlay(11_200), None);
+        assert!(11_200 < 7500 + DIZZY_COOLDOWN_MS);
     }
 
     #[test]
@@ -2446,5 +2521,61 @@ mod tests {
         ));
         assert_eq!(model.expression_overlay(1500), Some(EyeExpression::Done));
         assert_eq!(model.expression_overlay(1600), None);
+    }
+
+    #[test]
+    fn three_rapid_clicks_only_renew_happy_and_never_trip_dizzy() {
+        let mut model = IslandModel::default();
+        model.set_easter_eggs_enabled(true);
+        for t in [1000, 1300, 1600] {
+            model.trigger_idle_click(t);
+            model.update(t, 0.016, 380.0, false);
+            assert_eq!(model.expression_overlay(t), Some(EyeExpression::Happy));
+        }
+        // No Dizzy overlay and no input throttle from ordinary triple clicks.
+        assert!(!model.input_throttled(1600));
+        let overlay = model.expression.overlay.expect("held happy");
+        assert_eq!(overlay.expression, EyeExpression::Happy);
+        assert_eq!(overlay.started_at_ms, 1000);
+        assert!(overlay.expires_at_ms >= 1600 + 1300);
+    }
+
+    #[test]
+    fn collapse_arbitration_shares_one_guard_and_time_source() {
+        let mut model = IslandModel::default();
+        model.enqueue(IslandEvent::new(EventKind::Media, "Song", "Artist"), 1000);
+        // Stage 1 expanded automatically.
+        assert!(model.expanded);
+        let stage1 = model.stage1_until_ms;
+        assert!(stage1 > 1000);
+        // Media action hold extends both stage 1 and the shared guard.
+        assert!(model.defer_stage1_collapse(2000, 5000));
+        assert_eq!(model.collapse_guard_until_ms, 7000);
+        // Outside/focus/hover-leave timeouts inside the guard are ignored.
+        assert!(!model.arbitrate_collapse(6500, CollapseReason::OutsideClick));
+        assert!(!model.arbitrate_collapse(6500, CollapseReason::FocusLoss));
+        assert!(model.expanded);
+        // Manual collapse always wins, even inside the guard.
+        assert!(model.arbitrate_collapse(6500, CollapseReason::Manual));
+        assert!(!model.expanded);
+        // Re-expand pinned: hover-leave may fold once the guard is clear;
+        // stage 1 timeout only fires at its own deadline.
+        model.expand(4000, true);
+        let deadline = model.stage1_until_ms;
+        assert!(!model.arbitrate_collapse(deadline - 1, CollapseReason::Stage1Timeout));
+        assert!(model.arbitrate_collapse(deadline - 1, CollapseReason::HoverLeave));
+        assert!(!model.expanded);
+        // Re-expand: stage 1 timeout fires exactly at the deadline.
+        model.expand(5000, true);
+        let deadline = model.stage1_until_ms;
+        assert!(!model.arbitrate_collapse(deadline - 1, CollapseReason::Stage1Timeout));
+        // HoverLeave never closes an auto (unpinned) card.
+        model.expanded_pinned = false;
+        assert!(!model.arbitrate_collapse(deadline - 1, CollapseReason::HoverLeave));
+        // Dragging freezes every non-manual collapse.
+        model.begin_drag(deadline - 2);
+        assert!(!model.arbitrate_collapse(deadline + 1000, CollapseReason::Stage1Timeout));
+        model.end_drag(deadline + 1000);
+        assert!(model.arbitrate_collapse(model.stage1_until_ms, CollapseReason::Stage1Timeout));
     }
 }

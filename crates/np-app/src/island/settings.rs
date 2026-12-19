@@ -326,4 +326,25 @@ mod tests {
         parsed.normalize();
         assert_eq!(parsed, settings);
     }
+
+    #[test]
+    fn legacy_aliases_load_without_reintroducing_removed_fields() {
+        // Previous keys: showMedia / lowPower / followPersonalization.
+        let legacy: serde_json::Value = serde_json::from_str(
+            "{\"showMedia\":false,\"lowPower\":true,\"theme\":\"followPersonalization\",\"showMediaCenter\":true,\"lowPowerMode\":false}",
+        )
+        .unwrap();
+        let mut settings = IslandSettings::from_json(&legacy);
+        settings.normalize();
+        // Current key wins over the older alias when both are present.
+        assert!(settings.show_media);
+        assert!(!settings.low_power);
+        assert_eq!(settings.theme, THEME_AUTO);
+        // Only the old alias present still migrates.
+        let old_only: serde_json::Value =
+            serde_json::from_str("{\"showMedia\":false,\"lowPower\":true}").unwrap();
+        let settings = IslandSettings::from_json(&old_only);
+        assert!(!settings.show_media);
+        assert!(settings.low_power);
+    }
 }

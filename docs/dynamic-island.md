@@ -45,22 +45,19 @@
 
 灵动岛只承担“顶部居中的轻量瞬态浮窗 + 眼部表情”职责：不接管原生任务栏、不生成整条替代型顶栏、不做桌宠。常态尺寸相对 v1（主胶囊 60×20）**宽度 +26.7%、高度 +20%**；眼部矢量在渲染层再统一乘 `EYE_VECTOR_SCALE = 1.24`（Idle 与各展开态顶部眼部同比放大 1.24×），描边收细到 `0.82 + 0.22·flow` DIP，外发光降饱和并收柔到 2 层、主透明度 `0.085`。空载（Idle）新增零遮挡视线跟随、悬停微扩（不展开大卡片）与点击按压回弹 + 眨眼反馈，详见第 7 节。
 
-### 2.1 各状态目标尺寸（DIP）
+### 2.1 当前生效尺寸规格（DIP，SSOT，v5.8）
 
-| 状态 | 主舱宽 | 主舱高 | 圆角 | 舱间距 | 右舱宽 | 内边距 X/Y | 眼部总缩放* | 说明 |
+> 尺寸、圆角、内边距唯一定义在 `crates/np-app/src/island/model.rs` 常量，并由 `layout_for` 输出；本节与第 10 节一致，历史版本数值表已折叠到 9.4 变更记录。
+
+| 状态 | 主宽 | 高 | 圆角 | 右区/频谱宽 | 间距 | 内边距 X/Y | 眼部总缩放* | 说明 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `Idle` 常态 | 76 | 24 | 12 | 0 | 0 | 0 / 0 | 1.24 | 放大的圆润胶囊，明显双圆点待机眼；`alpha = 0.94`，`content_alpha = 0`（眼部独立绘制、不乘 `content_alpha`）；悬停/按压见第 7.3 节 |
-| `Compact` 紧凑单舱 | 164–320（自适应，且 ≤ 安全宽度） | 40 | 20 | 0 | 0 | 16 / 9 | 1.24 | `wanted = 60 + title_w + (10 + detail_w)`；`clamp(164, min(320, max_width))`。眼 + 标题/详情 |
-| `Split` 紧凑双舱 | ≥ 180（≤ `max_width - gap - second`） | 48 | 24 | 10 | Media 104 / Progress 108 / Alert 96 / TaskComplete 96 / 其他 92（≤ `max(72, 0.36·max_width)`） | 16 / 9 | 1.24 | 左舱眼 + 文本，右舱波形/进度/图标，永不空舱 |
-| `Expanded-Single` 单舱展开 | 376（≤ `max_width`） | 60 | 30 | 0 | 0 | 18 / 10 | 1.364 | 短提示/状态反馈（Clipboard / Screenshot / Status）：横向弹簧伸展 + 轻微纵向回弹；单行文本 + 右侧 `62×28` 按钮（间距 6、右距 16，垂直居中）；`detail` 过滤自描述测试副标题，为空时标题垂直居中且不绘制副标题 |
-| `Expanded-Dual` 双舱展开（对齐 06 形态） | `total - 10 - second`（≥ 96，`total = min(380, max_width)`） | 84 | 24 | 10 | `min(124, max(72, 0.36·total), max(64, total - gap - 96))` | 16 / 8 | 1.364 | 保留舱间距；较 v2 压扁纵向留白；左舱眼 + 标题/详情 + 底部上下文动作按钮（高 24、底距 8、左右距 16、间距 6，无常驻“收起”按钮），右舱按事件补齐：Media=波形 + 播放中/已暂停，Progress=百分比 + “任务进度” + 液态进度条，Alert=告警图标 + “系统告警”，TaskComplete=完成图标 + “任务完成”，Hotkey=键盘图标 + 快捷键徽章（`detail` 或“快捷键”） |
+| `Idle` 常态 | 76 | 24 | 12 | 0 | 0 | 0 / 0 | 1.24 | 双圆点呼吸眼；`alpha=0.94`，`content_alpha=0`；悬停 1.08×、按压 0.94× |
+| `Resident` 驻留（Stage 2） | Media 72 / Progress 76 / Alert 68 / 默认 68（竖向 52–96×30–45 侧胶囊：宽 `0.62w` 钳 48–72、高 `2.6h` 钳 52–96） | 28 | 14 | 0（指示器画在右侧内容槽） | 0 | 12 / 4 | 1.24 | 高 28、圆角 14、`alpha=0.90`；纯情绪表情双眼居中 |
+| `Expanded-Single` | 376（≤ 安全宽） | 60 | 30 | 0 | 0 | 18 / 10 | 1.0→0.94 | 短提示/状态；右侧 62×28 按钮（间距 6、右距 16、垂直居中） |
+| `Expanded-Dual`（单岛合并） | `380 - 64 = 316`（`total=min(380, allowed)`；右宽 `min(64, max(72, .36·total), max(64, total-96))`） | 76 | 22 | **64（占总宽 16.8% ≤ 18%）** | 0 | 14 / 8 | 1.0→0.94 | 单一圆角岛体：DComp 壳、backdrop 面板、GDI Region、命中检测全部使用 `unified_island_body` + `island_shell_geometry`；右区无独立外壳 |
 
-\* 眼部总缩放 = `eye_scale × EYE_VECTOR_SCALE`（不含显示器 DPI；`eye_scale = 1 + 0.10·expanded_mix`，`EYE_VECTOR_SCALE = 1.24`），作用于 `draw_island_eyes` 中的眼形、眼距、眼高与星芒；DPI 在其上再乘 `max(dpi, 96)/96`。
-
-- **事件到展开形态的映射**：`Media` / `Progress` / `Alert` / `TaskComplete` 使用 Split，展开后为 `Expanded-Dual`；`Hotkey` 胶囊态为 Compact（`uses_split = false`），展开后为 `Expanded-Dual` 以便把快捷键徽标放进专用右舱；`Clipboard` / `Screenshot` / `Status` 展开后为 `Expanded-Single`。
-- **右舱禁止留空**：`Expanded-Dual` 的 `match event.kind` 含兜底分支（绘制 `event.kind.glyph()`），任何事件展开都不会出现空白右舱。
-- **眼部占比**：乘 `EYE_VECTOR_SCALE = 1.24` 后，Idle 眼对总宽 `2·(spacing + width)·1.24 = 19.34 DIP`，占 76 DIP 的 **25.5%**（v1 为 12.0/60 = 20.0%）；眼对总高 `2·height·1.24 = 5.83 DIP`，占 24 DIP 的 **24.3%**（v1 为 3.7/20 = 18.5%）。展开态在共享弹簧之上再乘 `eye_scale = 1 + 0.10·expanded_mix`，并统一叠加 `EYE_VECTOR_SCALE`。
-- **展开态动作与降噪**：`event_actions` 不再包含常驻 `Collapse`。`Expanded-Single` / `Expanded-Dual` 只显示上下文动作：Media 固定为「暂停/播放」+「下一首」两个按钮；Clipboard 为「复制」；带 `open_path` 的 Screenshot / TaskComplete 等为「打开目录」；Alert / Progress 若无上下文动作则不显示按钮。收起仍由再次点击胶囊、右键、点击外部、失焦或 6000ms 超时完成。自描述/演示副标题（含“青蓝发光胶囊 / 眼部表情 / 眼部精修 / 动态岛 / 发光胶囊”）由 `island_visible_detail` 过滤为空，真实上下文（复制的文本、艺术家、同步百分比、快捷键等）保留。
+\* 眼部总缩放 = `max(dpi,96)/96 × eye_scale × EYE_VECTOR_SCALE(1.24)`；`eye_scale` 驻留态 1.0，展开态随 `expanded_mix` 线性降到 `EXPANDED_EYE_SCALE_DIP=0.94`（`1.0 - 0.06·expanded_mix`），不再额外放大。
+\* 宿主窗口：宽 `clamp(allowed + 120, 300, 520) × scale`，高 `160 × scale`；`allowed = max(160, min(maxWidthDip, work_width_dip - 48))`。Region/命中矩形 = `visual_body` 外扩 `ISLAND_REGION_PAD_DIP=3`（按 DPI），圆角半径 = `radius·scale + pad`，由 `island_shell_geometry` 单函数同时喂给 `SetWindowRgn`、backdrop、壳体和 `WM_NCHITTEST`/点击命中。
 
 ### 2.2 DPI 缩放公式与上下限
 
@@ -70,9 +67,9 @@
   1. 设置项 `maxWidthDip` 钳制到 **240–380 DIP**（默认 380）；
   2. 显示器安全宽度：`allowed = max(160, min(maxWidthDip, work_width_dip - 48))`（左右各留 24 DIP 安全边距）；
   3. 各状态再按上表 `min(…, allowed)` 钳制；`allowed` 的下限为 160 DIP，`layout_for` 内部再以 `max_width = max(allowed, 160)` 兜底；
-  4. 宿主窗口宽度（含阴影/过渡留白）`= round(clamp(allowed + 48, 240, 440) × scale)`，并 `min(work_width_px)`。
+  4. 宿主窗口宽度（含阴影/过渡留白）`= round(clamp(allowed + 120, 300, 520) × scale)`，并受工作区宽度约束（见 2.1）。
 - **高度上下限**：胶囊高度不随 DPI 反向压缩，`px = round(height_dip × scale)` 且 `≥ 1`；宿主窗口高度 `= min(work_height_px, round(160 × scale))`，为展开/回弹/阴影留出固定画布，不逐帧改 HWND 尺寸。
-- **DPI 上限**：不设人为的固定 DPI 上限，但物理像素尺寸最终受 `work_width_px` / `work_height_px` 与宿主窗口最大 440 DIP 宽度钳制；表面的实际尺寸取自 `GetClientRect`，因此超高 DPI 下不会创建超出工作区的 surface。DPI 变化时重建 DComp surface、DirectWrite 文本格式（`formats_dpi`）与 GDI 命中区域。
+- **DPI 上限**：不设人为的固定 DPI 上限，但物理像素尺寸最终受 `work_width_px` / `work_height_px` 与宿主窗口最大 520 DIP 宽度钳制；表面的实际尺寸取自 `GetClientRect`，因此超高 DPI 下不会创建超出工作区的 surface。DPI 变化时重建 DComp surface、DirectWrite 文本格式（`formats_dpi`）与 GDI 命中区域。
 
 ## 3. 眼部表情状态机、层级与弹簧参数
 
@@ -91,19 +88,9 @@
 
 > 结论：壳体玻璃底 → 青蓝渐变描边 → 斜向高光 →（文本/控件）→ 眼部表情层 → 外缘柔光。眼部是壳体内部最高 Z 序的实体图层，外发光位于最顶但只作用于轮廓外缘，不会遮挡或裁剪眼睛。
 
-### 3.2 表情状态机
+### 3.2 表情状态机（当前 13 态）
 
-| 表情状态 | 触发条件（事件映射） | 驻留时长 | 打断优先级 | 眼部与描边表现 |
-| --- | --- | --- | --- | --- |
-| `Idle` 待机/呼吸 | 无事件、事件被收起/过期，或瞬态表情驻留结束后 | 持续到下一个事件 | 0（最低） | 双圆点眼（半宽 2.05 / 半高 2.35 / 眼心半距 5.75 DIP）；2800ms 呼吸缩放 ±5.5%、5200ms 视线偏移 ±0.65 DIP；每 4800ms 周期自然眨眼 150ms，起始偏移 1250 + (cycle·37 mod 4)·350 ms，眨眼仅把睁开度压到 **≥45%**，绝不归零；青蓝描边 6800ms 缓慢流转 |
-| `Happy` 愉悦 | `Media`（切歌/播放变化）、`TaskComplete`、`Clipboard`、`Screenshot`、`Status` 且 `source_key = island-copy` 或标题含“复制” | 1500ms 后自动平滑回落 `Idle`（胶囊仍可显示剩余事件） | 1 | 上弯笑眼（半宽 2.85 / 半高 1.15 / `arch = +2.95` / 半距 5.90），触发后 `-2.2·e^(-5.5t)·sin(15t)` 阻尼上扬回弹；眼部 alpha 恒为 1.0，**无任何遮罩/裁剪/切换闭眼**；边框高光略增 |
-| `Focus` 专注 | `Progress`（下载/同步）、其他 `Status` 后台状态 | 随事件存活（事件过期/收起回 `Idle`） | 2 | 微眯聚光眼（半宽 2.40 / 半高 1.20 / 内倾 `slant = 0.95` / 半距 5.20）；眼部 alpha 恒为 1.0；描边渐变端点 2600ms 周期环绕扫光 |
-| `Surprised` 惊讶/告警 | `Alert`（系统告警/失败）、`Hotkey`（媒体键/组合键触发） | 1100ms 后平滑回落 `Idle` | 3（可打断 Happy/Focus） | 放大椭圆眼（半宽 2.20 / 半高 3.60 / 半距 6.40）+ 外侧四角星芒（强度 1.0，0.009 rad/ms 相位微闪）；眼部 alpha 恒为 1.0；描边高光提亮 |
-| `Sleep` 睡眠/免打扰 | 全屏避让命中，或设置 `mute = true` | 休眠期间持续 | 4（宿主驱动，最高） | 闭眼弧线（半宽 2.20 / 半高 0.36 / `arch = -0.40` / `alpha = 0.34` > 0），壳体压暗到 50%，低亮度微光；全屏时窗口直接 `SW_HIDE` 零残留 |
-
-- **优先级**：`Sleep(4) > Surprised(3) > Focus(2) > Happy(1) > Idle(0)`。高优先级事件可抢占低优先级；`Sleep` 仅由全屏/免打扰开关驱动，唤醒时立即按仍存活事件平滑回选，不受最小切换间隔阻塞。
-- **队列与抢占**：`High = Alert / TaskComplete`，`Normal = Media / Progress`，`Low = Clipboard / Screenshot / Hotkey / Status`；高优先级抢占低优先级，同级 FIFO 最多 8 条，溢出丢弃最低优先级最旧事件。
-- **事件合并**：同一 `source_key` 原地合并；事件身份按 `kind / source_key / title / detail / created_at` 比对，未变化的事件（例如进度只刷新百分比但标题/详情不变）不会重复触发表情；清空事件总是复位事件身份与 `transient_consumed`。
+状态机位于 `island/expression.rs`（`EyeExpression` 13 态 + 独立 overlay 叠加层），视觉映射位于 `island/face.rs`（16 个 FaceId）。当前生效的优先级、驻留、EyeMorph 数值与配色以第 10 节及 9.2 记录为准：Idle 0 / Peek·Smug 1 / Happy·Pocket 2 / Done·Listening·Loading 3 / Focus·Warning 4 / Dizzy 5 / Surprised 6 / Sleep 7；基础驻留 Happy 1500ms、Surprised 1100ms、Warning 2400ms、Done 1300ms、Dizzy 900ms，点击问候叠加层强制 ≥1300ms。
 
 ### 3.3 防抖窗口与高 Z 序可见性约束
 
@@ -121,23 +108,27 @@
 | 遮罩/裁剪/混合 | 不使用 `PushLayer` 蒙版、几何裁剪、`ID2D1BitmapMaskBrush` 或特殊混合模式；正常 `FillGeometry` 源覆盖（premultiplied surface），仅目标空白处预先 `Clear(alpha=0)` | Happy / Media-Happy / Focus / Surprised 不会被裁剪清零 |
 | 眼部路径 | 参数化闭合三次 Bézier `build_eye_path()` + 8 顶点四角星 `build_sparkle_path()`；每帧按弹簧参数重建 | 任意两态连续形状插值 |
 
-### 3.4 眼部矢量参数（DIP，渲染时乘 DPI、`eye_scale` 与 `EYE_VECTOR_SCALE = 1.24`）
+### 3.4 眼部矢量参数（当前生效，DIP）
 
-所有表情共用同一个闭合路径生成器 `build_eye_path()`：每只眼由左右端点 `L/R` 与上下两条三次 Bézier 曲线围成；星芒由 `build_sparkle_path()` 生成。路径每帧按弹簧后的参数重建。下表为基础 DIP 参数，最终像素尺寸 `= 参数 × (max(dpi,96)/96) × eye_scale × EYE_VECTOR_SCALE`（Idle/Compact/Split 总倍率 1.24，Expanded 1.364）；Idle 指针视线跟随偏移是独立加性平移，只乘 DPI，不乘 1.24。
+所有表情共用闭合 Bézier 路径生成器 `build_eye_path()`；最终像素尺寸 `= 参数 × (max(dpi,96)/96) × eye_scale × EYE_VECTOR_SCALE(1.24)`（驻留/胶囊 `eye_scale=1.0`，展开态线性降到 0.94；顶部展开眼与标题基线对齐）。
 
-| 参数（DIP） | Idle | Happy | Focus | Surprised | Sleep | 说明 |
-| --- | --- | --- | --- | --- | --- | --- |
-| `width`（半宽） | 2.05 | 2.85 | 2.40 | 2.20 | 2.20 | 眼睛横向尺寸 |
-| `height`（半高） | 2.35 | 1.15 | 1.20 | 3.60 | 0.36 | 睁眼程度；Idle 眨眼乘 `open ≥ 0.45` |
-| `arch` | 0.0 | +2.95 | 0.0 | 0.0 | -0.40 | 上弓量：笑眼 / 闭眼弧 |
-| `slant` | 0.0 | 0.0 | 0.95 | 0.0 | 0.0 | 内倾量：微眯聚光眼 |
-| `spacing`（眼心半距） | 5.75 | 5.90 | 5.20 | 6.40 | 5.00 | 两眼中心间距 |
-| `y_offset` | 0.0 | -0.28 + 回弹 | +0.12 | -0.45 | +0.45 | 眼对整体垂直偏移 |
-| `gaze_x` | ±0.65（5200ms） | 0.0 | 0.0 | 0.0 | 0.0 | 待机视线微偏 |
-| `glow` | 0.72 | 1.00 | 0.86 | 1.00 | 0.12 | 眼部外发光强度 |
-| `sparkle` | 0.0 | 0.0 | 0.0 | 1.00 | 0.0 | 侧角星芒强度 |
-| `alpha` | 1.0 | 1.0 | 1.0 | 1.0 | 0.34 | 眼部不透明度（恒 > 0） |
-| `border_flow` | 0.12 | 0.35 | 1.00 | 0.45 | 0.0 | 描边流光强度（Focus 最快扫光） |
+| 表情 | width | height | arch | slant | spacing | y_offset | gaze_x | glow | sparkle | alpha | border_flow |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Idle | 2.10 | 2.20 | 0.0 | 0.0 | 6.00 | 0.0 | 0.0 | 0.60 | 0.0 | 1.0 | 0.10 |
+| Happy | 3.15 | 0.82 | 3.35 | 0.0 | 6.15 | -0.35 | 0.0 | 0.95 | 0.0 | 1.0 | 0.32 |
+| Focus | 2.65 | 0.92 | 0.0 | 1.35 | 4.55 | 0.05 | 0.0 | 0.82 | 0.0 | 1.0 | 1.00 |
+| Surprised | 2.75 | 4.15 | 0.0 | 0.0 | 6.75 | -0.55 | 0.0 | 1.00 | 0.0（前 300ms 峰值 0.85） | 1.0 | 0.40 |
+| Sleep | 2.80 | 0.22 | -0.25 | 0.0 | 5.10 | 0.52 | 0.0 | 0.08 | 0.0 | 0.30 | 0.0 |
+| Listening | 2.20 | 1.95 | 0.15 | 0.65 | 5.05 | -0.10 | 0.95 | 0.85 | 0.0 | 1.0 | 0.55 |
+| Loading | 2.45 | 1.55 | 0.25 | 0.50 | 5.15 | 0.08 | 1.35 | 0.78 | 0.0 | 1.0 | 0.70 |
+| Done | 3.00 | 0.95 | 2.90 | 0.0 | 5.95 | -0.22 | 0.0 | 0.95 | 0.0 | 1.0 | 0.50 |
+| Warning | 2.80 | 0.72 | 0.20 | 0.55 | 5.35 | 0.18 | 0.0 | 0.80 | 0.0 | 1.0 | 0.45 |
+| Peek | 2.05 | 2.45 | 0.35 | 0.0 | 6.15 | -0.35 | 2.35 | 0.85 | 0.0 | 1.0 | 0.18 |
+| Dizzy | 2.05 | 2.05 | 0.55 | 0.50 | 5.35 | 0.0 | 0.0 | 0.78 | 0.0 | 1.0 | 0.45 |
+| Smug | 2.50 | 1.15 | 1.05 | 0.40 | 6.00 | -0.05 | 0.50 | 0.74 | 0.0 | 1.0 | 0.22 |
+| Pocket | 2.35 | 1.85 | 0.45 | 0.0 | 4.15 | 0.22 | 0.0 | 0.84 | 0.0 | 1.0 | 0.28 |
+
+动态修饰：Idle 呼吸 ±5.5%（2800ms）、gaze ±0.65（5200ms）、自然眨眼 4800ms 周期；Happy 阻尼上扬回弹；Surprised 前 300ms 放大 +14% 且 sparkle 0.85 衰减；Dizzy 单层微旋（gaze 0.70·sin(5.5s) / y 0.45·cos(4.2s) / slant 0.50±0.22 / arch 0.55±0.18）。
 
 路径控制点公式（单眼中心 `(cx, cy)`、`side = ±1`）：
 
@@ -198,9 +189,9 @@
 | **遮罩/裁剪** | 是否对眼部使用 `PushLayer` 蒙版、`CreateLayer`、`ID2D1Geometry::Combine` 裁剪或按状态切换的闭眼遮罩；`blink_at()` 是否仅对 Idle 调用 | Happy / Media-Happy / Focus / Surprised `blink = 0`、`open = 1.0`；Idle 眨眼下限 `open ≥ 0.45`、`half_h ≥ 0.32·scale`；无任何裁剪层 |
 | **Alpha 乘积** | 眼部 alpha 是否误乘了 `content_alpha`；初始 `eye_alpha` 是否为 0；Sleep 是否为 0 | 应为 `springs.alpha × springs.eye_alpha`；Idle/Happy/Focus/Surprised 的 `eye_alpha = 1.0`，Sleep = 0.34；`content_alpha = 0` 的 Idle 仍要画出眼睛 |
 | **混合模式/表面** | surface 是否为 `DXGI_ALPHA_MODE_PREMULTIPLIED`；是否误用加色/擦除混合；`Clear` 是否只在每帧清成全透明 | 正常源覆盖 `FillGeometry`；颜色用预乘兼容的普通 alpha 笔刷；`glow_color` 与 `bright` 分离绘制，不依赖特殊混合 |
-| **路径退化** | `eye_width` / `eye_height` 是否被弹簧或 clamp 压到 0；DPI 是否 < 96 导致缩小；`size_scale` 是否在展开时生效 | `width ≥ 0.08`、`height ≥ 0.04`、`half_h ≥ 0.32·scale`；`scale = max(dpi, 96)/96 × eye_scale × 1.24`；展开 `eye_scale = 1 + 0.10·expanded_mix`；Idle 指针跟随偏移仅乘 `max(dpi,96)/96` |
+| **路径退化** | `eye_width` / `eye_height` 是否被弹簧或 clamp 压到 0；DPI 是否 < 96 导致缩小；`size_scale` 是否在展开时生效 | `width ≥ 0.08`、`height ≥ 0.04`、`half_h ≥ 0.32·scale`；`scale = max(dpi, 96)/96 × eye_scale × 1.24`；展开 `eye_scale = 1.0 - 0.06·expanded_mix`（最低 0.94）；Idle 指针跟随偏移仅乘 `max(dpi,96)/96` |
 | **状态机卡死** | 休眠标志是否残留；`transient_consumed` 是否阻止新事件；切换节流是否误挡更高优先级；事件身份是否未更新导致新事件被当成旧事件 | 清空事件复位身份；新事件 140ms / 高优先级 60ms 后切换；Sleep 唤醒立即；mute/全屏退出后 `dormant = false` 且 `sync` 回到 Idle 或存活事件表情 |
-| **命中穿透** | Region 是否覆盖 Idle 76×24 本体；`point_hits_island` 是否使用主/右舱实际矩形；Region 是否只在可见岛体 + 3 DIP 内 | 岛体返回 `HTCLIENT` 不穿透；Region 外 `HTTRANSPARENT` 穿透到下层窗口；悬停判定用基准 Idle 矩形外扩 3 DIP，但不扩大可点击本体、不阻塞浏览器标签栏/标题栏；双舱时 `CombineRgn(RGN_OR)` 同时覆盖左右舱且不填满舱间距（间距处可穿透） |
+| **命中穿透** | Region 是否覆盖 Idle 76×24 本体；`point_hits_island` 是否使用主/右舱实际矩形；Region 是否只在可见岛体 + 3 DIP 内 | 岛体返回 `HTCLIENT` 不穿透；Region 外 `HTTRANSPARENT` 穿透到下层窗口；悬停判定用基准 Idle 矩形外扩 3 DIP，但不扩大可点击本体、不阻塞浏览器标签栏/标题栏；单岛合并后 Region、backdrop、壳体和 `WM_NCHITTEST`/点击命中统一使用 `island_shell_geometry`（`visual_body` 外扩 3 DIP 圆角矩形），无分舱缺口 |
 | **全屏停用微交互** | 全屏/独占命中时是否调用 `reset_pointer_interaction()`；`island_tick` 是否在 `fullscreen_hidden` 早退后才调用 `island_poll_pointer`；`WM_MOUSEMOVE`/`WM_LBUTTONDOWN` 是否在隐藏时早退；是否存在隐藏期间的 `GetCursorPos` 调用 | 全屏期间不执行视线跟随/悬停/按压计算，不残留悬停高亮或压缩状态；退出全屏后从 Idle 中心恢复，不补跳旧目标 |
 | **全屏误判/漏判** | 是否把最大化窗口、桌面/任务栏、自身进程或 `TscShellContainerClass` 误判为全屏；全屏退出后 `fullscreen_hidden` 是否复位并使窗口重新 `ShowWindow(SW_SHOWNOACTIVATE)` + TopMost | 远程桌面容器不触发误隐藏；真正全屏 ≤ 0.5s 隐藏且清空事件/队列；退出全屏恢复锚定与 Idle 眼；全屏期间不残留 backdrop 或事件 |
 | **低功耗降级** | 是否仍尝试外发光、旋转描边或回波；底部玻璃是否半透明到露出桌面文字 | 低功耗/无模糊时底 alpha 0.96、静态渐变描边、跳过外发光与回波、33ms 刷新；眼色与形态 Morph 正常 |
@@ -518,288 +509,58 @@ let rect = island_window_rect_docked(&monitor, max_width, edge, offset);
 - [x] 托盘「一键回正到顶边居中」清除持久化并回到顶边居中。
 - [x] 默认不做自动闪避/逃跑（`dodgePointer` 默认关闭）。
 
-### 9.2 收口驻留态精修（参数表与自检）
+### 9.2–9.11 历史迭代变更记录（折叠）
 
-**驻留态全表情宽度 / 指示器表（水平顶/底边）**
+早期 v5.0～v5.7 的详细参数表已被第 10 节当前生效规格取代，仅保留简明变更脉络：
 
-| 表情 / 场景 | 驻留宽度 (DIP) | 高度 | 右侧指示器 | 眼部位置 |
-|---|---:|---:|---|---|
-| Idle / Sleep | 80（Idle 常量） | 28 | 无 | 居中 |
-| Media（含 Happy 叠加） | 104 | 28 | 7 根等距细圆角频谱（对称边缘淡出） | 左内边距 6~10 DIP |
-| Progress / Focus / Loading | 96 | 28 | 液体进度条 / 低饱和图标 | 左内边距 6~10 DIP |
-| Hotkey / Listening | 80 | 28 | 图标 | 左内边距 6~10 DIP |
-| TaskComplete / Done | 96 | 28 | 完成图标 | 左内边距 6~10 DIP |
-| Warning | 80 | 28 | 低饱和警示图标 | 左内边距 6~10 DIP |
-| Happy / Surprised / Sleep / Peek / Dizzy / Pocket（情绪叠加） | 80 | 28 | 无（不再留单侧空白） | 居中 |
+- **v5.0**：四边磁吸拖拽与持久化（`dock.rs`）、三段式生命周期（BaseSession / overlay / Resident TTL）、跨明暗驻留亮度钳制初版。
+- **v5.1**：驻留态宽度收口到 68–76 DIP、左右 12 DIP 内边距、玻璃底 0.80/0.94。
+- **v5.2–v5.3**：展开态合并为单一外轮廓（DComp/backdrop/Region 三处统一），右区频谱条 64 DIP（≤18%），去掉状态文案、厚重投影与双接缝。
+- **v5.4**：`face.rs` 微表情原语库（16 个 FaceId、EyeKind/BrowKind/CheekKind/AccentKind、`resolve_visual_face` 互斥与彩蛋回退）。
+- **v5.5**：WASAPI loopback + 1024 点 Hann FFT 实时 7 频段频谱（`spectrum.rs`）。
+- **v5.6**：冷青白统一调色板；EyeMorph 按 calm/focus/joy/alert/sleep/egg 张力分组；驻留态降噪与安全框钳制；展开眼缩放改 0.94；琥珀仅 Warning/Surprised、柔粉仅 Happy。
+- **v5.7**：交互时序（Hover 80ms 去抖、点击 Happy 1300ms 强制保持与连点续期、动作按钮独立叠加层、拖拽松手 350ms 缓冲、待机 15s/60s 降档、右键 600ms 微光）。
 
-Side（Left/Right）竖向驻留：宽度 = 水平宽度 × 0.62（48~72 DIP），高度 = 水平高度 × 2.6
-（52~96 DIP），圆角 `min(width, 26)`，指示器移到眼睛下方。
+## 10. v5.8 收口：当前生效规格（SSOT）与变更记录
 
-**材质与描边克制参数**
+### 10.1 尺寸 / 几何 / 图层唯一真源
 
-| 参数 | v4 | v5 |
-|---|---:|---:|
-| 外框渐变描边 alpha（主/高光/弱） | 0.86 / 0.92 / 0.72 | 0.62 / 0.72 / 0.50 |
-| 描边宽度 (DIP) | 0.82 + 0.22·flow | 0.78 + 0.14·flow |
-| 斜向玻璃高光 alpha | 0.072（静态） | 0.048 × (0.80 + 0.20·sin(now/4200)) 弱呼吸 |
-| 外发光 alpha | 0.085 | 0.055 |
-| 驻留频谱柱数 / 最小柱高 / 暂停幅度 | 5 根 / 2.0 DIP / 0.20 | 7 根 / 2.6 DIP / 0.30+0.05·sin |
-| 副标题不透明度 | 0.78 | 0.70 |
+| 项目 | 当前生效值 | 代码真源 |
+| --- | --- | --- |
+| Idle | 76×24，r12，pad 0/0，alpha 0.94 | `IDLE_*_DIP` |
+| Resident 水平 | Media 72 / Progress 76 / Alert 68 / 默认 68，h28，r14，pad 12/4，alpha 0.90 | `RESIDENT_*_DIP`, `RESIDENT_PAD_*` |
+| Resident 竖向 | w `(main_width·0.62).clamp(48,72)`，h `(28·2.6).clamp(52,96)`，r `min(main_w,26)`；Idle 26×56 | `layout_for_docked` |
+| Expanded-Dual | 380×76（主 316 + 频谱 64，0 缝），r22，pad 14/8 | `EXPANDED_DUAL_*` |
+| Expanded-Single | 376×60，r30，pad 18/10 | `EXPANDED_SINGLE_*` |
+| 眼部缩放 | `scale = max(dpi,96)/96 × eye_scale × 1.24`；`eye_scale = 1.0 - (1-0.94)·expanded_mix` | `EYE_VECTOR_SCALE`, `EXPANDED_EYE_SCALE_DIP` |
+| 宿主窗口 | 宽 `clamp(allowed+120, 300, 520)·scale`，高 `160·scale` | `island_host_size_dip` |
+| 安全宽度 | `max(160, min(maxWidthDip, work_width_dip - 48))`；maxWidthDip 240–380 | `island_allowed_width_dip`, `IslandSettings::normalize` |
+| 统一轮廓 | `unified_island_body(main, second)` → `visual_body` | `island/geometry.rs` |
+| Region/命中几何 | `island_shell_geometry(main, second, radius_dip, dpi)`：`region_rect = visual_body ± pad(3 DIP)`，`corner_radius_px = radius·scale + pad`；DComp 壳、backdrop `add_panel`、GDI `CreateRoundRectRgn`、`WM_NCHITTEST`/点击命中/悬停统一使用同一结果；DPI 下限 96 | `island_shell_geometry`, `island_sync_input_region`, `island_hit_test_client` |
 
-**视觉自检清单（驻留态）**
+### 10.2 配置与迁移
 
-- [x] 无大空胶囊：纯情绪表情宽 80 DIP 且双眼居中，无单侧空白。
-- [x] 眼睛左内边距与右侧指示器右边距均在 6~10 DIP（pad 10 + 图标半径）。
-- [x] 媒体驻留为 7 根等距细圆角条，对称边缘淡出，暂停时仍是短线而非圆点。
-- [x] Focus/Loading/Listening/Warning/Done 复用同一紧凑骨架，仅换指示器/颜色。
-- [x] 青色外描边与高光收敛，深色弹幕/浅色页面上不刺眼。
+- `data/NeatPane.topbar.json` 为唯一配置文件名（`IslandSettings::load_from`）；`taskbarMode` 等旧接管字段永不读取/写回，原生任务栏零接管。
+- 兼容别名仅在当前键缺失时生效：`showMediaCenter > showMedia`、`lowPowerMode > lowPower`；旧主题 `followPersonalization` 归一为 `auto`；`normalize()` 钳制 monitor/theme/maxWidthDip(240–380)/dockEdge/dockOffset。
+- `telemetry_config_for_island` 收敛为 `TelemetryConfig::island_media(show_media, 300ms)`：仅启用媒体采样（300ms），关闭其余全部 provider，无重复字段覆盖。
 
-### 9.3 展开态精修（参数表、宽度规范与防遮挡自检）
+### 10.3 交互与状态机仲裁
 
-**样式 / 绘制参数调整表**
+| 项目 | 当前生效规则 |
+| --- | --- |
+| 点击保持 | `EXPRESSION_CLICK_MIN_HOLD_MS=1300ms`；`trigger_overlay` 对 Happy 强制下限，`expires_at_ms >= now+1300`；叠加层活跃时 base 刷新/`transient_consumed` 不清除 |
+| 连点续命 | 同表情 1s 内只续期 `expires_at_ms=max(旧, now+dwell)`，不重置 `started_at_ms` |
+| Dizzy 降敏 | `DIZZY_BURST_COUNT=6` / `DIZZY_BURST_WINDOW_MS=1000` / `DIZZY_COOLDOWN_MS=5000` / 输入节流 250ms；3 次连点不触发，只续命 Happy |
+| 收口仲裁 | 所有收起路径统一走 `IslandModel::arbitrate_collapse(now, reason)`（`Stage1Timeout / Manual / OutsideClick / FocusLoss / HoverLeave`）；共享同一时间源 `now_ms` 与 `collapse_guard_until_ms`；`defer_stage1_collapse` 同时延长 `stage1_until_ms` 与 guard；`Manual` 始终生效；拖拽中冻结全部非手动收起；`HoverLeave` 仅对 pinned 卡生效；失焦/外部点击在 guard 内被忽略 |
+| Hover 离开收口 | 指针离开 pinned 展开卡满 `EXPANDED_AWAY_COLLAPSE_MS=900ms` 后提交 `HoverLeave`，再由仲裁器按 guard 决定 |
+| 媒体去抖 | 媒体轮询 300ms；外部播放态去抖 `MEDIA_STATE_DEBOUNCE_MS=450ms`；切歌 key 去抖 `MEDIA_KEY_DEBOUNCE_MS=500ms`；本地点击保护 `MEDIA_LOCAL_TOGGLE_GUARD_MS=700ms`；动作/切歌锁壳 `MEDIA_TOGGLE_STABILITY_MS=1400ms` |
+| 驻留亮度钳制 | `clamp_resident_foreground`：先线性光等比提亮（保留色相/饱和比）至剪裁边界，再做最小白混直至 `RESIDENT_FG_MIN_LUMINANCE=0.68`；冷青/琥珀/柔粉两两分离度 ≥0.12、通道差保留 ≥45%，明暗背景对比度 ≥4.5:1 |
 
-| 参数 | v4 | v5 |
-|---|---:|---:|
-| 双舱总宽 / 高 (DIP) | 380 / 84 | 380 / 84 |
-| 右舱宽 (DIP) | 124 | 76（原宽度 61%，规范 55~65%） |
-| 双舱间距 SPLIT_GAP_DIP | 10 | 8（规范 6~10） |
-| 右舱内边距 | 14 DIP | 11 DIP（9 柱频谱约占内宽 79%） |
-| 外圆角 / 按钮圆角 | 24 / pill | 24 / pill（外大内小阶梯统一） |
-| 主标题字号（title_large） | 15 | 14 |
-| 副标题字号（detail） | 11 | 10，alpha 0.70 |
-| 左舱标题行 | title 顶内侧 -2~+21 | inner.top-1 ~ +21，与眼睛中心线齐平 |
-| 按钮填充 alpha（悬停/常态） | 0.34 / 0.26 | 0.26 / 0.18 |
-| 按钮描边 alpha（悬停/常态） | 0.68 / 0.38 | 0.50 / 0.26 |
+### 10.4 v5.8 回归自检
 
-**各表情展开态骨架**
-
-| 场景 | 左舱 | 右舱（宽 76 DIP） | 总宽 |
-|---|---|---:|---:|
-| Media（含情绪叠加） | `^^` + 标题/副标题 + 2 按钮 | 9 柱全高细频谱 | 380 |
-| Progress（Focus/Loading） | `^^` + 标题/副标题 + 按钮 | 百分比 + 液体进度条 | 380 |
-| Hotkey（Listening） | `^^` + 标题/副标题 | 图标 + 快捷键徽章 | 380 |
-| Alert（Surprised）/ TaskComplete（Done） | `^^` + 标题/副标题 | 警示/完成图标 + 文案 | 380 |
-| Happy/Surprised/Sleep/Peek/Dizzy/Pocket 单舱 | 居中双眼 + 标题/副标题 + 按钮 | 无 | 单舱宽 |
-
-**全屏 / 弹幕防遮挡自检清单**
-
-- [x] 展开态只在主动唤起或悬停/`expanded_pinned` 时维持完整双舱。
-- [x] 指针移出灵动岛 ≥ 900ms 自动 `collapse()` 回到三段式 Stage 1 结束后的驻留态。
-- [x] 全屏/免打扰仍走既有 `expression_dormant` 休眠路径，不新增遮挡。
-- [x] 右舱 76 DIP 且频谱 79% 内宽，双舱间距 8 DIP，整体不溢出 max_width。
-- [x] 按钮为柔和半透明填充，命中区域不缩小（高度 24 DIP、间距 6 DIP）。
-- [x] 未改动四边磁吸几何、三段式生命周期与状态机核心。
-
-### 9.4 v5.1：驻留态跨明暗背景适配与紧凑收敛
-
-只调整驻留态宽度/指示器/材质参数，不改四边磁吸、三段式生命周期、核心状态机与展开态双舱比例。
-
-**最小改动绘制参数 / 样式表**
-
-| 参数 | v5 | v5.1 |
-|---|---:|---:|
-| 驻留宽度 Media / Progress / Alert / 默认 | 104 / 96 / 80 / 80 DIP | 72 / 76 / 68 / 68 DIP |
-| 驻留左右内边距 pad_x | 10 DIP | 12 DIP（左眼槽与右指示器对称，眼睛避开 14 DIP 圆角帽） |
-| 眼睛与指示器中间间隙 | 34 DIP（空心过长） | 约 13~16 DIP（保留呼吸间隙，不抹平） |
-| 指示器槽宽 Media / Progress / 图标 | 38 DIP | 26 / 28 / 20 DIP（按内容收缩） |
-| 驻留频谱柱数 | 7（竖向 5） | 7（横竖统一） |
-| 频谱间距 / 最大柱宽 | 2.2 / 2.8 DIP | 1.8 / 2.8 DIP（占满内容槽） |
-| 边缘淡出规则 | `sin(πt)^0.75` 同时压高度与 alpha | alpha 仅 `0.78+0.22·sin^0.5`，不压高度 |
-| 柱高下限（播放 / 暂停） | wave 0.14 / 0.30 | wave 0.32 / 0.42，最低 `0.30·max_h` |
-| 暂停呼吸幅度 | 0.30 + 0.05·sin | 0.42 + 0.06·sin |
-| 玻璃底不透明度（模糊可用 / 不可用） | 0.82 / 0.96 | 0.80 / 0.94 |
-| 顶部内高光 | 无 | 0.085α → 0.022α → 0（顶部 62% 高度） |
-| 内边缘柔光 rim | 无 | 内缩 1 DIP，0.075α，1px |
-| 外描边（主/高光/弱） | 0.62 / 0.72 / 0.50 | 保持（低饱和不抢戏） |
-
-**明暗背景对比度钳制阈值**
-
-- 驻留前景（频谱柱、图标、进度液面、告警点）相对亮度下限：
-  `RESIDENT_FG_MIN_LUMINANCE = 0.68`（sRGB 线性化后按 0.2126/0.7152/0.0722 加权）。
-- 不透明度下限：`RESIDENT_FG_MIN_ALPHA_FRACTION = 0.82`（频谱柱相对胶囊 alpha；
-  告警点同样抬到 ≥ 0.82α；整体淡入淡出仍由 capsule alpha 统一控制）。
-- 对比度验收：以驻留态最亮玻璃底（顶部 0.075/0.125/0.20，有效不透明度
-  0.80×0.90=0.72）分别叠在纯白与纯黑背景上，全部驻留前景对比度 ≥ **4.5:1**。
-- 实现：`clamp_resident_foreground(rgb, alpha)` 逐步向白色抬升直至亮度达标，
-  亮度与 alpha 分别钳制；新增单测 `resident_foreground_clamp_meets_contrast_floor_on_light_and_dark_backdrops` 验证 4.5:1。
-
-**跨背景自检清单（驻留态）**
-
-- [x] 驻留态两侧对称内收：宽度 68~76 DIP，左右内边距均 12 DIP，眼睛不贴近左侧圆角，保留约 13~16 DIP 中间间隙。
-- [x] 媒体驻留恒为 7 根等距细圆角柱，柱宽随槽自适应（26 DIP 槽内约 2.2 DIP），边缘仍有完整柱高。
-- [x] 侧边竖向驻留态眼睛水平居中、指示器位于下方，不偏贴左边。
-- [x] 浅色樱花 / 插画背景：玻璃底 0.80 有效不透明度 + 顶部弱内高光 + 1px 柔光 rim，边角不再像硬贴黑条；外描边保持低饱和。
-- [x] 深色背景：柱状/图标/进度/告警亮度 ≥ 0.68，暂停与低波峰时仍清晰可读。
-- [x] 全表情（Focus / Loading / Listening / Warning / Done / Happy / Surprised / Sleep / Peek / Dizzy / Pocket）共享同一套收缩宽度、指示器槽与亮度钳制；纯情绪表情 68 DIP 且双眼居中。
-- [x] 展开态双舱比例（右舱 76 DIP、间距 8 DIP）与四边磁吸/三段式逻辑零改动。
-
-### 9.5 v5.2：展开态单岛分栏重排与材质克制
-
-仅调整视觉布局/绘制参数，四边磁吸、三段式生命周期、表情状态机与重唤逻辑保持不变。
-
-**最小布局参数表（展开态双区）**
-
-| 参数 | v5.1 | v5.2 |
-|---|---:|---:|
-| 总宽 / 高 (DIP) | 380 / 84 | **380 / 76** |
-| 左区 / 右区宽 (DIP) | 296 / 76 | **266 / 112**（≈ 2.4 : 1） |
-| 中间缝 | 8 DIP 双壳割裂 | **2 DIP 缝 + 1px 弱分隔线**（统一外轮廓） |
-| 外圆角 / 分段胶囊圆角 / 悬停段圆角 | 24 / pill / pill | **22 / 14 / 12** |
-| 内边距 pad_x / pad_y | 16 / 8 | **14 / 8** |
-| 左区第一行 | 眼睛 + 标题 + 副标题（两行字） | **24 DIP：表情眼 + 标题 + 轻量状态点/文字** |
-| 左区第二行 | 两个独立大药丸按钮（高 24） | **28 DIP 分段式紧凑胶囊**（单段最宽 68 DIP，半透底 + 1px 分隔） |
-| 右区内边距 | 11 DIP | 11 DIP（安全宽 90 DIP） |
-| 右区媒体频谱 | 9 根 | **7 根细圆角律动柱** |
-| 右区其他类型 | 百分比/图标+标签/快捷键徽章 | 保持互补指示并按 76 DIP 高度收紧 |
-
-**核心绘制 / 样式改动**
-
-- **统一外轮廓**：`draw_island_content` 在存在右区时合并 `main + seam + second` 为一个
-  `shell_rect`，只调用一次 `draw_island_shell`、`draw_island_outer_glow`、事件回声描边；
-  分隔线位于 `(main.right + second.left) / 2`，1px、强调色 0.16α，上下各缩进 11 DIP。
-- **左区两行**：`draw_island_expanded_dual` 第一行标题行 `inner.top .. inner.top+24 DIP`，
-  眼部中心线与行中心对齐（`inner.top + 12 DIP`）；状态文案由 `dual_status_text` 生成
-  （Media：播放中/已暂停；Progress：百分比；Alert/TaskComplete：系统告警/任务完成；
-  Hotkey：快捷键），小圆点 + 10 DIP 文字右对齐。
-- **分段胶囊**：`expanded_action_rects` 改为紧贴分段命中矩形（高 28 DIP、左锚点
-  `main.left + 42 DIP` 与标题列对齐、每段 ≤ 68 DIP，窄屏自动压缩）；渲染由
-  `draw_island_segmented_actions` 完成：轨道 0.30α 半透底、0.18α 描边、段间 1px 0.18α
-  分隔、悬停段 0.18α 柔光（无独立描边药丸）。
-- **右区频谱**：`draw_island_waveform_with_bars` 统一 7 柱；宽槽（>52 DIP）采用
-  gap 4.4 DIP / 最大柱宽 5.6 DIP / 目标占安全宽 78%，居中对称；播放态柱高 0.32~1.0、
-  亮度 [0.62,0.94,1.0]、alpha 下限 0.82。`paused_dim=true` 时暂停态切为
-  [0.50,0.70,0.86]、柱高 0.24±0.03 的近静止弱呼吸、alpha 下限 0.55、慢相位 0.0012。
-- **材质克制**：外描边 alpha 从 0.62/0.72/0.50 再降至 0.44/0.52/0.34，线宽
-  0.74+0.10·flow；玻璃斜向高光 0.038α；外发光 0.042；单舱按钮也降为半透底
-  0.14/0.22、描边 0.20/0.42、线宽 0.8，消除“大药丸按钮感”。
-- **驻留态**：沿用 9.4 的收缩宽度、对称边距与亮度/对比度钳制，本版未改动其宽度逻辑。
-
-**跨状态自检清单**
-
-- [x] 展开态为单一外轮廓，中间 2 DIP 缝 + 1px 弱分隔，无两块分离圆角贴片。
-- [x] 主副区宽度比 266:112 ≈ 2.38:1（约 2.4:1），右区 112×76 不再接近空心正方形。
-- [x] 左区两行：表情眼/标题/状态同一行，第二行为 28 DIP 分段胶囊（播放/暂停 | 下一首）。
-- [x] 右区媒体仅 7 根细圆角柱；播放态律动明显，暂停态低亮、近静止、慢呼吸。
-- [x] 外圈青蓝描边更低亮，圆角阶梯 22/14/12 统一，无大药丸按钮。
-- [x] 驻留态明暗背景可读性钳制与收缩宽度保持不变。
-
-### 9.6 v5.3：展开态最终收敛（单岛合并 + 去冗余）
-
-| 参数 | v5.2 | v5.3 |
-|---|---:|---:|
-| 外轮廓 | main+second 统一圆角壳 + 1px 分隔线 | **单一完整圆角岛体，无独立右舱外壳、无分隔线**（DComp 壳、原生 backdrop 面板、窗口圆角 Region 三处同步合并为单一轮廓） |
-| 左区 / 右侧频谱条宽 (DIP) | 266 / 112 | **316 / 64（频谱条占总宽 16.8% ≤ 18%）** |
-| 列间距 | 2 DIP 缝 | **0 DIP** |
-| 顶行内容 | 眼 + 标题 + “• 已暂停”状态 | **仅眼部原语 + 标题**（状态文案删除） |
-| 底行分段胶囊 | 左对齐紧凑宽 68/段 | **横向撑满左区安全宽（左/右各 14 DIP 内边距，两段均分）** |
-| 外投影 | 两层较厚扩散阴影 | **单层极轻接触阴影（alpha 约 0.18 系数），去掉厚重外投影** |
-| 玻璃底不透明度（模糊可用/不可用） | 0.80 / 0.94 | **0.70 / 0.88（通透深玻璃，浅色背景友好）** |
-| 内高光 / 内 rim | 顶部渐变 + 全周内 rim 描边 | **仅顶部极细内高光（0→18% 高度快速衰减），无内 rim/双接缝边线** |
-| 外描边 alpha（主/高光/弱） | 0.44 / 0.52 / 0.34 | **0.34 / 0.40 / 0.26**；外发光 0.028 |
-| 暂停态频谱 | 等高细柱（条形码感） | **固定不等高轮廓 [0.22,0.34,0.27,0.44,0.30,0.37,0.23] + 微弱呼吸，低亮度 [0.50,0.70,0.86]** |
-| 播放态频谱 | — | 7 柱动态波峰 0.24~1.0、亮度 [0.62,0.94,1.0] |
-
-### 9.7 媒体播放/暂停防抖与展开锁壳
-
-- **事件拦截**：`island_poll_media` 的会话 key 改为 `title|artist`（不含 `playing`）。播放/暂停变化只做本地 `media_playing` 微更新，不再入队 Media 事件，因此不会触发 `start_stage1`、收口动画或卡片重建。
-- **状态去抖**：轮询观察到的 `playing` 与本地不一致时，必须连续稳定 `MEDIA_STATE_DEBOUNCE_MS = 1200ms` 才提交；窗口内回弹则丢弃。用户刚点击后的 1.2s 内忽略轮询覆盖（`last_media_toggle_ms`）。
-- **跨源合并**：标题/歌手 key 变化需稳定 `MEDIA_KEY_DEBOUNCE_MS = 1200ms` 才提交新会话；在多个源间乒乓切换时不会反复新建/折叠卡片；会话消失时只本地降为暂停，交由既有 TTL 退出。
-- **按钮动作**：`TogglePlayPause` 只翻转本地状态与按钮文案/频谱，不调用 `collapse()`；`NextTrack` 同样不再即时收起。两者在展开态调用 `IslandModel::defer_stage1_collapse(now, 1600ms)`，保持外轮廓稳定。
-- **平滑退场**：`defer_stage1_collapse` 只把 Stage 1 截止时间推后到 `now + 1600ms`（不重启动画、不增加 revision）；移出自动收起也受同一 1.6s 冷却保护。操作停止且冷却结束后，由既有 Stage 1 超时平滑收口到驻留态，再由驻留 TTL 退出。
-
-### 9.8 v5.4：微表情原语库（数据驱动）
-
-- 新增 `island/face.rs`：`EyeKind`（dot / pill / arc_up / arc_down / slash / ring / spiral / wink_bar / star_spark）、`BrowKind`（none / flat / arch / furrow / slant_in）、`CheekKind`（none / soft_glow / double_dash）、`AccentKind`（none / scan_dot / orbit_ring / pulse_wave / check_tick / warn_pip / pocket_badge / sleep_zzz）。
-- `FACE_SPECS` 表定义全部 16 个表情 ID（`idle_scan`、`drowsy_nap`、`peek_edge`、`smug_vibe`、`daydream_drift`、`squint_grip`、`dizzy_overload`、`focus_lock`、`surprised_ping`、`happy_chime`、`listen_capture`、`loading_wait`、`done_tick`、`warning_amber`、`pocket_catch`、`spark_celebrate`）的眼/眉/腮红/微标、`ttl_ms`、`priority`、`allow_during_drag`、`easter_egg`。
-- 绘制层 `draw_island_eyes` 只走一套原语逻辑：按 spec 绘制左右眼（含 Ring 描边、Spiral 旋转线、WinkBar 横线、StarSpark 星芒）、眉形折线、腮红柔光/双短杠、微符号（前导点、环绕弧、侧涟漪、勾选、琥珀点、 Pocket 徽标、睡眠 z）；颜色统一走 `clamp_resident_foreground` 亮度钳制。
-- 互斥与降级：`resolve_visual_face` 在拖拽/按下时强制 `squint_grip`（最高视觉优先级，屏蔽 dizzy 等）；静默媒体驻留播放映射 `daydream_drift`；关闭“性格彩蛋”时 `peek_edge / smug_vibe / dizzy_overload / pocket_catch / spark_celebrate` 回退 Idle。核心 `EyeExpression` 状态机与三段式生命周期零改动。
-
-**边界自检用例**
-
-- 拖拽/按下：`drag_active` 或 `idle_pressed` 时始终显示 squint_grip（挤眼 + 皱眉），松手回弹原表情；竖向贴边仍只绘制堆叠眼部，不叠加眉/腮红，避免拥挤。
-- 全屏/DND：`Sleep` 走 dormant 路径显示 `drowsy_nap`（闭眼横线 + 极淡柔和 z），不抢频谱与描边；媒体暂停防抖在后台仍生效。
-- 连击：1s 内连点由既有 Dizzy 冷却锁控制；拖拽期间 `resolve_visual_face` 屏蔽 dizzy；`dizzy_overload` 结束进入冷却，不出现抽搐式切换。
-- 高频播放/暂停：连续点击按钮 10 次仅本地切换文案/频谱，展开态保持 `expanded=true` 且 `revision` 不变；停止 1.6s 后 Stage 1 到期平滑收口。
-
-### 9.9 v5.5：频谱柱接入真实音频节拍
-
-- 新增 `island/spectrum.rs`：后台线程 `np-audio-spectrum` 在 `island_start` 启动，使用 WASAPI 共享模式 **loopback**（默认渲染端点 `eRender/eConsole`）抓取系统输出；支持 32-bit float（常见混音格式）与 16-bit PCM，混为单声道。
-- DSP：Hann 窗 1024 点 FFT（纯 Rust radix-2，无额外依赖），7 个对数频段 60 Hz ~ 12 kHz（约 60/128/273/581/1238/2637/5620/11975 Hz 边界）；每频段取峰值幅度，-55 dB ~ -8 dB 归一化到 0~1，高频轻微 tilt。
-- 节奏手感：线程内快攻慢放（attack 0.62 / release 0.84+0.16），约 125 Hz 更新；静音连续 6 帧后收敛到 0.02 底噪；无音频设备/端点失败时每 1.5s 静默重试并回退到原有程序化律动。
-- 渲染：`draw_island_waveform_with_bars` 播放态优先读取 `SpectrumTap::snapshot()` 的 7 频段能量映射到柱高（0.10 + 0.90·energy，最低 6% 高度）；暂停态仍使用低亮度不等高静态轮廓，不读取实时频谱。驻留态与展开态共用同一套实时数据。
-- 测试：`island::spectrum` 单测覆盖 FFT 频段边界、静音底噪、1 kHz 正弦落在第 4 频段、低频/高频激励及快攻慢放包络。
-
-### 9.10 v5.6：表情视觉审美收敛（冷青白调 + 张力分组 + 安全框）
-
-**统一调色板**（`expression_accent_rgb`，冷青白为主；琥珀仅告警/惊讶；柔粉仅 Happy 峰值）
-
-| 表情 | RGB | 说明 |
-|---|---|---|
-| Idle | 0.60, 0.82, 0.98 | 冰蓝双点 |
-| Loading | 0.58, 0.76, 0.92 | 低饱和银青 |
-| Focus | 0.66, 0.86, 1.00 | 冷青锁定 |
-| Happy | 0.95, 0.80, 0.88 | 唯一柔粉（短促峰值） |
-| Done | 0.80, 0.93, 1.00 | 冰白确认 |
-| Surprised | 1.00, 0.72, 0.34 | 琥珀（短弹 + 300ms 星光） |
-| Sleep | 0.50, 0.62, 0.78 | 灰蓝 |
-| Listening | 0.62, 0.86, 0.98 | 冷青 |
-| Warning | 1.00, 0.74, 0.36 | 琥珀 |
-| Peek / Dizzy / Smug / Pocket | 0.70/0.66/0.74/0.68, 0.84/0.78/0.84/0.84, 0.96/0.92/0.95/0.98 | 低饱和青银 |
-
-**EyeMorph 张力分组关键值（旧 → 新）**
-
-| 组 | 表情 | width | height | arch | slant | spacing | y | glow | 其他 |
-|---|---|---:|---:|---:|---:|---:|---:|---:|---|
-| calm | Idle | 2.05→2.10 | 2.35→2.20 | 0 | 0 | 5.75→6.00 | 0 | 0.72→0.60 | flow 0.10 |
-| joy | Happy | 2.85→3.15 | 1.15→0.82 | 2.95→3.35 | 0 | 5.90→6.15 | -0.35 | 1.0→0.95 | 大幅上弯笑眼 |
-| focus | Focus | 2.40→2.65 | 1.20→0.92 | 0 | 0.95→1.35 | 5.20→4.55 | 0.05 | 0.82 | flow 1.0，双眉内收 |
-| alert | Surprised | 2.20→2.75 | 3.60→4.15 | 0 | 0 | 6.40→6.75 | -0.55 | 1.0 | base sparkle 1.0→0；仅前 300ms 峰值 0.85 |
-| sleep | Sleep | 2.20→2.80 | 0.36→0.22 | -0.40→-0.25 | 0 | 5.10 | 0.52 | 0.12→0.08 | alpha 0.30，无高光 |
-| focus | Listening | 2.35→2.20 | 2.05→1.95 | 0.15 | 0.65 | 5.05 | -0.10 | 0.85 | gaze 0.95 |
-| focus | Loading | 2.55→2.45 | 1.65→1.55 | 0.25 | 0.50 | 5.45→5.15 | 0.08 | 0.78 | — |
-| joy | Done | — | 0.95 | 2.90 | 0 | 5.95 | -0.22 | 0.95 | base sparkle 0 |
-| alert | Warning | — | 0.72 | 0.20 | 0.55 | 5.35 | 0.18 | 0.80 | height < Idle/2，半眯琥珀 |
-| egg | Dizzy | 2.05 | 2.05 | 0.55 | 0.50 | 5.35 | — | 0.78 | 单层微旋（gaze 0.70·sin 5.5s / y 0.45·cos 4.2s），移除 OrbitRing |
-| egg | Peek/Smug/Pocket | 2.05/2.50/2.35 | 2.45/1.15/1.85 | 0.35/1.05/0.45 | — | 6.15/6.00/4.15 | — | 0.85/0.74/0.84 | Pocket 间距 4.15 内收 |
-
-**FaceSpec 精简**：DrowsyNap / SmugVibe / DaydreamDrift / DizzyOverload / PocketCatch / SparkCelebrate 腮红全部 `None`（`DoubleDash` 不再绘制）；HappyChime / DoneTick 移除冗余 CheckTick 微标，仅保留极弱暖边光；驻留态只允许 `ScanDot | WarnPip | PocketBadge` 三类极小结构锚点，`OrbitRing / SleepZzz / PulseWave / CheckTick` 仅在展开态出现。
-
-**渲染细节**
-- 展开态眼缩放 `eye_scale = 1.0 - 0.06 * expanded_mix`（不再额外放大），与标题基线对齐；驻留态保持 1.0。
-- `draw_island_eyes` 局部安全框：`safe_x = (compact ? 11.0 : 46.0) * scale`、`safe_y = (compact ? 9.0 : 15.0) * scale`；所有微标与星光坐标经 `clamp_point` 钳制，杜绝触边/裁切圆角。
-- Ring 统一线宽 `(1.25*scale).max(1.0)` 圆帽；Spiral 圈数降到 0.90、低速 0.0016、alpha 0.62；腮红仅在展开态 `HappyChime/DoneTick` 且 `alpha > 0.70` 时以 0.09 不透明度绘制。
-- **自检**：浅色插画背景 IdleScan/DaydreamDrift 无眉/腮红/外环噪音，仅眼部 + 呼吸；深色背景 WarningAmber/FocusLock 琥珀与冷青对比清晰；关闭性格彩蛋后 Peek/Dizzy/Smug/Pocket 回退 IdleScan，SquintGrip 拖拽结构优先级不受开关影响。
-
-### 9.11 v5.7：交互表情时序、驻留（Dwell）与退场衔接
-
-**常量（`expression.rs`）**
-
-| 常量 | 值 | 用途 |
-|---|---:|---|
-| `EXPRESSION_CLICK_MIN_HOLD_MS` | 1300 | 点击 Idle 问候 HappyChime 最短保持（≥1.1s） |
-| `EXPRESSION_ACTION_HOLD_MS` | 1200 | 动作按钮反馈叠加层最短保持（已复制 / 下一首） |
-| `EXPRESSION_RIGHT_CLICK_GLOW_MS` | 600 | 驻留态右键清除确认微光 |
-| `EXPRESSION_DIZZY_HOLD_MS` | 900 | 连击过载 Dizzy 最短保持后平滑退出 |
-| `EXPRESSION_SQUINT_RELEASE_BUFFER_MS` | 350 | 按下/拖拽松手后 SquintGrip 缓冲 |
-| `EXPRESSION_HOVER_ENTER_MS` | 80 | Hover 进入去抖 |
-| `IDLE_DAYDREAM_AFTER_MS` / `IDLE_DROWSY_AFTER_MS` | 15000 / 60000 | 待机 15s 漂移 / 60s 困倦降档 |
-
-**Overlay 与 Base 解耦（防一帧消失）**
-- `trigger_overlay`：Happy 强制下限 1300ms、Dizzy 900ms；同表情未过期或在 1s 窗口内只把 `expires_at_ms = max(existing, now + dwell)` 续期，**不重置 `started_at_ms`**；不同表情且旧叠加层未过期时，同/低优先级直接忽略，只有更高优先级（如 Surprised P0）可抢占。
-- `sync`：先按 `now_ms >= expires_at_ms` 判定过期（唯一清除路径），再计算 base；base 的 `transient_consumed` 翻转不会清除/覆盖未过期叠加层，且 `effective_new` 在叠加层活跃时只认叠加层自身起始帧，避免重启动画。
-- 统一时钟：`trigger_overlay` / `sync` / `eye_target` / `blink_at` / `island_signature` 均使用同一 `IslandHost::now_ms()`（tick 传入 `now`）。
-- `island_signature` 新增 `overlay`（`expression_overlay(now)`）与 `idle_standby` 字段，叠加层启停/待机降档必触发重绘，不会漏帧或多余重启。
-
-**交互片段**
-- Hover（`island_poll_pointer`）：进入时记录 `hover_enter_ms`，`hover_greeting_ready()` 连续 80ms 才 `set_idle_hover(true)`；离开立即 `set_idle_hover(false)`、`hover_enter_ms = 0`，模型弹簧平滑回到当前基础表情。模型 `update` 中 Idle 悬停眼高 ×`1.08`（`1 + 0.08·hover`），前导点来自 IdleScan `ScanDot`；不强制展开大卡片（`hover_expand` 不再阻断问候，仅保留既有设置语义）。
-- Click（`WM_LBUTTONUP` → `model.trigger_idle_click(now)`）：眨眼 + `note_trigger`（1s 内 4 次触发 Dizzy 900ms + 输入节流）+ `trigger_click_overlay`（Happy 1300ms 叠加层）。叠加层持续期间 `update/sync` 不会清空；连点只续期 `expires_at_ms`；不拖动才会触发 Dizzy，拖拽中由 SquintGrip 屏蔽。
-- 动作按钮（`island_perform_action`）：Copy 不再入队 Status 事件，改为叠加 DoneTick ≥1300ms（"已复制"反馈不重建壳体）；NextTrack 叠加 Happy ≥1500ms；展开态由既有 `defer_stage1_collapse` 保持不抖动。
-- 拖拽/按压：`IslandModel::squint_locked(now, dragging_or_pressed)` 在拖拽中锁定 SquintGrip，`end_drag` / 点击松手写入 `squint_until_ms = now + 350`，松手 350ms 后才恢复常规表情。
-- 右键驻留态：`dismiss_current` 清除会话并叠加 Done 600ms 轻确认光。
-- 待机降档：`idle_stage_for(now - last_interaction_ms)` → `0..15s Active(IdleScan)`、`15..60s Drift(DaydreamDrift，媒体播放时保留)`、`>=60s Drowsy(DrowsyNap，眼亮 ×0.78，无持续高光)`；`last_interaction_ms` 在 tick 初始化，Hover/点击/拖拽/按键交互时刷新；DND/全屏仍走 `Sleep` 休眠路径。
-
-**4 条自检用例**
-1. 待机 60s 降档：`face::tests::standby_downgrades_active_drift_drowsy_at_15s_and_60s`（14.999s Active → 15s Drift → 59.999s Drift → 60s Drowsy）。
-2. Hover 进出不抖动：`expression::tests::hover_greeting_is_debounced_80ms_and_releases_immediately`（79ms 不触发、80ms 触发、离开立即释放，弹簧平滑）。
-3. 单次点击保持 ≥1.1s：`expression::tests::click_greeting_holds_at_least_1_1s_through_sync_and_event_refresh` + `model::tests::idle_click_greeting_never_flashes_for_one_frame`（1000..2100ms 逐帧 update 均为 Happy，事件刷新注入不清除）。
-4. 1s 内连点 3 次续命不闪退：`expression::tests::three_clicks_within_one_second_renew_without_restarting` + model 同逻辑断言（`started_at_ms` 保持首次，`expires_at_ms` 递增到第 3 次 +1300ms）。
+- `island::model::tests::three_rapid_clicks_only_renew_happy_and_never_trip_dizzy`：连点不误抽搐、不节流。
+- `island::model::tests::easter_egg_switch_and_dizzy_burst_cooldown`：6 连击触发 Dizzy，5s 冷却内不复发。
+- `island::model::tests::collapse_arbitration_shares_one_guard_and_time_source`：guard 内外部点击/失焦/悬停离开不收起，手动优先，拖拽冻结，Stage1 截止精确收口。
+- `app::app_island::tests::region_backdrop_shell_and_hittest_share_one_geometry` / `shell_geometry_stays_clamped_for_wide_dpi_and_docked_edges`：96–192 DPI 下 Region/backdrop/壳/命中同几何，多边停靠与 DPI 下限钳制。
+- `app::app_island::tests::resident_clamp_keeps_cool_amber_and_pink_distinguishable`：保留冷青/琥珀/柔粉辨识度。
+- `island::settings::tests::legacy_aliases_load_without_reintroducing_removed_fields` / `app::app_island::tests::island_telemetry_config_only_enables_media`：配置迁移与遥测单源。
