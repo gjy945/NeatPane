@@ -10,25 +10,29 @@ use std::sync::atomic::{fence, AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::thread::JoinHandle;
 
-use windows::core::{PCSTR, PCWSTR};
 use windows::core::BOOL;
+use windows::core::{PCSTR, PCWSTR};
 use windows::Win32::Foundation::{
     CloseHandle, FreeLibrary, GetLastError, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND,
     ERROR_INVALID_FUNCTION, ERROR_NOT_ENOUGH_MEMORY, ERROR_PROCESS_ABORTED, ERROR_TIMEOUT, HANDLE,
-    HINSTANCE, HWND, INVALID_HANDLE_VALUE, LPARAM, WPARAM, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    HINSTANCE, HWND, INVALID_HANDLE_VALUE, LPARAM, WAIT_OBJECT_0, WAIT_TIMEOUT, WPARAM,
 };
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
 };
 use windows::Win32::Storage::FileSystem::SYNCHRONIZE;
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
-use windows::Win32::System::Memory::{CreateFileMappingW, MapViewOfFile, FILE_MAP_ALL_ACCESS, PAGE_READWRITE};
+use windows::Win32::System::Memory::{
+    CreateFileMappingW, MapViewOfFile, FILE_MAP_ALL_ACCESS, PAGE_READWRITE,
+};
 use windows::Win32::System::Registry::{
     RegCloseKey, RegCreateKeyExW, RegGetValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
     HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE, KEY_WRITE, REG_BINARY, REG_DWORD,
     REG_SAM_FLAGS, RRF_RT_REG_DWORD,
 };
-use windows::Win32::System::SystemInformation::{GetTickCount64, GetWindowsDirectoryW, OSVERSIONINFOW};
+use windows::Win32::System::SystemInformation::{
+    GetTickCount64, GetWindowsDirectoryW, OSVERSIONINFOW,
+};
 use windows::Win32::System::Threading::{
     CreateEventW, CreateProcessW, GetCurrentProcessId, OpenProcess, ResetEvent, SetEvent,
     TerminateProcess, WaitForMultipleObjects, WaitForSingleObject, PROCESS_ACCESS_RIGHTS,
@@ -39,23 +43,23 @@ use windows::Win32::UI::Shell::{
     ABM_SETSTATE, ABS_AUTOHIDE, APPBARDATA,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, FindWindowW, GetClassNameW, IsWindow, PostMessageW, RegisterWindowMessageW,
-    GetWindowThreadProcessId, SendMessageTimeoutW, SendNotifyMessageW, SetWindowPos,
-    SetWindowsHookExW, UnhookWindowsHookEx, HOOKPROC, HWND_BROADCAST, SMTO_ABORTIFHUNG,
-    SMTO_BLOCK, SMTO_NORMAL, SWP_NOACTIVATE, SWP_NOZORDER, WH_CALLWNDPROC, WM_NULL,
-    WM_SETTINGCHANGE, WM_THEMECHANGED, WM_USER,
+    EnumWindows, FindWindowW, GetClassNameW, GetWindowThreadProcessId, IsWindow, PostMessageW,
+    RegisterWindowMessageW, SendMessageTimeoutW, SendNotifyMessageW, SetWindowPos,
+    SetWindowsHookExW, UnhookWindowsHookEx, HOOKPROC, HWND_BROADCAST, SMTO_ABORTIFHUNG, SMTO_BLOCK,
+    SMTO_NORMAL, SWP_NOACTIVATE, SWP_NOZORDER, WH_CALLWNDPROC, WM_NULL, WM_SETTINGCHANGE,
+    WM_THEMECHANGED, WM_USER,
 };
 
 use crate::data_paths::get_data_file_path;
-use crate::taskbar_hook_protocol::{
-    self as protocol, SharedState, MAXIMUM_TASKBAR_TARGETS, STATUS_APPLIED, STATUS_CONNECTED,
-    STATUS_FAILED, STATUS_IDLE, STATUS_INJECTING, STYLE_ACRYLIC_BACKDROP, STYLE_GLASS_BACKDROP,
-};
 use crate::dock_settings_rules;
 use crate::personalization::{
     make_appearance_preset, normalize_appearance_preset_id, PersonalizationSettings,
-    APPEARANCE_PRESET_ACRYLIC_DARK, APPEARANCE_PRESET_ACRYLIC_LIGHT,
-    APPEARANCE_PRESET_CUSTOM, APPEARANCE_PRESET_TASKBAR_TRANSPARENT,
+    APPEARANCE_PRESET_ACRYLIC_DARK, APPEARANCE_PRESET_ACRYLIC_LIGHT, APPEARANCE_PRESET_CUSTOM,
+    APPEARANCE_PRESET_TASKBAR_TRANSPARENT,
+};
+use crate::taskbar_hook_protocol::{
+    self as protocol, SharedState, MAXIMUM_TASKBAR_TARGETS, STATUS_APPLIED, STATUS_CONNECTED,
+    STATUS_FAILED, STATUS_IDLE, STATUS_INJECTING, STYLE_ACRYLIC_BACKDROP, STYLE_GLASS_BACKDROP,
 };
 
 pub const DOCK_MINIMUM_SCALE: f32 = 0.50;
@@ -505,12 +509,10 @@ pub fn set_system_taskbar_auto_hide_enabled(enabled: bool) -> bool {
     is_system_taskbar_auto_hide_enabled() == enabled
 }
 
-const STUCK_RECTS_KEY: &str =
-    "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StuckRects3";
+const STUCK_RECTS_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StuckRects3";
 const EXPLORER_ADVANCED_KEY: &str =
     "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced";
-const PERSONALIZE_KEY: &str =
-    "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
+const PERSONALIZE_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
 
 fn read_taskbar_edge_byte() -> Option<u8> {
     let sub_key = wide(STUCK_RECTS_KEY);
@@ -869,7 +871,12 @@ pub fn restart_windows_explorer() -> bool {
     };
     let mut explorer_process_id = 0u32;
     // SAFETY: the taskbar handle is valid and the out-pointer is writable.
-    if (unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(taskbar, Some(&mut explorer_process_id)) }) == 0
+    if (unsafe {
+        windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(
+            taskbar,
+            Some(&mut explorer_process_id),
+        )
+    }) == 0
         || explorer_process_id == 0
     {
         return false;
@@ -889,10 +896,8 @@ pub fn restart_windows_explorer() -> bool {
     // Shell-private "Exit Explorer" command.
     const EXIT_EXPLORER_MESSAGE: u32 = WM_USER + 436;
     // SAFETY: `process` is a live handle.
-    let exit_requested = unsafe {
-        PostMessageW(Some(taskbar), EXIT_EXPLORER_MESSAGE, WPARAM(0), LPARAM(0))
-    }
-    .is_ok();
+    let exit_requested =
+        unsafe { PostMessageW(Some(taskbar), EXIT_EXPLORER_MESSAGE, WPARAM(0), LPARAM(0)) }.is_ok();
     let mut wait_result = if exit_requested {
         // SAFETY: `process` is a live handle.
         unsafe { WaitForSingleObject(process, 5000) }
@@ -919,9 +924,7 @@ pub fn restart_windows_explorer() -> bool {
     if windows_path_length == 0 || windows_path_length as usize >= explorer_path.len() {
         return false;
     }
-    let mut path = String::from_utf16_lossy(
-        &explorer_path[..windows_path_length as usize],
-    );
+    let mut path = String::from_utf16_lossy(&explorer_path[..windows_path_length as usize]);
     if !path.ends_with('\\') {
         path.push('\\');
     }
@@ -958,7 +961,9 @@ pub fn restart_windows_explorer() -> bool {
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 struct ControllerState {
@@ -982,10 +987,8 @@ impl TaskbarBackdropController {
         let event_name = wide(protocol::READY_EVENT_NAME);
         // SAFETY: the name is NUL-terminated; a null result leaves the event
         // unset, matching the legacy `CreateEventW` failure path.
-        let cancel_event = unsafe {
-            CreateEventW(None, true, false, PCWSTR(event_name.as_ptr()))
-        }
-        .unwrap_or_default();
+        let cancel_event = unsafe { CreateEventW(None, true, false, PCWSTR(event_name.as_ptr())) }
+            .unwrap_or_default();
         Self {
             inner: Mutex::new(ControllerState {
                 mapping: HANDLE::default(),
@@ -1227,7 +1230,8 @@ impl TaskbarBackdropController {
         }
 
         state.explorer_process_id = explorer_process_id;
-        self.last_injection_attempt_tick.store(now, Ordering::SeqCst);
+        self.last_injection_attempt_tick
+            .store(now, Ordering::SeqCst);
         state.status.store(STATUS_INJECTING, Ordering::SeqCst);
         state.last_error.store(0, Ordering::SeqCst);
         if !inner.cancel_event.0.is_null() {
@@ -1302,9 +1306,9 @@ impl TaskbarBackdropController {
 
         let ready_event_name = wide(protocol::READY_EVENT_NAME);
         // SAFETY: the event name is NUL-terminated.
-        let Ok(ready_event) = (unsafe {
-            CreateEventW(None, true, false, PCWSTR(ready_event_name.as_ptr()))
-        }) else {
+        let Ok(ready_event) =
+            (unsafe { CreateEventW(None, true, false, PCWSTR(ready_event_name.as_ptr())) })
+        else {
             return self.fail(expected_explorer_process_id, unsafe { GetLastError() }.0);
         };
         // SAFETY: the ready event was just created.
@@ -1331,9 +1335,8 @@ impl TaskbarBackdropController {
             return self.fail(expected_explorer_process_id, error);
         };
         // SAFETY: the module handle came from `LoadLibraryW`.
-        let hook_pointer = unsafe {
-            GetProcAddress(module, PCSTR(c"NeatPaneTaskbarHookProc".as_ptr().cast()))
-        };
+        let hook_pointer =
+            unsafe { GetProcAddress(module, PCSTR(c"NeatPaneTaskbarHookProc".as_ptr().cast())) };
         // SAFETY: both are optional `extern "system"` function pointers with
         // the same representation; the DLL exports this exact signature.
         let hook_proc: HOOKPROC = unsafe { std::mem::transmute(hook_pointer) };
@@ -1422,14 +1425,11 @@ impl TaskbarBackdropController {
         }
         let _ = unsafe { CloseHandle(ready_event) };
 
-        if cancel_wait_index.is_some_and(|index| {
-            wait_result.0 == WAIT_OBJECT_0.0 + index as u32
-        }) {
+        if cancel_wait_index.is_some_and(|index| wait_result.0 == WAIT_OBJECT_0.0 + index as u32) {
             return false;
         }
-        if explorer_wait_index.is_some_and(|index| {
-            wait_result.0 == WAIT_OBJECT_0.0 + index as u32
-        }) {
+        if explorer_wait_index.is_some_and(|index| wait_result.0 == WAIT_OBJECT_0.0 + index as u32)
+        {
             return self.fail(expected_explorer_process_id, ERROR_PROCESS_ABORTED.0);
         }
         if wait_result.0 != WAIT_OBJECT_0.0 {
@@ -1468,7 +1468,8 @@ fn is_windows11_or_greater() -> bool {
         return false;
     };
     // SAFETY: the module handle is valid and the name is NUL-terminated.
-    let Some(procedure) = (unsafe { GetProcAddress(module, PCSTR(c"RtlGetVersion".as_ptr().cast())) })
+    let Some(procedure) =
+        (unsafe { GetProcAddress(module, PCSTR(c"RtlGetVersion".as_ptr().cast())) })
     else {
         return false;
     };
@@ -1849,9 +1850,10 @@ pub fn save_dock_settings(path: &Path, settings: &DockSettings) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        clamp_dock_scale, get_dock_settings_path, load_dock_settings, make_transparent_taskbar_appearance,
-        normalize_dock_settings, resolve_system_taskbar_policy, save_dock_settings, DockMonitorScope,
-        DockPosition, DockSettings, SystemTaskbarPolicy, SystemTaskbarThemeMode,
+        clamp_dock_scale, get_dock_settings_path, load_dock_settings,
+        make_transparent_taskbar_appearance, normalize_dock_settings,
+        resolve_system_taskbar_policy, save_dock_settings, DockMonitorScope, DockPosition,
+        DockSettings, SystemTaskbarPolicy, SystemTaskbarThemeMode,
     };
 
     #[test]
@@ -1866,7 +1868,12 @@ mod tests {
             settings.system_taskbar_visible_window.theme_mode,
             SystemTaskbarThemeMode::Native
         );
-        assert!(settings.system_taskbar_visible_window.appearance.acrylic_enabled);
+        assert!(
+            settings
+                .system_taskbar_visible_window
+                .appearance
+                .acrylic_enabled
+        );
     }
 
     #[test]
@@ -2004,8 +2011,14 @@ mod tests {
         settings.system_taskbar_visible_window.enabled = true;
         settings.system_taskbar_visible_window.theme_mode = SystemTaskbarThemeMode::AcrylicLight;
         settings.system_taskbar_visible_window.content_theme = 0;
-        settings.system_taskbar_visible_window.appearance.widget_alpha = 0.42;
-        settings.system_taskbar_visible_window.appearance.glass_blur_radius = 36.0;
+        settings
+            .system_taskbar_visible_window
+            .appearance
+            .widget_alpha = 0.42;
+        settings
+            .system_taskbar_visible_window
+            .appearance
+            .glass_blur_radius = 36.0;
         settings.system_taskbar_shell_ui.enabled = true;
         settings.system_taskbar_shell_ui.theme_mode = SystemTaskbarThemeMode::Transparent;
         assert!(save_dock_settings(&path, &settings));
@@ -2023,7 +2036,10 @@ mod tests {
             0.42
         );
         assert_eq!(
-            loaded.system_taskbar_visible_window.appearance.glass_blur_radius,
+            loaded
+                .system_taskbar_visible_window
+                .appearance
+                .glass_blur_radius,
             36.0
         );
         assert!(loaded.system_taskbar_shell_ui.enabled);

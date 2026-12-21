@@ -43,15 +43,7 @@ const LANGUAGE_NAMES: [LanguageNameSet; 10] = [
         code: "en-US",
         native_name: "English",
         localized_names: [
-            "English",
-            "英语",
-            "英文",
-            "英語",
-            "영어",
-            "Englisch",
-            "anglais",
-            "inglés",
-            "inglés",
+            "English", "英语", "英文", "英語", "영어", "Englisch", "anglais", "inglés", "inglés",
             "inglês",
         ],
     },
@@ -236,14 +228,8 @@ fn utf8_to_wide(text: &str) -> Vec<u16> {
         return Vec::new();
     }
     // SAFETY: the byte slice lives through the call.
-    let length = unsafe {
-        MultiByteToWideChar(
-            CP_UTF8,
-            MB_ERR_INVALID_CHARS,
-            text.as_bytes(),
-            None,
-        )
-    };
+    let length =
+        unsafe { MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.as_bytes(), None) };
     if length <= 0 {
         return Vec::new();
     }
@@ -266,31 +252,14 @@ fn wide_to_utf8(wide: &[u16]) -> String {
         return String::new();
     }
     // SAFETY: the slice lives through the call.
-    let length = unsafe {
-        WideCharToMultiByte(
-            CP_UTF8,
-            0,
-            wide,
-            None,
-            PCSTR::null(),
-            None,
-        )
-    };
+    let length = unsafe { WideCharToMultiByte(CP_UTF8, 0, wide, None, PCSTR::null(), None) };
     if length <= 0 {
         return String::new();
     }
     let mut bytes = vec![0u8; length as usize];
     // SAFETY: `bytes` is sized from the first call.
-    let written = unsafe {
-        WideCharToMultiByte(
-            CP_UTF8,
-            0,
-            wide,
-            Some(&mut bytes),
-            PCSTR::null(),
-            None,
-        )
-    };
+    let written =
+        unsafe { WideCharToMultiByte(CP_UTF8, 0, wide, Some(&mut bytes), PCSTR::null(), None) };
     bytes.truncate(written.max(0) as usize);
     String::from_utf8_lossy(&bytes).into_owned()
 }

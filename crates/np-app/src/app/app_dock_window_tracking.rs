@@ -6,10 +6,10 @@ use std::collections::{HashMap, HashSet};
 
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::{
     AttachThreadInput, GetCurrentProcessId, GetCurrentThreadId,
 };
-use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::UI::Input::KeyboardAndMouse::SetActiveWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, GetAncestor, GetForegroundWindow, GetLastActivePopup, GetWindow,
@@ -42,7 +42,8 @@ use crate::dock_window_rules::{
     should_switch_dock_window_after_show, DockClickAction, DockWindowActivationObservationAction,
 };
 use crate::dock_window_transition::{
-    DockWindowRestoreTransitionPhase, DockWindowTransitionCapturePolicy, DockWindowTransitionDirection,
+    DockWindowRestoreTransitionPhase, DockWindowTransitionCapturePolicy,
+    DockWindowTransitionDirection,
 };
 use crate::utils::is_rect_empty_rect;
 
@@ -101,9 +102,7 @@ fn resolve_dock_window_activation_target(target: HWND) -> HWND {
         popup_valid && unsafe { IsWindowVisible(popup) }.as_bool(),
         popup_valid && unsafe { IsIconic(popup) }.as_bool(),
         popup_valid
-            && (unsafe { GetWindowLongPtrW(popup, GWL_EXSTYLE) } as u32
-                & WS_EX_NOACTIVATE.0)
-                != 0,
+            && (unsafe { GetWindowLongPtrW(popup, GWL_EXSTYLE) } as u32 & WS_EX_NOACTIVATE.0) != 0,
     );
     if !eligible {
         return target;
@@ -228,7 +227,13 @@ fn execute_dock_preview_command(
         return false;
     }
     if !is_rect_empty_rect(&anchor)
-        && app.activate_or_toggle_dock_window(window, Some(action), HWND::default(), Some(anchor), capture_policy)
+        && app.activate_or_toggle_dock_window(
+            window,
+            Some(action),
+            HWND::default(),
+            Some(anchor),
+            capture_policy,
+        )
     {
         return true;
     }
@@ -328,10 +333,7 @@ impl DesktopApp {
         outcome: &DockWindowActivationOutcome,
     ) {
         let key = target.0 as isize;
-        let Some(observation) = self
-            .dock_window_activation_observations
-            .get_mut(&key)
-        else {
+        let Some(observation) = self.dock_window_activation_observations.get_mut(&key) else {
             return;
         };
         if !outcome.restored {
@@ -404,19 +406,14 @@ impl DesktopApp {
             .collect();
 
         for key in targets {
-            let Some(observation) = self
-                .dock_window_activation_observations
-                .get(&key)
-                .copied()
+            let Some(observation) = self.dock_window_activation_observations.get(&key).copied()
             else {
                 continue;
             };
             let target = HWND(key as *mut core::ffi::c_void);
             let valid = window_valid(target);
-            let foreground =
-                valid && is_dock_window_activation_foreground(target, target);
-            let root_window_safe =
-                valid && !should_skip_synchronous_window_activation(target);
+            let foreground = valid && is_dock_window_activation_foreground(target, target);
+            let root_window_safe = valid && !should_skip_synchronous_window_activation(target);
             let retry_expired = observation.activation_retry_deadline != 0
                 && now >= observation.activation_retry_deadline;
             let close_pending = valid && self.is_dock_window_close_pending(target);
@@ -438,18 +435,11 @@ impl DesktopApp {
                 continue;
             }
 
-            if let Some(observation) = self
-                .dock_window_activation_observations
-                .get_mut(&key)
-            {
+            if let Some(observation) = self.dock_window_activation_observations.get_mut(&key) {
                 observation.awaiting_restore = false;
             }
             let outcome = self.activate_dock_window_after_show(target, true);
-            self.update_dock_window_activation_state(
-                target,
-                outcome.restored,
-                outcome.foreground,
-            );
+            self.update_dock_window_activation_state(target, outcome.restored, outcome.foreground);
             self.update_dock_window_activation_observation(target, &outcome);
         }
     }
@@ -613,10 +603,7 @@ impl DesktopApp {
                 }
                 .is_ok()
                     && cloaked != 0;
-                let mut score = if dock_windows_share_activation_group(
-                    window,
-                    scoring_foreground,
-                ) {
+                let mut score = if dock_windows_share_activation_group(window, scoring_foreground) {
                     1000
                 } else {
                     0
@@ -657,10 +644,7 @@ impl DesktopApp {
                         window,
                         minimized: unsafe { IsIconic(window) }.as_bool(),
                         running: true,
-                        foreground: dock_windows_share_activation_group(
-                            window,
-                            actual_foreground,
-                        ),
+                        foreground: dock_windows_share_activation_group(window, actual_foreground),
                     };
                     target.score = score;
                 }
@@ -701,16 +685,14 @@ impl DesktopApp {
                 let mut title_buffer = [0u16; 512];
                 // SAFETY: writable title buffer.
                 let length = unsafe { GetWindowTextW(window, &mut title_buffer) };
-                let mut title =
-                    String::from_utf16_lossy(&title_buffer[..length.max(0) as usize]);
+                let mut title = String::from_utf16_lossy(&title_buffer[..length.max(0) as usize]);
                 if title.is_empty() {
                     title = path_file_name(&executable_path).to_string();
                 }
 
                 // SAFETY: plain window query.
                 let minimized = unsafe { IsIconic(window) }.as_bool();
-                let foreground =
-                    dock_windows_share_activation_group(window, actual_foreground);
+                let foreground = dock_windows_share_activation_group(window, actual_foreground);
                 if let Some(&index) = running_candidate_indices.get(&identity_key) {
                     let candidate = &mut running_candidates[index];
                     if score > candidate.score {
@@ -721,7 +703,8 @@ impl DesktopApp {
                         candidate.score = score;
                     }
                 } else {
-                    running_candidate_indices.insert(identity_key.clone(), running_candidates.len());
+                    running_candidate_indices
+                        .insert(identity_key.clone(), running_candidates.len());
                     running_candidates.push(RunningWindowCandidate {
                         identity_key,
                         title,
@@ -914,9 +897,8 @@ impl DesktopApp {
             return false;
         }
         let requested_identity = self.resolve_dock_app_identity(item_index);
-        if should_suppress_dock_window_command(
-            self.is_dock_app_close_pending(&requested_identity),
-        ) {
+        if should_suppress_dock_window_command(self.is_dock_app_close_pending(&requested_identity))
+        {
             return true;
         }
 
@@ -1050,8 +1032,7 @@ impl DesktopApp {
                 }
             }
             if should_minimize
-                && minimize_capture_policy
-                    == DockWindowTransitionCapturePolicy::LiveThumbnailOnly
+                && minimize_capture_policy == DockWindowTransitionCapturePolicy::LiveThumbnailOnly
                 && !transition_started
             {
                 return false;
@@ -1087,10 +1068,7 @@ impl DesktopApp {
                             // SAFETY: `self_ptr` is set once after boxing and
                             // never moves.
                             let app = unsafe { &mut *app_ptr };
-                            app.handle_dock_window_restore_transition(
-                                restore_target,
-                                phase,
-                            );
+                            app.handle_dock_window_restore_transition(restore_target, phase);
                         })),
                         transition_keep_below_window,
                     );
@@ -1130,9 +1108,8 @@ impl DesktopApp {
         if !window_valid(requested_target) {
             return false;
         }
-        if should_suppress_dock_window_command(
-            self.is_dock_window_close_pending(requested_target),
-        ) {
+        if should_suppress_dock_window_command(self.is_dock_window_close_pending(requested_target))
+        {
             return true;
         }
         // SAFETY: plain ancestor query.
@@ -1204,8 +1181,7 @@ impl DesktopApp {
                 }
             }
             if should_minimize
-                && minimize_capture_policy
-                    == DockWindowTransitionCapturePolicy::LiveThumbnailOnly
+                && minimize_capture_policy == DockWindowTransitionCapturePolicy::LiveThumbnailOnly
                 && !transition_started
             {
                 return false;
@@ -1238,10 +1214,7 @@ impl DesktopApp {
                             // SAFETY: `self_ptr` is set once after boxing and
                             // never moves.
                             let app = unsafe { &mut *app_ptr };
-                            app.handle_dock_window_restore_transition(
-                                restore_target,
-                                phase,
-                            );
+                            app.handle_dock_window_restore_transition(restore_target, phase);
                         })),
                         transition_keep_below_window,
                     );
@@ -1322,19 +1295,21 @@ impl DesktopApp {
             return;
         }
         if requires_floating_dock_close || self.floating_dock_close_pending {
-            unsafe { self.close_floating_dock_then(
-                Some(Box::new(move |app: &mut DesktopApp| {
-                    execute_dock_preview_command(
-                        app,
-                        window,
-                        action,
-                        anchor,
-                        DockWindowTransitionCapturePolicy::SnapshotPreferred,
-                    );
-                })),
-                true,
-                FloatingDockCloseFocusPolicy::PreserveCurrent,
-            ) };
+            unsafe {
+                self.close_floating_dock_then(
+                    Some(Box::new(move |app: &mut DesktopApp| {
+                        execute_dock_preview_command(
+                            app,
+                            window,
+                            action,
+                            anchor,
+                            DockWindowTransitionCapturePolicy::SnapshotPreferred,
+                        );
+                    })),
+                    true,
+                    FloatingDockCloseFocusPolicy::PreserveCurrent,
+                )
+            };
             return;
         }
         execute_dock_preview_command(
@@ -1359,13 +1334,15 @@ impl DesktopApp {
         // SAFETY: the target was validated.
         let restoring = unsafe { IsIconic(target) }.as_bool();
         if self.floating_dock_close_pending {
-            unsafe { self.close_floating_dock_then(
-                Some(Box::new(move |app: &mut DesktopApp| {
-                    app.activate_dock_window_from_preview(window);
-                })),
-                true,
-                FloatingDockCloseFocusPolicy::PreserveCurrent,
-            ) };
+            unsafe {
+                self.close_floating_dock_then(
+                    Some(Box::new(move |app: &mut DesktopApp| {
+                        app.activate_dock_window_from_preview(window);
+                    })),
+                    true,
+                    FloatingDockCloseFocusPolicy::PreserveCurrent,
+                )
+            };
             return;
         }
         self.dismiss_dock_window_preview_until_leave();
@@ -1397,9 +1374,7 @@ impl DesktopApp {
             return;
         }
         if phase == DockWindowRestoreTransitionPhase::RequestRestore {
-            if !should_suppress_dock_window_command(
-                self.is_dock_window_close_pending(target),
-            ) {
+            if !should_suppress_dock_window_command(self.is_dock_window_close_pending(target)) {
                 // Only submit the maximized/normal restore here. The
                 // transition keeps its final snapshot visible while the target
                 // processes the request, so the UI thread never waits inside

@@ -19,17 +19,24 @@ use mlua::{HookTriggers, Lua, LuaOptions, MultiValue, RegistryKey, StdLib, Table
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{GENERIC_READ, RECT};
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_SIZE_U, D2D_RECT_F,
+    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_U,
 };
 use windows::Win32::Graphics::Direct2D::{
     ID2D1Bitmap1, ID2D1Device, ID2D1DeviceContext, D2D1_BITMAP_OPTIONS_NONE,
     D2D1_BITMAP_PROPERTIES1, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_DRAW_TEXT_OPTIONS_NONE,
     D2D1_ELLIPSE, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_ROUNDED_RECT,
 };
-use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
-use windows::Win32::Graphics::Gdi::{
-    DeleteObject, GetObjectW, BITMAP, HBITMAP, HGDIOBJ,
+use windows::Win32::Graphics::DirectWrite::{
+    DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout,
+    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+    DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL,
+    DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_HIT_TEST_METRICS, DWRITE_MEASURING_MODE_NATURAL,
+    DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TRIMMING,
+    DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING, DWRITE_WORD_WRAPPING_NO_WRAP,
+    DWRITE_WORD_WRAPPING_WRAP,
 };
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+use windows::Win32::Graphics::Gdi::{DeleteObject, GetObjectW, BITMAP, HBITMAP, HGDIOBJ};
 use windows::Win32::Graphics::Imaging::{
     CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICImagingFactory,
     WICBitmapDitherTypeNone, WICBitmapPaletteTypeMedianCut, WICDecodeMetadataCacheOnDemand,
@@ -38,14 +45,6 @@ use windows::Win32::Storage::FileSystem::{
     GetFileAttributesW, FILE_ATTRIBUTE_REPARSE_POINT, INVALID_FILE_ATTRIBUTES,
 };
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
-use windows::Win32::Graphics::DirectWrite::{
-    DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout,
-    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-    DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL,
-    DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_HIT_TEST_METRICS, DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_LEADING,
-    DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING,
-    DWRITE_WORD_WRAPPING_NO_WRAP, DWRITE_WORD_WRAPPING_WRAP,
-};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows_numerics::Vector2;
 
@@ -313,9 +312,8 @@ pub(crate) type HttpRequestCallback =
 pub(crate) type HttpCancelCallback = Rc<dyn Fn(&str, i32) -> bool>;
 
 /// Legacy `RuntimeCalendarEvents`.
-pub(crate) type CalendarEventsCallback = Rc<
-    dyn Fn(&str, &str) -> Vec<crate::calendar_service::CalendarEvent>,
->;
+pub(crate) type CalendarEventsCallback =
+    Rc<dyn Fn(&str, &str) -> Vec<crate::calendar_service::CalendarEvent>>;
 /// Legacy `RuntimeCalendarUpdate`.
 pub(crate) type CalendarUpdateCallback = Rc<
     dyn Fn(
@@ -381,16 +379,16 @@ pub(crate) fn system_snapshot_host(
             media_changed.store(false, Ordering::SeqCst);
             let system_flag = system_changed.clone();
             let media_flag = media_changed.clone();
-            service
-                .borrow_mut()
-                .start(Some(std::sync::Arc::new(move |system: bool, media: bool| {
+            service.borrow_mut().start(Some(std::sync::Arc::new(
+                move |system: bool, media: bool| {
                     if system {
                         system_flag.store(true, Ordering::SeqCst);
                     }
                     if media {
                         media_flag.store(true, Ordering::SeqCst);
                     }
-                })));
+                },
+            )));
         })
     };
 
@@ -623,21 +621,63 @@ pub(crate) struct FocusedHostInput {
 /// One control emitted while replaying a widget's `imguiRender` callback.
 #[derive(Debug, Clone, PartialEq)]
 pub enum LuaEditorControlKind {
-    Text { text: String },
-    TextWrapped { text: String },
+    Text {
+        text: String,
+    },
+    TextWrapped {
+        text: String,
+    },
     Separator,
     Spacing,
-    Button { label: String },
-    Input { label: String, text: String, multiline: bool },
-    Checkbox { label: String, value: bool },
-    Color { label: String, color: i64 },
-    SliderFloat { label: String, value: f32, min: f32, max: f32 },
-    SliderInt { label: String, value: i64, min: i64, max: i64 },
-    Combo { label: String, selected: i64, items: Vec<String> },
-    Selectable { label: String, selected: bool },
-    Radio { label: String, active: bool },
-    CollapsingHeader { label: String, open: bool },
-    TreeNode { label: String, open: bool },
+    Button {
+        label: String,
+    },
+    Input {
+        label: String,
+        text: String,
+        multiline: bool,
+    },
+    Checkbox {
+        label: String,
+        value: bool,
+    },
+    Color {
+        label: String,
+        color: i64,
+    },
+    SliderFloat {
+        label: String,
+        value: f32,
+        min: f32,
+        max: f32,
+    },
+    SliderInt {
+        label: String,
+        value: i64,
+        min: i64,
+        max: i64,
+    },
+    Combo {
+        label: String,
+        selected: i64,
+        items: Vec<String>,
+    },
+    Selectable {
+        label: String,
+        selected: bool,
+    },
+    Radio {
+        label: String,
+        active: bool,
+    },
+    CollapsingHeader {
+        label: String,
+        open: bool,
+    },
+    TreeNode {
+        label: String,
+        open: bool,
+    },
 }
 
 /// One collected editor control (legacy ImGui widget row).
@@ -901,9 +941,7 @@ impl EngineShared {
             controls
                 .iter()
                 .rev()
-                .find(|control| {
-                    control.kind == HostControlKind::Input && control.id == control_id
-                })
+                .find(|control| control.kind == HostControlKind::Input && control.id == control_id)
                 .cloned()
         }) else {
             return (false, false);
@@ -911,9 +949,11 @@ impl EngineShared {
         if control.storage_key.is_empty() {
             return (false, false);
         }
-        if self.focused_input.as_ref().is_some_and(|focused| {
-            focused.widget_id == widget_id && focused.id == control_id
-        }) {
+        if self
+            .focused_input
+            .as_ref()
+            .is_some_and(|focused| focused.widget_id == widget_id && focused.id == control_id)
+        {
             if let Some(focused) = self.focused_input.as_mut() {
                 focused.multiline = control.multiline;
             }
@@ -1562,10 +1602,7 @@ impl WidgetRuntime {
         let Value::Function(function) = value else {
             return Ok(false);
         };
-        let response_table = self
-            .lua
-            .create_table()
-            .map_err(|error| error.to_string())?;
+        let response_table = self.lua.create_table().map_err(|error| error.to_string())?;
         response_table
             .set("status", response.status)
             .map_err(|error| error.to_string())?;
@@ -1662,8 +1699,8 @@ impl WidgetRuntime {
             disabled_depth: 0,
             same_line: false,
         });
-        let result = with_budget(&self.lua, || function.call::<()>(()))
-            .map_err(|error| error.to_string());
+        let result =
+            with_budget(&self.lua, || function.call::<()>(())).map_err(|error| error.to_string());
         let run = shared.borrow_mut().editor_run.take();
         match (result, run) {
             (Ok(()), Some(run)) => Ok(Some(run.controls)),
@@ -2337,13 +2374,13 @@ fn build_host_input_display(input: &FocusedHostInput) -> HostInputDisplay {
     let selection_start = result.cursor.min(anchor);
     let selection_end = result.cursor.max(anchor);
     result.text.drain(selection_start..selection_end);
-    result
-        .text
-        .splice(selection_start..selection_start, input.composition_text.iter().copied());
+    result.text.splice(
+        selection_start..selection_start,
+        input.composition_text.iter().copied(),
+    );
     result.composition_start = selection_start;
     result.composition_length = input.composition_text.len();
-    result.cursor =
-        selection_start + input.composition_cursor.min(input.composition_text.len());
+    result.cursor = selection_start + input.composition_cursor.min(input.composition_text.len());
     result
 }
 
@@ -2374,7 +2411,13 @@ fn host_single_line_layout(
     } else {
         text.to_vec()
     };
-    create_layout(text_shared, &layout_text, &format, width.max(1.0), height.max(1.0))
+    create_layout(
+        text_shared,
+        &layout_text,
+        &format,
+        width.max(1.0),
+        height.max(1.0),
+    )
 }
 
 /// Legacy `CreateHostMultilineTextLayout`.
@@ -2414,10 +2457,7 @@ fn host_input_caret_metrics(
     let mut hit_position = 0u32;
     let mut trailing = false;
     if !text.is_empty() {
-        if multiline
-            && safe_cursor >= text.len()
-            && matches!(text.last(), Some(0x0A | 0x0D))
-        {
+        if multiline && safe_cursor >= text.len() && matches!(text.last(), Some(0x0A | 0x0D)) {
             hit_position = u32::try_from(text.len()).ok()?;
             trailing = false;
         } else if safe_cursor >= text.len() {
@@ -2431,8 +2471,16 @@ fn host_input_caret_metrics(
     let mut caret_y = 0.0f32;
     let mut metrics = DWRITE_HIT_TEST_METRICS::default();
     // SAFETY: live layout.
-    unsafe { layout.HitTestTextPosition(hit_position, trailing, &mut caret_x, &mut caret_y, &mut metrics) }
-        .ok()?;
+    unsafe {
+        layout.HitTestTextPosition(
+            hit_position,
+            trailing,
+            &mut caret_x,
+            &mut caret_y,
+            &mut metrics,
+        )
+    }
+    .ok()?;
     Some((caret_x, caret_y, metrics.height.max(font_size)))
 }
 
@@ -2570,15 +2618,17 @@ fn host_input_control(
     let mut viewport_height = 0;
     let mut scroll_offset = 0;
     if multiline {
-        let metrics_height = host_multiline_layout(text_shared, &display_text, font_size, inner_width)
-            .and_then(|layout| {
-                let mut metrics = windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_METRICS::default();
-                // SAFETY: live layout.
-                unsafe { layout.GetMetrics(&mut metrics) }
-                    .is_ok()
-                    .then_some(metrics.height)
-            })
-            .unwrap_or(0.0);
+        let metrics_height =
+            host_multiline_layout(text_shared, &display_text, font_size, inner_width)
+                .and_then(|layout| {
+                    let mut metrics =
+                        windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_METRICS::default();
+                    // SAFETY: live layout.
+                    unsafe { layout.GetMetrics(&mut metrics) }
+                        .is_ok()
+                        .then_some(metrics.height)
+                })
+                .unwrap_or(0.0);
         content_height = ((metrics_height + padding * 2.0).ceil() as i32).max(height.ceil() as i32);
         viewport_height = (height.round() as i32).max(1);
     }
@@ -2832,10 +2882,7 @@ pub(crate) fn runtime_open_widget_panel(
 }
 
 /// Legacy `RuntimeCloseWidgetPanel`.
-pub(crate) fn runtime_close_widget_panel(
-    shared: &Rc<RefCell<EngineShared>>,
-    widget_id: &str,
-) {
+pub(crate) fn runtime_close_widget_panel(shared: &Rc<RefCell<EngineShared>>, widget_id: &str) {
     let callback = shared.borrow().close_panel_callback.clone();
     if let Some(callback) = callback {
         callback(widget_id);
@@ -2987,9 +3034,7 @@ fn push_calendar_mutation(
 }
 
 /// Legacy `ReadCalendarEvent`.
-fn read_calendar_event(
-    table: &Table,
-) -> crate::calendar_service::CalendarEvent {
+fn read_calendar_event(table: &Table) -> crate::calendar_service::CalendarEvent {
     let read_string = |field: &str| match table.get::<Value>(field) {
         Ok(Value::String(text)) => text.to_string_lossy(),
         _ => String::new(),
@@ -3081,8 +3126,7 @@ fn path_has_reparse_point(root: &Path, target: &Path) -> bool {
             .collect();
         // SAFETY: `wide` is nul-terminated.
         let attributes = unsafe { GetFileAttributesW(PCWSTR(wide.as_ptr())) };
-        if attributes != INVALID_FILE_ATTRIBUTES
-            && attributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0
+        if attributes != INVALID_FILE_ATTRIBUTES && attributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0
         {
             return true;
         }
@@ -3820,12 +3864,11 @@ fn install_host_api(
             let y = arg_number(&mut values, 0.0) as i32;
             let width = arg_number(&mut values, 0.0) as i32;
             let height = arg_number(&mut values, 0.0) as i32;
-            let multiline = matches!(values.next(), Some(value) if value.as_boolean() == Some(true));
+            let multiline =
+                matches!(values.next(), Some(value) if value.as_boolean() == Some(true));
             let initial = match values.next() {
                 Some(Value::String(text)) => text.to_string_lossy(),
-                _ => state
-                    .borrow()
-                    .storage_value(&id, preview, &key),
+                _ => state.borrow().storage_value(&id, preview, &key),
             };
             let select_all = match values.next() {
                 None | Some(Value::Nil) => true,
@@ -4435,10 +4478,10 @@ fn install_host_api(
                 let count = items.len().min(result_limit);
                 return Ok(Value::Table(push_desktop_items(lua, &items[..count])?));
             }
-            let mut buckets: Vec<Vec<LuaDesktopItemInfo>> =
-                (0..crate::search_match::K_NAME_SEARCH_NO_MATCH_RANK.max(0) as usize)
-                    .map(|_| Vec::new())
-                    .collect();
+            let mut buckets: Vec<Vec<LuaDesktopItemInfo>> = (0
+                ..crate::search_match::K_NAME_SEARCH_NO_MATCH_RANK.max(0) as usize)
+                .map(|_| Vec::new())
+                .collect();
             for item in items {
                 let rank = crate::search_match::name_search_match_rank(&item.title, &query);
                 if rank >= 0 && (rank as usize) < buckets.len() {
@@ -4479,11 +4522,7 @@ fn install_host_api(
                 }];
                 return Ok(Value::Table(push_desktop_items(lua, &items)?));
             }
-            let provider = state
-                .borrow()
-                .desktop_host
-                .application_search
-                .clone();
+            let provider = state.borrow().desktop_host.application_search.clone();
             let items = provider
                 .map(|provider| provider(&query, max_results))
                 .unwrap_or_default();
@@ -4621,8 +4660,7 @@ fn install_host_api(
             if !has_permission_set(&perms, "calendar.read") {
                 return Ok(Value::Nil);
             }
-            let Some(info) = crate::calendar_service::CalendarService::get_date_info(&date)
-            else {
+            let Some(info) = crate::calendar_service::CalendarService::get_date_info(&date) else {
                 return Ok(Value::Nil);
             };
             let table = lua.create_table()?;
@@ -4665,9 +4703,7 @@ fn install_host_api(
                         all_day: false,
                         start_minutes: 600,
                         end_minutes: 660,
-                        notes: crate::l10n::tr(
-                            "app.widget_preview.api.calendar_review_notes",
-                        ),
+                        notes: crate::l10n::tr("app.widget_preview.api.calendar_review_notes"),
                         reminder_minutes: 15,
                         ..Default::default()
                     },
@@ -4727,14 +4763,14 @@ fn install_host_api(
                     .calendar_host
                     .as_ref()
                     .map(|host| host.create.clone());
-                callback
-                    .map(|callback| callback(event))
-                    .unwrap_or_else(|| crate::calendar_service::MutationResult {
+                callback.map(|callback| callback(event)).unwrap_or_else(|| {
+                    crate::calendar_service::MutationResult {
                         ok: false,
                         id: String::new(),
                         revision: 0,
                         error: "unavailable".to_owned(),
-                    })
+                    }
+                })
             };
             Ok(Value::Table(push_calendar_mutation(lua, &result)?))
         })?,
@@ -4801,14 +4837,14 @@ fn install_host_api(
                     .calendar_host
                     .as_ref()
                     .map(|host| host.remove.clone());
-                callback
-                    .map(|callback| callback(&id))
-                    .unwrap_or_else(|| crate::calendar_service::MutationResult {
+                callback.map(|callback| callback(&id)).unwrap_or_else(|| {
+                    crate::calendar_service::MutationResult {
                         ok: false,
                         id,
                         revision: 0,
                         error: "unavailable".to_owned(),
-                    })
+                    }
+                })
             };
             Ok(Value::Table(push_calendar_mutation(lua, &result)?))
         })?,
@@ -4853,11 +4889,7 @@ fn install_host_api(
                 let mut values = args.into_iter();
                 let text = arg_text(&mut values);
                 let mut state = state.borrow_mut();
-                let Some(run) = state
-                    .editor_run
-                    .as_mut()
-                    .filter(|run| run.widget_id == id)
-                else {
+                let Some(run) = state.editor_run.as_mut().filter(|run| run.widget_id == id) else {
                     return Ok(());
                 };
                 editor_push_control(run, "", LuaEditorControlKind::Text { text });
@@ -4874,11 +4906,7 @@ fn install_host_api(
                 let mut values = args.into_iter();
                 let text = arg_text(&mut values);
                 let mut state = state.borrow_mut();
-                let Some(run) = state
-                    .editor_run
-                    .as_mut()
-                    .filter(|run| run.widget_id == id)
-                else {
+                let Some(run) = state.editor_run.as_mut().filter(|run| run.widget_id == id) else {
                     return Ok(());
                 };
                 editor_push_control(run, "", LuaEditorControlKind::TextWrapped { text });
@@ -4893,11 +4921,7 @@ fn install_host_api(
             "separator",
             lua.create_function(move |_, ()| {
                 let mut state = state.borrow_mut();
-                let Some(run) = state
-                    .editor_run
-                    .as_mut()
-                    .filter(|run| run.widget_id == id)
-                else {
+                let Some(run) = state.editor_run.as_mut().filter(|run| run.widget_id == id) else {
                     return Ok(());
                 };
                 editor_push_control(run, "", LuaEditorControlKind::Separator);
@@ -4915,11 +4939,7 @@ fn install_host_api(
                 let _offset = arg_number(&mut values, 0.0);
                 let _spacing = arg_number(&mut values, -1.0);
                 let mut state = state.borrow_mut();
-                let Some(run) = state
-                    .editor_run
-                    .as_mut()
-                    .filter(|run| run.widget_id == id)
-                else {
+                let Some(run) = state.editor_run.as_mut().filter(|run| run.widget_id == id) else {
                     return Ok(());
                 };
                 run.same_line = true;
@@ -4937,11 +4957,7 @@ fn install_host_api(
                 let label = arg_text(&mut values);
                 let _width = arg_number(&mut values, 300.0);
                 let mut state = state.borrow_mut();
-                let Some(run) = state
-                    .editor_run
-                    .as_mut()
-                    .filter(|run| run.widget_id == id)
-                else {
+                let Some(run) = state.editor_run.as_mut().filter(|run| run.widget_id == id) else {
                     return Ok(());
                 };
                 run.pending_label = Some(label);
@@ -4957,11 +4973,7 @@ fn install_host_api(
             "spacing",
             lua.create_function(move |_, ()| {
                 let mut state = state.borrow_mut();
-                let Some(run) = state
-                    .editor_run
-                    .as_mut()
-                    .filter(|run| run.widget_id == id)
-                else {
+                let Some(run) = state.editor_run.as_mut().filter(|run| run.widget_id == id) else {
                     return Ok(());
                 };
                 editor_push_control(run, "", LuaEditorControlKind::Spacing);
@@ -4988,7 +5000,12 @@ fn install_host_api(
                 };
                 let index = run.next_index;
                 let interaction = editor_take_interaction(run, index);
-                let key = format!("{}\u{1f}{}{}", id, if tree { "tree:" } else { "hdr:" }, label);
+                let key = format!(
+                    "{}\u{1f}{}{}",
+                    id,
+                    if tree { "tree:" } else { "hdr:" },
+                    label
+                );
                 let open_entry = editor_tree_open.entry(key).or_insert(false);
                 if matches!(interaction, Some(LuaEditorInteractionKind::Clicked)) {
                     *open_entry = !*open_entry;
@@ -5030,11 +5047,7 @@ fn install_host_api(
                 let mut values = args.into_iter();
                 let raw_label = arg_text(&mut values);
                 let mut state = state.borrow_mut();
-                let Some(run) = state
-                    .editor_run
-                    .as_mut()
-                    .filter(|run| run.widget_id == id)
-                else {
+                let Some(run) = state.editor_run.as_mut().filter(|run| run.widget_id == id) else {
                     return Ok(false);
                 };
                 let index = run.next_index;
@@ -5061,11 +5074,7 @@ fn install_host_api(
                 let raw_label = arg_text(&mut values);
                 let original = arg_text(&mut values);
                 let mut state = state.borrow_mut();
-                let Some(run) = state
-                    .editor_run
-                    .as_mut()
-                    .filter(|run| run.widget_id == id)
-                else {
+                let Some(run) = state.editor_run.as_mut().filter(|run| run.widget_id == id) else {
                     return Ok(original);
                 };
                 let index = run.next_index;
@@ -5098,11 +5107,7 @@ fn install_host_api(
                 let raw_label = arg_text(&mut values);
                 let original = arg_boolean(&mut values, false);
                 let mut state = state.borrow_mut();
-                let Some(run) = state
-                    .editor_run
-                    .as_mut()
-                    .filter(|run| run.widget_id == id)
-                else {
+                let Some(run) = state.editor_run.as_mut().filter(|run| run.widget_id == id) else {
                     return Ok(original);
                 };
                 let index = run.next_index;
@@ -5133,11 +5138,7 @@ fn install_host_api(
                 let raw_label = arg_text(&mut values);
                 let mut original = arg_integer(&mut values, 0) & 0xFF_FFFF;
                 let mut state = state.borrow_mut();
-                let Some(run) = state
-                    .editor_run
-                    .as_mut()
-                    .filter(|run| run.widget_id == id)
-                else {
+                let Some(run) = state.editor_run.as_mut().filter(|run| run.widget_id == id) else {
                     return Ok(original);
                 };
                 let index = run.next_index;
@@ -5169,11 +5170,7 @@ fn install_host_api(
                 let min = arg_number(&mut values, 0.0);
                 let max = arg_number(&mut values, 1.0);
                 let mut state = state.borrow_mut();
-                let Some(run) = state
-                    .editor_run
-                    .as_mut()
-                    .filter(|run| run.widget_id == id)
-                else {
+                let Some(run) = state.editor_run.as_mut().filter(|run| run.widget_id == id) else {
                     return Ok(original);
                 };
                 let index = run.next_index;
@@ -5213,11 +5210,7 @@ fn install_host_api(
                 let min = arg_integer(&mut values, 0);
                 let max = arg_integer(&mut values, 100);
                 let mut state = state.borrow_mut();
-                let Some(run) = state
-                    .editor_run
-                    .as_mut()
-                    .filter(|run| run.widget_id == id)
-                else {
+                let Some(run) = state.editor_run.as_mut().filter(|run| run.widget_id == id) else {
                     return Ok(original);
                 };
                 let index = run.next_index;
@@ -5270,11 +5263,7 @@ fn install_host_api(
                     }
                 }
                 let mut state = state.borrow_mut();
-                let Some(run) = state
-                    .editor_run
-                    .as_mut()
-                    .filter(|run| run.widget_id == id)
-                else {
+                let Some(run) = state.editor_run.as_mut().filter(|run| run.widget_id == id) else {
                     return Ok(original);
                 };
                 let index = run.next_index;
@@ -5309,11 +5298,7 @@ fn install_host_api(
                 let raw_label = arg_text(&mut values);
                 let selected = arg_boolean(&mut values, false);
                 let mut state = state.borrow_mut();
-                let Some(run) = state
-                    .editor_run
-                    .as_mut()
-                    .filter(|run| run.widget_id == id)
-                else {
+                let Some(run) = state.editor_run.as_mut().filter(|run| run.widget_id == id) else {
                     return Ok(false);
                 };
                 let index = run.next_index;
@@ -5341,11 +5326,7 @@ fn install_host_api(
                 let raw_label = arg_text(&mut values);
                 let active = arg_boolean(&mut values, false);
                 let mut state = state.borrow_mut();
-                let Some(run) = state
-                    .editor_run
-                    .as_mut()
-                    .filter(|run| run.widget_id == id)
-                else {
+                let Some(run) = state.editor_run.as_mut().filter(|run| run.widget_id == id) else {
                     return Ok(false);
                 };
                 let index = run.next_index;
@@ -5372,11 +5353,7 @@ fn install_host_api(
                 let mut values = args.into_iter();
                 let disabled = arg_boolean(&mut values, true);
                 let mut state = state.borrow_mut();
-                let Some(run) = state
-                    .editor_run
-                    .as_mut()
-                    .filter(|run| run.widget_id == id)
-                else {
+                let Some(run) = state.editor_run.as_mut().filter(|run| run.widget_id == id) else {
                     return Ok(());
                 };
                 if disabled {
@@ -5393,11 +5370,7 @@ fn install_host_api(
             "endDisabled",
             lua.create_function(move |_, ()| {
                 let mut state = state.borrow_mut();
-                let Some(run) = state
-                    .editor_run
-                    .as_mut()
-                    .filter(|run| run.widget_id == id)
-                else {
+                let Some(run) = state.editor_run.as_mut().filter(|run| run.widget_id == id) else {
                     return Ok(());
                 };
                 run.disabled_depth = run.disabled_depth.saturating_sub(1);
@@ -5715,8 +5688,8 @@ fn draw_host_text_selection(
             bottom: hit.top + hit.height.max(1.0),
         };
         if let Some(previous) = rects.last_mut() {
-            let same_line =
-                (previous.top - rect.top).abs() < 0.5 && (previous.bottom - rect.bottom).abs() < 0.5;
+            let same_line = (previous.top - rect.top).abs() < 0.5
+                && (previous.bottom - rect.bottom).abs() < 0.5;
             let contiguous = rect.left <= previous.right + 0.5;
             if same_line && contiguous {
                 previous.left = previous.left.min(rect.left);
@@ -6095,8 +6068,7 @@ pub(crate) fn render_commands(
                 let box_size = size * 4.0;
                 let box_x = bx + size * 0.5 - box_size * 0.5;
                 let box_y = by + size * 0.5 - box_size * 0.5;
-                let Some(layout) =
-                    create_layout(text_shared, &wide, &format, box_size, box_size)
+                let Some(layout) = create_layout(text_shared, &wide, &format, box_size, box_size)
                 else {
                     let rect = D2D_RECT_F {
                         left: bx,
@@ -6405,10 +6377,7 @@ fn ensure_bitmap_caches_for_current_device(
 }
 
 /// Legacy `BitmapFromHBitmap`: wraps the DIB pixels of a shell icon.
-fn bitmap_from_hbitmap(
-    context: &ID2D1DeviceContext,
-    bitmap: HBITMAP,
-) -> Option<ID2D1Bitmap1> {
+fn bitmap_from_hbitmap(context: &ID2D1DeviceContext, bitmap: HBITMAP) -> Option<ID2D1Bitmap1> {
     if bitmap.is_invalid() {
         return None;
     }
@@ -6448,10 +6417,7 @@ fn bitmap_from_hbitmap(
 }
 
 /// Legacy `DrainShellIconResults`.
-fn drain_shell_icon_results(
-    context: &ID2D1DeviceContext,
-    text_shared: &Rc<RefCell<TextShared>>,
-) {
+fn drain_shell_icon_results(context: &ID2D1DeviceContext, text_shared: &Rc<RefCell<TextShared>>) {
     let loader = text_shared.borrow().shell_icon_loader.clone();
     let Some(loader) = loader else {
         return;
@@ -6807,7 +6773,10 @@ mod tests {
             &first.controls[0].kind,
             LuaEditorControlKind::Input { text, .. } if text == "abc"
         ));
-        assert!(matches!(first.controls[1].kind, LuaEditorControlKind::Separator));
+        assert!(matches!(
+            first.controls[1].kind,
+            LuaEditorControlKind::Separator
+        ));
         assert_eq!(first.controls[2].label, "Go");
         assert!(matches!(
             &first.controls[0].kind,
@@ -6819,7 +6788,10 @@ mod tests {
         ));
         assert!(matches!(
             &first.controls[4].kind,
-            LuaEditorControlKind::Color { color: 0x11_2233, .. }
+            LuaEditorControlKind::Color {
+                color: 0x11_2233,
+                ..
+            }
         ));
         assert!(matches!(
             &first.controls[8].kind,
@@ -6848,7 +6820,10 @@ mod tests {
             &third.controls[2].kind,
             LuaEditorControlKind::Button { .. }
         ));
-        assert_eq!(lua.globals().get::<Value>("clickedFlag").unwrap(), Value::Boolean(true));
+        assert_eq!(
+            lua.globals().get::<Value>("clickedFlag").unwrap(),
+            Value::Boolean(true)
+        );
 
         let fourth = run_once(Some(LuaEditorInteraction {
             index: 10,

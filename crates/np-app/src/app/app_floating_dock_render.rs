@@ -10,22 +10,20 @@ use windows::Win32::Graphics::Direct2D::{
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, EndPaint, InvalidateRect, ScreenToClient, PAINTSTRUCT,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
+use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows::Win32::UI::WindowsAndMessaging::{
     DefWindowProcW, GetCursorPos, GetWindowLongPtrW, IsWindow, SetWindowLongPtrW, GWLP_USERDATA,
-    HTCLIENT, HTTRANSPARENT, MA_NOACTIVATE, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE,
-    WM_DPICHANGED, WM_ERASEBKGND, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MBUTTONDBLCLK, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_NCCREATE, WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP,
+    HTCLIENT, HTTRANSPARENT, MA_NOACTIVATE, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED,
+    WM_ERASEBKGND, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDBLCLK,
+    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE,
+    WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP,
 };
 use windows_numerics::Matrix3x2;
 
 use crate::app::desktop_app::DesktopApp;
 use crate::core::container::Container;
-use crate::floating_dock_rules::{
-    is_point_in_visible_layer, should_render_floating_dock_frame,
-};
+use crate::floating_dock_rules::{is_point_in_visible_layer, should_render_floating_dock_frame};
 
 fn point_from_lparam(lp: LPARAM) -> POINT {
     POINT {
@@ -47,8 +45,7 @@ impl DesktopApp {
         lparam: LPARAM,
     ) -> LRESULT {
         let app = if message == WM_NCCREATE {
-            let create =
-                lparam.0 as *const windows::Win32::UI::WindowsAndMessaging::CREATESTRUCTW;
+            let create = lparam.0 as *const windows::Win32::UI::WindowsAndMessaging::CREATESTRUCTW;
             let app = if let Some(create) = create.as_ref() {
                 create.lpCreateParams as *mut Self
             } else {
@@ -83,7 +80,9 @@ impl DesktopApp {
 
     unsafe fn render_floating_dock_composition_frame_inner(&mut self) -> bool {
         if let Err(error) = unsafe { self.create_or_resize_floating_dock_composition_surface() } {
-            unsafe { self.recover_floating_dock_composition_failure("CreateOrResize", error.code().0) };
+            unsafe {
+                self.recover_floating_dock_composition_failure("CreateOrResize", error.code().0)
+            };
             return false;
         }
 
@@ -96,13 +95,16 @@ impl DesktopApp {
         // for the lifetime of the visible floating Dock, so redraw the existing
         // compact surface without recreating it.
         // SAFETY: draws into the live composition surface.
-        let context: ID2D1DeviceContext = match unsafe { surface.BeginDraw(None, &mut update_offset) } {
-            Ok(context) => context,
-            Err(error) => {
-                unsafe { self.recover_floating_dock_composition_failure("BeginDraw", error.code().0) };
-                return false;
-            }
-        };
+        let context: ID2D1DeviceContext =
+            match unsafe { surface.BeginDraw(None, &mut update_offset) } {
+                Ok(context) => context,
+                Err(error) => {
+                    unsafe {
+                        self.recover_floating_dock_composition_failure("BeginDraw", error.code().0)
+                    };
+                    return false;
+                }
+            };
         let result = {
             unsafe {
                 context.SetDpi(96.0, 96.0);
@@ -113,12 +115,14 @@ impl DesktopApp {
                 );
                 context.SetTransform(&transform);
                 context.SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-                context.Clear(Some(&windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F {
-                    r: 0.0,
-                    g: 0.0,
-                    b: 0.0,
-                    a: 0.0,
-                }));
+                context.Clear(Some(
+                    &windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F {
+                        r: 0.0,
+                        g: 0.0,
+                        b: 0.0,
+                        a: 0.0,
+                    },
+                ));
 
                 self.brush_cache.borrow_mut().clear();
                 self.brush_cache_context.set(context.as_raw() as usize);
@@ -175,8 +179,10 @@ impl DesktopApp {
         if dc.0.is_null() {
             return;
         }
-        let may_render =
-            should_render_floating_dock_frame(self.floating_dock_visible, self.floating_dock_close_pending);
+        let may_render = should_render_floating_dock_frame(
+            self.floating_dock_visible,
+            self.floating_dock_close_pending,
+        );
         let rendered = may_render && unsafe { self.render_floating_dock_composition_frame() };
         // SAFETY: balances `BeginPaint`.
         let _ = unsafe { EndPaint(hwnd, &paint) };
@@ -204,7 +210,8 @@ impl DesktopApp {
             let mut point = POINT::default();
             // SAFETY: plain cursor/window queries.
             unsafe {
-                if GetCursorPos(&mut point).is_ok() && !app.hwnd.0.is_null()
+                if GetCursorPos(&mut point).is_ok()
+                    && !app.hwnd.0.is_null()
                     && IsWindow(Some(app.hwnd)).as_bool()
                 {
                     let _ = ScreenToClient(app.hwnd, &mut point);

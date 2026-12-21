@@ -11,13 +11,14 @@ use windows::Win32::Graphics::Gdi::{
     SelectObject, SetBkMode, SetTextColor, AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER,
     BI_RGB, BLENDFUNCTION, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH,
     DIB_RGB_COLORS, DT_END_ELLIPSIS, DT_SINGLELINE, DT_VCENTER, FF_DONTCARE, FW_NORMAL, HGDIOBJ,
-    MONITOR_DEFAULTTONEAREST, MONITORINFO, OUT_DEFAULT_PRECIS, TRANSPARENT,
+    MONITORINFO, MONITOR_DEFAULTTONEAREST, OUT_DEFAULT_PRECIS, TRANSPARENT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, GetWindowLongPtrW, IsWindow, IsWindowVisible, SetWindowLongPtrW,
-    SetWindowPos, ShowWindow, UpdateLayeredWindow, GWLP_HWNDPARENT, HWND_TOPMOST, SWP_NOACTIVATE,
-    SWP_NOOWNERZORDER, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, ULW_ALPHA, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    CreateWindowExW, DestroyWindow, GetWindowLongPtrW, IsWindow, IsWindowVisible,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow, UpdateLayeredWindow, GWLP_HWNDPARENT,
+    HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_SHOWWINDOW,
+    SW_HIDE, ULW_ALPHA, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT, WS_POPUP,
 };
 
 use crate::app::desktop_app::{pcwstr, wide_z, DesktopApp};
@@ -91,17 +92,12 @@ impl DesktopApp {
             HWND::default()
         };
         // SAFETY: reads the hint window's owner slot.
-        let current_owner = HWND(
-            unsafe { GetWindowLongPtrW(self.hint_hwnd, GWLP_HWNDPARENT) } as *mut c_void,
-        );
+        let current_owner =
+            HWND(unsafe { GetWindowLongPtrW(self.hint_hwnd, GWLP_HWNDPARENT) } as *mut c_void);
         if current_owner != requested_owner {
             // SAFETY: writes the owner slot on the app-owned hint window.
             unsafe {
-                SetWindowLongPtrW(
-                    self.hint_hwnd,
-                    GWLP_HWNDPARENT,
-                    requested_owner.0 as isize,
-                );
+                SetWindowLongPtrW(self.hint_hwnd, GWLP_HWNDPARENT, requested_owner.0 as isize);
             }
         }
     }

@@ -271,7 +271,6 @@ impl PackagePaths {
     }
 }
 
-
 /// Severity of a validation issue.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ValidationSeverity {
@@ -438,7 +437,6 @@ pub struct PublishRequest {
     pub progress: Option<Box<dyn Fn(u64, u64) -> bool>>,
 }
 
-
 /// Result of a publication request.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PublishResult {
@@ -475,14 +473,46 @@ pub struct LegacyLooseImportResult {
 }
 
 const BUNDLED_LEGACY_COMPONENTS: [(&str, &str, &str); 8] = [
-    ("analog_clock.lua", "lua_widget.analog_clock.name", "64107f41-197a-426a-8f86-6eeb020f56b0"),
-    ("digital_clock.lua", "lua_widget.digital_clock.name", "b731dc11-92fa-404b-abf7-34741cd25277"),
-    ("media_control.lua", "lua_widget.media_control.name", "9ccc7bd1-2a5a-473a-9bf7-a7d9ed5605ef"),
-    ("pomodoro.lua", "lua_widget.pomodoro.name", "3fbb18cd-7c46-4a9f-9fe3-3e2c19facb23"),
-    ("quick_launcher.lua", "lua_widget.quick_launcher.name", "5b22d9ef-3802-48a3-8632-dcf9a3c41668"),
-    ("rss_reader.lua", "lua_widget.rss_reader.name", "3a8b02f9-560c-49b9-9b22-bc4405d863ea"),
-    ("sticky_note.lua", "lua_widget.sticky_note.name", "4664f034-3c7c-4469-9a82-44db90f68094"),
-    ("system_monitor.lua", "lua_widget.system_monitor.name", "7d6803f2-63fd-428d-b947-6e07437ead2a"),
+    (
+        "analog_clock.lua",
+        "lua_widget.analog_clock.name",
+        "64107f41-197a-426a-8f86-6eeb020f56b0",
+    ),
+    (
+        "digital_clock.lua",
+        "lua_widget.digital_clock.name",
+        "b731dc11-92fa-404b-abf7-34741cd25277",
+    ),
+    (
+        "media_control.lua",
+        "lua_widget.media_control.name",
+        "9ccc7bd1-2a5a-473a-9bf7-a7d9ed5605ef",
+    ),
+    (
+        "pomodoro.lua",
+        "lua_widget.pomodoro.name",
+        "3fbb18cd-7c46-4a9f-9fe3-3e2c19facb23",
+    ),
+    (
+        "quick_launcher.lua",
+        "lua_widget.quick_launcher.name",
+        "5b22d9ef-3802-48a3-8632-dcf9a3c41668",
+    ),
+    (
+        "rss_reader.lua",
+        "lua_widget.rss_reader.name",
+        "3a8b02f9-560c-49b9-9b22-bc4405d863ea",
+    ),
+    (
+        "sticky_note.lua",
+        "lua_widget.sticky_note.name",
+        "4664f034-3c7c-4469-9a82-44db90f68094",
+    ),
+    (
+        "system_monitor.lua",
+        "lua_widget.system_monitor.name",
+        "7d6803f2-63fd-428d-b947-6e07437ead2a",
+    ),
 ];
 
 fn json_escape(value: &str) -> String {
@@ -513,7 +543,10 @@ fn path_utf8(path: &Path) -> String {
 }
 
 fn path_wide(path: &Path) -> Vec<u16> {
-    path.as_os_str().encode_wide().chain(std::iter::once(0)).collect()
+    path.as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect()
 }
 
 fn read_file_bytes(path: &Path, max_bytes: u64) -> Option<Vec<u8>> {
@@ -565,10 +598,9 @@ fn atomic_write(target: &Path, data: &[u8], error: &mut String) -> bool {
         )
     };
     if moved.is_err() {
-        *error = format!(
-            "cannot atomically replace file: {}",
-            unsafe { windows::Win32::Foundation::GetLastError().0 }
-        );
+        *error = format!("cannot atomically replace file: {}", unsafe {
+            windows::Win32::Foundation::GetLastError().0
+        });
         let _ = fs::remove_file(&temporary);
         return false;
     }
@@ -702,19 +734,49 @@ fn append_array_json(out: &mut String, values: &[String]) {
 fn manifest_json(manifest: &PackageManifest) -> String {
     let mut out = String::new();
     out.push_str("{\n");
-    out.push_str(&format!("  \"schemaVersion\": {},\n", manifest.schema_version));
+    out.push_str(&format!(
+        "  \"schemaVersion\": {},\n",
+        manifest.schema_version
+    ));
     out.push_str(&format!("  \"id\": \"{}\",\n", json_escape(&manifest.id)));
-    out.push_str(&format!("  \"slug\": \"{}\",\n", json_escape(&manifest.slug)));
-    out.push_str(&format!("  \"version\": \"{}\",\n", json_escape(&manifest.version)));
+    out.push_str(&format!(
+        "  \"slug\": \"{}\",\n",
+        json_escape(&manifest.slug)
+    ));
+    out.push_str(&format!(
+        "  \"version\": \"{}\",\n",
+        json_escape(&manifest.version)
+    ));
     out.push_str(&format!("  \"apiVersion\": {},\n", manifest.api_version));
     out.push_str(&format!("  \"dataVersion\": {},\n", manifest.data_version));
-    out.push_str(&format!("  \"entry\": \"{}\",\n", json_escape(&manifest.entry)));
-    out.push_str(&format!("  \"minHostVersion\": \"{}\",\n", json_escape(&manifest.min_host_version)));
-    out.push_str(&format!("  \"name\": \"{}\",\n", json_escape(&manifest.name)));
-    out.push_str(&format!("  \"description\": \"{}\",\n", json_escape(&manifest.description)));
-    out.push_str(&format!("  \"author\": \"{}\",\n", json_escape(&manifest.author)));
-    out.push_str(&format!("  \"license\": \"{}\",\n", json_escape(&manifest.license)));
-    out.push_str(&format!("  \"preview\": \"{}\",\n", json_escape(&manifest.preview)));
+    out.push_str(&format!(
+        "  \"entry\": \"{}\",\n",
+        json_escape(&manifest.entry)
+    ));
+    out.push_str(&format!(
+        "  \"minHostVersion\": \"{}\",\n",
+        json_escape(&manifest.min_host_version)
+    ));
+    out.push_str(&format!(
+        "  \"name\": \"{}\",\n",
+        json_escape(&manifest.name)
+    ));
+    out.push_str(&format!(
+        "  \"description\": \"{}\",\n",
+        json_escape(&manifest.description)
+    ));
+    out.push_str(&format!(
+        "  \"author\": \"{}\",\n",
+        json_escape(&manifest.author)
+    ));
+    out.push_str(&format!(
+        "  \"license\": \"{}\",\n",
+        json_escape(&manifest.license)
+    ));
+    out.push_str(&format!(
+        "  \"preview\": \"{}\",\n",
+        json_escape(&manifest.preview)
+    ));
     out.push_str("  \"previewData\": {\"storage\": {");
     append_string_map_json(&mut out, &manifest.preview_storage);
     out.push_str("}, \"storageKeys\": {");
@@ -772,7 +834,12 @@ fn timestamp() -> String {
     let time: SYSTEMTIME = unsafe { GetLocalTime() };
     format!(
         "{:04}{:02}{:02}-{:02}{:02}{:02}-{:03}",
-        time.wYear, time.wMonth, time.wDay, time.wHour, time.wMinute, time.wSecond,
+        time.wYear,
+        time.wMonth,
+        time.wDay,
+        time.wHour,
+        time.wMinute,
+        time.wSecond,
         time.wMilliseconds
     )
 }
@@ -976,11 +1043,7 @@ fn is_known_permission(permission: &str) -> bool {
 }
 
 fn is_explicit_dns_name(domain: &str) -> bool {
-    if domain.is_empty()
-        || domain.len() > 253
-        || domain != lower(domain)
-        || !domain.contains('.')
-    {
+    if domain.is_empty() || domain.len() > 253 || domain != lower(domain) || !domain.contains('.') {
         return false;
     }
     let mut has_letter = false;
@@ -1133,7 +1196,11 @@ fn compare_numeric_identifier(left: &str, right: &str) -> i32 {
     if left == right {
         return 0;
     }
-    if left < right { -1 } else { 1 }
+    if left < right {
+        -1
+    } else {
+        1
+    }
 }
 
 fn is_numeric_identifier(value: &str) -> bool {
@@ -1339,8 +1406,11 @@ fn matches_expected_manifest(
         return false;
     }
     let actual_domains: HashSet<&str> = actual.network_domains.iter().map(String::as_str).collect();
-    let expected_domains: HashSet<&str> =
-        expected.network_domains.iter().map(String::as_str).collect();
+    let expected_domains: HashSet<&str> = expected
+        .network_domains
+        .iter()
+        .map(String::as_str)
+        .collect();
     if actual_domains != expected_domains {
         *error = "package network domains do not match the source metadata".to_owned();
         return false;
@@ -1423,8 +1493,12 @@ pub fn import_legacy_loose_widget_pairs(
         return result;
     }
     for (script, manifest) in pairs {
-        let script_name = script.file_name().unwrap_or_else(|| std::ffi::OsStr::new(""));
-        let manifest_name = manifest.file_name().unwrap_or_else(|| std::ffi::OsStr::new(""));
+        let script_name = script
+            .file_name()
+            .unwrap_or_else(|| std::ffi::OsStr::new(""));
+        let manifest_name = manifest
+            .file_name()
+            .unwrap_or_else(|| std::ffi::OsStr::new(""));
         if let Err(err) = fs::copy(&script, destination_widgets.join(script_name)) {
             result.error = format!(
                 "cannot copy legacy component pair: {}: {err}",
@@ -1721,9 +1795,7 @@ impl WidgetPackageValidator {
                                 ValidationSeverity::Error,
                                 "manifest.previewStorageValue",
                                 manifest_path.to_path_buf(),
-                                format!(
-                                    "{path} values must be strings, numbers, or booleans"
-                                ),
+                                format!("{path} values must be strings, numbers, or booleans"),
                             );
                             continue;
                         };
@@ -1748,31 +1820,32 @@ impl WidgetPackageValidator {
                         );
                     }
                 };
-                let read_preview_storage_keys = |storage_keys: Option<&JsonValue>,
-                                                 storage: &HashMap<String, String>,
-                                                 output: &mut HashMap<String, String>,
-                                                 report: &mut ValidationReport,
-                                                 path: &str| {
-                    let Some(storage_keys) = storage_keys else {
-                        return;
-                    };
-                    if !storage_keys.is_object() {
-                        report.add(
-                            ValidationSeverity::Error,
-                            "manifest.previewStorageKeys",
-                            manifest_path.to_path_buf(),
-                            format!("{path} must be an object"),
-                        );
-                        return;
-                    }
-                    for (storage_key, value) in &storage_keys.object {
-                        if storage_key.is_empty()
-                            || storage_key.len() > 128
-                            || !value.is_string()
-                            || value.string.is_empty()
-                            || value.string.len() > 256
-                        {
+                let read_preview_storage_keys =
+                    |storage_keys: Option<&JsonValue>,
+                     storage: &HashMap<String, String>,
+                     output: &mut HashMap<String, String>,
+                     report: &mut ValidationReport,
+                     path: &str| {
+                        let Some(storage_keys) = storage_keys else {
+                            return;
+                        };
+                        if !storage_keys.is_object() {
                             report.add(
+                                ValidationSeverity::Error,
+                                "manifest.previewStorageKeys",
+                                manifest_path.to_path_buf(),
+                                format!("{path} must be an object"),
+                            );
+                            return;
+                        }
+                        for (storage_key, value) in &storage_keys.object {
+                            if storage_key.is_empty()
+                                || storage_key.len() > 128
+                                || !value.is_string()
+                                || value.string.is_empty()
+                                || value.string.len() > 256
+                            {
+                                report.add(
                                 ValidationSeverity::Error,
                                 "manifest.previewStorageKey",
                                 manifest_path.to_path_buf(),
@@ -1780,10 +1853,10 @@ impl WidgetPackageValidator {
                                     "{path} must map valid preview storage names to non-empty localization keys"
                                 ),
                             );
-                            continue;
-                        }
-                        if !storage.contains_key(storage_key) {
-                            report.add(
+                                continue;
+                            }
+                            if !storage.contains_key(storage_key) {
+                                report.add(
                                 ValidationSeverity::Error,
                                 "manifest.previewStorageFallback",
                                 manifest_path.to_path_buf(),
@@ -1791,19 +1864,19 @@ impl WidgetPackageValidator {
                                     "{path} references a storage name without an English fallback value: {storage_key}"
                                 ),
                             );
-                            continue;
+                                continue;
+                            }
+                            output.insert(storage_key.clone(), value.string.clone());
                         }
-                        output.insert(storage_key.clone(), value.string.clone());
-                    }
-                    if output.len() > 64 {
-                        report.add(
-                            ValidationSeverity::Error,
-                            "manifest.previewStorageKeysQuota",
-                            manifest_path.to_path_buf(),
-                            format!("{path} supports at most 64 entries"),
-                        );
-                    }
-                };
+                        if output.len() > 64 {
+                            report.add(
+                                ValidationSeverity::Error,
+                                "manifest.previewStorageKeysQuota",
+                                manifest_path.to_path_buf(),
+                                format!("{path} supports at most 64 entries"),
+                            );
+                        }
+                    };
                 read_preview_storage(
                     preview_data.find("storage"),
                     &mut manifest.preview_storage,
@@ -1852,11 +1925,7 @@ impl WidgetPackageValidator {
                             read_string(value, "title", &mut variant.title);
                             read_string(value, "titleKey", &mut variant.title_key);
                             read_string(value, "description", &mut variant.description);
-                            read_string(
-                                value,
-                                "descriptionKey",
-                                &mut variant.description_key,
-                            );
+                            read_string(value, "descriptionKey", &mut variant.description_key);
                             read_size(value, "size", &mut variant.columns, &mut variant.rows);
                             if variant.id.is_empty()
                                 || variant.id.len() > 64
@@ -1999,8 +2068,7 @@ impl WidgetPackageValidator {
         );
         let mut arrays_valid = true;
         manifest.permissions = read_string_array(&root, "permissions", &mut arrays_valid);
-        manifest.network_domains =
-            read_string_array(&root, "networkDomains", &mut arrays_valid);
+        manifest.network_domains = read_string_array(&root, "networkDomains", &mut arrays_valid);
 
         if let Some(locales) = root.find("locales") {
             if locales.is_object() {
@@ -2034,9 +2102,7 @@ impl WidgetPackageValidator {
                             ValidationSeverity::Error,
                             "manifest.locale",
                             manifest_path.to_path_buf(),
-                            format!(
-                                "locale entries must contain string translations: {locale}"
-                            ),
+                            format!("locale entries must contain string translations: {locale}"),
                         );
                         continue;
                     }
@@ -2052,9 +2118,7 @@ impl WidgetPackageValidator {
                     if localized.title.is_empty() && !manifest.name_key.is_empty() {
                         read_string(values, &manifest.name_key, &mut localized.title);
                     }
-                    if localized.description.is_empty()
-                        && !manifest.description_key.is_empty()
-                    {
+                    if localized.description.is_empty() && !manifest.description_key.is_empty() {
                         read_string(
                             values,
                             &manifest.description_key,
@@ -2210,9 +2274,7 @@ impl WidgetPackageValidator {
                 );
             }
         }
-        if !manifest.network_domains.is_empty()
-            && !unique_permissions.contains("network.http")
-        {
+        if !manifest.network_domains.is_empty() && !unique_permissions.contains("network.http") {
             report.add(
                 ValidationSeverity::Error,
                 "manifest.networkDomains",
@@ -2490,11 +2552,8 @@ pub trait IWidgetPackageSource {
     fn capabilities(&self) -> ProviderCapabilities;
     fn status(&mut self) -> ProviderStatus;
     fn query(&mut self, query: &PackageQuery, error: &mut String) -> Vec<PackageDetails>;
-    fn get_details(
-        &mut self,
-        external_item_id: &str,
-        error: &mut String,
-    ) -> Option<PackageDetails>;
+    fn get_details(&mut self, external_item_id: &str, error: &mut String)
+        -> Option<PackageDetails>;
     fn get_version_details(
         &mut self,
         external_item_id: &str,
@@ -2622,7 +2681,12 @@ fn scan_package_root(
                 granted_network_domains: manifest.network_domains.clone(),
                 manifest,
                 source: PackageSourceRef {
-                    provider_id: if builtin { "builtin" } else { "local-directory" }.to_owned(),
+                    provider_id: if builtin {
+                        "builtin"
+                    } else {
+                        "local-directory"
+                    }
+                    .to_owned(),
                     external_item_id: file_name,
                 },
                 root: path,
@@ -2674,30 +2738,29 @@ fn scan_package_root(
                 .map(|entry| entry.active_version == manifest.version)
                 .unwrap_or(false);
             let enabled = registry_entry.map(|entry| entry.enabled).unwrap_or(true);
-            let (source, granted_permissions, granted_network_domains) =
-                match registry_entry {
-                    Some(entry) => (
-                        entry.source.clone(),
-                        if entry.granted_permissions.is_empty() {
-                            manifest.permissions.clone()
-                        } else {
-                            entry.granted_permissions.clone()
-                        },
-                        if entry.granted_network_domains.is_empty() {
-                            manifest.network_domains.clone()
-                        } else {
-                            entry.granted_network_domains.clone()
-                        },
-                    ),
-                    None => (
-                        PackageSourceRef {
-                            provider_id: "local".to_owned(),
-                            external_item_id: id.clone(),
-                        },
-                        manifest.permissions.clone(),
-                        manifest.network_domains.clone(),
-                    ),
-                };
+            let (source, granted_permissions, granted_network_domains) = match registry_entry {
+                Some(entry) => (
+                    entry.source.clone(),
+                    if entry.granted_permissions.is_empty() {
+                        manifest.permissions.clone()
+                    } else {
+                        entry.granted_permissions.clone()
+                    },
+                    if entry.granted_network_domains.is_empty() {
+                        manifest.network_domains.clone()
+                    } else {
+                        entry.granted_network_domains.clone()
+                    },
+                ),
+                None => (
+                    PackageSourceRef {
+                        provider_id: "local".to_owned(),
+                        external_item_id: id.clone(),
+                    },
+                    manifest.permissions.clone(),
+                    manifest.network_domains.clone(),
+                ),
+            };
             packages.push(InstalledPackage {
                 manifest,
                 source,
@@ -2796,11 +2859,7 @@ impl WidgetPackageManager {
                     read_string(value, "packageId", &mut entry.package_id);
                     read_string(value, "activeVersion", &mut entry.active_version);
                     read_string(value, "providerId", &mut entry.source.provider_id);
-                    read_string(
-                        value,
-                        "externalItemId",
-                        &mut entry.source.external_item_id,
-                    );
+                    read_string(value, "externalItemId", &mut entry.source.external_item_id);
                     let mut arrays_valid = true;
                     entry.granted_permissions =
                         read_string_array(value, "grantedPermissions", &mut arrays_valid);
@@ -2823,7 +2882,8 @@ impl WidgetPackageManager {
             if aliases.is_object() {
                 for (name, value) in &aliases.object {
                     if value.is_string() && WidgetPackageValidator::is_uuid(&value.string) {
-                        self.legacy_aliases.insert(name.clone(), value.string.clone());
+                        self.legacy_aliases
+                            .insert(name.clone(), value.string.clone());
                     }
                 }
             }
@@ -3095,7 +3155,8 @@ impl WidgetPackageManager {
             if !is_newer_semver(&manifest.version, &existing.active_version)
                 && manifest.version != existing.active_version
             {
-                *error = "package updates cannot downgrade the active version; use rollback".to_owned();
+                *error =
+                    "package updates cannot downgrade the active version; use rollback".to_owned();
                 return false;
             }
         }
@@ -3186,7 +3247,9 @@ impl WidgetPackageManager {
         expected_manifest: Option<&PackageManifest>,
     ) -> bool {
         let mut manifest = PackageManifest::default();
-        *report = self.validator.validate_directory(source, Some(&mut manifest));
+        *report = self
+            .validator
+            .validate_directory(source, Some(&mut manifest));
         if !report.ok() {
             *error = "package validation failed".to_owned();
             return false;
@@ -3301,8 +3364,7 @@ impl WidgetPackageManager {
             }
             report.file_count += 1;
             report.total_bytes += uncompressed_size as u64;
-            if report.file_count > K_MAX_PACKAGE_FILES
-                || report.total_bytes > K_MAX_EXTRACTED_BYTES
+            if report.file_count > K_MAX_PACKAGE_FILES || report.total_bytes > K_MAX_EXTRACTED_BYTES
             {
                 *error = "archive exceeds extraction quotas".to_owned();
                 return false;
@@ -3657,10 +3719,10 @@ impl WidgetPackageManager {
             return false;
         }
         let source = self.paths.installed.join(package_id);
-        let quarantine = self
-            .paths
-            .quarantine
-            .join(format!("{}-uninstalled-{}", package_id, timestamp()));
+        let quarantine =
+            self.paths
+                .quarantine
+                .join(format!("{}-uninstalled-{}", package_id, timestamp()));
         if let Err(err) = fs::rename(&source, &quarantine) {
             *error = format!("cannot move package to quarantine: {err}");
             return false;
@@ -3711,7 +3773,8 @@ impl WidgetPackageManager {
                     .parent()
                     .unwrap_or_else(|| Path::new(""))
                     .join(format!("{stem}.widget.json"));
-                if !has_reparse_point(&path) && manifest_path.is_file()
+                if !has_reparse_point(&path)
+                    && manifest_path.is_file()
                     && !has_reparse_point(&manifest_path)
                 {
                     result.push(LegacyPackage {
@@ -3748,9 +3811,10 @@ impl WidgetPackageManager {
         if !read_string(&root, "nameKey", &mut name_key) || name_key != descriptor.1 {
             return None;
         }
-        let package = self.packages.iter().find(|installed| {
-            installed.builtin && installed.manifest.id == descriptor.2
-        })?;
+        let package = self
+            .packages
+            .iter()
+            .find(|installed| installed.builtin && installed.manifest.id == descriptor.2)?;
         let _ = package;
         Some(descriptor.2.to_owned())
     }
@@ -3793,7 +3857,9 @@ impl WidgetPackageManager {
             return result;
         }
         let alias = legacy.legacy_name.clone();
-        let previous = self.legacy_aliases.insert(alias.clone(), package_id.to_owned());
+        let previous = self
+            .legacy_aliases
+            .insert(alias.clone(), package_id.to_owned());
         if !self.save_registry(&mut result.error) {
             match previous {
                 Some(previous) => {
@@ -3824,18 +3890,12 @@ impl WidgetPackageManager {
         if !removed_script || !removed_manifest {
             if removed_script {
                 if let Some(name) = legacy.script_path.file_name() {
-                    let _ = fs::copy(
-                        retirement_directory.join(name),
-                        &legacy.script_path,
-                    );
+                    let _ = fs::copy(retirement_directory.join(name), &legacy.script_path);
                 }
             }
             if removed_manifest {
                 if let Some(name) = legacy.manifest_path.file_name() {
-                    let _ = fs::copy(
-                        retirement_directory.join(name),
-                        &legacy.manifest_path,
-                    );
+                    let _ = fs::copy(retirement_directory.join(name), &legacy.manifest_path);
                 }
             }
             result.error = cleanup_error;
@@ -3866,7 +3926,11 @@ impl WidgetPackageManager {
         if pending.is_file() {
             return true;
         }
-        let registry_parent = self.paths.registry.parent().unwrap_or_else(|| Path::new(""));
+        let registry_parent = self
+            .paths
+            .registry
+            .parent()
+            .unwrap_or_else(|| Path::new(""));
         let storage = registry_parent
             .parent()
             .unwrap_or_else(|| Path::new(""))
@@ -3903,9 +3967,8 @@ impl WidgetPackageManager {
                         ..Default::default()
                     });
             }
-            let message = format!(
-                "NeatPane: automatic built-in widget migration stopped: {storage_error}\n"
-            );
+            let message =
+                format!("NeatPane: automatic built-in widget migration stopped: {storage_error}\n");
             unsafe {
                 windows::Win32::System::Diagnostics::Debug::OutputDebugStringA(
                     windows::core::PCSTR(message.as_ptr()),
@@ -3946,17 +4009,11 @@ impl WidgetPackageManager {
             }
         }
         for package in &self.packages {
-            if !package.active
-                || !package.enabled
-                || package.source.provider_id != "legacy-import"
+            if !package.active || !package.enabled || package.source.provider_id != "legacy-import"
             {
                 continue;
             }
-            if package
-                .source
-                .external_item_id
-                .eq_ignore_ascii_case(&name)
-            {
+            if package.source.external_item_id.eq_ignore_ascii_case(&name) {
                 return Some(package.manifest.id.clone());
             }
         }
@@ -4062,8 +4119,7 @@ impl WidgetPackageManager {
         );
         let mut arrays_valid = true;
         manifest.permissions = read_string_array(&root, "permissions", &mut arrays_valid);
-        manifest.network_domains =
-            read_string_array(&root, "networkDomains", &mut arrays_valid);
+        manifest.network_domains = read_string_array(&root, "networkDomains", &mut arrays_valid);
         if manifest.name.is_empty() {
             manifest.name = manifest.slug.clone();
         }
@@ -4273,17 +4329,70 @@ impl Sha256 {
 
     fn process_block(&mut self, block: &[u8; 64]) {
         const K: [u32; 64] = [
-            0x428a_2f98, 0x7137_4491, 0xb5c0_fbcf, 0xe9b5_dba5, 0x3956_c25b, 0x59f1_11f1,
-            0x923f_82a4, 0xab1c_5ed5, 0xd807_aa98, 0x1283_5b01, 0x2431_85be, 0x550c_7dc3,
-            0x72be_5d74, 0x80de_b1fe, 0x9bdc_06a7, 0xc19b_f174, 0xe49b_69c1, 0xefbe_4786,
-            0x0fc1_9dc6, 0x240c_a1cc, 0x2de9_2c6f, 0x4a74_84aa, 0x5cb0_a9dc, 0x76f9_88da,
-            0x983e_5152, 0xa831_c66d, 0xb003_27c8, 0xbf59_7fc7, 0xc6e0_0bf3, 0xd5a7_9147,
-            0x06ca_6351, 0x1429_2967, 0x27b7_0a85, 0x2e1b_2138, 0x4d2c_6dfc, 0x5338_0d13,
-            0x650a_7354, 0x766a_0abb, 0x81c2_c92e, 0x9272_2c85, 0xa2bf_e8a1, 0xa81a_664b,
-            0xc24b_8b70, 0xc76c_51a3, 0xd192_e819, 0xd699_0624, 0xf40e_3585, 0x106a_a070,
-            0x19a4_c116, 0x1e37_6c08, 0x2748_774c, 0x34b0_bcb5, 0x391c_0cb3, 0x4ed8_aa4a,
-            0x5b9c_ca4f, 0x682e_6ff3, 0x748f_82ee, 0x78a5_636f, 0x84c8_7814, 0x8cc7_0208,
-            0x90be_fffa, 0xa450_6ceb, 0xbef9_a3f7, 0xc671_78f2,
+            0x428a_2f98,
+            0x7137_4491,
+            0xb5c0_fbcf,
+            0xe9b5_dba5,
+            0x3956_c25b,
+            0x59f1_11f1,
+            0x923f_82a4,
+            0xab1c_5ed5,
+            0xd807_aa98,
+            0x1283_5b01,
+            0x2431_85be,
+            0x550c_7dc3,
+            0x72be_5d74,
+            0x80de_b1fe,
+            0x9bdc_06a7,
+            0xc19b_f174,
+            0xe49b_69c1,
+            0xefbe_4786,
+            0x0fc1_9dc6,
+            0x240c_a1cc,
+            0x2de9_2c6f,
+            0x4a74_84aa,
+            0x5cb0_a9dc,
+            0x76f9_88da,
+            0x983e_5152,
+            0xa831_c66d,
+            0xb003_27c8,
+            0xbf59_7fc7,
+            0xc6e0_0bf3,
+            0xd5a7_9147,
+            0x06ca_6351,
+            0x1429_2967,
+            0x27b7_0a85,
+            0x2e1b_2138,
+            0x4d2c_6dfc,
+            0x5338_0d13,
+            0x650a_7354,
+            0x766a_0abb,
+            0x81c2_c92e,
+            0x9272_2c85,
+            0xa2bf_e8a1,
+            0xa81a_664b,
+            0xc24b_8b70,
+            0xc76c_51a3,
+            0xd192_e819,
+            0xd699_0624,
+            0xf40e_3585,
+            0x106a_a070,
+            0x19a4_c116,
+            0x1e37_6c08,
+            0x2748_774c,
+            0x34b0_bcb5,
+            0x391c_0cb3,
+            0x4ed8_aa4a,
+            0x5b9c_ca4f,
+            0x682e_6ff3,
+            0x748f_82ee,
+            0x78a5_636f,
+            0x84c8_7814,
+            0x8cc7_0208,
+            0x90be_fffa,
+            0xa450_6ceb,
+            0xbef9_a3f7,
+            0xc671_78f2,
         ];
         let mut w = [0u32; 64];
         for index in 0..16 {
@@ -4734,10 +4843,7 @@ impl StaticCatalogSource {
                     "{}\n{}",
                     detail.source.external_item_id, detail.manifest.version
                 );
-                let parent = self
-                    .catalog_path
-                    .parent()
-                    .unwrap_or_else(|| Path::new(""));
+                let parent = self.catalog_path.parent().unwrap_or_else(|| Path::new(""));
                 artifacts.insert(
                     key,
                     PackageArtifact {
@@ -4999,10 +5105,8 @@ impl IWidgetPackagePublisher for LocalCatalogPublisher {
         }
         let validation_manager = WidgetPackageManager::new(PackagePaths::default());
         let mut published_manifest = PackageManifest::default();
-        let validation = validation_manager.validate_archive(
-            &request.artifact.local_path,
-            Some(&mut published_manifest),
-        );
+        let validation = validation_manager
+            .validate_archive(&request.artifact.local_path, Some(&mut published_manifest));
         if !validation.ok()
             || published_manifest.id != request.artifact.package_id
             || published_manifest.version != request.artifact.version
@@ -5024,9 +5128,7 @@ impl IWidgetPackagePublisher for LocalCatalogPublisher {
             result.error = "cannot hash the publish artifact".to_owned();
             return result;
         }
-        if !request.artifact.sha256.is_empty()
-            && actual_sha256 != lower(&request.artifact.sha256)
-        {
+        if !request.artifact.sha256.is_empty() && actual_sha256 != lower(&request.artifact.sha256) {
             result.error = "artifact SHA-256 does not match the publish request".to_owned();
             return result;
         }
@@ -5053,45 +5155,19 @@ impl IWidgetPackagePublisher for LocalCatalogPublisher {
                                 read_string(value, "id", &mut record.id);
                                 read_string(value, "slug", &mut record.slug);
                                 read_string(value, "version", &mut record.version);
-                                read_string(
-                                    value,
-                                    "externalItemId",
-                                    &mut record.external_id,
-                                );
+                                read_string(value, "externalItemId", &mut record.external_id);
                                 read_string(value, "name", &mut record.name);
-                                read_string(
-                                    value,
-                                    "description",
-                                    &mut record.description,
-                                );
+                                read_string(value, "description", &mut record.description);
                                 read_string(value, "author", &mut record.author);
                                 read_string(value, "license", &mut record.license);
-                                read_string(
-                                    value,
-                                    "minHostVersion",
-                                    &mut record.min_host_version,
-                                );
-                                read_integer(
-                                    value,
-                                    "apiVersion",
-                                    &mut record.api_version,
-                                );
-                                read_integer(
-                                    value,
-                                    "dataVersion",
-                                    &mut record.data_version,
-                                );
+                                read_string(value, "minHostVersion", &mut record.min_host_version);
+                                read_integer(value, "apiVersion", &mut record.api_version);
+                                read_integer(value, "dataVersion", &mut record.data_version);
                                 let mut arrays_valid = true;
-                                record.permissions = read_string_array(
-                                    value,
-                                    "permissions",
-                                    &mut arrays_valid,
-                                );
-                                record.network_domains = read_string_array(
-                                    value,
-                                    "networkDomains",
-                                    &mut arrays_valid,
-                                );
+                                record.permissions =
+                                    read_string_array(value, "permissions", &mut arrays_valid);
+                                record.network_domains =
+                                    read_string_array(value, "networkDomains", &mut arrays_valid);
                                 if let Some(locales) = value.find("locales") {
                                     if locales.is_object() {
                                         for (locale, metadata) in &locales.object {
@@ -5099,11 +5175,7 @@ impl IWidgetPackagePublisher for LocalCatalogPublisher {
                                                 continue;
                                             }
                                             let mut localized = LocalizedMetadata::default();
-                                            read_string(
-                                                metadata,
-                                                "title",
-                                                &mut localized.title,
-                                            );
+                                            read_string(metadata, "title", &mut localized.title);
                                             read_string(
                                                 metadata,
                                                 "description",
@@ -5113,13 +5185,8 @@ impl IWidgetPackagePublisher for LocalCatalogPublisher {
                                         }
                                     }
                                 }
-                                record.tags =
-                                    read_string_array(value, "tags", &mut arrays_valid);
-                                read_string(
-                                    value,
-                                    "changeNotes",
-                                    &mut record.change_notes,
-                                );
+                                record.tags = read_string_array(value, "tags", &mut arrays_valid);
+                                read_string(value, "changeNotes", &mut record.change_notes);
                                 read_string(value, "artifact", &mut record.artifact);
                                 read_string(value, "sha256", &mut record.sha256);
                                 if WidgetPackageValidator::is_uuid(&record.id)
@@ -5135,8 +5202,7 @@ impl IWidgetPackagePublisher for LocalCatalogPublisher {
             }
         }
         records.retain(|record| {
-            !(record.external_id == external_id
-                && record.version == request.artifact.version)
+            !(record.external_id == external_id && record.version == request.artifact.version)
         });
         records.push(CatalogRecord {
             id: request.artifact.package_id.clone(),
@@ -5381,7 +5447,10 @@ mod tests {
             ),
             "{error} {report:?}"
         );
-        assert_eq!(installed.manifest.id, "11111111-1111-4111-8111-111111111111");
+        assert_eq!(
+            installed.manifest.id,
+            "11111111-1111-4111-8111-111111111111"
+        );
         let entry = manager.resolve_entry(&installed.manifest.id).unwrap();
         assert!(manager.resolve_entry_path(&entry).is_some());
 
@@ -5478,7 +5547,10 @@ mod tests {
         assert_eq!(manifest.presets[0].id, "default");
         assert!(manifest.presets[0].is_default);
         assert_eq!(
-            manifest.presets[0].values.get("enabled").map(String::as_str),
+            manifest.presets[0]
+                .values
+                .get("enabled")
+                .map(String::as_str),
             Some("1")
         );
         assert!(!manifest.presets[0].values.contains_key("cornerRadius"));

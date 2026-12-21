@@ -9,7 +9,8 @@ pub fn upper_ascii(value: u16) -> u16 {
 }
 
 pub fn trim(value: &[u16]) -> &[u16] {
-    let is_space = |c: u16| c == b' ' as u16 || c == b'\t' as u16 || c == b'\r' as u16 || c == b'\n' as u16;
+    let is_space =
+        |c: u16| c == b' ' as u16 || c == b'\t' as u16 || c == b'\r' as u16 || c == b'\n' as u16;
     let mut start = 0;
     while start < value.len() && is_space(value[start]) {
         start += 1;
@@ -41,12 +42,14 @@ pub fn contains_ignore_case(value: &[u16], token: &[u16]) -> bool {
     if value.len() < token.len() {
         return false;
     }
-    (0..=value.len() - token.len()).any(|offset| equals_ignore_case(&value[offset..offset + token.len()], token))
+    (0..=value.len() - token.len())
+        .any(|offset| equals_ignore_case(&value[offset..offset + token.len()], token))
 }
 
 pub fn has_extension(path: &[u16], extension: &[u16]) -> bool {
     let path = trim(path);
-    path.len() >= extension.len() && equals_ignore_case(&path[path.len() - extension.len()..], extension)
+    path.len() >= extension.len()
+        && equals_ignore_case(&path[path.len() - extension.len()..], extension)
 }
 
 pub fn looks_like_applications_parsing_name(value: &[u16]) -> bool {
@@ -64,12 +67,17 @@ pub fn looks_like_app_user_model_id(value: &[u16]) -> bool {
     if separator == 0 || separator + 1 >= value.len() {
         return false;
     }
-    !value.iter().any(|&c| c == b'\\' as u16 || c == b'/' as u16 || c == b':' as u16)
+    !value
+        .iter()
+        .any(|&c| c == b'\\' as u16 || c == b'/' as u16 || c == b':' as u16)
 }
 
 pub fn is_explorer_executable(path: &[u16]) -> bool {
     let path = trim(path);
-    let path = match path.iter().rposition(|&c| c == b'\\' as u16 || c == b'/' as u16) {
+    let path = match path
+        .iter()
+        .rposition(|&c| c == b'\\' as u16 || c == b'/' as u16)
+    {
         Some(separator) => &path[separator + 1..],
         None => path,
     };
@@ -135,27 +143,58 @@ mod tests {
 
     #[test]
     fn ascii_case_helpers() {
-        assert!(equals_ignore_case(&wide("Explorer.EXE"), &wide("EXPLORER.exe")));
-        assert!(starts_with_ignore_case(&wide("Steam://run/123"), &wide("STEAM://RUN/")));
-        assert!(contains_ignore_case(&wide("shell:AppsFolder\\x"), &wide("appsfolder\\")));
+        assert!(equals_ignore_case(
+            &wide("Explorer.EXE"),
+            &wide("EXPLORER.exe")
+        ));
+        assert!(starts_with_ignore_case(
+            &wide("Steam://run/123"),
+            &wide("STEAM://RUN/")
+        ));
+        assert!(contains_ignore_case(
+            &wide("shell:AppsFolder\\x"),
+            &wide("appsfolder\\")
+        ));
         assert!(has_extension(&wide(" C:\\a.txt \t"), &wide(".TXT")));
     }
 
     #[test]
     fn aumid_and_parsing_names() {
-        assert!(looks_like_app_user_model_id(&wide("Microsoft.WindowsCalculator_8wekyb3d8bbwe!App")));
+        assert!(looks_like_app_user_model_id(&wide(
+            "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"
+        )));
         assert!(!looks_like_app_user_model_id(&wide("no-bang")));
         assert!(!looks_like_app_user_model_id(&wide("!leading")));
         assert!(!looks_like_app_user_model_id(&wide("trailing!")));
         assert!(!looks_like_app_user_model_id(&wide("a!b\\c")));
-        assert!(looks_like_applications_parsing_name(&wide("::{4234D49B-0245-4DF3-B780-3893943456E1}")));
+        assert!(looks_like_applications_parsing_name(&wide(
+            "::{4234D49B-0245-4DF3-B780-3893943456E1}"
+        )));
     }
 
     #[test]
     fn shell_link_target_detection() {
-        assert!(is_applications_shell_link_target(&[], &[], &wide("App"), &[], false));
-        assert!(is_applications_shell_link_target(&[], &[], &[], &wide("shell:AppsFolder\\x"), false));
-        assert!(is_applications_shell_link_target(&[], &[], &[], &wide("Pkg!App"), false));
+        assert!(is_applications_shell_link_target(
+            &[],
+            &[],
+            &wide("App"),
+            &[],
+            false
+        ));
+        assert!(is_applications_shell_link_target(
+            &[],
+            &[],
+            &[],
+            &wide("shell:AppsFolder\\x"),
+            false
+        ));
+        assert!(is_applications_shell_link_target(
+            &[],
+            &[],
+            &[],
+            &wide("Pkg!App"),
+            false
+        ));
         assert!(is_applications_shell_link_target(
             &wide("C:\\Windows\\explorer.exe"),
             &wide("shell:AppsFolder\\x"),
@@ -163,7 +202,13 @@ mod tests {
             &[],
             false
         ));
-        assert!(!is_applications_shell_link_target(&wide("notepad.exe"), &[], &[], &[], false));
+        assert!(!is_applications_shell_link_target(
+            &wide("notepad.exe"),
+            &[],
+            &[],
+            &[],
+            false
+        ));
         assert!(is_explorer_executable(&wide("C:\\Windows\\EXPLORER.EXE")));
     }
 

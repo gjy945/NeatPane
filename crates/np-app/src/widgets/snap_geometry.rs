@@ -33,10 +33,7 @@ impl SnapEdge {
     pub fn is_horizontal(self) -> bool {
         matches!(
             self,
-            Self::LeftToLeft
-                | Self::RightToRight
-                | Self::LeftAfterRight
-                | Self::RightBeforeLeft
+            Self::LeftToLeft | Self::RightToRight | Self::LeftAfterRight | Self::RightBeforeLeft
         )
     }
 
@@ -152,11 +149,11 @@ fn choose(
     radius_px: f32,
     hysteresis_px: f32,
 ) -> Option<Candidate> {
-    let sticky = sticky.filter(|candidate| {
-        candidate.distance() <= radius_px + hysteresis_px
-    });
+    let sticky = sticky.filter(|candidate| candidate.distance() <= radius_px + hysteresis_px);
     match (fresh, sticky) {
-        (Some(fresh), Some(sticky)) if fresh.edge == sticky.edge && fresh.anchor == sticky.anchor => {
+        (Some(fresh), Some(sticky))
+            if fresh.edge == sticky.edge && fresh.anchor == sticky.anchor =>
+        {
             Some(fresh)
         }
         // A clearly better fresh target overrides the sticky one; otherwise
@@ -269,8 +266,12 @@ impl SnapResolver {
             }
         }
 
-        let snapped_x = chosen_x.filter(|_| dx != 0 && !clamp_shifted_x).map(|c| c.edge);
-        let snapped_y = chosen_y.filter(|_| dy != 0 && !clamp_shifted_y).map(|c| c.edge);
+        let snapped_x = chosen_x
+            .filter(|_| dx != 0 && !clamp_shifted_x)
+            .map(|c| c.edge);
+        let snapped_y = chosen_y
+            .filter(|_| dy != 0 && !clamp_shifted_y)
+            .map(|c| c.edge);
         // Zero-delta fresh snaps still count as snapped for stickiness.
         let snapped_x = snapped_x.or(chosen_x.map(|c| c.edge).filter(|_| !clamp_shifted_x));
         let snapped_y = snapped_y.or(chosen_y.map(|c| c.edge).filter(|_| !clamp_shifted_y));
@@ -312,14 +313,49 @@ mod tests {
         let target = rect(200, 200, 100, 100);
         let viewport = rect(-1000, -1000, 3000, 3000);
         let cases: [(RECT, SnapEdge, Option<i32>, Option<i32>); 8] = [
-            (rect(203, 500, 40, 40), SnapEdge::LeftToLeft, Some(200), None),
-            (rect(258, 500, 40, 40), SnapEdge::RightToRight, Some(260), None),
-            (rect(312, 500, 40, 40), SnapEdge::LeftAfterRight, Some(308), None),
-            (rect(154, 500, 40, 40), SnapEdge::RightBeforeLeft, Some(152), None),
+            (
+                rect(203, 500, 40, 40),
+                SnapEdge::LeftToLeft,
+                Some(200),
+                None,
+            ),
+            (
+                rect(258, 500, 40, 40),
+                SnapEdge::RightToRight,
+                Some(260),
+                None,
+            ),
+            (
+                rect(312, 500, 40, 40),
+                SnapEdge::LeftAfterRight,
+                Some(308),
+                None,
+            ),
+            (
+                rect(154, 500, 40, 40),
+                SnapEdge::RightBeforeLeft,
+                Some(152),
+                None,
+            ),
             (rect(500, 202, 40, 40), SnapEdge::TopToTop, None, Some(200)),
-            (rect(500, 258, 40, 40), SnapEdge::BottomToBottom, None, Some(260)),
-            (rect(500, 312, 40, 40), SnapEdge::TopBelowBottom, None, Some(308)),
-            (rect(500, 154, 40, 40), SnapEdge::BottomAboveTop, None, Some(152)),
+            (
+                rect(500, 258, 40, 40),
+                SnapEdge::BottomToBottom,
+                None,
+                Some(260),
+            ),
+            (
+                rect(500, 312, 40, 40),
+                SnapEdge::TopBelowBottom,
+                None,
+                Some(308),
+            ),
+            (
+                rect(500, 154, 40, 40),
+                SnapEdge::BottomAboveTop,
+                None,
+                Some(152),
+            ),
         ];
         for (moving, expected_edge, expected_x, expected_y) in cases {
             let mut resolver = SnapResolver::new();

@@ -5,27 +5,27 @@
 
 use windows::core::{BOOL, HRESULT, PCWSTR};
 use windows::Win32::Foundation::{
-    POINT, POINTL, DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS, E_POINTER,
+    DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS, E_POINTER, POINT, POINTL,
 };
+use windows::Win32::Graphics::Gdi::InvalidateRect;
 use windows::Win32::Storage::FileSystem::{
     GetFileAttributesW, FILE_ATTRIBUTE_DIRECTORY, INVALID_FILE_ATTRIBUTES,
 };
 use windows::Win32::System::Com::IDataObject;
+use windows::Win32::System::Diagnostics::Debug::MessageBeep;
 use windows::Win32::System::Ole::{
     IDropTarget, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE, DROPEFFECT_NONE,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
-use windows::Win32::Graphics::Gdi::InvalidateRect;
-use windows::Win32::System::Diagnostics::Debug::MessageBeep;
 use windows::Win32::UI::Shell::{
-    IShellItem, BHID_SFUIObject, FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION,
-    SHCreateItemFromParsingName,
+    BHID_SFUIObject, IShellItem, SHCreateItemFromParsingName, FOF_ALLOWUNDO, FOF_NOCONFIRMATION,
+    FO_DELETE,
 };
 use windows::Win32::UI::WindowsAndMessaging::MB_ICONWARNING;
 
 use crate::app::desktop_app::{wide_z, DesktopApp};
-use crate::core::container::ContainerPtr;
 use crate::app::drag_drop_controller::ExternalDragSummary;
+use crate::core::container::ContainerPtr;
 use crate::core::drop_model::{
     DragSourceEntry, DragSourceList, DropAction, DropSourceKind, MK_ALT, MK_CONTROL, MK_SHIFT,
 };
@@ -70,7 +70,11 @@ impl DesktopApp {
     fn resolve_ole_target(
         &mut self,
         client: POINT,
-    ) -> (Option<ContainerPtr>, Option<*mut crate::core::slot::Slot>, HitRegion) {
+    ) -> (
+        Option<ContainerPtr>,
+        Option<*mut crate::core::slot::Slot>,
+        HitRegion,
+    ) {
         let target = self.resolve_internal_drag_target(client);
         let container = if target.0.is_null() {
             None
@@ -84,7 +88,11 @@ impl DesktopApp {
     fn resolve_external_ole_target(
         &self,
         client: POINT,
-    ) -> (Option<ContainerPtr>, Option<*mut crate::core::slot::Slot>, HitRegion) {
+    ) -> (
+        Option<ContainerPtr>,
+        Option<*mut crate::core::slot::Slot>,
+        HitRegion,
+    ) {
         let desktop_icons_hidden = self.desktop_icons_hidden;
         let ptrs: Vec<ContainerPtr> = self.container_hit_test_ptrs();
         let mut allowed: std::collections::HashSet<usize> = std::collections::HashSet::new();
@@ -99,8 +107,8 @@ impl DesktopApp {
             &ptrs,
             client,
             Some(&|candidate: &dyn crate::core::container::Container| {
-                let addr = candidate as *const dyn crate::core::container::Container as *const ()
-                    as usize;
+                let addr =
+                    candidate as *const dyn crate::core::container::Container as *const () as usize;
                 allowed.contains(&addr)
             }),
         );
@@ -233,13 +241,13 @@ impl DesktopApp {
         if let Some(data_object) = data_object {
             let paths = Self::get_drop_paths(Some(data_object));
             summary.file_count = i32::try_from(paths.len()).unwrap_or(i32::MAX);
-            summary.has_shortcut = paths.iter().any(|path| {
-                path.len() > 4 && path[path.len() - 4..].eq_ignore_ascii_case(".lnk")
-            });
+            summary.has_shortcut = paths
+                .iter()
+                .any(|path| path.len() > 4 && path[path.len() - 4..].eq_ignore_ascii_case(".lnk"));
             summary.folders_only = !paths.is_empty()
-                && paths.iter().all(|path| {
-                    resolve_folder_target(path).kind != FolderTargetKind::None
-                });
+                && paths
+                    .iter()
+                    .all(|path| resolve_folder_target(path).kind != FolderTargetKind::None);
         }
         self.drag_drop_controller.begin_external_drag(summary);
         self.external_drag_file_count = usize::try_from(summary.file_count.max(1)).unwrap_or(1);
@@ -247,13 +255,8 @@ impl DesktopApp {
         let client = self.screen_point_to_client(point);
         if !self.drag_session.is_active() || !self.drag_session.items().is_empty() {
             self.prepare_dock_backdrop_for_drag_transition();
-            self.drag_session.begin(
-                None,
-                Vec::new(),
-                DragSourceList::default(),
-                client,
-                client,
-            );
+            self.drag_session
+                .begin(None, Vec::new(), DragSourceList::default(), client, client);
         } else {
             self.drag_session.update_point(client);
         }
@@ -380,13 +383,8 @@ impl DesktopApp {
         let client = self.screen_point_to_client(point);
         if !self.drag_session.is_active() || !self.drag_session.items().is_empty() {
             self.prepare_dock_backdrop_for_drag_transition();
-            self.drag_session.begin(
-                None,
-                Vec::new(),
-                DragSourceList::default(),
-                client,
-                client,
-            );
+            self.drag_session
+                .begin(None, Vec::new(), DragSourceList::default(), client, client);
         } else {
             self.drag_session.update_point(client);
         }
@@ -463,8 +461,7 @@ impl DesktopApp {
                     );
                 }
             }
-            self.drag_session
-                .update_target(None, None, HitRegion::None);
+            self.drag_session.update_target(None, None, HitRegion::None);
             self.hide_drag_hint_window();
             // SAFETY: synchronous frame presentation.
             unsafe { self.present_ole_drag_interaction_frame() };
@@ -579,9 +576,7 @@ impl DesktopApp {
                     _ => std::ptr::null_mut(),
                 };
                 let dock_collection_target = match target_item {
-                    Some(item)
-                        if unsafe { (*item).kind() } == ItemKind::DockEntry =>
-                    {
+                    Some(item) if unsafe { (*item).kind() } == ItemKind::DockEntry => {
                         // SAFETY: kind checked above; the item lives during the drop.
                         let dock_item = item as *mut crate::core::dock::DockEntryItem;
                         if unsafe { (*dock_item).entry_type() }
@@ -830,8 +825,8 @@ impl DesktopApp {
         // ── External drop ──────────────────────────────────────────
         self.drag_drop_controller.end_external_drag();
         let target_container = self.drag_session.target_container();
-        let target_is_retained = target_container
-            .is_none_or(|container| self.is_retained_container(container));
+        let target_is_retained =
+            target_container.is_none_or(|container| self.is_retained_container(container));
         if self.desktop_icons_hidden && !target_is_retained {
             // SAFETY: `effect` was checked above.
             unsafe { *effect = DROPEFFECT_NONE };
@@ -896,9 +891,7 @@ impl DesktopApp {
                     Some(Box::new(move |app, succeeded| {
                         if succeeded {
                             app.reload_items_with_layout(false);
-                            if external_dock_folder_popup_target
-                                && app.dock_folder_popup_open
-                            {
+                            if external_dock_folder_popup_target && app.dock_folder_popup_open {
                                 app.refresh_dock_folder_popup();
                             }
                         }
@@ -918,12 +911,8 @@ impl DesktopApp {
                 let action = drop_action_from_effect(selected_effect);
                 let file_sources = Self::external_file_source_list(&drop_paths);
                 if action == DropAction::Link {
-                    let succeeded = self.materialize_files_to_folder(
-                        &file_sources,
-                        &target_path,
-                        action,
-                        None,
-                    );
+                    let succeeded =
+                        self.materialize_files_to_folder(&file_sources, &target_path, action, None);
                     if succeeded {
                         self.reload_items_with_layout(false);
                         if external_dock_folder_popup_target && self.dock_folder_popup_open {
@@ -938,9 +927,7 @@ impl DesktopApp {
                         Some(Box::new(move |app, succeeded| {
                             if succeeded {
                                 app.reload_items_with_layout(false);
-                                if external_dock_folder_popup_target
-                                    && app.dock_folder_popup_open
-                                {
+                                if external_dock_folder_popup_target && app.dock_folder_popup_open {
                                     app.refresh_dock_folder_popup();
                                 }
                             }
@@ -953,8 +940,8 @@ impl DesktopApp {
                 return HRESULT(0);
             }
 
-            let drop_target = target_item
-                .and_then(|target_item| self.shell_drop_target_for_item(target_item));
+            let drop_target =
+                target_item.and_then(|target_item| self.shell_drop_target_for_item(target_item));
             if let (Some(drop_target), Some(data_object)) = (drop_target, data_object) {
                 let screen_point_l = POINTL {
                     x: point.x,
@@ -1008,12 +995,8 @@ impl DesktopApp {
                 let folder_path = self.dock_folder_popup_widget.source_folder_path.clone();
                 let file_sources = Self::external_file_source_list(&drop_paths);
                 if action == DropAction::Link {
-                    let succeeded = self.materialize_files_to_folder(
-                        &file_sources,
-                        &folder_path,
-                        action,
-                        None,
-                    );
+                    let succeeded =
+                        self.materialize_files_to_folder(&file_sources, &folder_path, action, None);
                     if succeeded {
                         self.reload_items_with_layout(false);
                         if self.dock_folder_popup_open {
@@ -1153,10 +1136,9 @@ impl DesktopApp {
                     }
 
                     // SAFETY: `effect` is a valid out-parameter.
-                    let mapping_effect =
-                        crate::dock_drop_rules::choose_external_mapping_effect(
-                            unsafe { *effect }.0,
-                        );
+                    let mapping_effect = crate::dock_drop_rules::choose_external_mapping_effect(
+                        unsafe { *effect }.0,
+                    );
                     if mapping_effect == DROPEFFECT_NONE.0 {
                         // SAFETY: `effect` is a valid out-parameter.
                         unsafe { *effect = DROPEFFECT_NONE };
@@ -1165,7 +1147,9 @@ impl DesktopApp {
                     }
 
                     let insert_index = dock.get_drop_insert_index(
-                        self.drag_session.target_slot().unwrap_or(std::ptr::null_mut()),
+                        self.drag_session
+                            .target_slot()
+                            .unwrap_or(std::ptr::null_mut()),
                         target_region,
                     );
                     let existing_keys = self.snapshot_desktop_keys();
@@ -1195,8 +1179,11 @@ impl DesktopApp {
                                 }
                             }
                         });
-                    let executed =
-                        self.execute_drop_pipeline_full(&source_list, &desktop_preview, Some(completion));
+                    let executed = self.execute_drop_pipeline_full(
+                        &source_list,
+                        &desktop_preview,
+                        Some(completion),
+                    );
                     if executed {
                         self.end_drag_session();
                         if !self.hwnd.0.is_null() {
@@ -1220,8 +1207,8 @@ impl DesktopApp {
                 mods,
                 client_point,
             );
-            let external_popup_target = self.dock_folder_popup_open
-                && self.is_dock_folder_popup_container(target);
+            let external_popup_target =
+                self.dock_folder_popup_open && self.is_dock_folder_popup_container(target);
             if external_popup_target {
                 // SAFETY: `effect` was checked above.
                 let current_effect = unsafe { *effect };
@@ -1287,18 +1274,17 @@ impl DesktopApp {
             entry.kind = DropSourceKind::ExternalFile;
             entry.source_index = list.entries.len();
             entry.file_path = path.clone();
-            entry.display_name = path
-                .rsplit(['\\', '/'])
-                .next()
-                .unwrap_or(path)
-                .to_owned();
+            entry.display_name = path.rsplit(['\\', '/']).next().unwrap_or(path).to_owned();
             list.entries.push(entry);
         }
         list
     }
 
     /// Shell `IDropTarget` for a desktop icon child or any path-named item.
-    pub(crate) fn shell_drop_target_for_item(&self, target_item: *mut dyn Item) -> Option<IDropTarget> {
+    pub(crate) fn shell_drop_target_for_item(
+        &self,
+        target_item: *mut dyn Item,
+    ) -> Option<IDropTarget> {
         if target_item.is_null() {
             return None;
         }
@@ -1312,8 +1298,8 @@ impl DesktopApp {
                     if !child.is_null() {
                         if let Some(folder) = &self.desktop_folder {
                             let pidls = [child.cast_const()];
-                            if let Ok(drop_target) = folder
-                                .GetUIObjectOf::<IDropTarget>(self.hwnd, &pidls, None)
+                            if let Ok(drop_target) =
+                                folder.GetUIObjectOf::<IDropTarget>(self.hwnd, &pidls, None)
                             {
                                 return Some(drop_target);
                             }

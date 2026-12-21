@@ -679,11 +679,17 @@ impl IslandHistoryEntry {
             Some(2) => Priority::High,
             _ => Priority::Normal,
         };
-        let title = value.get("title").and_then(serde_json::Value::as_str)?.to_owned();
+        let title = value
+            .get("title")
+            .and_then(serde_json::Value::as_str)?
+            .to_owned();
         let mut event = IslandEvent::new(
             kind,
             title,
-            value.get("detail").and_then(serde_json::Value::as_str).unwrap_or(""),
+            value
+                .get("detail")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or(""),
         );
         event.priority = priority;
         event.progress = value
@@ -1015,8 +1021,7 @@ impl IslandSprings {
         }
         for channel in [&mut self.eye_open_l, &mut self.eye_open_r] {
             let before = *channel;
-            let closing = channel.target <= 0.12
-                || channel.target < channel.value - 0.01;
+            let closing = channel.target <= 0.12 || channel.target < channel.value - 0.01;
             channel.step(
                 dt_seconds,
                 if closing {
@@ -1623,9 +1628,7 @@ impl IslandModel {
         };
 
         let event_is_immediate = event.is_immediate();
-        if event.priority > current.priority
-            || (event_is_immediate && !current.is_immediate())
-        {
+        if event.priority > current.priority || (event_is_immediate && !current.is_immediate()) {
             let interrupted = self.current.take().expect("current exists");
             let interrupted_was_expanded = self.expanded;
             let keep_as_suspended = event.priority == Priority::High
@@ -1659,9 +1662,7 @@ impl IslandModel {
             current.progress = event.progress.or(current.progress);
             current.lifetime_ms = event.lifetime_ms;
             current.expires_at_ms = event.expires_at_ms;
-            current.resident_until_ms = current
-                .resident_until_ms
-                .max(event.resident_until_ms);
+            current.resident_until_ms = current.resident_until_ms.max(event.resident_until_ms);
             current.priority = current.priority.max(event.priority);
             current.open_path = event.open_path.or(current.open_path.take());
             current.copy_text = event.copy_text.or(current.copy_text.take());
@@ -1669,9 +1670,7 @@ impl IslandModel {
                 // New track / progress step: recall Stage 1 when popups are
                 // allowed (or the card is already open); quiet mode keeps the
                 // resident capsule and only refreshes history/echo.
-                let should_popup = self.expanded
-                    || self.auto_popup
-                    || current.is_immediate();
+                let should_popup = self.expanded || self.auto_popup || current.is_immediate();
                 if should_popup {
                     self.start_stage1(now_ms);
                 }
@@ -1965,11 +1964,7 @@ impl IslandModel {
     /// as a quiet Resident session when auto-popup is disabled.
     fn present_current(&mut self, now_ms: u64, allow_popup: bool) {
         let popup = allow_popup
-            && (self.auto_popup
-                || self
-                    .current
-                    .as_ref()
-                    .is_some_and(IslandEvent::is_immediate));
+            && (self.auto_popup || self.current.as_ref().is_some_and(IslandEvent::is_immediate));
         if popup {
             self.start_stage1(now_ms);
         } else {
@@ -2180,9 +2175,8 @@ impl IslandModel {
                         self.stage1_until_ms = now_ms;
                     }
                     if let Some(current) = self.current.as_mut() {
-                        current.resident_until_ms = current
-                            .resident_until_ms
-                            .max(now_ms.saturating_add(ttl));
+                        current.resident_until_ms =
+                            current.resident_until_ms.max(now_ms.saturating_add(ttl));
                     }
                     self.revision = self.revision.wrapping_add(1);
                 }
@@ -2207,9 +2201,7 @@ impl IslandModel {
         self.collapse_guard_until_ms = self.collapse_guard_until_ms.max(target);
         if let Some(current) = self.current.as_mut() {
             let ttl = current.kind.resident_ttl_ms();
-            current.resident_until_ms = current
-                .resident_until_ms
-                .max(target.saturating_add(ttl));
+            current.resident_until_ms = current.resident_until_ms.max(target.saturating_add(ttl));
         }
         true
     }
@@ -2235,7 +2227,7 @@ impl IslandModel {
     ) -> bool {
         let mut changed = false;
         self.last_update_ms = now_ms;
-        self.max_width_dip = max_width_dip.max(160.0).min(MAX_WIDTH_DIP);
+        self.max_width_dip = max_width_dip.clamp(160.0, MAX_WIDTH_DIP);
         self.update_dodge(now_ms);
 
         if self
@@ -2281,12 +2273,12 @@ impl IslandModel {
         let fold_hidden = forced_hidden || (idle_active && self.idle_hidden);
         self.springs.hover_mix.set_target(hover_target);
         self.springs.press_mix.set_target(press_target);
-        self.springs.hidden_mix.set_target(if fold_hidden { 1.0 } else { 0.0 });
+        self.springs
+            .hidden_mix
+            .set_target(if fold_hidden { 1.0 } else { 0.0 });
 
         let mut eye_target = self.expression.eye_target(now_ms);
-        if idle_active
-            && self.expression.current == EyeExpression::Idle
-            && !self.expression_dormant
+        if idle_active && self.expression.current == EyeExpression::Idle && !self.expression_dormant
         {
             if let Some(icon) = self.weather_mood {
                 apply_weather_mood(&mut eye_target, icon, now_ms);
@@ -2297,16 +2289,14 @@ impl IslandModel {
                 // The shell width/height never inflate (no blank tail / growth).
                 eye_target.open_l = eye_target.open_l.max(1.32);
                 eye_target.open_r = eye_target.open_r.max(1.32);
-                eye_target.squash_y =
-                    (eye_target.squash_y + 0.10 * hover_target).clamp(0.78, 1.16);
+                eye_target.squash_y = (eye_target.squash_y + 0.10 * hover_target).clamp(0.78, 1.16);
                 let gx = (self.gaze.x.value / GAZE_MAX_OFFSET_DIP).clamp(-1.0, 1.0);
                 let gy = (self.gaze.y.value / GAZE_MAX_OFFSET_DIP).clamp(-1.0, 1.0);
                 eye_target.pupil_x =
                     (eye_target.pupil_x + gx * 0.92 * hover_target).clamp(-0.92, 0.92);
                 eye_target.pupil_y =
                     (eye_target.pupil_y + gy * 0.92 * hover_target).clamp(-0.92, 0.92);
-                eye_target.glint_mix =
-                    (eye_target.glint_mix + 0.08 * hover_target).clamp(0.0, 1.0);
+                eye_target.glint_mix = (eye_target.glint_mix + 0.08 * hover_target).clamp(0.0, 1.0);
             }
             if press_target > 0.0 {
                 // Press squashes only the eye slot and narrows the lids; the
@@ -2322,20 +2312,12 @@ impl IslandModel {
             let elapsed = now_ms.saturating_sub(self.hidden_wake_started_ms) as f32;
             if elapsed < 14.0 * 16.667 {
                 let f = elapsed / 16.667;
-                let open = sample_track(
-                    f,
-                    &[(0.0, 0.0), (4.0, 0.0), (10.0, 1.30), (14.0, 1.0)],
-                );
+                let open = sample_track(f, &[(0.0, 0.0), (4.0, 0.0), (10.0, 1.30), (14.0, 1.0)]);
                 eye_target.open_l = open;
                 eye_target.open_r = open;
-                eye_target.squash_y = sample_track(
-                    f,
-                    &[(0.0, 0.95), (4.0, 0.95), (10.0, 1.04), (14.0, 1.0)],
-                );
-                eye_target.glint_mix = sample_track(
-                    f,
-                    &[(0.0, 0.3), (10.0, 0.9), (14.0, 0.55)],
-                );
+                eye_target.squash_y =
+                    sample_track(f, &[(0.0, 0.95), (4.0, 0.95), (10.0, 1.04), (14.0, 1.0)]);
+                eye_target.glint_mix = sample_track(f, &[(0.0, 0.3), (10.0, 0.9), (14.0, 0.55)]);
             } else {
                 self.hidden_wake_started_ms = 0;
             }
@@ -2432,7 +2414,11 @@ impl IslandModel {
             .set_target(if self.expanded { 1.0 } else { 0.0 });
         self.springs
             .vertical_mix
-            .set_target(if self.dock_vertical && !self.expanded { 1.0 } else { 0.0 });
+            .set_target(if self.dock_vertical && !self.expanded {
+                1.0
+            } else {
+                0.0
+            });
         if !layout_eq(&layout, &targets_before) {
             changed = true;
         }
@@ -2493,7 +2479,9 @@ impl IslandModel {
             if self.last_update_ms == 0 {
                 // Startup / settings reload before the visible loop: start in
                 // the persisted orientation instead of animating from 0.
-                self.springs.vertical_mix.snap(if vertical { 1.0 } else { 0.0 });
+                self.springs
+                    .vertical_mix
+                    .snap(if vertical { 1.0 } else { 0.0 });
                 let layout = layout_for_docked(
                     self.current.as_ref(),
                     self.expanded,
@@ -2631,8 +2619,10 @@ pub fn history_from_json(value: &serde_json::Value) -> Vec<IslandHistoryEntry> {
     let Some(array) = value.as_array() else {
         return Vec::new();
     };
-    let mut entries: Vec<IslandHistoryEntry> =
-        array.iter().filter_map(IslandHistoryEntry::from_json).collect();
+    let mut entries: Vec<IslandHistoryEntry> = array
+        .iter()
+        .filter_map(IslandHistoryEntry::from_json)
+        .collect();
     if entries.len() > MAX_HISTORY_LEN {
         let start = entries.len() - MAX_HISTORY_LEN;
         entries.drain(0..start);
@@ -2653,8 +2643,8 @@ pub fn load_history_file() -> Vec<IslandHistoryEntry> {
 
 pub fn save_history_file(entries: &[IslandHistoryEntry]) -> Result<(), String> {
     let path = crate::data_paths::get_data_file_path(HISTORY_FILE_NAME);
-    let json = serde_json::to_vec_pretty(&history_to_json(entries))
-        .map_err(|error| error.to_string())?;
+    let json =
+        serde_json::to_vec_pretty(&history_to_json(entries)).map_err(|error| error.to_string())?;
     let mut error = None;
     if !crate::atomic_file::write_all(&path, &json, None, &mut error) {
         return Err(error.unwrap_or_else(|| "atomic write failed".to_string()));
@@ -2727,10 +2717,7 @@ mod tests {
         }
         let min = values.iter().copied().fold(f32::INFINITY, f32::min);
         let max = values.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-        assert!(
-            max - min < 0.35,
-            "refresh-rate samples diverge: {values:?}"
-        );
+        assert!(max - min < 0.35, "refresh-rate samples diverge: {values:?}");
     }
 
     #[test]
@@ -2966,20 +2953,19 @@ mod tests {
         assert_eq!(resident.height, RESIDENT_HEIGHT_DIP);
         assert_eq!(resident.second_width, 0.0);
         assert!(resident.height < expanded.height);
-        assert!(resident.main_width + resident.second_width < expanded.main_width + expanded.second_width + expanded.gap);
+        assert!(
+            resident.main_width + resident.second_width
+                < expanded.main_width + expanded.second_width + expanded.gap
+        );
         assert!(resident.glow < expanded.glow);
     }
 
     #[test]
+    #[allow(clippy::assertions_on_constants)]
     fn easter_egg_switch_and_dizzy_burst_cooldown() {
         let mut model = IslandModel::default();
         model.set_easter_eggs_enabled(false);
-        assert!(!model.trigger_expression_overlay(
-            EyeExpression::Peek,
-            1000,
-            1100,
-            1
-        ));
+        assert!(!model.trigger_expression_overlay(EyeExpression::Peek, 1000, 1100, 1));
         model.set_easter_eggs_enabled(true);
         assert!(model.trigger_expression_overlay(EyeExpression::Peek, 1000, 1100, 1));
         assert_eq!(model.expression_overlay(1100), Some(EyeExpression::Peek));
@@ -3061,7 +3047,10 @@ mod tests {
             model.springs.eye_open_l.step(0.008, EYE_BLINK_OPEN_SPRING);
             peak = peak.max(model.springs.eye_open_l.value);
         }
-        assert!(peak > 1.004 && peak < 1.05, "expected soft >1.0 rebound, got {peak}");
+        assert!(
+            peak > 1.004 && peak < 1.05,
+            "expected soft >1.0 rebound, got {peak}"
+        );
     }
 
     #[test]
@@ -3084,7 +3073,10 @@ mod tests {
             (model.springs.main_width.value - IDLE_WIDTH_DIP).abs() < 0.05,
             "hidden strip keeps the compact length"
         );
-        assert!(model.springs.alpha.value > 0.95, "hidden strip stays visible");
+        assert!(
+            model.springs.alpha.value > 0.95,
+            "hidden strip stays visible"
+        );
 
         model.set_idle_hover(true);
         for _ in 0..120 {
@@ -3216,7 +3208,7 @@ mod tests {
         assert!(model.springs.second_width.target < 0.01);
         model.end_drag(160);
         assert!(model.manual_hidden);
-        assert!(model.idle_hidden == false);
+        assert!(!model.idle_hidden);
         model.update(176, 0.016, 380.0, false);
         assert!((model.springs.height.target - HIDDEN_LINE_HEIGHT_DIP).abs() < 0.01);
         // Expanded dual card can also be dragged out into the single strip.
@@ -3275,7 +3267,12 @@ mod tests {
         }
         assert!(gaze.x.value < before, "returns smoothly, not snapping");
         // Leaving the sensing radius also returns to center.
-        gaze.update_cursor(3000, Some((GAZE_RADIUS_DIP as i32 + 40, 0)), Some((0, 0)), 1.0);
+        gaze.update_cursor(
+            3000,
+            Some((GAZE_RADIUS_DIP as i32 + 40, 0)),
+            Some((0, 0)),
+            1.0,
+        );
         assert_eq!(gaze.x.target, 0.0);
         gaze.reset();
         assert_eq!(gaze.x.value, 0.0);
@@ -3320,7 +3317,10 @@ mod tests {
         model.begin_drag(1500);
         assert!(model.dragging);
         model.update(expiry + 600, 16.0, 380.0, false);
-        assert!(model.expanded, "Stage 1 timer must be frozen while dragging");
+        assert!(
+            model.expanded,
+            "Stage 1 timer must be frozen while dragging"
+        );
         model.end_drag(expiry + 600);
         assert!(!model.dragging);
         assert_eq!(
@@ -3329,7 +3329,10 @@ mod tests {
             "remaining Stage 1 time resumes instead of restarting"
         );
         model.update(model.stage1_until_ms, 16.0, 380.0, false);
-        assert!(!model.expanded, "release resumes collapse at the paused remainder");
+        assert!(
+            !model.expanded,
+            "release resumes collapse at the paused remainder"
+        );
     }
 
     #[test]
@@ -3353,8 +3356,14 @@ mod tests {
             (IslandEvent::new(EventKind::Media, "Song", "Artist"), 116.0),
             (IslandEvent::new(EventKind::Progress, "Job", "50%"), 100.0),
             (IslandEvent::new(EventKind::Alert, "Alert", "detail"), 92.0),
-            (IslandEvent::new(EventKind::TaskComplete, "Done", "ok"), 100.0),
-            (IslandEvent::new(EventKind::Clipboard, "Copied", "text"), 88.0),
+            (
+                IslandEvent::new(EventKind::TaskComplete, "Done", "ok"),
+                100.0,
+            ),
+            (
+                IslandEvent::new(EventKind::Clipboard, "Copied", "text"),
+                88.0,
+            ),
         ] {
             let rotated = layout_for_docked(Some(&event), false, 380.0, true);
             assert_eq!(rotated.main_width, 28.0);
@@ -3403,7 +3412,11 @@ mod tests {
             let layout = layout_for(Some(event), false, 380.0);
             assert_eq!(layout.main_width, expected, "{:?}", event.kind);
             assert_eq!(layout.pad_x, 12.0);
-            assert_eq!(layout.height, 28.0, "{:?} height must stay uniform", event.kind);
+            assert_eq!(
+                layout.height, 28.0,
+                "{:?} height must stay uniform",
+                event.kind
+            );
             // Alert is its own distinct tier (92, sits between Idle 88 and
             // the 100 progress/done tier); others sit in 96..=104.
             if matches!(event.kind, EventKind::Alert) {
@@ -3411,7 +3424,11 @@ mod tests {
                 assert!(layout.main_width > IDLE_WIDTH_DIP);
                 assert!(layout.main_width < 100.0);
             } else if layout.main_width > IDLE_WIDTH_DIP {
-                assert!((96.0..=104.0).contains(&layout.main_width), "{:?}", event.kind);
+                assert!(
+                    (96.0..=104.0).contains(&layout.main_width),
+                    "{:?}",
+                    event.kind
+                );
             }
         }
         // Pure Idle / emotion overlay without indicator shares tier 1 (88).
@@ -3456,7 +3473,10 @@ mod tests {
             EyeExpression::Warning,
             EyeExpression::Done,
         ] {
-            assert!(resident_has_indicator(expression, &clipboard), "{expression:?}");
+            assert!(
+                resident_has_indicator(expression, &clipboard),
+                "{expression:?}"
+            );
         }
         for expression in [
             EyeExpression::Happy,
@@ -3537,16 +3557,17 @@ mod tests {
         assert_eq!(event.progress, Some(1.0));
         let actions = event_actions(&event, true);
         assert!(actions.iter().any(|a| a.action == IslandAction::OpenFolder));
-        assert!(actions
-            .iter()
-            .all(|a| a.action != IslandAction::Collapse));
+        assert!(actions.iter().all(|a| a.action != IslandAction::Collapse));
         let media = event_actions(&IslandEvent::new(EventKind::Media, "Song", "Artist"), true);
         assert_eq!(media.len(), 2);
         assert_eq!(media[0].label, "暂停");
         assert_eq!(media[1].label, "下一首");
         let media = event_actions(&IslandEvent::new(EventKind::Media, "Song", "Artist"), false);
         assert_eq!(media[0].label, "播放");
-        let clipboard = event_actions(&IslandEvent::new(EventKind::Clipboard, "Copied", "hi"), false);
+        let clipboard = event_actions(
+            &IslandEvent::new(EventKind::Clipboard, "Copied", "hi"),
+            false,
+        );
         assert_eq!(clipboard.len(), 1);
         assert_eq!(clipboard[0].action, IslandAction::Copy);
         let alert = event_actions(&IslandEvent::new(EventKind::Alert, "Alert", "disk"), false);
@@ -3563,9 +3584,17 @@ mod tests {
         assert!(model.idle_hover && model.idle_pressed && model.is_dodging());
         assert!(model.springs.hover_mix.value > 0.0 || model.springs.hover_mix.target > 0.0);
         assert!(model.springs.press_mix.target > 0.0);
-        model.gaze.update_cursor(1000, Some((120, 14)), Some((0, 0)), 1.0);
+        model
+            .gaze
+            .update_cursor(1000, Some((120, 14)), Some((0, 0)), 1.0);
         assert!(model.gaze.x.target.abs() > 0.1);
-        { let s = &mut model.springs; s.eye_lid_curve_l.snap(-1.0); s.eye_lid_curve_r.snap(-1.0); s.eye_brow_tilt_l.snap(24.0); s.eye_brow_tilt_r.snap(-24.0); }
+        {
+            let s = &mut model.springs;
+            s.eye_lid_curve_l.snap(-1.0);
+            s.eye_lid_curve_r.snap(-1.0);
+            s.eye_brow_tilt_l.snap(24.0);
+            s.eye_brow_tilt_r.snap(-24.0);
+        }
         model.clear_pointer_and_arcs();
         assert!(!model.idle_hover && !model.idle_pressed && !model.is_dodging());
         assert_eq!(model.dodge_target_dip(), 0.0);
@@ -3596,8 +3625,16 @@ mod tests {
         // Let the 52-frame screenplay + 280 ms crossfade reach its closed-smile
         // hold (frame 18 at 300 ms).
         model.update(1300, 0.016, 380.0, false);
-        assert!(model.springs.eye_lid_curve_l.target <= -0.9, "{}", model.springs.eye_lid_curve_l.target);
-        assert!(model.springs.eye_open_l.target <= 0.4, "{}", model.springs.eye_open_l.target);
+        assert!(
+            model.springs.eye_lid_curve_l.target <= -0.9,
+            "{}",
+            model.springs.eye_lid_curve_l.target
+        );
+        assert!(
+            model.springs.eye_open_l.target <= 0.4,
+            "{}",
+            model.springs.eye_open_l.target
+        );
         // Higher-priority alert interrupts the transient Happy expression.
         model.enqueue(
             IslandEvent::new(EventKind::Alert, "Alert", "disk")
@@ -3626,7 +3663,11 @@ mod tests {
         use crate::island::expression::EXPRESSION_CLICK_MIN_HOLD_MS;
         let mut model = IslandModel::default();
         model.trigger_idle_click(1000);
-        let expires = model.expression.overlay.expect("click overlay").expires_at_ms;
+        let expires = model
+            .expression
+            .overlay
+            .expect("click overlay")
+            .expires_at_ms;
         assert!(expires >= 1000 + EXPRESSION_CLICK_MIN_HOLD_MS);
         let mut saw_any = false;
         for now in (1000..1000 + 1100).step_by(16) {
@@ -3657,7 +3698,6 @@ mod tests {
         assert!(!model.squint_locked(1200 + EXPRESSION_SQUINT_RELEASE_BUFFER_MS, false));
     }
 
-
     #[test]
     fn right_click_expanded_collapses_to_resident_without_dismissing() {
         let mut model = IslandModel::default();
@@ -3677,7 +3717,10 @@ mod tests {
         );
         assert!(!model.expanded);
         assert_eq!(model.phase(), IslandPhase::Resident);
-        assert_eq!(model.current.as_ref().map(|e| e.kind), Some(EventKind::Media));
+        assert_eq!(
+            model.current.as_ref().map(|e| e.kind),
+            Some(EventKind::Media)
+        );
     }
 
     #[test]
@@ -3720,7 +3763,10 @@ mod tests {
             }
             other => panic!("unexpected outcome {other:?}"),
         }
-        assert_eq!(model.current.as_ref().map(|e| e.kind), Some(EventKind::Progress));
+        assert_eq!(
+            model.current.as_ref().map(|e| e.kind),
+            Some(EventKind::Progress)
+        );
         assert_ne!(model.phase(), IslandPhase::Idle);
 
         // 3) P0 alert over a suspended base session restores the base on
@@ -3747,7 +3793,10 @@ mod tests {
             }
             other => panic!("unexpected outcome {other:?}"),
         }
-        assert_eq!(model.current.as_ref().map(|e| e.kind), Some(EventKind::Media));
+        assert_eq!(
+            model.current.as_ref().map(|e| e.kind),
+            Some(EventKind::Media)
+        );
     }
 
     #[test]
@@ -3848,7 +3897,9 @@ mod tests {
         }
         assert!(!model.needs_high_rate(3000 + 240 * 16));
         // Gaze follow motion requests high rate.
-        model.gaze.update_cursor(8000, Some((96, 0)), Some((0, 0)), 1.0);
+        model
+            .gaze
+            .update_cursor(8000, Some((96, 0)), Some((0, 0)), 1.0);
         assert!(model.needs_high_rate(8000));
         // Trigger echo requests high rate for its 560 ms lifetime.
         let mut echo_model = IslandModel::default();
@@ -3861,7 +3912,9 @@ mod tests {
     #[test]
     fn non_idle_expression_clears_gaze_follow_target() {
         let mut model = IslandModel::default();
-        model.gaze.update_cursor(1000, Some((120, 14)), Some((0, 0)), 1.0);
+        model
+            .gaze
+            .update_cursor(1000, Some((120, 14)), Some((0, 0)), 1.0);
         assert!(model.gaze.x.target.abs() > 0.1);
         assert!(model.trigger_expression_overlay(
             EyeExpression::Surprised,
@@ -3901,7 +3954,10 @@ mod tests {
     fn shell_settled_ignores_idle_eye_breathing() {
         let mut model = IslandModel::default();
         assert!(model.springs.shell_is_settled());
-        model.springs.eye_width.set_target(model.springs.eye_width.value + 0.2);
+        model
+            .springs
+            .eye_width
+            .set_target(model.springs.eye_width.value + 0.2);
         assert!(!model.springs.is_settled());
         assert!(model.springs.shell_is_settled());
         assert!(!model.needs_high_rate(1000));
@@ -3972,7 +4028,11 @@ mod tests {
         model.dismiss_current(1200);
         assert_eq!(model.phase(), IslandPhase::Idle);
         assert_eq!(model.history().len(), 1, "dismiss keeps history");
-        assert_eq!(model.unread_history_count(), 0, "dismiss marks history read");
+        assert_eq!(
+            model.unread_history_count(),
+            0,
+            "dismiss marks history read"
+        );
 
         // Immediate alerts bypass the auto-popup switch.
         let alert = IslandEvent::new(EventKind::Alert, "告警", "立即处理");

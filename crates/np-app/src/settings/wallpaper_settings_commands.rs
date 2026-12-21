@@ -15,25 +15,23 @@ use windows::Win32::Storage::FileSystem::{
 };
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
 use windows::Win32::System::Diagnostics::ToolHelp::{
-    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
-    TH32CS_SNAPPROCESS,
+    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
 use windows::Win32::System::Registry::{
-    RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ,
-    REG_VALUE_TYPE,
+    RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ, REG_VALUE_TYPE,
 };
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId, Sleep};
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::{
-    FileOpenDialog, IFileOpenDialog, IShellItem, ShellExecuteW, FOF_ALLOWUNDO,
-    FOF_NOCONFIRMATION, FOF_NOERRORUI, FOS_ALLOWMULTISELECT, FOS_FILEMUSTEXIST,
-    FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, FO_DELETE, SIGDN_FILESYSPATH,
+    FileOpenDialog, IFileOpenDialog, IShellItem, ShellExecuteW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION,
+    FOF_NOERRORUI, FOS_ALLOWMULTISELECT, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST,
+    FOS_PICKFOLDERS, FO_DELETE, SIGDN_FILESYSPATH,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
-    IsWindowVisible, PostMessageW, SetForegroundWindow, SetTimer, ShowWindow, SW_RESTORE,
-    SW_SHOW, SW_SHOWNORMAL, WM_APP,
+    IsWindowVisible, PostMessageW, SetForegroundWindow, SetTimer, ShowWindow, SW_RESTORE, SW_SHOW,
+    SW_SHOWNORMAL, WM_APP,
 };
 
 use crate::constants::ROTATION_APPLY_MESSAGE;
@@ -49,12 +47,12 @@ use crate::shell_file_operation_worker::{
 };
 use crate::utils::{write_diagnostic_log_entry, DiagnosticLogLevel};
 use crate::wallpaper::local_folder_wallpaper_source::LocalFolderWallpaperSource;
-use crate::wallpaper::set_desktop_wallpaper::{
-    get_system_desktop_wallpaper, set_system_desktop_wallpaper,
-};
 use crate::wallpaper::online_wallpaper_sources::{
     begin_wallhaven_enrichment, detail_event_json, download_direct, enrich_wallhaven_uploaders,
     is_direct_store_id, meta_json, query_page, result_event_json, OnlineConfig, OnlineQuery,
+};
+use crate::wallpaper::set_desktop_wallpaper::{
+    get_system_desktop_wallpaper, set_system_desktop_wallpaper,
 };
 use crate::wallpaper::sucrose_store_wallpaper_source::SucroseStoreWallpaperSource;
 use crate::wallpaper::thumbnail_cache_service::{
@@ -68,8 +66,7 @@ use crate::wallpaper::wallpaper_folder_settings::{
 };
 use crate::wallpaper::wallpaper_playback_settings::{
     normalize_fps_limit, wallpaper_playback_settings_default_file_name,
-    wallpaper_playback_settings_load, wallpaper_playback_settings_save,
-    WallpaperPlaybackSettings,
+    wallpaper_playback_settings_load, wallpaper_playback_settings_save, WallpaperPlaybackSettings,
 };
 use crate::wallpaper::wallpaper_rotator::{
     RotationCandidate, RotationDeliverFn, WallpaperRotationSettings, WallpaperRotator,
@@ -220,9 +217,7 @@ fn process_running(exe_name: &str) -> bool {
                 .iter()
                 .position(|&unit| unit == 0)
                 .unwrap_or(entry.szExeFile.len());
-            if String::from_utf16_lossy(&entry.szExeFile[..length])
-                .eq_ignore_ascii_case(exe_name)
-            {
+            if String::from_utf16_lossy(&entry.szExeFile[..length]).eq_ignore_ascii_case(exe_name) {
                 found = true;
                 break;
             }
@@ -290,7 +285,8 @@ unsafe extern "system" fn find_we_window_proc(hwnd: HWND, lparam: LPARAM) -> BOO
     let mut title = [0u16; 128];
     // SAFETY: the buffer is writable and NUL-terminated after the call.
     let length = unsafe { GetWindowTextW(hwnd, &mut title) };
-    if length > 0 && String::from_utf16_lossy(&title[..length as usize]).contains("Wallpaper Engine")
+    if length > 0
+        && String::from_utf16_lossy(&title[..length as usize]).contains("Wallpaper Engine")
     {
         search.titled = hwnd;
         return BOOL(0);
@@ -434,7 +430,10 @@ fn read_registry_string(sub_key: &str, value_name: &str) -> String {
         .chunks_exact(2)
         .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
         .collect();
-    let length = units.iter().position(|&unit| unit == 0).unwrap_or(units.len());
+    let length = units
+        .iter()
+        .position(|&unit| unit == 0)
+        .unwrap_or(units.len());
     String::from_utf16_lossy(&units[..length])
 }
 
@@ -465,7 +464,10 @@ fn try_find_we_root_from_steam_dir(steam_dir: &str) -> String {
             break;
         }
     }
-    let we = dir.join("steamapps").join("common").join("wallpaper_engine");
+    let we = dir
+        .join("steamapps")
+        .join("common")
+        .join("wallpaper_engine");
     if we.join("wallpaper64.exe").exists() || we.join("wallpaper32.exe").exists() {
         return we.to_string_lossy().into_owned();
     }
@@ -688,7 +690,8 @@ impl SettingsWindow {
                         json_str(&language.display_name)
                     ));
                 }
-                let dark = crate::ui_theme::current_theme_mode() == crate::ui_theme::ThemeMode::Dark;
+                let dark =
+                    crate::ui_theme::current_theme_mode() == crate::ui_theme::ThemeMode::Dark;
                 format!(
                     "{{\"version\":{},\"languages\":[{}],\"language\":{},\"dark\":{}}}",
                     json_str(&local_read_version_text()),
@@ -938,12 +941,7 @@ impl SettingsWindow {
                 settings.file_picker_requested_ = true;
                 // SAFETY: plain timer on the settings window.
                 unsafe {
-                    SetTimer(
-                        Some(settings.hwnd_),
-                        SETTINGS_FILE_PICKER_TIMER_ID,
-                        1,
-                        None,
-                    );
+                    SetTimer(Some(settings.hwnd_), SETTINGS_FILE_PICKER_TIMER_ID, 1, None);
                 }
                 "{\"ok\":true}".to_owned()
             }),
@@ -1084,9 +1082,7 @@ impl SettingsWindow {
                         &format!("[webui] scan finished (local), items={}", items.len()),
                         DiagnosticLogLevel::Info,
                     );
-                    *items_sink
-                        .lock()
-                        .unwrap_or_else(|error| error.into_inner()) = items;
+                    *items_sink.lock().unwrap_or_else(|error| error.into_inner()) = items;
                     running_flag.store(false, Ordering::SeqCst);
                     let hwnd = HWND(hwnd_raw as *mut c_void);
                     post_settings_event(hwnd, "scan.done", "{\"source\":\"local\"}".to_owned());
@@ -1159,7 +1155,8 @@ impl SettingsWindow {
                             .unwrap_or_else(|_| std::path::PathBuf::from(file));
                         candidate != canonical
                     });
-                    let config_path = get_data_file_path(wallpaper_folder_settings_default_file_name());
+                    let config_path =
+                        get_data_file_path(wallpaper_folder_settings_default_file_name());
                     wallpaper_folder_settings_save(
                         &config_path.to_string_lossy(),
                         &settings.wallpaper_folders_,
@@ -1363,8 +1360,7 @@ impl SettingsWindow {
                 let settings = unsafe { &mut *this };
                 if let Some(value) = args.find("volume") {
                     if value.is_number() {
-                        settings.wallpaper_volume_ =
-                            (value.number as f32).clamp(0.0, 1.0);
+                        settings.wallpaper_volume_ = (value.number as f32).clamp(0.0, 1.0);
                         if settings.wallpaper_volume_ > 0.001 {
                             settings.wallpaper_muted_ = false;
                         }
@@ -1386,8 +1382,7 @@ impl SettingsWindow {
                     .find("persist")
                     .is_some_and(|value| value.is_boolean() && value.boolean);
                 if persist {
-                    let path =
-                        get_data_file_path(wallpaper_playback_settings_default_file_name());
+                    let path = get_data_file_path(wallpaper_playback_settings_default_file_name());
                     let mut playback = WallpaperPlaybackSettings::default();
                     let _ =
                         wallpaper_playback_settings_load(&path.to_string_lossy(), &mut playback);
@@ -1521,8 +1516,7 @@ impl SettingsWindow {
                 read_bool("includeWorkshop", &mut rotation.include_workshop);
                 if let Some(value) = args.find("intervalMinutes") {
                     if value.is_number() {
-                        rotation.interval_minutes =
-                            (value.number as i32).clamp(1, 24 * 60);
+                        rotation.interval_minutes = (value.number as i32).clamp(1, 24 * 60);
                     }
                 }
                 if let Some(value) = args.find("order") {
@@ -1743,7 +1737,10 @@ impl SettingsWindow {
                     }
                     if !result.error.is_empty() {
                         write_diagnostic_log_entry(
-                            &format!("[online] query failed provider={} err={}", provider, result.error),
+                            &format!(
+                                "[online] query failed provider={} err={}",
+                                provider, result.error
+                            ),
                             DiagnosticLogLevel::Warning,
                         );
                     }
@@ -1752,39 +1749,37 @@ impl SettingsWindow {
                     post_settings_event(hwnd, "online.result", payload);
                     if let Some(generation) = enrich_generation {
                         if result.error.is_empty() {
-                        let ids: Vec<String> = result
-                            .items
-                            .iter()
-                            .filter_map(|item| {
-                                item.store_id
-                                    .strip_prefix("wallhaven-")
-                                    .map(str::to_owned)
-                            })
-                            .collect();
-                        if !ids.is_empty() {
-                            let api_key = config.wallhaven_key.clone();
-                            let closing = closing.clone();
-                            enrich_wallhaven_uploaders(
-                                generation,
-                                ids,
-                                api_key,
-                                &|id, uploader| {
-                                    if closing.load(Ordering::SeqCst) {
-                                        return;
-                                    }
-                                    let store_id = format!("wallhaven-{id}");
-                                    let payload = detail_event_json(
-                                        seq,
-                                        &[(store_id, uploader.to_owned())],
-                                    );
-                                    post_settings_event(
-                                        HWND(hwnd_raw as *mut c_void),
-                                        "online.details",
-                                        payload,
-                                    );
-                                },
-                            );
-                        }
+                            let ids: Vec<String> = result
+                                .items
+                                .iter()
+                                .filter_map(|item| {
+                                    item.store_id.strip_prefix("wallhaven-").map(str::to_owned)
+                                })
+                                .collect();
+                            if !ids.is_empty() {
+                                let api_key = config.wallhaven_key.clone();
+                                let closing = closing.clone();
+                                enrich_wallhaven_uploaders(
+                                    generation,
+                                    ids,
+                                    api_key,
+                                    &|id, uploader| {
+                                        if closing.load(Ordering::SeqCst) {
+                                            return;
+                                        }
+                                        let store_id = format!("wallhaven-{id}");
+                                        let payload = detail_event_json(
+                                            seq,
+                                            &[(store_id, uploader.to_owned())],
+                                        );
+                                        post_settings_event(
+                                            HWND(hwnd_raw as *mut c_void),
+                                            "online.details",
+                                            payload,
+                                        );
+                                    },
+                                );
+                            }
                         }
                     }
                 });
@@ -2159,8 +2154,8 @@ impl SettingsWindow {
                     return "{\"ok\":false,\"error\":\"exe_missing\"}".to_owned();
                 }
                 let steam_running = process_running("steam.exe");
-                let we_running = process_running("wallpaper64.exe")
-                    || process_running("wallpaper32.exe");
+                let we_running =
+                    process_running("wallpaper64.exe") || process_running("wallpaper32.exe");
                 let closing = settings.settings_closing_.clone();
                 let exe = exe_path.to_string_lossy().into_owned();
                 thread::spawn(move || {
@@ -2182,10 +2177,7 @@ impl SettingsWindow {
             return;
         }
         let path = get_data_file_path(wallpaper_folder_settings_default_file_name());
-        wallpaper_folder_settings_load(
-            &path.to_string_lossy(),
-            &mut self.wallpaper_folders_,
-        );
+        wallpaper_folder_settings_load(&path.to_string_lossy(), &mut self.wallpaper_folders_);
         self.wallpaper_folders_loaded_ = true;
         if self.wallpaper_thumb_cache_.is_none() {
             self.wallpaper_thumb_cache_ = Some(ThumbnailCacheService::new(
@@ -2209,19 +2201,16 @@ impl SettingsWindow {
         }
 
         // SAFETY: standard COM activation; the dialog lives for this call.
-        let Ok(dialog): windows::core::Result<IFileOpenDialog> = (unsafe {
-            CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)
-        }) else {
+        let Ok(dialog): windows::core::Result<IFileOpenDialog> =
+            (unsafe { CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER) })
+        else {
             return;
         };
         // SAFETY: all COM calls use valid dialog/string pointers.
         unsafe {
             if let Ok(options) = dialog.GetOptions() {
                 let _ = dialog.SetOptions(
-                    options
-                        | FOS_PICKFOLDERS
-                        | FOS_FORCEFILESYSTEM
-                        | FOS_PATHMUSTEXIST,
+                    options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST,
                 );
             }
             let title = wide("选择壁纸文件夹");
@@ -2238,8 +2227,7 @@ impl SettingsWindow {
             let length = (0..)
                 .take_while(|&index| *selected.0.add(index) != 0)
                 .count();
-            let folder =
-                String::from_utf16_lossy(std::slice::from_raw_parts(selected.0, length));
+            let folder = String::from_utf16_lossy(std::slice::from_raw_parts(selected.0, length));
             CoTaskMemFree(Some(selected.0 as *const c_void));
 
             if replace {
@@ -2257,10 +2245,7 @@ impl SettingsWindow {
                 });
             }
             let path = get_data_file_path(wallpaper_folder_settings_default_file_name());
-            wallpaper_folder_settings_save(
-                &path.to_string_lossy(),
-                &self.wallpaper_folders_,
-            );
+            wallpaper_folder_settings_save(&path.to_string_lossy(), &self.wallpaper_folders_);
             self.wallpaper_folders_loaded_ = true;
             // Reset the local cache and trigger flag so the next
             // `wallpaper.list` rescans.
@@ -2268,7 +2253,8 @@ impl SettingsWindow {
                 .lock()
                 .unwrap_or_else(|error| error.into_inner())
                 .clear();
-            self.web_scan_triggered_local_.store(false, Ordering::SeqCst);
+            self.web_scan_triggered_local_
+                .store(false, Ordering::SeqCst);
             write_diagnostic_log_entry(
                 &format!("[webui] local folder added: {folder}"),
                 DiagnosticLogLevel::Info,
@@ -2294,9 +2280,9 @@ impl SettingsWindow {
                 );
             }
         }
-        let Ok(dialog): windows::core::Result<IFileOpenDialog> = (unsafe {
-            CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)
-        }) else {
+        let Ok(dialog): windows::core::Result<IFileOpenDialog> =
+            (unsafe { CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER) })
+        else {
             return;
         };
         // SAFETY: all COM calls use valid dialog/string pointers.
@@ -2313,8 +2299,7 @@ impl SettingsWindow {
             let title = wide("选择壁纸文件（可多选）");
             let _ = dialog.SetTitle(PCWSTR(title.as_ptr()));
             let filter_name = wide("壁纸文件");
-            let filter_spec =
-                wide("*.jpg;*.jpeg;*.png;*.bmp;*.webp;*.mp4;*.webm;*.mkv;*.avi");
+            let filter_spec = wide("*.jpg;*.jpeg;*.png;*.bmp;*.webp;*.mp4;*.webm;*.mkv;*.avi");
             let filters = [COMDLG_FILTERSPEC {
                 pszName: PCWSTR(filter_name.as_ptr()),
                 pszSpec: PCWSTR(filter_spec.as_ptr()),
@@ -2341,9 +2326,7 @@ impl SettingsWindow {
                 let length = (0..)
                     .take_while(|&offset| *selected.0.add(offset) != 0)
                     .count();
-                let file = String::from_utf16_lossy(std::slice::from_raw_parts(
-                    selected.0, length,
-                ));
+                let file = String::from_utf16_lossy(std::slice::from_raw_parts(selected.0, length));
                 CoTaskMemFree(Some(selected.0 as *const c_void));
                 if file.is_empty() {
                     continue;
@@ -2357,16 +2340,14 @@ impl SettingsWindow {
                 return;
             }
             let path = get_data_file_path(wallpaper_folder_settings_default_file_name());
-            wallpaper_folder_settings_save(
-                &path.to_string_lossy(),
-                &self.wallpaper_folders_,
-            );
+            wallpaper_folder_settings_save(&path.to_string_lossy(), &self.wallpaper_folders_);
             self.wallpaper_folders_loaded_ = true;
             self.wallpaper_items_
                 .lock()
                 .unwrap_or_else(|error| error.into_inner())
                 .clear();
-            self.web_scan_triggered_local_.store(false, Ordering::SeqCst);
+            self.web_scan_triggered_local_
+                .store(false, Ordering::SeqCst);
             write_diagnostic_log_entry(
                 &format!("[webui] local files added: {added}"),
                 DiagnosticLogLevel::Info,
@@ -2393,19 +2374,16 @@ impl SettingsWindow {
         }
         self.steam_picker_requested_ = false;
         // SAFETY: standard COM activation; the dialog lives for this call.
-        let Ok(dialog): windows::core::Result<IFileOpenDialog> = (unsafe {
-            CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)
-        }) else {
+        let Ok(dialog): windows::core::Result<IFileOpenDialog> =
+            (unsafe { CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER) })
+        else {
             return;
         };
         // SAFETY: all COM calls use valid dialog/string pointers.
         unsafe {
             if let Ok(options) = dialog.GetOptions() {
                 let _ = dialog.SetOptions(
-                    options
-                        | FOS_PICKFOLDERS
-                        | FOS_FORCEFILESYSTEM
-                        | FOS_PATHMUSTEXIST,
+                    options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST,
                 );
             }
             let title = wide("选择 Steam 安装文件夹(包含 steam.exe 和 steamapps 的目录)");
@@ -2422,8 +2400,7 @@ impl SettingsWindow {
             let length = (0..)
                 .take_while(|&index| *selected.0.add(index) != 0)
                 .count();
-            let folder =
-                String::from_utf16_lossy(std::slice::from_raw_parts(selected.0, length));
+            let folder = String::from_utf16_lossy(std::slice::from_raw_parts(selected.0, length));
             CoTaskMemFree(Some(selected.0 as *const c_void));
 
             let path = get_data_file_path("steam_path.txt");
@@ -2586,8 +2563,7 @@ impl SettingsWindow {
                 unsafe { drop(Box::from_raw(packet)) };
             }
         });
-        self.wallpaper_rotator_
-            .configure(candidates, Some(deliver));
+        self.wallpaper_rotator_.configure(candidates, Some(deliver));
         self.wallpaper_rotator_.start(&rotation);
         write_diagnostic_log_entry(
             &format!(
@@ -2671,12 +2647,7 @@ impl SettingsWindow {
                 WallpaperKind::Web => "web",
                 _ => "other",
             };
-            if !search.is_empty()
-                && !entry
-                    .title
-                    .to_ascii_lowercase()
-                    .contains(&search)
-            {
+            if !search.is_empty() && !entry.title.to_ascii_lowercase().contains(&search) {
                 continue;
             }
             matched += 1;

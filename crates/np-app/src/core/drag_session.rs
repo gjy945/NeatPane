@@ -282,9 +282,10 @@ impl DragSession {
             // SAFETY: item pointers are owned by the model for the drag's life.
             let current_bounds = unsafe { (*item).bounds() };
             let retained = self.visual_item_bounds[index];
-            let current_has_area =
-                current_bounds.right > current_bounds.left && current_bounds.bottom > current_bounds.top;
-            let retained_has_area = retained.right > retained.left && retained.bottom > retained.top;
+            let current_has_area = current_bounds.right > current_bounds.left
+                && current_bounds.bottom > current_bounds.top;
+            let retained_has_area =
+                retained.right > retained.left && retained.bottom > retained.top;
             if current_has_area || !retained_has_area {
                 continue;
             }
@@ -435,7 +436,13 @@ mod tests {
     fn begin_resets_state_and_bumps_revision() {
         let mut session = DragSession::new();
         assert!(!session.is_active());
-        session.begin(None, Vec::new(), DragSourceList::default(), point(10, 10), point(20, 20));
+        session.begin(
+            None,
+            Vec::new(),
+            DragSourceList::default(),
+            point(10, 10),
+            point(20, 20),
+        );
         assert!(session.is_active());
         assert!(session.has_context());
         assert_eq!(session.mouse_down_point(), point(10, 10));
@@ -447,11 +454,19 @@ mod tests {
     #[test]
     fn action_follows_modifiers_and_invalidates_scene() {
         let mut session = DragSession::new();
-        session.begin(None, Vec::new(), DragSourceList::default(), point(0, 0), point(0, 0));
+        session.begin(
+            None,
+            Vec::new(),
+            DragSourceList::default(),
+            point(0, 0),
+            point(0, 0),
+        );
         let before = session.static_scene_revision();
         assert!(!session.update_action_from_mods(0, DropAction::Move));
         assert_eq!(session.static_scene_revision(), before);
-        assert!(session.update_action_from_mods(super::super::drop_model::MK_CONTROL, DropAction::Move));
+        assert!(
+            session.update_action_from_mods(super::super::drop_model::MK_CONTROL, DropAction::Move)
+        );
         assert_eq!(session.action(), DropAction::Copy);
         assert!(!session.is_move_action());
         assert!(session.static_scene_revision() > before);
@@ -460,7 +475,13 @@ mod tests {
     #[test]
     fn target_point_uses_adjusted_anchor() {
         let mut session = DragSession::new();
-        session.begin(None, Vec::new(), DragSourceList::default(), point(100, 100), point(100, 100));
+        session.begin(
+            None,
+            Vec::new(),
+            DragSourceList::default(),
+            point(100, 100),
+            point(100, 100),
+        );
         session.adjust_for_group_origin_change(point(0, 0), point(50, -20));
         assert_eq!(session.mouse_down_point(), point(150, 80));
         assert_eq!(
@@ -472,7 +493,13 @@ mod tests {
     #[test]
     fn dragged_bounds_prefers_visual_snapshot() {
         let mut session = DragSession::new();
-        session.begin(None, Vec::new(), DragSourceList::default(), point(10, 10), point(10, 10));
+        session.begin(
+            None,
+            Vec::new(),
+            DragSourceList::default(),
+            point(10, 10),
+            point(10, 10),
+        );
         session.set_visual_item_bounds(vec![rect(0, 0, 50, 50)]);
         assert_eq!(
             session.resolve_dragged_bounds(0, rect(100, 100, 150, 150), point(30, 40)),
@@ -500,7 +527,13 @@ mod tests {
         let mut slot = Slot::new(Some(container_ptr), rect(0, 0, 10, 10), 0);
         let slot_ptr = &mut slot as *mut Slot;
         let mut session = DragSession::new();
-        session.begin(None, Vec::new(), DragSourceList::default(), point(0, 0), point(0, 0));
+        session.begin(
+            None,
+            Vec::new(),
+            DragSourceList::default(),
+            point(0, 0),
+            point(0, 0),
+        );
         session.update_target(Some(container_ptr), Some(slot_ptr), HitRegion::Empty);
         assert_eq!(session.target_region(), HitRegion::Empty);
         assert_eq!(session.target_slot(), Some(slot_ptr));
@@ -512,7 +545,13 @@ mod tests {
     #[test]
     fn deactivate_keeps_context_until_end() {
         let mut session = DragSession::new();
-        session.begin(None, Vec::new(), DragSourceList::default(), point(0, 0), point(0, 0));
+        session.begin(
+            None,
+            Vec::new(),
+            DragSourceList::default(),
+            point(0, 0),
+            point(0, 0),
+        );
         session.deactivate_for_drop();
         assert!(!session.is_active());
         assert!(session.has_context());
@@ -529,7 +568,13 @@ mod tests {
         };
         let container_ptr = &mut container as *mut TestContainer as ContainerPtr;
         let mut session = DragSession::new();
-        session.begin(Some(container_ptr), Vec::new(), DragSourceList::default(), point(0, 0), point(1, 1));
+        session.begin(
+            Some(container_ptr),
+            Vec::new(),
+            DragSourceList::default(),
+            point(0, 0),
+            point(1, 1),
+        );
         session.detach_runtime_bindings();
         assert!(session.source().is_none());
         assert!(session.source_list().origin.is_none());

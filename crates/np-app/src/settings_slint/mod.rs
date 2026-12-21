@@ -23,9 +23,7 @@ use std::sync::mpsc::Sender;
 use std::sync::Mutex;
 
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, WPARAM};
-use windows::Win32::UI::Controls::Dialogs::{
-    ChooseColorW, CC_FULLOPEN, CC_RGBINIT, CHOOSECOLORW,
-};
+use windows::Win32::UI::Controls::Dialogs::{ChooseColorW, CC_FULLOPEN, CC_RGBINIT, CHOOSECOLORW};
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 
 use crate::json_value::JsonValue;
@@ -52,7 +50,10 @@ pub(crate) enum UiEvent {
     /// 后台线程下载完成的远程缩略图。
     ImageReady { key: String, path: String },
     /// 显示并聚焦设置窗口；可同时切换到指定分组并定位 Dock 设置。
-    Show { group: Option<i32>, focus_dock: bool },
+    Show {
+        group: Option<i32>,
+        focus_dock: bool,
+    },
     /// 退出 UI 线程。
     Quit,
 }

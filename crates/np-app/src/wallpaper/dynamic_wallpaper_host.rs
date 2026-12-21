@@ -8,15 +8,15 @@ use std::sync::atomic::{AtomicIsize, Ordering};
 
 use windows::core::{BOOL, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, EnumWindows, FindWindowExW, FindWindowW,
     GetClassNameW, GetClientRect, GetSystemMetrics, IsWindow, IsWindowVisible, RegisterClassExW,
     SendMessageTimeoutW, SetWindowPos, SystemParametersInfoW, HWND_BOTTOM, SMTO_NORMAL,
-    SPI_GETWORKAREA, SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-    WINDOW_EX_STYLE, WM_DISPLAYCHANGE, WM_ERASEBKGND, WNDCLASSEXW, WS_CHILD, WS_CLIPCHILDREN,
-    WS_CLIPSIBLINGS, WS_VISIBLE,
+    SM_CXSCREEN, SM_CYSCREEN, SPI_GETWORKAREA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_NOZORDER, WINDOW_EX_STYLE, WM_DISPLAYCHANGE, WM_ERASEBKGND, WNDCLASSEXW, WS_CHILD,
+    WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_VISIBLE,
 };
-use windows::Win32::UI::HiDpi::GetDpiForWindow;
 
 const HOST_CLASS_NAME: &str = "NeatPaneWallpaperHostWnd";
 const SPAWN_WORKERW_MESSAGE: u32 = 0x052C;
@@ -51,8 +51,8 @@ fn is_worker_w(hwnd: HWND) -> bool {
 
 fn find_worker_behind_icons_impl() -> HWND {
     let progman_name = wide_nul("Progman");
-    let progman = unsafe { FindWindowW(PCWSTR(progman_name.as_ptr()), PCWSTR::null()) }
-        .unwrap_or_default();
+    let progman =
+        unsafe { FindWindowW(PCWSTR(progman_name.as_ptr()), PCWSTR::null()) }.unwrap_or_default();
     if progman.0.is_null() {
         return HWND::default();
     }
@@ -329,9 +329,8 @@ impl DynamicWallpaperHost {
             let _ = GetClientRect(hwnd, &mut rc);
         }
         if rc.right - rc.left != width || rc.bottom - rc.top != height {
-            let _ = unsafe {
-                SetWindowPos(hwnd, None, 0, 0, width, height, SWP_NOZORDER | SWP_NOMOVE)
-            };
+            let _ =
+                unsafe { SetWindowPos(hwnd, None, 0, 0, width, height, SWP_NOZORDER | SWP_NOMOVE) };
         }
     }
 

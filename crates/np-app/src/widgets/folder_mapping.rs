@@ -109,9 +109,7 @@ fn system_time_value(time: &SYSTEMTIME) -> Option<u64> {
     if unsafe { SystemTimeToFileTime(time, &mut file_time) }.is_err() {
         return None;
     }
-    Some(
-        (file_time.dwHighDateTime as u64) << 32 | file_time.dwLowDateTime as u64,
-    )
+    Some((file_time.dwHighDateTime as u64) << 32 | file_time.dwLowDateTime as u64)
 }
 
 fn day_diff(newer: &SYSTEMTIME, older: &SYSTEMTIME) -> i32 {
@@ -295,9 +293,7 @@ impl FolderMapping {
     /// Legacy `FolderMappingTabsRect`.
     #[must_use]
     pub fn tabs_rect(&self) -> RECT {
-        let visible = self
-            .data()
-            .is_some_and(|data| data.show_file_categories);
+        let visible = self.data().is_some_and(|data| data.show_file_categories);
         self.scrolling
             .categorized_tabs_rect(visible, self.search_box_rect())
     }
@@ -306,11 +302,7 @@ impl FolderMapping {
     #[must_use]
     pub fn content_rect(&self) -> RECT {
         let mut body = self.scrolling.container.body_rect();
-        inflate(
-            &mut body,
-            -self.widget().cu(4.0),
-            -self.widget().cu(8.0),
-        );
+        inflate(&mut body, -self.widget().cu(4.0), -self.widget().cu(8.0));
         if is_rect_empty_rect(&body) {
             return RECT::default();
         }
@@ -327,8 +319,7 @@ impl FolderMapping {
                 );
             } else if self.scrolling.categorized_tab_row_offset() > 0 {
                 body.top = body.bottom.min(
-                    body.top
-                        + self.scrolling.categorized_tab_row_offset() * self.widget().cu(38.0),
+                    body.top + self.scrolling.categorized_tab_row_offset() * self.widget().cu(38.0),
                 );
             }
         }
@@ -356,7 +347,10 @@ impl FolderMapping {
         *self.category_snapshot_paths.borrow_mut() = current_paths;
         let mut by_category: HashMap<String, Vec<usize>> = HashMap::new();
         let settings = app.category_settings();
-        by_category.insert("all".to_owned(), Vec::with_capacity(data.folder_entries.len()));
+        by_category.insert(
+            "all".to_owned(),
+            Vec::with_capacity(data.folder_entries.len()),
+        );
         for (index, entry) in data.folder_entries.iter().enumerate() {
             if let Some(all) = by_category.get_mut("all") {
                 all.push(index);
@@ -426,14 +420,14 @@ impl FolderMapping {
         }
         self.ensure_category_snapshot();
 
-        let category_id = if self.scrolling.search_all_categories() && self.scrolling.is_search_active()
-        {
-            "all".to_owned()
-        } else if data.show_file_categories {
-            self.cached_active_category_id()
-        } else {
-            "all".to_owned()
-        };
+        let category_id =
+            if self.scrolling.search_all_categories() && self.scrolling.is_search_active() {
+                "all".to_owned()
+            } else if data.show_file_categories {
+                self.cached_active_category_id()
+            } else {
+                "all".to_owned()
+            };
         let query = if data.show_search_box {
             self.scrolling.search_text()
         } else {
@@ -456,7 +450,11 @@ impl FolderMapping {
         } else {
             category_id
         };
-        if let Some(indices) = self.entry_indices_by_category.borrow().get(&lookup_category) {
+        if let Some(indices) = self
+            .entry_indices_by_category
+            .borrow()
+            .get(&lookup_category)
+        {
             for &entry_index in indices {
                 if entry_index >= data.folder_entries.len() {
                     continue;
@@ -730,9 +728,7 @@ impl FolderMapping {
         let mut segments = Vec::new();
         for index in 0..=visible_entries.len() {
             let mut current_group = String::new();
-            if index < visible_entries.len()
-                && visible_entries[index] < data.folder_entries.len()
-            {
+            if index < visible_entries.len() && visible_entries[index] < data.folder_entries.len() {
                 current_group = date_group_id(&data.folder_entries[visible_entries[index]]);
             }
             if index == visible_entries.len()
@@ -754,8 +750,7 @@ impl FolderMapping {
                     let height = if data.list_mode {
                         group_count as i32 * item_height
                     } else {
-                        group_count.div_ceil(columns as usize) as i32
-                            * item_height
+                        group_count.div_ceil(columns as usize) as i32 * item_height
                     };
                     segments.push(DateLayoutSegment {
                         is_header: false,
@@ -830,16 +825,12 @@ impl FolderMapping {
         if data.date_headers && !self.scrolling.is_search_active() {
             self.ensure_date_layout();
             let segments = self.date_layout_cache.borrow();
-            let mut item_segment: Option<&DateLayoutSegment> = segments
-                .iter()
-                .find(|segment| {
-                    !segment.is_header
-                        && linear_index >= segment.first_item_index
-                        && linear_index < segment.first_item_index + segment.item_count
-                });
-            if item_segment.is_none()
-                && linear_index == self.visible_entry_indices().len()
-            {
+            let mut item_segment: Option<&DateLayoutSegment> = segments.iter().find(|segment| {
+                !segment.is_header
+                    && linear_index >= segment.first_item_index
+                    && linear_index < segment.first_item_index + segment.item_count
+            });
+            if item_segment.is_none() && linear_index == self.visible_entry_indices().len() {
                 item_segment = segments.iter().rev().find(|segment| !segment.is_header);
             }
             if let Some(segment) = item_segment {
@@ -852,11 +843,7 @@ impl FolderMapping {
                         content.right,
                         content.top + segment.y + (local_index as i32 + 1) * item_height - scroll,
                     );
-                    inflate(
-                        &mut rect,
-                        -self.widget().cu(4.0),
-                        -self.widget().cu(2.0),
-                    );
+                    inflate(&mut rect, -self.widget().cu(4.0), -self.widget().cu(2.0));
                     return rect;
                 }
                 let columns = data.grid_span.columns.max(1);
@@ -884,11 +871,7 @@ impl FolderMapping {
                 content.right,
                 content.top + (linear_index as i32 + 1) * item_height - scroll,
             );
-            inflate(
-                &mut rect,
-                -self.widget().cu(4.0),
-                -self.widget().cu(2.0),
-            );
+            inflate(&mut rect, -self.widget().cu(4.0), -self.widget().cu(2.0));
             return rect;
         }
         let columns = data.grid_span.columns.max(1);
@@ -917,7 +900,8 @@ impl FolderMapping {
         }
         let entry_ptr = if let Some(scene) = self.widget().preview_scene() {
             // SAFETY: the preview scene outlives the draw call.
-            let entry = unsafe { (*scene).find_folder_entry(&data.folder_entries[entry_index].full_path) };
+            let entry =
+                unsafe { (*scene).find_folder_entry(&data.folder_entries[entry_index].full_path) };
             entry? as *mut FolderEntry
         } else {
             // SAFETY: the desktop model owns the folder entries.
@@ -981,25 +965,18 @@ impl FolderMapping {
                 let mut first_in_segment: usize;
                 let mut last_in_segment: usize;
                 if data.list_mode {
-                    first_in_segment =
-                        (0.max(visible_top - segment.y) / item_height) as usize;
+                    first_in_segment = (0.max(visible_top - segment.y) / item_height) as usize;
                     last_in_segment = segment.item_count.min(
-                        (1.max(
-                            (visible_bottom - segment.y + item_height - 1) / item_height,
-                        )) as usize,
+                        (1.max((visible_bottom - segment.y + item_height - 1) / item_height))
+                            as usize,
                     );
                 } else {
                     let first_row = (0.max(visible_top - segment.y) / item_height) as usize;
                     let last_row = ((segment.item_count.div_ceil(columns as usize)) as i32)
-                        .min(1.max(
-                            (visible_bottom - segment.y + item_height - 1) / item_height,
-                        )) as usize;
-                    first_in_segment = segment
-                        .item_count
-                        .min(first_row * columns as usize);
-                    last_in_segment = segment
-                        .item_count
-                        .min(last_row * columns as usize);
+                        .min(1.max((visible_bottom - segment.y + item_height - 1) / item_height))
+                        as usize;
+                    first_in_segment = segment.item_count.min(first_row * columns as usize);
+                    last_in_segment = segment.item_count.min(last_row * columns as usize);
                 }
                 if first_in_segment > 0 {
                     first_in_segment = if data.list_mode {
@@ -1008,8 +985,7 @@ impl FolderMapping {
                         first_in_segment.saturating_sub(columns as usize)
                     };
                 }
-                last_in_segment =
-                    segment.item_count.min(last_in_segment + columns as usize);
+                last_in_segment = segment.item_count.min(last_in_segment + columns as usize);
                 for local_index in first_in_segment..last_in_segment {
                     visible_slot_indices.push(segment.first_item_index + local_index);
                 }
@@ -1026,8 +1002,7 @@ impl FolderMapping {
             if data.list_mode {
                 let item_height = self.widget().cu(38.0).max(1);
                 let first_row = (scroll / item_height - 1).max(0);
-                let last_row =
-                    (scroll + visible_height + item_height - 1) / item_height + 1;
+                let last_row = (scroll + visible_height + item_height - 1) / item_height + 1;
                 first_index = total.min(first_row as usize);
                 last_index = total.min(first_row.max(last_row) as usize);
             } else {
@@ -1213,11 +1188,7 @@ impl FolderMapping {
 
         if data.folder_entries.is_empty() {
             let mut empty = self.scrolling.container.body_rect();
-            inflate(
-                &mut empty,
-                -self.widget().cu(12.0),
-                -self.widget().cu(12.0),
-            );
+            inflate(&mut empty, -self.widget().cu(12.0), -self.widget().cu(12.0));
             empty_body_text(empty, "widget.folder_mapping.empty");
             return;
         }
@@ -1279,7 +1250,9 @@ impl FolderMapping {
                     content.left,
                     content.top.max(content.top + segment.y - scroll),
                     content.right,
-                    content.bottom.min(content.top + segment.y + segment.height - scroll),
+                    content
+                        .bottom
+                        .min(content.top + segment.y + segment.height - scroll),
                 );
                 if header_rect.top >= header_rect.bottom {
                     continue;
@@ -1333,8 +1306,13 @@ impl FolderMapping {
 
             if !list_mode {
                 if privacy_active {
-                    self.scrolling
-                        .draw_privacy_placeholder(context, cell, &entry.name, entry.is_directory, true);
+                    self.scrolling.draw_privacy_placeholder(
+                        context,
+                        cell,
+                        &entry.name,
+                        entry.is_directory,
+                        true,
+                    );
                 } else {
                     let hovered = !preview
                         && !entry.selected
@@ -1360,8 +1338,13 @@ impl FolderMapping {
             }
 
             if privacy_active {
-                self.scrolling
-                    .draw_privacy_placeholder(context, cell, &entry.name, entry.is_directory, true);
+                self.scrolling.draw_privacy_placeholder(
+                    context,
+                    cell,
+                    &entry.name,
+                    entry.is_directory,
+                    true,
+                );
             } else {
                 self.scrolling.draw_list_item(
                     context,
@@ -1378,12 +1361,7 @@ impl FolderMapping {
     }
 
     /// Legacy `DrawButtons`.
-    pub fn draw_buttons(
-        &self,
-        context: &ID2D1DeviceContext,
-        handle_rect: RECT,
-        _hovered: bool,
-    ) {
+    pub fn draw_buttons(&self, context: &ID2D1DeviceContext, handle_rect: RECT, _hovered: bool) {
         let Some(data) = self.data() else {
             return;
         };
@@ -1461,7 +1439,11 @@ impl FolderMapping {
         draw_button(date_button, K_DATE_HEADER, data.date_headers);
         draw_button(
             toggle_button,
-            if data.list_mode { "\u{F462}" } else { "\u{F4ED}" },
+            if data.list_mode {
+                "\u{F462}"
+            } else {
+                "\u{F4ED}"
+            },
             true,
         );
         draw_button(open_button, "\u{F42E}", true);
@@ -1759,11 +1741,10 @@ impl Container for FolderMapping {
         };
         // SAFETY: the slot list is built and not mutated during this call.
         let slots = unsafe { std::slice::from_raw_parts(base_ptr, base_len) };
-        let (base_index, base_region) = self.scrolling.container.hit_test_drag(
-            slots,
-            self.scrolling.single_column(),
-            pt,
-        );
+        let (base_index, base_region) =
+            self.scrolling
+                .container
+                .hit_test_drag(slots, self.scrolling.single_column(), pt);
         let slot_ptr = match base_index {
             Some(index) => {
                 let slots = self.slots();
@@ -1793,12 +1774,7 @@ impl Container for FolderMapping {
         )
     }
 
-    fn draw_drop_preview(
-        &self,
-        context: &ID2D1DeviceContext,
-        slot: *mut Slot,
-        region: HitRegion,
-    ) {
+    fn draw_drop_preview(&self, context: &ID2D1DeviceContext, slot: *mut Slot, region: HitRegion) {
         self.scrolling.container.draw_drop_preview(
             context,
             if slot.is_null() { None } else { Some(slot) },
@@ -1918,7 +1894,10 @@ mod tests {
     #[test]
     fn grid_item_rects_follow_the_legacy_column_math() {
         let mut data = widget_data();
-        data.grid_span = crate::types::GridSpan { columns: 2, rows: 2 };
+        data.grid_span = crate::types::GridSpan {
+            columns: 2,
+            rows: 2,
+        };
         let mapping = make_mapping(&mut data);
         assert_eq!(mapping.item_rect(0), make_rect(108, 112, 200, 228));
         assert_eq!(mapping.item_rect(1), make_rect(200, 112, 292, 228));

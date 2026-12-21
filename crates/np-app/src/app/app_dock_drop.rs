@@ -16,7 +16,7 @@ use crate::core::dock::{DockContainer, DockEntryItem};
 use crate::core::drop_model::{DropAction, MK_CONTROL};
 use crate::core::item::{DesktopIcon, ItemKind, ItemPtr};
 use crate::core::slot::HitRegion;
-use crate::types::{DockEntry, DockEntryType, DesktopWidgetType, GridCell, GridSpan};
+use crate::types::{DesktopWidgetType, DockEntry, DockEntryType, GridCell, GridSpan};
 use crate::utils::to_upper_invariant;
 use crate::widgets::collection::Collection;
 use crate::widgets::collection_group_rules::resolve_active_item;
@@ -79,12 +79,8 @@ impl DesktopApp {
                 .iter()
                 .filter_map(|index| self.dock_entries.get(*index).cloned())
                 .collect();
-            let moving_folders = moving
-                .iter()
-                .all(|entry| self.is_folder_dock_entry(entry));
-            let moving_main = moving
-                .iter()
-                .all(|entry| !self.is_folder_dock_entry(entry));
+            let moving_folders = moving.iter().all(|entry| self.is_folder_dock_entry(entry));
+            let moving_main = moving.iter().all(|entry| !self.is_folder_dock_entry(entry));
             if !moving_folders && !moving_main {
                 // SAFETY: standard warning beep.
                 let _ = unsafe { MessageBeep(MB_ICONWARNING) };
@@ -103,8 +99,7 @@ impl DesktopApp {
             } else {
                 insert_index.min(main_end)
             };
-            self.dock_entries
-                .splice(insert_index..insert_index, moving);
+            self.dock_entries.splice(insert_index..insert_index, moving);
             self.normalize_dock_recycle_bin_position();
             self.invalidate_dock_containers();
             return;
@@ -235,17 +230,15 @@ impl DesktopApp {
                         == to_upper_invariant(&addition.reference)
             });
             if let Some(existing_index) = existing {
-                let becoming_exclusive = self.dock_entries[existing_index].keep_on_desktop
-                    && !addition.keep_on_desktop;
+                let becoming_exclusive =
+                    self.dock_entries[existing_index].keep_on_desktop && !addition.keep_on_desktop;
                 self.dock_entries[existing_index].keep_on_desktop = addition.keep_on_desktop;
                 if matches!(
                     addition.entry_type,
                     DockEntryType::Collection | DockEntryType::FolderMapping
                 ) {
                     self.dock_entries[existing_index].keep_on_desktop = false;
-                    if let Some(widget_index) =
-                        self.find_widget_index_by_id(&addition.reference)
-                    {
+                    if let Some(widget_index) = self.find_widget_index_by_id(&addition.reference) {
                         if addition.entry_type == DockEntryType::FolderMapping {
                             self.remove_widget_from_file_groups(&addition.reference);
                         }
@@ -284,15 +277,11 @@ impl DesktopApp {
                 continue;
             }
             if addition.entry_type == DockEntryType::DesktopItem {
-                self.remove_desktop_keys_from_widgets(std::slice::from_ref(
-                    &addition.reference,
-                ));
+                self.remove_desktop_keys_from_widgets(std::slice::from_ref(&addition.reference));
                 if let Some(item_index) = self.find_item_index_by_key(&addition.reference) {
                     self.items[item_index].grid_cell = dock_cell();
                 }
-            } else if let Some(widget_index) =
-                self.find_widget_index_by_id(&addition.reference)
-            {
+            } else if let Some(widget_index) = self.find_widget_index_by_id(&addition.reference) {
                 if addition.entry_type == DockEntryType::FolderMapping {
                     self.remove_widget_from_file_groups(&addition.reference);
                 }
@@ -328,8 +317,7 @@ impl DesktopApp {
                 continue;
             }
             // SAFETY: dock containers live in the app-owned runtime tree.
-            let dock = unsafe { &**container }
-                as *const dyn crate::core::container::Container
+            let dock = unsafe { &**container } as *const dyn crate::core::container::Container
                 as *const DockContainer;
             // SAFETY: `dock` points at the same live container.
             if !unsafe { &*dock }.has_capacity(new_keys.len()) {
@@ -487,12 +475,9 @@ impl DesktopApp {
             } else {
                 GridSpan::default()
             };
-            let Some(free_cell) = self.find_dock_return_cell(
-                &mut used_slots,
-                &target_cell.page_id,
-                start_slot,
-                span,
-            ) else {
+            let Some(free_cell) =
+                self.find_dock_return_cell(&mut used_slots, &target_cell.page_id, start_slot, span)
+            else {
                 continue;
             };
             mark_grid_area(&mut used_slots, &free_cell, span);

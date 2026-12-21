@@ -1,8 +1,6 @@
 //! Port of the legacy `src/widget_preview_scene.h`,
 //! `src/widget_preview_scene.cpp` and `src/widget_preview_scene_model.cpp`.
 
-
-
 use windows::Win32::Foundation::{COLORREF, POINT, RECT, SIZE};
 use windows::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateFontW, CreatePen, CreateSolidBrush, DeleteDC, DeleteObject,
@@ -135,7 +133,15 @@ fn create_letter_bitmap(
             Some(SelectObject(dc, HGDIOBJ(brush.0)))
         };
         let radius = 4.max(size / 3);
-        let _ = RoundRect(dc, margin, margin, size - margin, size - margin, radius, radius);
+        let _ = RoundRect(
+            dc,
+            margin,
+            margin,
+            size - margin,
+            size - margin,
+            radius,
+            radius,
+        );
         if let Some(old_brush) = old_brush {
             SelectObject(dc, old_brush);
         }
@@ -150,8 +156,17 @@ fn create_letter_bitmap(
         }
     }
 
-    let font_name = [b'S' as u16, b'e' as u16, b'g' as u16, b'o' as u16, b'e' as u16,
-        b' ' as u16, b'U' as u16, b'I' as u16, 0];
+    let font_name = [
+        b'S' as u16,
+        b'e' as u16,
+        b'g' as u16,
+        b'o' as u16,
+        b'e' as u16,
+        b' ' as u16,
+        b'U' as u16,
+        b'I' as u16,
+        0,
+    ];
     // SAFETY: GDI font creation and text render; handles restored below.
     unsafe {
         let font = CreateFontW(
@@ -360,7 +375,10 @@ impl Default for WidgetRenderOptions {
         Self {
             preview_scene: None,
             lua_engine: None,
-            pointer: POINT { x: -32000, y: -32000 },
+            pointer: POINT {
+                x: -32000,
+                y: -32000,
+            },
             frame: RECT::default(),
             interactive: false,
             register_backdrop: true,
@@ -398,7 +416,10 @@ mod tests {
         };
         scene.add_widget(widget);
 
-        assert_eq!(scene.find_item("k1").map(|i| i.title.as_str()), Some("Title"));
+        assert_eq!(
+            scene.find_item("k1").map(|i| i.title.as_str()),
+            Some("Title")
+        );
         assert!(scene.find_item("missing").is_none());
         assert!(scene.find_widget("w1").is_some());
         assert!(scene.find_widget_const("nope").is_none());
@@ -406,8 +427,14 @@ mod tests {
         scene.prepare_placeholder_models(64, true);
         assert_eq!(scene.desktop_items().len(), 1);
         assert_eq!(scene.folder_entries().len(), 1);
-        assert_eq!(scene.find_desktop_item("k1").map(|i| i.name.as_str()), Some("Title"));
-        assert_eq!(scene.find_folder_entry("k1").map(|i| i.is_directory), Some(true));
+        assert_eq!(
+            scene.find_desktop_item("k1").map(|i| i.name.as_str()),
+            Some("Title")
+        );
+        assert_eq!(
+            scene.find_folder_entry("k1").map(|i| i.is_directory),
+            Some(true)
+        );
         assert_eq!(scene.desktop_items()[0].icon_bitmap_size.cx, 64);
         assert!(scene.desktop_items()[0].icon_bitmap.is_some());
     }

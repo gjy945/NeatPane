@@ -9,8 +9,8 @@ use std::sync::{Mutex, OnceLock};
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Shell::{
-    ILCombine, ILFree, IShellFolder, SHBindToObject, SHCONTF_NONFOLDERS, SHGDN_FORPARSING,
-    SHGDN_NORMAL, SHParseDisplayName,
+    ILCombine, ILFree, IShellFolder, SHBindToObject, SHParseDisplayName, SHCONTF_NONFOLDERS,
+    SHGDN_FORPARSING, SHGDN_NORMAL,
 };
 
 use crate::search_match::{name_search_match_rank, K_NAME_SEARCH_NO_MATCH_RANK};
@@ -106,10 +106,7 @@ fn enumerate_apps() -> Vec<AppEntry> {
             continue;
         }
         seen.insert(key);
-        entries.push(AppEntry {
-            name,
-            parsing_name,
-        });
+        entries.push(AppEntry { name, parsing_name });
 
         unsafe { ILFree(Some(child.cast_const())) };
     }

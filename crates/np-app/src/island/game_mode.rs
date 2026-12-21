@@ -37,9 +37,7 @@ fn process_image_path(pid: u32) -> String {
         return String::new();
     }
     // SAFETY: opens a query-limited handle to the foreground process only.
-    let Ok(handle) = (unsafe {
-        OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
-    }) else {
+    let Ok(handle) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }) else {
         return String::new();
     };
     let mut buffer = [0u16; 1024];
@@ -226,9 +224,7 @@ fn has_known_game_path(path_lower: &str) -> bool {
         "\\.minecraft\\",
         "\\roblox\\",
     ];
-    GAME_PATH_HINTS
-        .iter()
-        .any(|hint| path_lower.contains(hint))
+    GAME_PATH_HINTS.iter().any(|hint| path_lower.contains(hint))
 }
 
 fn is_game_window_class(class_lower: &str) -> bool {
@@ -413,7 +409,11 @@ mod tests {
 
     #[test]
     fn browsers_and_media_are_never_game_mode() {
-        assert!(is_non_game_executable("chrome.exe", "c:\\chrome\\chrome.exe", "chrome_widgetwin_1"));
+        assert!(is_non_game_executable(
+            "chrome.exe",
+            "c:\\chrome\\chrome.exe",
+            "chrome_widgetwin_1"
+        ));
         assert!(!is_game_foreground(
             "snipaste.exe",
             "d:\\tools\\snipaste\\snipaste.exe",

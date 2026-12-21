@@ -43,12 +43,10 @@ impl DesktopApp {
         let inset = (2.0 * layout_scale).round() as i32;
         let inset = inset.max(1);
         if page.cell_height < (50.0 * layout_scale).round() as i32 {
-            return (
-                (32.0 * layout_scale).round() as i32
-            )
-            .min((page.cell_width - inset * 2).max(1))
-            .min((page.cell_height - inset * 2).max(1))
-            .max(1);
+            return ((32.0 * layout_scale).round() as i32)
+                .min((page.cell_width - inset * 2).max(1))
+                .min((page.cell_height - inset * 2).max(1))
+                .max(1);
         }
         let line_height = self.item_font_size * 7.0 / 6.0 * layout_scale;
         let text_height = ((line_height * 2.0).floor() as i32 - 1).max(1);
@@ -63,7 +61,11 @@ impl DesktopApp {
     pub(crate) fn get_component_edge_margin(&self, page: &GridPage, vertical: bool) -> i32 {
         let cell_scale = calculate_widget_cell_scale(page.cell_width, page.cell_height);
         effective_component_edge_gap(
-            if vertical { page.margin_x } else { page.margin_y },
+            if vertical {
+                page.margin_x
+            } else {
+                page.margin_y
+            },
             if vertical { page.gap_x } else { page.gap_y },
             cell_scale,
             self.component_spacing_scale,
@@ -86,8 +88,7 @@ impl DesktopApp {
                     match self.dock_work_area_reservation_position {
                         DockPosition::Top => {
                             let reserved = dock_area.bottom - dock_area.top;
-                            page.work_area.top =
-                                page.bounds.top.max(page.work_area.top - reserved);
+                            page.work_area.top = page.bounds.top.max(page.work_area.top - reserved);
                         }
                         DockPosition::Bottom => {
                             let reserved = dock_area.bottom - dock_area.top;
@@ -208,10 +209,10 @@ impl DesktopApp {
                 reserve_edge(&mut candidate, reserved);
                 DesktopApp::apply_icon_spacing_to_page(&mut candidate, self.icon_spacing_scale);
                 let component_margin = self.get_component_edge_margin(&candidate, vertical);
-                let scaled_icon_size =
-                    ((self.get_grid_page_item_icon_size(&candidate) as f32 * dock_scale).round()
-                        as i32)
-                        .max(1);
+                let scaled_icon_size = ((self.get_grid_page_item_icon_size(&candidate) as f32
+                    * dock_scale)
+                    .round() as i32)
+                    .max(1);
                 let scaled_spacing = ((DOCK_SPACING as f32 * dock_scale).round() as i32).max(1);
                 let edge_distance = component_margin;
                 let inner_gap = 0;
@@ -280,8 +281,7 @@ impl DesktopApp {
                 continue;
             }
             // SAFETY: dock containers live in the app-owned runtime tree.
-            let dock = unsafe { &**container }
-                as *const dyn crate::core::container::Container
+            let dock = unsafe { &**container } as *const dyn crate::core::container::Container
                 as *const crate::core::dock::DockContainer;
             // SAFETY: `dock` points at the same live container.
             let dock = unsafe { &*dock };

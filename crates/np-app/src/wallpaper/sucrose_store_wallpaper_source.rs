@@ -14,9 +14,8 @@ use windows::Win32::Networking::WinHttp::{
     WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryDataAvailable,
     WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
     WinHttpSetTimeouts, INTERNET_DEFAULT_HTTPS_PORT, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-    WINHTTP_ACCESS_TYPE_NAMED_PROXY,
-    WINHTTP_FLAG_SECURE, WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_QUERY_FLAG_NUMBER,
-    WINHTTP_QUERY_STATUS_CODE,
+    WINHTTP_ACCESS_TYPE_NAMED_PROXY, WINHTTP_FLAG_SECURE, WINHTTP_QUERY_CONTENT_LENGTH,
+    WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
 };
 
 use super::wallpaper_source::{IWallpaperSource, WallpaperItem, WallpaperKind};
@@ -91,8 +90,14 @@ fn system_proxy_server() -> Option<String> {
         let subkey: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\0"
             .encode_utf16()
             .collect();
-        if RegOpenKeyExW(HKEY_CURRENT_USER, PCWSTR(subkey.as_ptr()), Some(0), KEY_READ, &mut key)
-            .is_err()
+        if RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            PCWSTR(subkey.as_ptr()),
+            Some(0),
+            KEY_READ,
+            &mut key,
+        )
+        .is_err()
         {
             return None;
         }
@@ -137,9 +142,7 @@ fn system_proxy_server() -> Option<String> {
                 )
                 .is_ok()
                 {
-                    let len = (bytes as usize / 2)
-                        .saturating_sub(1)
-                        .min(buffer.len());
+                    let len = (bytes as usize / 2).saturating_sub(1).min(buffer.len());
                     let text = String::from_utf16_lossy(&buffer[..len]);
                     let chosen = if text.contains('=') {
                         text.split(';')
@@ -182,10 +185,7 @@ pub(crate) fn winhttp_open_session(agent_wide: &[u16]) -> *mut core::ffi::c_void
     let proxy = system_proxy_server();
     let proxy_wide = proxy.as_ref().map(|value| wide_cstr_body(value));
     let (access, proxy_ptr) = match proxy_wide.as_ref() {
-        Some(buffer) => (
-            WINHTTP_ACCESS_TYPE_NAMED_PROXY,
-            PCWSTR(buffer.as_ptr()),
-        ),
+        Some(buffer) => (WINHTTP_ACCESS_TYPE_NAMED_PROXY, PCWSTR(buffer.as_ptr())),
         None => (WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, PCWSTR::null()),
     };
     unsafe {
@@ -200,10 +200,7 @@ pub(crate) fn winhttp_open_session(agent_wide: &[u16]) -> *mut core::ffi::c_void
 }
 
 fn wide_cstr_body(value: &str) -> Vec<u16> {
-    let mut buffer: Vec<u16> = value
-        .encode_utf16()
-        .take_while(|&unit| unit != 0)
-        .collect();
+    let mut buffer: Vec<u16> = value.encode_utf16().take_while(|&unit| unit != 0).collect();
     buffer.push(0);
     buffer
 }
@@ -242,10 +239,7 @@ pub(crate) fn http_get(
         };
         let rest = &url[prefix.len()..];
         match rest.find('/') {
-            Some(slash) => (
-                rest[..slash].to_string(),
-                rest[slash..].to_string(),
-            ),
+            Some(slash) => (rest[..slash].to_string(), rest[slash..].to_string()),
             None => (rest.to_string(), "/".to_string()),
         }
     };
@@ -313,16 +307,9 @@ pub(crate) fn http_get(
     // 注意：WinHttpSendRequest 的 headers 是「带显式长度」的切片，
     // 不能在末尾附加 NUL（否则服务器会收到非法请求头）。
     let headers_wide: Vec<u16> = headers.encode_utf16().collect();
-    if let Err(error_code) = unsafe {
-        WinHttpSendRequest(
-            request,
-            Some(headers_wide.as_slice()),
-            None,
-            0,
-            0,
-            0,
-        )
-    } {
+    if let Err(error_code) =
+        unsafe { WinHttpSendRequest(request, Some(headers_wide.as_slice()), None, 0, 0, 0) }
+    {
         let last = unsafe { GetLastError() }.0;
         close_handle(request);
         close_handle(connection);
@@ -391,8 +378,7 @@ pub(crate) fn http_get(
     let mut received: usize = 0;
     loop {
         let mut available: u32 = 0;
-        if unsafe { WinHttpQueryDataAvailable(request, &mut available) }.is_err()
-            || available == 0
+        if unsafe { WinHttpQueryDataAvailable(request, &mut available) }.is_err() || available == 0
         {
             break;
         }
@@ -730,8 +716,13 @@ impl SucroseStoreWallpaperSource {
         if index_text.is_empty() {
             let mut downloaded = Vec::new();
             let mut err = String::new();
-            if !http_download(SOFERITY_INDEX_URL, &mut downloaded, Some(&mut err), None, None)
-                || downloaded.is_empty()
+            if !http_download(
+                SOFERITY_INDEX_URL,
+                &mut downloaded,
+                Some(&mut err),
+                None,
+                None,
+            ) || downloaded.is_empty()
             {
                 return false;
             }
@@ -892,9 +883,7 @@ impl SucroseStoreWallpaperSource {
 
             let info = dirs.entry(dir).or_default();
             if !info.is_store_dir {
-                let second = path[first + 1..]
-                    .find('/')
-                    .map(|offset| first + 1 + offset);
+                let second = path[first + 1..].find('/').map(|offset| first + 1 + offset);
                 info.category = path[4..first].to_string();
                 info.name = match second {
                     None => path[first + 1..].to_string(),
@@ -1036,7 +1025,13 @@ impl SucroseStoreWallpaperSource {
         let url = format!("{}/{}", SOFERITY_FILE_BASE, url_encode_path(store_dir));
         let mut text = Vec::new();
         let mut err = String::new();
-        if !http_download(&url, &mut text, Some(&mut err), Some("application/json"), None) {
+        if !http_download(
+            &url,
+            &mut text,
+            Some(&mut err),
+            Some("application/json"),
+            None,
+        ) {
             return out;
         }
         let text = String::from_utf8_lossy(&text);
@@ -1255,7 +1250,9 @@ impl SucroseStoreWallpaperSource {
         let _ = std::fs::create_dir_all(&item_dir);
         let local = format!("{}\\{}", item_dir, media);
         if Path::new(&local).exists()
-            && std::fs::metadata(&local).map(|m| m.len() > 0).unwrap_or(false)
+            && std::fs::metadata(&local)
+                .map(|m| m.len() > 0)
+                .unwrap_or(false)
         {
             self.ensure_preview_downloaded(store_id);
             self.write_store_marker(&item_dir, store_id);
@@ -1354,7 +1351,9 @@ impl SucroseStoreWallpaperSource {
         let item_dir = format!("{}\\{}", self.download_dir, dir_name);
         let local = format!("{}\\{}", item_dir, thumb);
         if Path::new(&local).exists()
-            && std::fs::metadata(&local).map(|m| m.len() > 0).unwrap_or(false)
+            && std::fs::metadata(&local)
+                .map(|m| m.len() > 0)
+                .unwrap_or(false)
         {
             return;
         }
@@ -1428,7 +1427,9 @@ impl SucroseStoreWallpaperSource {
                         }
                     }
                     if Path::new(&target).exists()
-                        && std::fs::metadata(&target).map(|m| m.len() > 0).unwrap_or(false)
+                        && std::fs::metadata(&target)
+                            .map(|m| m.len() > 0)
+                            .unwrap_or(false)
                     {
                         ok_count += 1;
                         continue;
@@ -1520,7 +1521,9 @@ impl SucroseStoreWallpaperSource {
                 }
             }
             if Path::new(&target).exists()
-                && std::fs::metadata(&target).map(|m| m.len() > 0).unwrap_or(false)
+                && std::fs::metadata(&target)
+                    .map(|m| m.len() > 0)
+                    .unwrap_or(false)
             {
                 ok_count += 1;
                 continue;
@@ -1664,9 +1667,8 @@ fn process_downloaded_folder(
         };
         let is_video_ext = ext == "mp4" || ext == "webm" || ext == "mkv";
         let is_gif = ext == "gif";
-        let is_preview_candidate = lower.contains("preview")
-            || lower.contains("thumbnail")
-            || lower == "cover.png";
+        let is_preview_candidate =
+            lower.contains("preview") || lower.contains("thumbnail") || lower == "cover.png";
         let is_image_ext =
             ext == "jpg" || ext == "jpeg" || ext == "png" || ext == "bmp" || ext == "webp";
         let path_string = path.to_string_lossy().to_string();
@@ -1699,8 +1701,7 @@ fn process_downloaded_folder(
                 2
             };
             if rank < *media_rank
-                || (rank == *media_rank
-                    && (item.media.is_empty() || size > item.size))
+                || (rank == *media_rank && (item.media.is_empty() || size > item.size))
             {
                 item.media = path_string.clone();
                 item.size = size;
@@ -1748,7 +1749,10 @@ mod tests {
         assert_eq!(thumb_rank("look.jpg"), 4);
         assert_eq!(thumb_rank("other.jpg"), 99);
 
-        assert_eq!(dir_name_for_store_id("src/Anime/Nahida-1"), "Anime-Nahida-1");
+        assert_eq!(
+            dir_name_for_store_id("src/Anime/Nahida-1"),
+            "Anime-Nahida-1"
+        );
         assert_eq!(dir_name_for_store_id("src"), "src");
 
         assert_eq!(media_rank("a.mp4", WallpaperKind::Video), 0);
@@ -1760,10 +1764,8 @@ mod tests {
 
     #[test]
     fn cached_soferity_index_scans_without_network() {
-        let dir = std::env::temp_dir().join(format!(
-            "neatpane_sucrose_test_{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("neatpane_sucrose_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let index_path = dir.join("Store.json");
@@ -1802,10 +1804,8 @@ mod tests {
 
     #[test]
     fn cached_github_index_parses_tree_and_downloaded_listing() {
-        let dir = std::env::temp_dir().join(format!(
-            "neatpane_sucrose_gh_test_{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("neatpane_sucrose_gh_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let downloads = dir.join("downloads");
         let item_dir = downloads.join("Anime-Nahida");
@@ -1856,4 +1856,3 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
-

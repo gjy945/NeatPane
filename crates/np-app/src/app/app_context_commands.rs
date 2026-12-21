@@ -9,10 +9,10 @@ use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
 };
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
-use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
 use windows::Win32::System::Ole::CF_UNICODETEXT;
+use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
 use windows::Win32::UI::Shell::{
-    ShellExecuteExW, SHGetPathFromIDListW, SHObjectProperties, SHELLEXECUTEINFOW, SHOP_FILEPATH,
+    SHGetPathFromIDListW, SHObjectProperties, ShellExecuteExW, SHELLEXECUTEINFOW, SHOP_FILEPATH,
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
@@ -174,7 +174,10 @@ pub(crate) fn is_administrator_runnable_path(path: &str) -> bool {
     }
     let attributes = unsafe {
         windows::Win32::Storage::FileSystem::GetFileAttributesW(PCWSTR(
-            path.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>().as_ptr(),
+            path.encode_utf16()
+                .chain(std::iter::once(0))
+                .collect::<Vec<u16>>()
+                .as_ptr(),
         ))
     };
     if attributes == windows::Win32::Storage::FileSystem::INVALID_FILE_ATTRIBUTES
@@ -238,11 +241,7 @@ pub(crate) fn copy_paths_to_clipboard(owner: HWND, paths: &[String]) {
         let _ = GlobalUnlock(memory);
     }
     // SAFETY: ownership transfers to the clipboard on success.
-    if unsafe {
-        SetClipboardData(u32::from(CF_UNICODETEXT.0), Some(HANDLE(memory.0)))
-    }
-    .is_err()
-    {
+    if unsafe { SetClipboardData(u32::from(CF_UNICODETEXT.0), Some(HANDLE(memory.0))) }.is_err() {
         unsafe {
             let _ = GlobalFree(Some(memory));
         }
@@ -287,7 +286,12 @@ pub(crate) fn show_path_properties(owner: HWND, path: &str) {
     let file = wide_z(path);
     // SAFETY: the path is NUL-terminated.
     unsafe {
-        let _ = SHObjectProperties(Some(owner), SHOP_FILEPATH, PCWSTR(file.as_ptr()), PCWSTR::null());
+        let _ = SHObjectProperties(
+            Some(owner),
+            SHOP_FILEPATH,
+            PCWSTR(file.as_ptr()),
+            PCWSTR::null(),
+        );
     }
 }
 

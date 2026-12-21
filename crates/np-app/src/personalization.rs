@@ -252,10 +252,7 @@ fn atof_prefix(text: &str) -> f64 {
         }
         has_digits |= end > fraction_start;
     }
-    if has_digits
-        && end < bytes.len()
-        && (bytes[end] == b'e' || bytes[end] == b'E')
-    {
+    if has_digits && end < bytes.len() && (bytes[end] == b'e' || bytes[end] == b'E') {
         let mut exponent_end = end + 1;
         if exponent_end < bytes.len()
             && (bytes[exponent_end] == b'+' || bytes[exponent_end] == b'-')
@@ -442,11 +439,7 @@ pub fn save_personalization(path: &Path, settings: &PersonalizationSettings) -> 
         "  \"contextMenuStyle\": {},",
         settings.context_menu_style.clamp(0, 4)
     );
-    let _ = writeln!(
-        text,
-        "  \"glassEnabled\": {},",
-        settings.glass_enabled
-    );
+    let _ = writeln!(text, "  \"glassEnabled\": {},", settings.glass_enabled);
     let _ = writeln!(
         text,
         "  \"glassBlurRadius\": {},",
@@ -465,11 +458,7 @@ pub fn save_personalization(path: &Path, settings: &PersonalizationSettings) -> 
         "  \"dockTitleOpacity\": {},",
         settings.dock_title_opacity
     );
-    let _ = writeln!(
-        text,
-        "  \"acrylicEnabled\": {}",
-        settings.acrylic_enabled
-    );
+    let _ = writeln!(text, "  \"acrylicEnabled\": {}", settings.acrylic_enabled);
     text.push_str("}\n");
     std::fs::write(path, text).is_ok()
 }
@@ -478,9 +467,8 @@ pub fn save_personalization(path: &Path, settings: &PersonalizationSettings) -> 
 mod tests {
     use super::{
         get_personalization_path, load_personalization, make_appearance_preset,
-        normalize_appearance_preset_id,
-        save_personalization, PersonalizationSettings, APPEARANCE_PRESET_ACRYLIC_DARK,
-        APPEARANCE_PRESET_CUSTOM, APPEARANCE_PRESET_DARK,
+        normalize_appearance_preset_id, save_personalization, PersonalizationSettings,
+        APPEARANCE_PRESET_ACRYLIC_DARK, APPEARANCE_PRESET_CUSTOM, APPEARANCE_PRESET_DARK,
         APPEARANCE_PRESET_GLASS_DARK, APPEARANCE_PRESET_GLASS_LIGHT, APPEARANCE_PRESET_LIGHT,
         APPEARANCE_PRESET_TASKBAR_TRANSPARENT,
     };

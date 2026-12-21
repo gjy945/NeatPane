@@ -12,8 +12,7 @@ use windows::core::PCWSTR;
 use windows::Win32::Networking::WinHttp::{
     WinHttpCloseHandle, WinHttpConnect, WinHttpCrackUrl, WinHttpOpenRequest,
     WinHttpQueryDataAvailable, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
-    WINHTTP_FLAG_SECURE,
-    WINHTTP_INTERNET_SCHEME_HTTPS, WINHTTP_OPEN_REQUEST_FLAGS, URL_COMPONENTS,
+    URL_COMPONENTS, WINHTTP_FLAG_SECURE, WINHTTP_INTERNET_SCHEME_HTTPS, WINHTTP_OPEN_REQUEST_FLAGS,
 };
 
 use crate::data_paths::get_data_directory_path;
@@ -68,7 +67,9 @@ pub(super) fn cached_remote_thumb(url: &str) -> Option<String> {
         return None;
     }
     let small = small_thumb_path(url);
-    small.is_file().then(|| small.to_string_lossy().into_owned())
+    small
+        .is_file()
+        .then(|| small.to_string_lossy().into_owned())
 }
 
 static IN_FLIGHT: Mutex<Option<HashSet<String>>> = Mutex::new(None);
@@ -176,8 +177,7 @@ fn download(url: &str) -> Option<PathBuf> {
 
 fn http_get(url: &str) -> Option<Vec<u8>> {
     let agent = wide("NeatPane/1.0 (https://github.com/gjy945/NeatPane)");
-    let session =
-        crate::wallpaper::sucrose_store_wallpaper_source::winhttp_open_session(&agent);
+    let session = crate::wallpaper::sucrose_store_wallpaper_source::winhttp_open_session(&agent);
     if session.is_null() {
         return None;
     }
@@ -188,10 +188,7 @@ fn http_get(url: &str) -> Option<Vec<u8>> {
     result
 }
 
-fn http_get_with_session(
-    session: *mut c_void,
-    url: &str,
-) -> Option<Vec<u8>> {
+fn http_get_with_session(session: *mut c_void, url: &str) -> Option<Vec<u8>> {
     let url_wide = wide(url);
     let mut host = [0u16; 256];
     let mut path = [0u16; 2048];
@@ -209,13 +206,11 @@ fn http_get_with_session(
     unsafe {
         WinHttpCrackUrl(&url_wide, 0, &mut components).ok()?;
     }
-    let host_text = String::from_utf16_lossy(
-        &host[..(components.dwHostNameLength as usize).min(host.len())],
-    );
+    let host_text =
+        String::from_utf16_lossy(&host[..(components.dwHostNameLength as usize).min(host.len())]);
     let host_wide = wide(&host_text);
-    let connection = unsafe {
-        WinHttpConnect(session, PCWSTR(host_wide.as_ptr()), components.nPort, 0)
-    };
+    let connection =
+        unsafe { WinHttpConnect(session, PCWSTR(host_wide.as_ptr()), components.nPort, 0) };
     if connection.is_null() {
         return None;
     }
@@ -276,15 +271,9 @@ fn http_get_with_session(
         let want = available.min(remaining as u32);
         let mut chunk = vec![0u8; want as usize];
         let mut read: u32 = 0;
-        let failed = unsafe {
-            WinHttpReadData(
-                request,
-                chunk.as_mut_ptr() as *mut c_void,
-                want,
-                &mut read,
-            )
-        }
-        .is_err();
+        let failed =
+            unsafe { WinHttpReadData(request, chunk.as_mut_ptr() as *mut c_void, want, &mut read) }
+                .is_err();
         if failed {
             break;
         }

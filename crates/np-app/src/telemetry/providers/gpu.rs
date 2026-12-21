@@ -86,7 +86,13 @@ impl GpuSampler {
         let mut item_count = 0u32;
         // SAFETY: first call queries the required buffer size only.
         let status = unsafe {
-            PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, &mut buf_size, &mut item_count, None)
+            PdhGetFormattedCounterArrayW(
+                counter,
+                PDH_FMT_DOUBLE,
+                &mut buf_size,
+                &mut item_count,
+                None,
+            )
         };
         if status != PDH_MORE_DATA || item_count == 0 {
             return 0.0;

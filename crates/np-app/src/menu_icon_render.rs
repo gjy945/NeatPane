@@ -8,17 +8,17 @@ use std::sync::{Mutex, OnceLock};
 
 use windows::Win32::Foundation::{COLORREF, RECT, SIZE};
 use windows::Win32::Graphics::Gdi::{
-    AlphaBlend, HDC, CreateCompatibleDC, CreateDIBSection, CreateFontIndirectW, CreatePen,
-    CreateSolidBrush, DEFAULT_GUI_FONT, DeleteDC, DeleteObject, DrawTextW, FillRect,
-    GetCurrentObject, GetObjectW, GetStockObject, GetTextExtentPoint32W, GetTextMetricsW,
-    IntersectClipRect, LineTo, MoveToEx, NULL_PEN, OBJ_FONT, OffsetRect, PS_SOLID, RestoreDC,
-    RoundRect, SaveDC, SelectObject, SetBkMode, SetTextColor, AC_SRC_OVER, AC_SRC_ALPHA,
-    ANTIALIASED_QUALITY, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, DIB_RGB_COLORS,
-    DT_CENTER, DT_END_ELLIPSIS, DT_HIDEPREFIX, DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE,
-    DT_VCENTER, FW_NORMAL, HGDIOBJ, LOGFONTW, TEXTMETRICW, TRANSPARENT,
+    AlphaBlend, CreateCompatibleDC, CreateDIBSection, CreateFontIndirectW, CreatePen,
+    CreateSolidBrush, DeleteDC, DeleteObject, DrawTextW, FillRect, GetCurrentObject, GetObjectW,
+    GetStockObject, GetTextExtentPoint32W, GetTextMetricsW, IntersectClipRect, LineTo, MoveToEx,
+    OffsetRect, RestoreDC, RoundRect, SaveDC, SelectObject, SetBkMode, SetTextColor, AC_SRC_ALPHA,
+    AC_SRC_OVER, ANTIALIASED_QUALITY, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION,
+    DEFAULT_GUI_FONT, DIB_RGB_COLORS, DT_CENTER, DT_END_ELLIPSIS, DT_HIDEPREFIX, DT_LEFT,
+    DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, FW_NORMAL, HDC, HGDIOBJ, LOGFONTW, NULL_PEN,
+    OBJ_FONT, PS_SOLID, TEXTMETRICW, TRANSPARENT,
 };
-use windows::Win32::UI::Controls::{ODS_CHECKED, ODS_DISABLED, ODS_GRAYED, ODS_SELECTED};
 use windows::Win32::System::WindowsProgramming::MulDiv;
+use windows::Win32::UI::Controls::{ODS_CHECKED, ODS_DISABLED, ODS_GRAYED, ODS_SELECTED};
 
 use crate::menu_quick_icon::MenuQuickIcon;
 
@@ -290,16 +290,9 @@ fn compute_optical_text_offset(dc: HDC, text: &str, bounds_height: i32) -> i32 {
 
     let mut raw_pixels: *mut c_void = std::ptr::null_mut();
     // SAFETY: standard DIB section creation with a valid header and out pointer.
-    let Ok(bitmap) = (unsafe {
-        CreateDIBSection(
-            None,
-            &bitmap_info,
-            DIB_RGB_COLORS,
-            &mut raw_pixels,
-            None,
-            0,
-        )
-    }) else {
+    let Ok(bitmap) =
+        (unsafe { CreateDIBSection(None, &bitmap_info, DIB_RGB_COLORS, &mut raw_pixels, None, 0) })
+    else {
         return 0;
     };
     let mask_dc = unsafe { CreateCompatibleDC(Some(dc)) };
@@ -474,16 +467,9 @@ fn build_optically_weighted_mask(
     };
     let mut raw_pixels: *mut c_void = std::ptr::null_mut();
     // SAFETY: standard DIB section creation.
-    let Ok(bitmap) = (unsafe {
-        CreateDIBSection(
-            None,
-            &bitmap_info,
-            DIB_RGB_COLORS,
-            &mut raw_pixels,
-            None,
-            0,
-        )
-    }) else {
+    let Ok(bitmap) =
+        (unsafe { CreateDIBSection(None, &bitmap_info, DIB_RGB_COLORS, &mut raw_pixels, None, 0) })
+    else {
         return result;
     };
     let mask_dc = unsafe { CreateCompatibleDC(None) };
@@ -565,7 +551,8 @@ fn build_optically_weighted_mask(
                         if !(0..high_width).contains(&sample_x) {
                             continue;
                         }
-                        coverage = coverage.max(source[(sample_y * high_width + sample_x) as usize]);
+                        coverage =
+                            coverage.max(source[(sample_y * high_width + sample_x) as usize]);
                     }
                 }
                 expanded[(y * high_width + x) as usize] = coverage;
@@ -580,9 +567,11 @@ fn build_optically_weighted_mask(
                 let mut sum = 0u32;
                 for sample_y in 0..OVERSAMPLE {
                     for sample_x in 0..OVERSAMPLE {
-                        sum += u32::from(expanded[((y * OVERSAMPLE + sample_y) * high_width
-                            + x * OVERSAMPLE
-                            + sample_x) as usize]);
+                        sum += u32::from(
+                            expanded[((y * OVERSAMPLE + sample_y) * high_width
+                                + x * OVERSAMPLE
+                                + sample_x) as usize],
+                        );
                     }
                 }
                 result.alpha[(y * width + x) as usize] = ((sum + 8) / 16) as u8;
@@ -618,7 +607,9 @@ fn build_optically_weighted_mask(
                     let source_start = (y * width) as usize;
                     let destination_start = (destination_y * width) as usize;
                     centered[destination_start..destination_start + width as usize]
-                        .copy_from_slice(&result.alpha[source_start..source_start + width as usize]);
+                        .copy_from_slice(
+                            &result.alpha[source_start..source_start + width as usize],
+                        );
                 }
                 result.alpha = centered;
             }
@@ -708,16 +699,9 @@ fn draw_optically_weighted_fluent_glyph(
     };
     let mut raw_pixels: *mut c_void = std::ptr::null_mut();
     // SAFETY: standard DIB section creation.
-    let Ok(bitmap) = (unsafe {
-        CreateDIBSection(
-            None,
-            &bitmap_info,
-            DIB_RGB_COLORS,
-            &mut raw_pixels,
-            None,
-            0,
-        )
-    }) else {
+    let Ok(bitmap) =
+        (unsafe { CreateDIBSection(None, &bitmap_info, DIB_RGB_COLORS, &mut raw_pixels, None, 0) })
+    else {
         return false;
     };
     let source_dc = unsafe { CreateCompatibleDC(Some(dc)) };
@@ -887,8 +871,7 @@ fn measure_text(dc: HDC, text: &str) -> SIZE {
 }
 
 fn draw_checkmark(dc: HDC, bounds: &RECT, metrics: &Metrics, color: COLORREF) {
-    let center_x =
-        bounds.left + metrics.left_padding + metrics.icon_column_width / 2;
+    let center_x = bounds.left + metrics.left_padding + metrics.icon_column_width / 2;
     let center_y = (bounds.top + bounds.bottom) / 2;
     let stroke = (metrics.row_height / 17).max(1);
     let pen = unsafe { CreatePen(PS_SOLID, stroke, color) };
@@ -898,17 +881,8 @@ fn draw_checkmark(dc: HDC, bounds: &RECT, metrics: &Metrics, color: COLORREF) {
     // SAFETY: the pen is released below.
     unsafe {
         let old_pen = SelectObject(dc, HGDIOBJ(pen.0));
-        let _ = MoveToEx(
-            dc,
-            center_x - metrics.icon_column_width / 4,
-            center_y,
-            None,
-        );
-        let _ = LineTo(
-            dc,
-            center_x - 1,
-            center_y + metrics.icon_column_width / 5,
-        );
+        let _ = MoveToEx(dc, center_x - metrics.icon_column_width / 4, center_y, None);
+        let _ = LineTo(dc, center_x - 1, center_y + metrics.icon_column_width / 5);
         let _ = LineTo(
             dc,
             center_x + metrics.icon_column_width / 3,
@@ -930,18 +904,9 @@ fn draw_submenu_arrow(dc: HDC, bounds: &RECT, metrics: &Metrics, color: COLORREF
     // SAFETY: the pen is released below.
     unsafe {
         let old_pen = SelectObject(dc, HGDIOBJ(pen.0));
-        let _ = MoveToEx(
-            dc,
-            center_x - half_height / 2,
-            center_y - half_height,
-            None,
-        );
+        let _ = MoveToEx(dc, center_x - half_height / 2, center_y - half_height, None);
         let _ = LineTo(dc, center_x + half_height / 2, center_y);
-        let _ = LineTo(
-            dc,
-            center_x - half_height / 2,
-            center_y + half_height,
-        );
+        let _ = LineTo(dc, center_x - half_height / 2, center_y + half_height);
         SelectObject(dc, old_pen);
         let _ = DeleteObject(HGDIOBJ(pen.0));
     }
@@ -967,7 +932,11 @@ pub fn resolve_palette(light_theme: bool) -> Palette {
 /// Returns DPI-scaled menu metrics.
 #[must_use]
 pub fn resolve_metrics(dpi: u32) -> Metrics {
-    let effective_dpi = if dpi > 0 { dpi } else { USER_DEFAULT_SCREEN_DPI };
+    let effective_dpi = if dpi > 0 {
+        dpi
+    } else {
+        USER_DEFAULT_SCREEN_DPI
+    };
     Metrics {
         row_height: scale(32, effective_dpi),
         separator_height: scale(8, effective_dpi),
@@ -1071,8 +1040,7 @@ pub fn draw_item(
         return true;
     }
 
-    let disabled =
-        item_state & (ODS_DISABLED.0 | ODS_GRAYED.0) != 0;
+    let disabled = item_state & (ODS_DISABLED.0 | ODS_GRAYED.0) != 0;
     let selected = item_state & ODS_SELECTED.0 != 0;
     if selected && !disabled {
         let mut selection = *bounds;
@@ -1080,7 +1048,12 @@ pub fn draw_item(
         selection.right -= metrics.outer_inset;
         selection.top += metrics.selection_inset_y;
         selection.bottom -= metrics.selection_inset_y;
-        fill_rounded_rect(dc, &selection, metrics.selection_radius, palette.hover_background);
+        fill_rounded_rect(
+            dc,
+            &selection,
+            metrics.selection_radius,
+            palette.hover_background,
+        );
     }
 
     let foreground = if disabled {
@@ -1195,9 +1168,10 @@ pub fn draw_item(
     // SAFETY: restores the attributes captured above.
     unsafe {
         SetTextColor(dc, old_text_color);
-        SetBkMode(dc, windows::Win32::Graphics::Gdi::BACKGROUND_MODE(
-            old_background_mode as u32,
-        ));
+        SetBkMode(
+            dc,
+            windows::Win32::Graphics::Gdi::BACKGROUND_MODE(old_background_mode as u32),
+        );
     }
     true
 }
@@ -1228,7 +1202,12 @@ pub fn draw_quick_action(
         selection.right -= metrics.outer_inset;
         selection.top += metrics.selection_inset_y;
         selection.bottom -= metrics.selection_inset_y;
-        fill_rounded_rect(dc, &selection, metrics.selection_radius, palette.hover_background);
+        fill_rounded_rect(
+            dc,
+            &selection,
+            metrics.selection_radius,
+            palette.hover_background,
+        );
     }
 
     let foreground = if disabled {
@@ -1310,9 +1289,10 @@ pub fn draw_quick_action(
     // SAFETY: restores the attributes captured above.
     unsafe {
         SetTextColor(dc, old_text_color);
-        SetBkMode(dc, windows::Win32::Graphics::Gdi::BACKGROUND_MODE(
-            old_background_mode as u32,
-        ));
+        SetBkMode(
+            dc,
+            windows::Win32::Graphics::Gdi::BACKGROUND_MODE(old_background_mode as u32),
+        );
     }
     true
 }
@@ -1342,7 +1322,12 @@ pub fn draw_inline_action(
         selection.right -= metrics.outer_inset;
         selection.top += metrics.selection_inset_y;
         selection.bottom -= metrics.selection_inset_y;
-        fill_rounded_rect(dc, &selection, metrics.selection_radius, palette.hover_background);
+        fill_rounded_rect(
+            dc,
+            &selection,
+            metrics.selection_radius,
+            palette.hover_background,
+        );
     }
 
     let foreground = if disabled {
@@ -1417,9 +1402,10 @@ pub fn draw_inline_action(
     // SAFETY: restores the attributes captured above.
     unsafe {
         SetTextColor(dc, old_color);
-        SetBkMode(dc, windows::Win32::Graphics::Gdi::BACKGROUND_MODE(
-            old_mode as u32,
-        ));
+        SetBkMode(
+            dc,
+            windows::Win32::Graphics::Gdi::BACKGROUND_MODE(old_mode as u32),
+        );
     }
     true
 }
@@ -1499,7 +1485,13 @@ pub fn draw_text_input(
                 .unwrap_or_else(|| GetStockObject(DEFAULT_GUI_FONT)),
         )
     };
-    draw_glyph_layer(dc, item.glyph, &glyph_bounds, palette.disabled_text, Some(&field));
+    draw_glyph_layer(
+        dc,
+        item.glyph,
+        &glyph_bounds,
+        palette.disabled_text,
+        Some(&field),
+    );
     if !old_font.0.is_null() {
         unsafe {
             SelectObject(dc, old_font);
@@ -1523,8 +1515,7 @@ pub fn draw_text_input(
         display_wide.extend_from_slice(&composition_wide);
         display_wide.extend_from_slice(&committed_wide[selection_end_units..]);
         composition_start = selection_start_units;
-        display_cursor =
-            composition_start + input.composition_cursor.min(composition_wide.len());
+        display_cursor = composition_start + input.composition_cursor.min(composition_wide.len());
     }
     let showing_placeholder = display_wide.is_empty() && !input.focused;
     let visible_text_wide = if showing_placeholder {
@@ -1632,11 +1623,7 @@ pub fn draw_text_input(
                 let old_pen = SelectObject(dc, HGDIOBJ(composition_pen.0));
                 let y = text_bounds.bottom - metrics.outer_inset;
                 let _ = MoveToEx(dc, composition_left, y, None);
-                let _ = LineTo(
-                    dc,
-                    (composition_left + 1).max(composition_right),
-                    y,
-                );
+                let _ = LineTo(dc, (composition_left + 1).max(composition_right), y);
                 SelectObject(dc, old_pen);
                 let _ = DeleteObject(HGDIOBJ(composition_pen.0));
             }
@@ -1644,8 +1631,10 @@ pub fn draw_text_input(
     }
 
     if input.focused && input.caret_visible {
-        let caret_x = (text_bounds.left + caret_advance - horizontal_offset)
-            .clamp(text_bounds.left, (text_bounds.right - 1).max(text_bounds.left));
+        let caret_x = (text_bounds.left + caret_advance - horizontal_offset).clamp(
+            text_bounds.left,
+            (text_bounds.right - 1).max(text_bounds.left),
+        );
         let caret_pen = unsafe { CreatePen(PS_SOLID, 1, palette.accent) };
         if !caret_pen.0.is_null() {
             // SAFETY: the pen is released below.
@@ -1695,6 +1684,9 @@ mod tests {
     fn quick_glyphs_use_fluent_private_use_codepoints() {
         assert_eq!(resolve_quick_glyph(MenuQuickIcon::Paste, ""), "\u{F2D5}");
         assert_eq!(resolve_quick_glyph(MenuQuickIcon::Rename, ""), "\u{F0A39}");
-        assert_eq!(resolve_quick_glyph(MenuQuickIcon::FontGlyph, "fallback"), "");
+        assert_eq!(
+            resolve_quick_glyph(MenuQuickIcon::FontGlyph, "fallback"),
+            ""
+        );
     }
 }

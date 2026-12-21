@@ -211,8 +211,7 @@ impl IslandSettings {
     }
 
     fn to_json(&self) -> serde_json::Value {
-        let left_compact =
-            crate::island::widgets::normalize_widget_id(&self.left_compact_widget);
+        let left_compact = crate::island::widgets::normalize_widget_id(&self.left_compact_widget);
         let right_canonical =
             crate::island::widgets::normalize_widget_id(&self.right_compact_widget);
         let right_compact = if !self.show_weather && right_canonical == "weather" {
@@ -280,14 +279,10 @@ impl IslandSettings {
             self.dock_edge = "top".to_string();
         }
         self.dock_offset = crate::island::dock::clamp_offset(self.dock_offset);
-        self.left_compact_widget = crate::island::widgets::normalize_widget_id(
-            &self.left_compact_widget,
-        )
-        .to_string();
-        self.right_compact_widget = crate::island::widgets::normalize_widget_id(
-            &self.right_compact_widget,
-        )
-        .to_string();
+        self.left_compact_widget =
+            crate::island::widgets::normalize_widget_id(&self.left_compact_widget).to_string();
+        self.right_compact_widget =
+            crate::island::widgets::normalize_widget_id(&self.right_compact_widget).to_string();
         // `showWeather` remains the legacy switch for the weather widget; the
         // two fields are kept consistent so older UI toggles keep working.
         self.show_weather = self.right_compact_widget == "weather";
@@ -299,8 +294,7 @@ impl IslandSettings {
 
     pub fn right_widget_kind(&self) -> crate::island::widgets::CompactWidgetKind {
         if !self.show_weather
-            && self.right_compact_widget
-                == crate::island::widgets::CompactWidgetKind::Weather.id()
+            && self.right_compact_widget == crate::island::widgets::CompactWidgetKind::Weather.id()
         {
             return crate::island::widgets::CompactWidgetKind::None;
         }
@@ -406,6 +400,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::field_reassign_with_default)]
     fn material_setting_roundtrips_and_normalizes_unknown_values() {
         let mut settings = IslandSettings::default();
         settings.material = MATERIAL_SOLID.to_string();
@@ -449,6 +444,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::field_reassign_with_default)]
     fn dock_placement_roundtrips_through_settings_file() {
         let mut settings = IslandSettings::default();
         settings.dock_edge = "right".into();
@@ -539,6 +535,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::field_reassign_with_default)]
     fn compact_widgets_reduced_motion_and_auto_popup_roundtrip() {
         let mut settings = IslandSettings::default();
         settings.left_compact_widget = "time".into();
@@ -549,7 +546,10 @@ mod tests {
         assert_eq!(settings.left_compact_widget, "clock");
         assert_eq!(settings.right_compact_widget, "cpu");
         assert!(!settings.show_weather);
-        assert_eq!(settings.right_widget_kind(), crate::island::widgets::CompactWidgetKind::Cpu);
+        assert_eq!(
+            settings.right_widget_kind(),
+            crate::island::widgets::CompactWidgetKind::Cpu
+        );
         assert!(settings.compact_widget_needs().cpu);
         assert!(!settings.weather_widget_active());
         let json = settings.to_json();

@@ -175,32 +175,38 @@ pub(crate) fn handle_widget_action(
     let id = id.to_string();
     match action.as_str() {
         "installLocal" => {
-            request(ui, ctx, "widgets.action", "{\"action\":\"installLocal\"}", |ui, ctx, result| {
-                let Ok(data) = result else {
-                    toast(ui, "⚠ 安装失败");
-                    return;
-                };
-                if jbool(&data, "confirm") {
-                    let path = jstr(&data, "path");
+            request(
+                ui,
+                ctx,
+                "widgets.action",
+                "{\"action\":\"installLocal\"}",
+                |ui, ctx, result| {
+                    let Ok(data) = result else {
+                        toast(ui, "⚠ 安装失败");
+                        return;
+                    };
+                    if jbool(&data, "confirm") {
+                        let path = jstr(&data, "path");
+                        let error = jstr(&data, "error");
+                        let short: String = error.chars().take(80).collect();
+                        ctx.state.borrow_mut().install_pending = Some((path, error.clone()));
+                        ui.set_install_confirm_text(SharedString::from(format!(
+                            "该组件请求新的权限或来源变更:\n{short}"
+                        )));
+                        ui.set_install_confirm_visible(true);
+                        return;
+                    }
+                    if jbool(&data, "ok") {
+                        toast(ui, "✅ 安装成功");
+                        refresh_widgets(ui, ctx);
+                        return;
+                    }
                     let error = jstr(&data, "error");
-                    let short: String = error.chars().take(80).collect();
-                    ctx.state.borrow_mut().install_pending = Some((path, error.clone()));
-                    ui.set_install_confirm_text(SharedString::from(format!(
-                        "该组件请求新的权限或来源变更:\n{short}"
-                    )));
-                    ui.set_install_confirm_visible(true);
-                    return;
-                }
-                if jbool(&data, "ok") {
-                    toast(ui, "✅ 安装成功");
-                    refresh_widgets(ui, ctx);
-                    return;
-                }
-                let error = jstr(&data, "error");
-                if error != "cancelled" {
-                    toast(ui, &format!("⚠ {error}"));
-                }
-            });
+                    if error != "cancelled" {
+                        toast(ui, &format!("⚠ {error}"));
+                    }
+                },
+            );
         }
         "toggle" => {
             let enabled = ctx
@@ -264,8 +270,12 @@ fn send_widget_action(
 ) {
     let fallback = fallback.to_owned();
     let success = success.map(str::to_owned);
-    request(ui, ctx, "widgets.action", args, move |ui, ctx, result| {
-        match result {
+    request(
+        ui,
+        ctx,
+        "widgets.action",
+        args,
+        move |ui, ctx, result| match result {
             Ok(data) => {
                 if jbool(&data, "ok") {
                     if let Some(message) = success.as_deref() {
@@ -275,7 +285,14 @@ fn send_widget_action(
                     let error = jstr(&data, "error");
                     toast(
                         ui,
-                        &format!("⚠ {}", if error.is_empty() { fallback.clone() } else { error }),
+                        &format!(
+                            "⚠ {}",
+                            if error.is_empty() {
+                                fallback.clone()
+                            } else {
+                                error
+                            }
+                        ),
                     );
                 }
                 refresh_widgets(ui, ctx);
@@ -284,8 +301,8 @@ fn send_widget_action(
                 toast(ui, &format!("⚠ {error}"));
                 refresh_widgets(ui, ctx);
             }
-        }
-    });
+        },
+    );
 }
 
 pub(crate) fn handle_widget_migrate_all(ui: &MainWindow, ctx: &Rc<UiContext>) {
@@ -366,10 +383,7 @@ fn rebuild_backups(ui: &MainWindow, ctx: &Rc<UiContext>) {
                     bytes / 1_048_576.0
                 )
             } else {
-                format!(
-                    "{created} ({files} 文件, {:.1} MB)",
-                    bytes / 1_048_576.0
-                )
+                format!("{created} ({files} 文件, {:.1} MB)", bytes / 1_048_576.0)
             };
             BackupEntry {
                 id: SharedString::from(jstr(backup, "id")),
@@ -531,12 +545,7 @@ fn started_backup_action(
 }
 
 /// Handles progress/completion events posted by the background backup worker.
-pub(crate) fn on_backup_event(
-    ui: &MainWindow,
-    ctx: &Rc<UiContext>,
-    name: &str,
-    data: &JsonValue,
-) {
+pub(crate) fn on_backup_event(ui: &MainWindow, ctx: &Rc<UiContext>, name: &str, data: &JsonValue) {
     let op = jstr(data, "op");
     let op_id = jnum(data, "opId").max(0.0) as u64;
     if name == "backup.progress" {
@@ -605,11 +614,7 @@ pub(crate) fn on_backup_event(
     }
 }
 
-pub(crate) fn handle_backup_create(
-    ui: &MainWindow,
-    ctx: &Rc<UiContext>,
-    name: SharedString,
-) {
+pub(crate) fn handle_backup_create(ui: &MainWindow, ctx: &Rc<UiContext>, name: SharedString) {
     let name = name.trim().to_string();
     let args = if name.is_empty() {
         "{\"action\":\"create\"}".to_owned()

@@ -8,8 +8,7 @@ use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
     DefWindowProcW, FindWindowW, GetWindowLongPtrW, GetWindowThreadProcessId, KillTimer,
-    PostQuitMessage, SetWindowLongPtrW, GWLP_USERDATA, WM_CLOSE, WM_COMMAND, WM_NCCREATE,
-    WM_TIMER,
+    PostQuitMessage, SetWindowLongPtrW, GWLP_USERDATA, WM_CLOSE, WM_COMMAND, WM_NCCREATE, WM_TIMER,
 };
 
 use crate::app::desktop_app::DesktopApp;
@@ -27,8 +26,7 @@ impl DesktopApp {
         lparam: LPARAM,
     ) -> LRESULT {
         let app = if message == WM_NCCREATE {
-            let create =
-                lparam.0 as *const windows::Win32::UI::WindowsAndMessaging::CREATESTRUCTW;
+            let create = lparam.0 as *const windows::Win32::UI::WindowsAndMessaging::CREATESTRUCTW;
             let app = if let Some(create) = create.as_ref() {
                 create.lpCreateParams as *mut Self
             } else {

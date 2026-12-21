@@ -41,7 +41,11 @@ pub fn get_grid_axis_offset(page: &GridPage, index: i32, horizontal: bool) -> i3
     } else {
         page.work_area.bottom - page.work_area.top
     };
-    let margin = if horizontal { page.margin_x } else { page.margin_y };
+    let margin = if horizontal {
+        page.margin_x
+    } else {
+        page.margin_y
+    };
     let gap_space = (extent - margin * 2 - count * cell_size).max(0);
     let gap_count = count - 1;
 
@@ -124,17 +128,26 @@ mod tests {
         assert!(grid_area_fits_page(
             &page,
             &cell(0, 0),
-            GridSpan { columns: 4, rows: 3 }
+            GridSpan {
+                columns: 4,
+                rows: 3
+            }
         ));
         assert!(!grid_area_fits_page(
             &page,
             &cell(3, 0),
-            GridSpan { columns: 2, rows: 1 }
+            GridSpan {
+                columns: 2,
+                rows: 1
+            }
         ));
         assert!(!grid_area_fits_page(
             &page,
             &cell(-1, 0),
-            GridSpan { columns: 1, rows: 1 }
+            GridSpan {
+                columns: 1,
+                rows: 1
+            }
         ));
         let mut wrong = cell(0, 0);
         wrong.page_id = "other".to_string();
@@ -161,7 +174,14 @@ mod tests {
     fn rects_and_slot_indices() {
         let page = page();
         let pages = vec![page];
-        let rect = get_grid_rect(&pages, &cell(1, 1), GridSpan { columns: 2, rows: 2 });
+        let rect = get_grid_rect(
+            &pages,
+            &cell(1, 1),
+            GridSpan {
+                columns: 2,
+                rows: 2,
+            },
+        );
         // col offsets: 0, 267, 533, 800; row offsets: 0, 320, 640
         assert_eq!(
             rect,
@@ -172,7 +192,14 @@ mod tests {
                 bottom: 40 + 640 + 80
             }
         );
-        let clamped = get_grid_rect(&pages, &cell(9, 9), GridSpan { columns: 5, rows: 5 });
+        let clamped = get_grid_rect(
+            &pages,
+            &cell(9, 9),
+            GridSpan {
+                columns: 5,
+                rows: 5,
+            },
+        );
         assert_eq!(
             clamped,
             RECT {
@@ -186,6 +213,9 @@ mod tests {
         let mut missing = cell(1, 2);
         missing.page_id = "x".to_string();
         assert_eq!(slot_from_cell(&pages, &missing), 3);
-        assert_eq!(get_grid_rect(&pages, &missing, GridSpan::default()).right, 0);
+        assert_eq!(
+            get_grid_rect(&pages, &missing, GridSpan::default()).right,
+            0
+        );
     }
 }

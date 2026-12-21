@@ -122,7 +122,9 @@ fn embed_exe_icon(manifest_dir: &Path) {
         Ok(status) if status.success() => {
             println!("cargo:rustc-link-arg-bins={}", res_file.display());
         }
-        Ok(status) => println!("cargo:warning=rc.exe failed ({status}); exe icon will not be embedded"),
+        Ok(status) => {
+            println!("cargo:warning=rc.exe failed ({status}); exe icon will not be embedded")
+        }
         Err(error) => {
             println!("cargo:warning=failed to run rc.exe ({error}); exe icon will not be embedded");
         }

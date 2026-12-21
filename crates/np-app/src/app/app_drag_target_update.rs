@@ -126,11 +126,7 @@ impl DesktopApp {
         let suppress_desktop_widget_targets = self.suppress_desktop_widget_drag_targets();
         let desktop_icons_hidden = self.desktop_icons_hidden;
         let desktop_grid_addr = (self.desktop_grid_ptr as *mut ()) as usize;
-        let widget_addrs: HashSet<usize> = self
-            .container_widget_data
-            .keys()
-            .copied()
-            .collect();
+        let widget_addrs: HashSet<usize> = self.container_widget_data.keys().copied().collect();
 
         let ptrs: Vec<ContainerPtr> = self.container_hit_test_ptrs();
         let mut allowed: HashSet<usize> = HashSet::new();
@@ -139,7 +135,9 @@ impl DesktopApp {
             if desktop_icons_hidden && !self.is_retained_container(ptr) {
                 continue;
             }
-            if suppress_desktop_widget_targets && (addr == desktop_grid_addr || widget_addrs.contains(&addr)) {
+            if suppress_desktop_widget_targets
+                && (addr == desktop_grid_addr || widget_addrs.contains(&addr))
+            {
                 continue;
             }
             allowed.insert(addr);
@@ -197,12 +195,8 @@ impl DesktopApp {
             if entry_count == 0 {
                 let virtual_item = self.get_collection_popup_item_rect(popup, 0);
                 let visible_item = intersect_rect(&virtual_item, &content).unwrap_or(content);
-                let slot = self.store_popup_drag_target_slot(
-                    popup_container,
-                    visible_item,
-                    0,
-                    None,
-                );
+                let slot =
+                    self.store_popup_drag_target_slot(popup_container, visible_item, 0, None);
                 return Some((popup_container, Some(slot), HitRegion::SortBefore));
             }
             for i in 0..entry_count {
@@ -233,14 +227,12 @@ impl DesktopApp {
                         continue;
                     }
                 }
-                let region = if client.x < item_rect.left + (item_rect.right - item_rect.left) / 2
-                {
+                let region = if client.x < item_rect.left + (item_rect.right - item_rect.left) / 2 {
                     HitRegion::SortBefore
                 } else {
                     HitRegion::SortAfter
                 };
-                let slot =
-                    self.store_popup_drag_target_slot(popup_container, item_rect, i, None);
+                let slot = self.store_popup_drag_target_slot(popup_container, item_rect, i, None);
                 return Some((popup_container, Some(slot), region));
             }
             let mut best_distance_squared = i64::MAX;
@@ -351,8 +343,12 @@ impl DesktopApp {
                     HitRegion::SortAfter
                 };
             }
-            let slot =
-                self.store_popup_drag_target_slot(popup_container, slot_bounds, slot_index, handoff_item);
+            let slot = self.store_popup_drag_target_slot(
+                popup_container,
+                slot_bounds,
+                slot_index,
+                handoff_item,
+            );
             return Some((popup_container, Some(slot), region));
         }
 
@@ -392,7 +388,8 @@ impl DesktopApp {
             return Some((popup_container, None, HitRegion::None));
         }
 
-        let slot = self.store_popup_drag_target_slot(popup_container, slot_bounds, slot_index, None);
+        let slot =
+            self.store_popup_drag_target_slot(popup_container, slot_bounds, slot_index, None);
         Some((popup_container, Some(slot), region))
     }
 
@@ -444,8 +441,9 @@ impl DesktopApp {
 
         if old_source_list.has_origin_widget {
             for &container in &self.widget_container_ptrs {
-                let Some(&data) =
-                    self.container_widget_data.get(&((container as *mut ()) as usize))
+                let Some(&data) = self
+                    .container_widget_data
+                    .get(&((container as *mut ()) as usize))
                 else {
                     continue;
                 };
@@ -529,11 +527,8 @@ impl DesktopApp {
             self.end_drag_session();
             return;
         }
-        let rebound_list = <Self as DesktopHost>::build_drag_source_list(
-            self,
-            &rebound_items,
-            source,
-        );
+        let rebound_list =
+            <Self as DesktopHost>::build_drag_source_list(self, &rebound_items, source);
         self.drag_session
             .rebind_source(Some(source), rebound_items, rebound_list);
     }

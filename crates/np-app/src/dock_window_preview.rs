@@ -13,27 +13,24 @@ use windows::Win32::Foundation::{
 };
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, CreateFontW, CreatePen, CreateRoundRectRgn, CreateSolidBrush, DeleteObject,
-    DrawTextW, EndPaint, FillRect, GetMonitorInfoW, GetStockObject, LineTo,
-    MonitorFromPoint, MoveToEx, RoundRect, SelectObject, SetBkMode, SetTextColor, SetWindowRgn,
-    UpdateWindow,
-    CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_CHARSET, DEFAULT_PITCH, DT_END_ELLIPSIS,
+    DrawTextW, EndPaint, FillRect, GetMonitorInfoW, GetStockObject, LineTo, MonitorFromPoint,
+    MoveToEx, RoundRect, SelectObject, SetBkMode, SetTextColor, SetWindowRgn, UpdateWindow,
+    CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH, DT_END_ELLIPSIS,
     DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, FF_DONTCARE, FW_NORMAL, HGDIOBJ, MONITORINFO,
     MONITOR_DEFAULTTONEAREST, NULL_PEN, OUT_DEFAULT_PRECIS, PAINTSTRUCT, PS_SOLID, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
-};
+use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetWindowLongPtrW,
     GetWindowRect, IsWindow, IsWindowVisible, KillTimer, LoadCursorW, RegisterClassExW, SetTimer,
-    SetWindowLongPtrW, SetWindowPos, ShowWindow, UnregisterClassW, CREATESTRUCTW,
-    CS_DBLCLKS, GWLP_HWNDPARENT, GWLP_USERDATA, HWND_TOPMOST, IDC_HAND, SWP_NOACTIVATE,
-    SWP_NOOWNERZORDER, SWP_NOREDRAW, SWP_NOSENDCHANGING, SWP_NOSIZE, SWP_NOMOVE, SWP_NOZORDER,
-    SWP_SHOWWINDOW, SW_HIDE, WM_ERASEBKGND, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
-    WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_TIMER, WNDCLASSEXW, WS_CLIPCHILDREN,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow, UnregisterClassW, CREATESTRUCTW, CS_DBLCLKS,
+    GWLP_HWNDPARENT, GWLP_USERDATA, HWND_TOPMOST, IDC_HAND, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOOWNERZORDER, SWP_NOREDRAW, SWP_NOSENDCHANGING, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
+    SW_HIDE, WM_ERASEBKGND, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCCREATE,
+    WM_NCDESTROY, WM_PAINT, WM_TIMER, WNDCLASSEXW, WS_CLIPCHILDREN, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_POPUP,
 };
 
 use windows::Win32::Foundation::GetLastError;
@@ -256,8 +253,13 @@ pub fn resolve_dock_window_preview_z_order_policy(
     was_visible: bool,
 ) -> DockWindowPreviewZOrderPolicy {
     use windows::Win32::UI::WindowsAndMessaging::SET_WINDOW_POS_FLAGS;
-    let mut flags = SET_WINDOW_POS_FLAGS(SWP_NOACTIVATE.0 | if was_visible { 0 } else { SWP_NOREDRAW.0 });
-    let mut insert_after = if use_dock_layer { HWND::default() } else { HWND_TOPMOST };
+    let mut flags =
+        SET_WINDOW_POS_FLAGS(SWP_NOACTIVATE.0 | if was_visible { 0 } else { SWP_NOREDRAW.0 });
+    let mut insert_after = if use_dock_layer {
+        HWND::default()
+    } else {
+        HWND_TOPMOST
+    };
     if use_dock_layer {
         flags = SET_WINDOW_POS_FLAGS(flags.0 | SWP_NOZORDER.0 | SWP_NOOWNERZORDER.0);
         insert_after = HWND::default();
@@ -296,17 +298,15 @@ pub fn calculate_dock_window_preview_grid(
         if horizontal_chrome >= maximum_width || vertical_chrome >= maximum_height {
             continue;
         }
-        let width_scale = f64::from(maximum_width - horizontal_chrome)
-            / f64::from(desired_card_width * columns);
-        let height_scale = f64::from(maximum_height - vertical_chrome)
-            / f64::from(desired_card_height * rows);
+        let width_scale =
+            f64::from(maximum_width - horizontal_chrome) / f64::from(desired_card_width * columns);
+        let height_scale =
+            f64::from(maximum_height - vertical_chrome) / f64::from(desired_card_height * rows);
         let scale = 1.0f64.min(width_scale).min(height_scale);
         if scale <= 0.0 {
             continue;
         }
-        if scale > best_scale + 0.001
-            || ((scale - best_scale).abs() <= 0.001 && rows < best_rows)
-        {
+        if scale > best_scale + 0.001 || ((scale - best_scale).abs() <= 0.001 && rows < best_rows) {
             best_scale = scale;
             best_rows = rows;
             best_columns = columns;
@@ -317,8 +317,12 @@ pub fn calculate_dock_window_preview_grid(
     }
     result.columns = best_columns;
     result.rows = (count + best_columns - 1) / best_columns;
-    result.card_width = (f64::from(desired_card_width) * best_scale).floor().max(1.0) as i32;
-    result.card_height = (f64::from(desired_card_height) * best_scale).floor().max(1.0) as i32;
+    result.card_width = (f64::from(desired_card_width) * best_scale)
+        .floor()
+        .max(1.0) as i32;
+    result.card_height = (f64::from(desired_card_height) * best_scale)
+        .floor()
+        .max(1.0) as i32;
     result.panel_width =
         padding * 2 + result.card_width * result.columns + gap * (result.columns - 1).max(0);
     result.panel_height =
@@ -657,9 +661,10 @@ fn load_function<T: Copy>(module: windows::Win32::Foundation::HMODULE, name: &st
     // carries a verified signature.
     unsafe {
         let address = GetProcAddress(module, windows::core::PCSTR(name_bytes.as_ptr()))?;
-        Some(std::mem::transmute_copy::<unsafe extern "system" fn() -> isize, T>(
-            &address,
-        ))
+        Some(std::mem::transmute_copy::<
+            unsafe extern "system" fn() -> isize,
+            T,
+        >(&address))
     }
 }
 
@@ -839,8 +844,8 @@ impl DockWindowPreview {
         self.items.reserve(items.len());
         for item in items {
             // SAFETY: plain window validity query.
-            let valid = !item.window.0.is_null()
-                && unsafe { IsWindow(Some(item.window)).as_bool() };
+            let valid =
+                !item.window.0.is_null() && unsafe { IsWindow(Some(item.window)).as_bool() };
             if !valid || !seen.insert(item.window.0 as isize) {
                 continue;
             }
@@ -927,11 +932,7 @@ impl DockWindowPreview {
                 let _ = ShowWindow(self.hwnd, SW_HIDE);
             }
             if owner_changing {
-                SetWindowLongPtrW(
-                    self.hwnd,
-                    GWLP_HWNDPARENT,
-                    requested_owner.0 as isize,
-                );
+                SetWindowLongPtrW(self.hwnd, GWLP_HWNDPARENT, requested_owner.0 as isize);
             }
             let visible_for_update = IsWindowVisible(self.hwnd).as_bool();
 
@@ -944,7 +945,8 @@ impl DockWindowPreview {
             // Never pass HWND_NOTOPMOST here: Windows would demote the owner
             // and every window in the owned chain, exposing the desktop Dock
             // copy again.
-            let z_order = resolve_dock_window_preview_z_order_policy(use_dock_layer, visible_for_update);
+            let z_order =
+                resolve_dock_window_preview_z_order_policy(use_dock_layer, visible_for_update);
             let insert_after = if z_order.insert_after.0.is_null() {
                 None
             } else {
@@ -960,7 +962,8 @@ impl DockWindowPreview {
                 z_order.flags,
             );
             let radius = scale_for_dpi(14, self.dpi);
-            let region = CreateRoundRectRgn(0, 0, panel_width + 1, panel_height + 1, radius, radius);
+            let region =
+                CreateRoundRectRgn(0, 0, panel_width + 1, panel_height + 1, radius, radius);
             if !region.0.is_null() {
                 SetWindowRgn(self.hwnd, Some(region), visible_for_update);
             }
@@ -979,8 +982,12 @@ impl DockWindowPreview {
                     0,
                     0,
                     windows::Win32::UI::WindowsAndMessaging::SET_WINDOW_POS_FLAGS(
-                        SWP_NOMOVE.0 | SWP_NOSIZE.0 | SWP_NOZORDER.0 | SWP_NOOWNERZORDER.0
-                            | SWP_NOACTIVATE.0 | SWP_SHOWWINDOW.0,
+                        SWP_NOMOVE.0
+                            | SWP_NOSIZE.0
+                            | SWP_NOZORDER.0
+                            | SWP_NOOWNERZORDER.0
+                            | SWP_NOACTIVATE.0
+                            | SWP_SHOWWINDOW.0,
                     ),
                 );
             }
@@ -1022,7 +1029,8 @@ impl DockWindowPreview {
         self.unregister_thumbnails();
         self.thumbnails.resize(self.items.len(), 0);
         let functions = dwm_fns();
-        let (Some(register), Some(update)) = (functions.register, functions.update_properties) else {
+        let (Some(register), Some(update)) = (functions.register, functions.update_properties)
+        else {
             return;
         };
         for index in 0..self.items.len() {
@@ -1178,7 +1186,12 @@ impl DockWindowPreview {
                 return;
             }
             if self.is_pointer_in_transition_region(pointer) {
-                SetTimer(Some(self.hwnd), HIDE_TIMER_ID, TRANSITION_HIDE_DELAY_MS, None);
+                SetTimer(
+                    Some(self.hwnd),
+                    HIDE_TIMER_ID,
+                    TRANSITION_HIDE_DELAY_MS,
+                    None,
+                );
                 return;
             }
         }
@@ -1334,8 +1347,7 @@ impl DockWindowPreview {
                     right: bounds.right - title_inset,
                     bottom: bounds.bottom.min(bounds.top + title_height),
                 };
-                let close_rect =
-                    calculate_dock_window_preview_close_button_rect(bounds, self.dpi);
+                let close_rect = calculate_dock_window_preview_close_button_rect(bounds, self.dpi);
                 title_rect.right = title_rect
                     .left
                     .max(close_rect.left - scale_for_dpi(4, self.dpi).max(2));
@@ -1450,11 +1462,7 @@ impl DockWindowPreview {
             self.hovered_close_index = hovered_close;
             // SAFETY: plain invalidation.
             unsafe {
-                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
-                    Some(self.hwnd),
-                    None,
-                    false,
-                );
+                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);
             }
         }
     }
@@ -1516,7 +1524,12 @@ impl DockWindowPreview {
                 return;
             }
             if self.is_pointer_in_transition_region(pointer) {
-                SetTimer(Some(self.hwnd), HIDE_TIMER_ID, TRANSITION_HIDE_DELAY_MS, None);
+                SetTimer(
+                    Some(self.hwnd),
+                    HIDE_TIMER_ID,
+                    TRANSITION_HIDE_DELAY_MS,
+                    None,
+                );
                 return;
             }
         }
@@ -1661,30 +1674,82 @@ mod tests {
         };
         let rects = calculate_dock_window_preview_card_rects(3, &grid, 96);
         assert_eq!(rects.len(), 3);
-        assert_eq!(rects[0], RECT { left: 10, top: 10, right: 220, bottom: 166 });
-        assert_eq!(rects[1], RECT { left: 228, top: 10, right: 438, bottom: 166 });
+        assert_eq!(
+            rects[0],
+            RECT {
+                left: 10,
+                top: 10,
+                right: 220,
+                bottom: 166
+            }
+        );
+        assert_eq!(
+            rects[1],
+            RECT {
+                left: 228,
+                top: 10,
+                right: 438,
+                bottom: 166
+            }
+        );
         // Last row has one card and is centered.
-        assert_eq!(rects[2], RECT { left: 119, top: 174, right: 329, bottom: 330 });
+        assert_eq!(
+            rects[2],
+            RECT {
+                left: 119,
+                top: 174,
+                right: 329,
+                bottom: 330
+            }
+        );
     }
 
     #[test]
     fn close_button_stays_inside_the_card() {
         let rect = calculate_dock_window_preview_close_button_rect(
-            &RECT { left: 0, top: 0, right: 210, bottom: 156 },
+            &RECT {
+                left: 0,
+                top: 0,
+                right: 210,
+                bottom: 156,
+            },
             96,
         );
-        assert_eq!(rect, RECT { left: 184, top: 7, right: 204, bottom: 27 });
+        assert_eq!(
+            rect,
+            RECT {
+                left: 184,
+                top: 7,
+                right: 204,
+                bottom: 27
+            }
+        );
         assert!(is_point_in_dock_window_preview_close_button(
             POINT { x: 190, y: 10 },
-            &RECT { left: 0, top: 0, right: 210, bottom: 156 },
+            &RECT {
+                left: 0,
+                top: 0,
+                right: 210,
+                bottom: 156
+            },
             96
         ));
     }
 
     #[test]
     fn transition_region_covers_aim_and_anchor_edge() {
-        let anchor = RECT { left: 0, top: 700, right: 100, bottom: 800 };
-        let preview = RECT { left: 0, top: 500, right: 200, bottom: 600 };
+        let anchor = RECT {
+            left: 0,
+            top: 700,
+            right: 100,
+            bottom: 800,
+        };
+        let preview = RECT {
+            left: 0,
+            top: 500,
+            right: 200,
+            bottom: 600,
+        };
         assert!(is_point_in_dock_preview_transition_region(
             POINT { x: 50, y: 650 },
             POINT { x: 50, y: 750 },

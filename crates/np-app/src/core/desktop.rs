@@ -9,17 +9,16 @@ use windows::Win32::Foundation::{POINT, RECT};
 use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 use windows::Win32::Graphics::Direct2D::ID2D1DeviceContext;
 
-
 use crate::app::grid_geometry::{
     find_grid_page, get_grid_axis_offset, get_grid_rect, slot_from_cell,
 };
 use crate::constants::DOCK_PAGE_ID;
 use crate::core::container::{BarStyle, Container, ContainerPtr, SlotCache};
-use crate::core::item::ItemPtr;
 use crate::core::drop_model::{
     drop_action_to_mods, DragSourceList, DropAction, DropPreviewList, DropSourceKind, MK_CONTROL,
     MK_SHIFT,
 };
+use crate::core::item::ItemPtr;
 use crate::core::item::{Item, ItemKind};
 use crate::core::slot::{HitRegion, Slot};
 use crate::core::slot_contract::SlotSurfaceKind;
@@ -98,8 +97,7 @@ pub trait DesktopHost {
     /// Reloads the desktop shell items.
     fn reload_items(&self);
     /// Builds the drag source list for a drop.
-    fn build_drag_source_list(&self, items: &[ItemPtr], origin: ContainerPtr)
-        -> DragSourceList;
+    fn build_drag_source_list(&self, items: &[ItemPtr], origin: ContainerPtr) -> DragSourceList;
     /// Builds the drop preview for a target.
     #[allow(clippy::too_many_arguments)]
     fn build_drop_preview_list(
@@ -359,9 +357,9 @@ impl DesktopGrid {
         let mut occupied = false;
         if let Some(items) = self.items() {
             for item in items {
-                if collected
-                    .is_some_and(|host| host.collected_keys_contains(&to_upper_invariant(&item.layout_key)))
-                {
+                if collected.is_some_and(|host| {
+                    host.collected_keys_contains(&to_upper_invariant(&item.layout_key))
+                }) {
                     continue;
                 }
                 if item.grid_cell.page_id == page.id
@@ -518,12 +516,18 @@ impl DesktopGrid {
                     placed = false;
                     break;
                 };
-                if host.widget_type_by_id(&entry.widget_id) != Some(DesktopWidgetType::FolderMapping) {
+                if host.widget_type_by_id(&entry.widget_id)
+                    != Some(DesktopWidgetType::FolderMapping)
+                {
                     placed = false;
                     break;
                 }
                 if host
-                    .find_file_group_release_landing(widget_index, requested.clone(), &mut used_slots)
+                    .find_file_group_release_landing(
+                        widget_index,
+                        requested.clone(),
+                        &mut used_slots,
+                    )
                     .is_none()
                 {
                     placed = false;
@@ -557,9 +561,7 @@ impl DesktopGrid {
 
         let origin_data = origin.and_then(|origin| host.widget_data_for_container(origin));
         let target_point = match origin_data {
-            Some(data)
-                if (unsafe { &*data }).widget_type == DesktopWidgetType::CollectionGroup =>
-            {
+            Some(data) if (unsafe { &*data }).widget_type == DesktopWidgetType::CollectionGroup => {
                 drag_point
             }
             _ => host.drag_target_point(drag_point),
@@ -795,9 +797,11 @@ impl DesktopGrid {
                 any_failed = true;
                 continue;
             };
-            let Some((landing, span)) =
-                host.find_file_group_release_landing(widget_index, requested.clone(), &mut used_slots)
-            else {
+            let Some((landing, span)) = host.find_file_group_release_landing(
+                widget_index,
+                requested.clone(),
+                &mut used_slots,
+            ) else {
                 any_failed = true;
                 continue;
             };
@@ -816,8 +820,11 @@ impl DesktopGrid {
                 let mut span = GridSpan::default();
                 if let Some(widget_index) = host.widget_index_by_id(&first.widget_id) {
                     let mut probe: HashSet<String> = HashSet::new();
-                    let _ =
-                host.find_file_group_release_landing(widget_index, requested.clone(), &mut probe);
+                    let _ = host.find_file_group_release_landing(
+                        widget_index,
+                        requested.clone(),
+                        &mut probe,
+                    );
                 }
                 let mut cell = requested.clone();
                 if let Some(page) = find_grid_page(pages, &cell.page_id) {
@@ -842,7 +849,11 @@ impl DesktopGrid {
         true
     }
 
-    fn draw_occupied_preview(&self, context: &ID2D1DeviceContext, entries: &[crate::core::drop_model::DragSourceEntry]) {
+    fn draw_occupied_preview(
+        &self,
+        context: &ID2D1DeviceContext,
+        entries: &[crate::core::drop_model::DragSourceEntry],
+    ) {
         let Some(host) = self.host() else {
             return;
         };
@@ -901,7 +912,9 @@ impl DesktopGrid {
             && host
                 .drag_session_source()
                 .is_some_and(|source| host.is_file_group_container(source))
-            && host.drag_session_source_list().uses_file_group_source_insertion()
+            && host
+                .drag_session_source_list()
+                .uses_file_group_source_insertion()
             && self.draw_file_group_label_preview(context, drag_point)
         {
             return;
@@ -999,12 +1012,7 @@ impl Container for DesktopGrid {
         )
     }
 
-    fn draw_drop_preview(
-        &self,
-        context: &ID2D1DeviceContext,
-        slot: *mut Slot,
-        region: HitRegion,
-    ) {
+    fn draw_drop_preview(&self, context: &ID2D1DeviceContext, slot: *mut Slot, region: HitRegion) {
         self.draw_desktop_drop_preview(context, slot, region);
     }
 

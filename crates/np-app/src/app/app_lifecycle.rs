@@ -8,20 +8,20 @@ use windows::Win32::Foundation::{HANDLE, HWND};
 use windows::Win32::Graphics::Gdi::{ClientToScreen, InvalidateRect, ScreenToClient};
 use windows::Win32::System::LibraryLoader::GetModuleFileNameW;
 use windows::Win32::System::Threading::{
-    AttachThreadInput, CreateProcessW, GetCurrentProcessId, GetCurrentThreadId, PROCESS_INFORMATION,
-    STARTUPINFOW,
+    AttachThreadInput, CreateProcessW, GetCurrentProcessId, GetCurrentThreadId,
+    PROCESS_INFORMATION, STARTUPINFOW,
+};
+use windows::Win32::UI::Input::Ime::{
+    ImmGetContext, ImmReleaseContext, ImmSetCandidateWindow, ImmSetCompositionWindow,
+    CANDIDATEFORM, CFS_CANDIDATEPOS, CFS_POINT, COMPOSITIONFORM,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, GetAncestor, GetForegroundWindow, GetParent, GetPropW,
     GetWindowLongPtrW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, MessageBoxW,
     RemovePropW, SetForegroundWindow, SetParent, SetPropW, SetWindowLongPtrW, SetWindowPos,
     ShowWindow, GA_ROOT, GWL_STYLE, HWND_TOP, MB_ICONERROR, MB_OK, SWP_FRAMECHANGED,
-    SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE,
-    WM_SETICON, WS_CHILD, WS_POPUP, WS_VISIBLE,
-};
-use windows::Win32::UI::Input::Ime::{
-    ImmGetContext, ImmReleaseContext, ImmSetCandidateWindow, ImmSetCompositionWindow,
-    CANDIDATEFORM, COMPOSITIONFORM, CFS_CANDIDATEPOS, CFS_POINT,
+    SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, WM_SETICON,
+    WS_CHILD, WS_POPUP, WS_VISIBLE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, ICON_BIG, ICON_SMALL};
 use windows_numerics::Matrix3x2;
@@ -197,7 +197,9 @@ impl DesktopApp {
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
         }
-        self.desktop_backdrop_compositor.borrow_mut().reattach(self.hwnd);
+        self.desktop_backdrop_compositor
+            .borrow_mut()
+            .reattach(self.hwnd);
         if !self.input_hwnd.0.is_null() && unsafe { IsWindow(Some(self.input_hwnd)).as_bool() } {
             unsafe { self.attach_input_window_to_desktop_host(host) };
         } else {
@@ -441,7 +443,8 @@ impl DesktopApp {
         } else {
             let mut previous = HWND(
                 crate::app::app_taskbar_integration::DOCK_PREVIOUS_FOREGROUND_WINDOW
-                    .load(std::sync::atomic::Ordering::Relaxed) as *mut core::ffi::c_void,
+                    .load(std::sync::atomic::Ordering::Relaxed)
+                    as *mut core::ffi::c_void,
             );
             if !previous.0.is_null() {
                 let root = unsafe { GetAncestor(previous, GA_ROOT) };
@@ -454,7 +457,8 @@ impl DesktopApp {
                 // SAFETY: thread/process id query.
                 unsafe { GetWindowThreadProcessId(previous, Some(&mut previous_process)) };
             }
-            self.floating_dock_logical_foreground_window = if self.shell_file_operation_in_flight > 0
+            self.floating_dock_logical_foreground_window = if self.shell_file_operation_in_flight
+                > 0
                 && !previous.0.is_null()
                 && previous_process != unsafe { GetCurrentProcessId() }
                 && is_dock_task_window(previous)
@@ -518,14 +522,15 @@ impl DesktopApp {
                 && foreground_thread != current_thread
                 && unsafe { AttachThreadInput(foreground_thread, current_thread, true) }.as_bool()
             {
-                activated =
-                    unsafe { SetForegroundWindow(self.floating_dock_input_hwnd) }.as_bool();
+                activated = unsafe { SetForegroundWindow(self.floating_dock_input_hwnd) }.as_bool();
                 let _ = unsafe { AttachThreadInput(foreground_thread, current_thread, false) };
             }
         }
         // SAFETY: moves keyboard focus to the input proxy.
         let _ = unsafe {
-            windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(self.floating_dock_input_hwnd))
+            windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(
+                self.floating_dock_input_hwnd,
+            ))
         };
         let focus = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetFocus() };
         if !activated || focus != self.floating_dock_input_hwnd {
@@ -602,14 +607,12 @@ impl DesktopApp {
     #[must_use]
     pub(crate) fn resolve_dock_semantic_foreground_window(&mut self) -> HWND {
         // SAFETY: plain foreground query.
-        let mut actual =
-            unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
-        if actual.0.is_null()
-            || !unsafe { IsWindow(Some(actual)) }.as_bool()
-        {
+        let mut actual = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+        if actual.0.is_null() || !unsafe { IsWindow(Some(actual)) }.as_bool() {
             actual = HWND(
                 crate::app::app_taskbar_integration::DOCK_FOREGROUND_WINDOW
-                    .load(std::sync::atomic::Ordering::Relaxed) as *mut core::ffi::c_void,
+                    .load(std::sync::atomic::Ordering::Relaxed)
+                    as *mut core::ffi::c_void,
             );
         }
         if !actual.0.is_null() {

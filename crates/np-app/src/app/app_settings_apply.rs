@@ -239,9 +239,8 @@ impl DesktopApp {
         {
             let mut rotation =
                 crate::wallpaper::wallpaper_rotator::WallpaperRotationSettings::default();
-            if crate::wallpaper::wallpaper_rotator::WallpaperRotator::load_settings(
-                &mut rotation,
-            ) && rotation.enabled
+            if crate::wallpaper::wallpaper_rotator::WallpaperRotator::load_settings(&mut rotation)
+                && rotation.enabled
             {
                 window.resume_rotation_if_enabled();
             }
@@ -281,7 +280,10 @@ impl DesktopApp {
         if self.dock_settings.system_taskbar_follow_personalization
             || self.dock_settings.system_taskbar_visible_window.theme_mode
                 == SystemTaskbarThemeMode::FollowGlobal
-            || self.dock_settings.system_taskbar_maximized_window.theme_mode
+            || self
+                .dock_settings
+                .system_taskbar_maximized_window
+                .theme_mode
                 == SystemTaskbarThemeMode::FollowGlobal
             || self.dock_settings.system_taskbar_shell_ui.theme_mode
                 == SystemTaskbarThemeMode::FollowGlobal
@@ -333,8 +335,7 @@ impl DesktopApp {
                 continue;
             }
             // SAFETY: dock containers live in the app-owned runtime tree.
-            let dock = unsafe { &**container }
-                as *const dyn crate::core::container::Container
+            let dock = unsafe { &**container } as *const dyn crate::core::container::Container
                 as *const crate::core::dock::DockContainer;
             // SAFETY: `dock` points at the same live container.
             let dock = unsafe { &*dock };
@@ -411,8 +412,7 @@ impl DesktopApp {
             .widgets
             .iter()
             .filter(|widget| {
-                widget.widget_type == DesktopWidgetType::LuaScript
-                    && !widget.package_id.is_empty()
+                widget.widget_type == DesktopWidgetType::LuaScript && !widget.package_id.is_empty()
             })
             .map(|widget| (widget.id.clone(), widget.package_id.clone()))
             .collect();
@@ -600,7 +600,9 @@ impl DesktopApp {
                 self.save_layout_slots();
                 self.hide_drag_hint_window();
             }
-            self.desktop_backdrop_compositor.borrow_mut().set_visible(false);
+            self.desktop_backdrop_compositor
+                .borrow_mut()
+                .set_visible(false);
             unsafe {
                 let _ = ShowWindow(self.hwnd, SW_HIDE);
             }
@@ -646,7 +648,9 @@ impl DesktopApp {
                 );
             }
         }
-        self.desktop_backdrop_compositor.borrow_mut().set_visible(true);
+        self.desktop_backdrop_compositor
+            .borrow_mut()
+            .set_visible(true);
         if !self.input_hwnd.0.is_null() && unsafe { IsWindow(Some(self.input_hwnd)).as_bool() } {
             unsafe {
                 let _ = ShowWindow(self.input_hwnd, SW_SHOWNA);
@@ -672,7 +676,10 @@ impl DesktopApp {
     }
 }
 
-fn point_inside_rect(rect: &windows::Win32::Foundation::RECT, point: windows::Win32::Foundation::POINT) -> bool {
+fn point_inside_rect(
+    rect: &windows::Win32::Foundation::RECT,
+    point: windows::Win32::Foundation::POINT,
+) -> bool {
     point.x >= rect.left && point.x < rect.right && point.y >= rect.top && point.y < rect.bottom
 }
 
@@ -703,7 +710,9 @@ impl DesktopApp {
         // Closing the Lua panel on hide is wired with the Lua panel suite.
 
         if !self.hwnd.0.is_null()
-            && unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(self.hwnd)).as_bool() }
+            && unsafe {
+                windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(self.hwnd)).as_bool()
+            }
         {
             // SAFETY: plain invalidation of the app-owned overlay window.
             unsafe {
@@ -815,9 +824,7 @@ impl DesktopApp {
                 && self.lua_widget_panel_animation.is_interactive()
             {
                 let panel = self.get_lua_widget_panel_rect();
-                if !crate::utils::is_rect_empty_rect(&panel)
-                    && point_inside_rect(&panel, point)
-                {
+                if !crate::utils::is_rect_empty_rect(&panel) && point_inside_rect(&panel, point) {
                     return true;
                 }
             }
@@ -848,7 +855,9 @@ impl DesktopApp {
         self.hidden_hint_start_tick =
             unsafe { windows::Win32::System::SystemInformation::GetTickCount() };
         if !self.hwnd.0.is_null()
-            && unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(self.hwnd)).as_bool() }
+            && unsafe {
+                windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(self.hwnd)).as_bool()
+            }
         {
             // SAFETY: the overlay window owns the hint timer.
             unsafe {
@@ -868,7 +877,9 @@ impl DesktopApp {
         self.show_hidden_hint = false;
         self.hidden_hint_start_tick = 0;
         if !self.hwnd.0.is_null()
-            && unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(self.hwnd)).as_bool() }
+            && unsafe {
+                windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(self.hwnd)).as_bool()
+            }
         {
             // SAFETY: the overlay window owns the hint timer.
             unsafe {
@@ -887,7 +898,9 @@ impl DesktopApp {
         self.widget_added_hint_start_tick =
             unsafe { windows::Win32::System::SystemInformation::GetTickCount() };
         if !self.hwnd.0.is_null()
-            && unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(self.hwnd)).as_bool() }
+            && unsafe {
+                windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(self.hwnd)).as_bool()
+            }
         {
             // SAFETY: the overlay window owns the hint timer.
             unsafe {
@@ -907,7 +920,9 @@ impl DesktopApp {
         self.show_widget_added_hint = false;
         self.widget_added_hint_start_tick = 0;
         if !self.hwnd.0.is_null()
-            && unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(self.hwnd)).as_bool() }
+            && unsafe {
+                windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(self.hwnd)).as_bool()
+            }
         {
             // SAFETY: the overlay window owns the hint timer.
             unsafe {

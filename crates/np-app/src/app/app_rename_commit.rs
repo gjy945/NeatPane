@@ -9,12 +9,12 @@ use windows::Win32::Graphics::Gdi::{DeleteObject, InvalidateRect, HGDIOBJ};
 use windows::Win32::Storage::FileSystem::{
     GetFileAttributesW, FILE_ATTRIBUTE_DIRECTORY, INVALID_FILE_ATTRIBUTES,
 };
+use windows::Win32::System::Diagnostics::Debug::MessageBeep;
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
     ILCombine, ILFree, IShellFolder, SHBindToParent, SHGetSpecialFolderPathW, SHParseDisplayName,
     SHGDN_FORPARSING, SHGDN_NORMAL,
 };
-use windows::Win32::System::Diagnostics::Debug::MessageBeep;
 use windows::Win32::UI::WindowsAndMessaging::{
     DestroyWindow, GetWindowTextLengthW, GetWindowTextW, MB_ICONWARNING,
 };
@@ -113,10 +113,8 @@ impl DesktopApp {
         let old_path_wide = wide_z(&old_path);
         let mut pidl: *mut ITEMIDLIST = std::ptr::null_mut();
         // SAFETY: the path is NUL-terminated and the PIDL is freed below.
-        if unsafe {
-            SHParseDisplayName(PCWSTR(old_path_wide.as_ptr()), None, &mut pidl, 0, None)
-        }
-        .is_err()
+        if unsafe { SHParseDisplayName(PCWSTR(old_path_wide.as_ptr()), None, &mut pidl, 0, None) }
+            .is_err()
             || pidl.is_null()
         {
             // SAFETY: plain notification beep.
@@ -328,11 +326,18 @@ impl DesktopApp {
                 if !new_child.is_null() {
                     let desktop_pidl = self.desktop_pidl.get();
                     // SAFETY: shell combines owned absolute PIDL with child.
-                    let new_absolute =
-                        unsafe { ILCombine(Some(desktop_pidl.cast_const()), Some(new_child.cast_const())) };
+                    let new_absolute = unsafe {
+                        ILCombine(
+                            Some(desktop_pidl.cast_const()),
+                            Some(new_child.cast_const()),
+                        )
+                    };
                     // SAFETY: child PIDL belongs to the desktop folder.
-                    let new_parsing_name =
-                        str_ret_to_string(&desktop_folder, new_child.cast_const(), SHGDN_FORPARSING);
+                    let new_parsing_name = str_ret_to_string(
+                        &desktop_folder,
+                        new_child.cast_const(),
+                        SHGDN_FORPARSING,
+                    );
                     if !new_absolute.is_null() {
                         let old_normalized_key = to_upper_invariant(&old_layout_key);
                         let new_layout_key = to_upper_invariant(&Self::get_stable_layout_key(

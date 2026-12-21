@@ -148,10 +148,7 @@ pub struct TelemetryHub {
 }
 
 impl TelemetryHub {
-    pub fn start(
-        config: TelemetryConfig,
-        on_dirty: Arc<dyn Fn() + Send + Sync>,
-    ) -> Self {
+    pub fn start(config: TelemetryConfig, on_dirty: Arc<dyn Fn() + Send + Sync>) -> Self {
         let cpu_cell = Arc::new(ProviderCell::new(Arc::clone(&on_dirty)));
         let memory_cell = Arc::new(ProviderCell::new(Arc::clone(&on_dirty)));
         let gpu_cell = Arc::new(ProviderCell::new(Arc::clone(&on_dirty)));
@@ -339,9 +336,10 @@ impl TelemetryHub {
                 .clock_control
                 .as_ref()
                 .and_then(|_| read_fresh(&self.clock_cell, self.clock_interval_ms.max(75_000))),
-            active_window: self.active_window_control.as_ref().and_then(|_| {
-                read_fresh(&self.active_window_cell, self.active_window_interval_ms)
-            }),
+            active_window: self
+                .active_window_control
+                .as_ref()
+                .and_then(|_| read_fresh(&self.active_window_cell, self.active_window_interval_ms)),
         }
     }
 

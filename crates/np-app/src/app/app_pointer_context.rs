@@ -71,10 +71,7 @@ impl DesktopApp {
     }
 
     /// Resolves a container's owning widget index and data pointer.
-    fn widget_for_container(
-        &self,
-        container: ContainerPtr,
-    ) -> Option<(usize, *mut DesktopWidget)> {
+    fn widget_for_container(&self, container: ContainerPtr) -> Option<(usize, *mut DesktopWidget)> {
         let data = self
             .container_widget_data
             .get(&((container as *mut ()) as usize))
@@ -143,25 +140,20 @@ impl DesktopApp {
         if !self.hwnd.0.is_null() {
             // SAFETY: plain invalidation of the overlay window.
             unsafe {
-                let _ =
-                    windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, true);
+                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, true);
             }
         }
         true
     }
 
     /// Dock container whose interactive area contains `pt`.
-    pub(crate) fn get_dock_container_at_point(
-        &self,
-        pt: POINT,
-    ) -> Option<*mut DockContainer> {
+    pub(crate) fn get_dock_container_at_point(&self, pt: POINT) -> Option<*mut DockContainer> {
         for container in &self.dock_container_ptrs {
             if container.is_null() {
                 continue;
             }
             // SAFETY: dock containers live in the app-owned runtime tree.
-            let dock = unsafe { &**container }
-                as *const dyn crate::core::container::Container
+            let dock = unsafe { &**container } as *const dyn crate::core::container::Container
                 as *const DockContainer;
             let dock = unsafe { &*dock };
             let floating = self.floating_dock_visible
@@ -179,7 +171,6 @@ impl DesktopApp {
         }
         None
     }
-
 }
 
 fn point_from_lparam(lparam: isize) -> POINT {
@@ -213,8 +204,8 @@ impl DesktopApp {
                     unsafe {
                         (*entry_item).set_selected(true);
                     }
-                    let entry_bounds = dock
-                        .get_element_visual_rect(unsafe { (*entry_item).bounds() }, point);
+                    let entry_bounds =
+                        dock.get_element_visual_rect(unsafe { (*entry_item).bounds() }, point);
                     let entry_type = unsafe { (*entry_item).entry_type() };
                     if entry_type == DockEntryType::DesktopItem {
                         let reference = unsafe { (*entry_item).reference() };
@@ -247,7 +238,11 @@ impl DesktopApp {
                                     item_index as i32,
                                     false,
                                     Some(entry_bounds),
-                                    if keep_on_desktop { Some(entry_index) } else { None },
+                                    if keep_on_desktop {
+                                        Some(entry_index)
+                                    } else {
+                                        None
+                                    },
                                     true,
                                 );
                             }
@@ -301,7 +296,12 @@ impl DesktopApp {
                         }
                     }
                     if self.is_protected_desktop_icon(&self.items[item_index]) {
-                        self.show_shell_context_menu(screen_point, item_index as i32, Some(visual), None);
+                        self.show_shell_context_menu(
+                            screen_point,
+                            item_index as i32,
+                            Some(visual),
+                            None,
+                        );
                     } else {
                         self.show_item_context_menu(
                             screen_point,
@@ -341,7 +341,11 @@ impl DesktopApp {
                 if !self.hwnd.0.is_null() {
                     // SAFETY: plain invalidation of the overlay window.
                     unsafe {
-                        let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);
+                        let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
+                            Some(self.hwnd),
+                            None,
+                            false,
+                        );
                     }
                 }
                 self.show_dock_context_menu(screen_point);
@@ -397,11 +401,8 @@ impl DesktopApp {
             if !self.hwnd.0.is_null() {
                 // SAFETY: plain invalidation of the overlay window.
                 unsafe {
-                    let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
-                        Some(self.hwnd),
-                        None,
-                        false,
-                    );
+                    let _ =
+                        windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);
                 }
             }
         }
@@ -488,10 +489,7 @@ impl DesktopApp {
                 break;
             };
             let child_ids = group.visible_source_ids();
-            let tab_index = child_ids
-                .iter()
-                .position(|id| *id == child_id)
-                .unwrap_or(0);
+            let tab_index = child_ids.iter().position(|id| *id == child_id).unwrap_or(0);
 
             self.clear_selection();
             self.widgets[group_index].active_category_id = child_id.clone();
@@ -509,11 +507,8 @@ impl DesktopApp {
             if !self.hwnd.0.is_null() {
                 // SAFETY: plain invalidation of the overlay window.
                 unsafe {
-                    let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
-                        Some(self.hwnd),
-                        None,
-                        false,
-                    );
+                    let _ =
+                        windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);
                 }
             }
             self.show_file_group_source_tab_context_menu(screen_point, group_index, &child_id);
@@ -568,18 +563,11 @@ impl DesktopApp {
             if !self.hwnd.0.is_null() {
                 // SAFETY: plain invalidation of the overlay window.
                 unsafe {
-                    let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
-                        Some(self.hwnd),
-                        None,
-                        false,
-                    );
+                    let _ =
+                        windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);
                 }
             }
-            self.show_collection_group_tab_context_menu(
-                screen_point,
-                group_index,
-                &collection_id,
-            );
+            self.show_collection_group_tab_context_menu(screen_point, group_index, &collection_id);
             return;
         }
 
@@ -656,39 +644,37 @@ impl DesktopApp {
                     // FileGroup slots clone hosted entries; resolve the real
                     // source widget before matching the member index.
                     // SAFETY: the widget data pointer is owned by the app.
-                    let source_data = if unsafe { (*widget_data).widget_type }
-                        == DesktopWidgetType::FileGroup
-                    {
-                        let WidgetInstance::FileGroup(group) =
-                            &*self.widget_instances[instance_index]
-                        else {
-                            break;
+                    let source_data =
+                        if unsafe { (*widget_data).widget_type } == DesktopWidgetType::FileGroup {
+                            let WidgetInstance::FileGroup(group) =
+                                &*self.widget_instances[instance_index]
+                            else {
+                                break;
+                            };
+                            let Some(source) = group.source_container_for_item(slot_item) else {
+                                break;
+                            };
+                            // SAFETY: the hosted source lives in the group cache.
+                            let Some(data) = (unsafe { (*source).data_ptr() }) else {
+                                break;
+                            };
+                            data
+                        } else {
+                            widget_data
                         };
-                        let Some(source) = group.source_container_for_item(slot_item) else {
-                            break;
-                        };
-                        // SAFETY: the hosted source lives in the group cache.
-                        let Some(data) = (unsafe { (*source).data_ptr() }) else {
-                            break;
-                        };
-                        data
-                    } else {
-                        widget_data
-                    };
                     let Some(source_widget_index) = self.widget_index_for_data_ptr(source_data)
                     else {
                         break;
                     };
-                    let Some(member_index) =
-                        self.widgets[source_widget_index]
-                            .folder_entries
-                            .iter()
-                            .position(|candidate| {
-                                std::ptr::eq(
-                                    candidate as *const FolderEntry,
-                                    entry as *const FolderEntry,
-                                )
-                            })
+                    let Some(member_index) = self.widgets[source_widget_index]
+                        .folder_entries
+                        .iter()
+                        .position(|candidate| {
+                            std::ptr::eq(
+                                candidate as *const FolderEntry,
+                                entry as *const FolderEntry,
+                            )
+                        })
                     else {
                         break;
                     };
@@ -702,8 +688,8 @@ impl DesktopApp {
                     self.widgets[parent_widget_index].selected = true;
                     // SAFETY: the entry lives in the source widget vector.
                     if !unsafe { (*entry).selected } {
-                        self.widgets[source_widget_index].folder_entries[member_index]
-                            .selected = true;
+                        self.widgets[source_widget_index].folder_entries[member_index].selected =
+                            true;
                     }
                     if !self.hwnd.0.is_null() {
                         // SAFETY: plain invalidation of the overlay window.
@@ -746,12 +732,7 @@ impl DesktopApp {
                     }
                 }
                 if self.is_protected_desktop_icon(&self.items[item_index]) {
-                    self.show_shell_context_menu(
-                        screen_point,
-                        item_index as i32,
-                        None,
-                        None,
-                    );
+                    self.show_shell_context_menu(screen_point, item_index as i32, None, None);
                 } else {
                     self.show_item_context_menu(
                         screen_point,
@@ -773,8 +754,8 @@ impl DesktopApp {
             if self.desktop_icons_hidden && !self.widgets[widget_index].keep_when_desktop_hidden {
                 continue;
             }
-            let widget_data = &self.widgets[widget_index] as *const DesktopWidget
-                as *mut DesktopWidget;
+            let widget_data =
+                &self.widgets[widget_index] as *const DesktopWidget as *mut DesktopWidget;
             for &container in &widget_containers_ascending {
                 let Some(data) = self
                     .container_widget_data
@@ -839,11 +820,8 @@ impl DesktopApp {
             if !self.hwnd.0.is_null() {
                 // SAFETY: plain invalidation of the overlay window.
                 unsafe {
-                    let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
-                        Some(self.hwnd),
-                        None,
-                        false,
-                    );
+                    let _ =
+                        windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);
                 }
             }
             self.show_widget_context_menu(screen_point, widget_index, None);
@@ -855,11 +833,8 @@ impl DesktopApp {
             if !self.hwnd.0.is_null() {
                 // SAFETY: plain invalidation of the overlay window.
                 unsafe {
-                    let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
-                        Some(self.hwnd),
-                        None,
-                        false,
-                    );
+                    let _ =
+                        windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);
                 }
             }
             self.show_background_context_menu(screen_point);
@@ -875,11 +850,7 @@ impl DesktopApp {
         if !self.hwnd.0.is_null() {
             // SAFETY: plain invalidation of the overlay window.
             unsafe {
-                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
-                    Some(self.hwnd),
-                    None,
-                    false,
-                );
+                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);
             }
         }
 
@@ -893,14 +864,7 @@ impl DesktopApp {
             if menu_kind == ContextMenuKind::ShellDesktopItem {
                 self.show_shell_context_menu(screen_point, item_index, None, None);
             } else if menu_kind == ContextMenuKind::DesktopItem {
-                self.show_item_context_menu(
-                    screen_point,
-                    item_index,
-                    false,
-                    None,
-                    None,
-                    false,
-                );
+                self.show_item_context_menu(screen_point, item_index, false, None, None, false);
             }
         } else {
             self.show_background_context_menu(screen_point);

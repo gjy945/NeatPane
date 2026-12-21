@@ -6,9 +6,8 @@ use windows::Win32::Foundation::{POINT, RECT};
 use crate::app::desktop_app::DesktopApp;
 use crate::collection_popup_layout::{preferred_column_count, required_row_count};
 use crate::constants::{
-    CELL_WIDTH, COLLECTION_POPUP_BOTTOM_PADDING, COLLECTION_POPUP_GAP_X,
-    COLLECTION_POPUP_GAP_Y, COLLECTION_POPUP_HEADER_HEIGHT, COLLECTION_POPUP_PADDING_X,
-    MIN_CELL_HEIGHT,
+    CELL_WIDTH, COLLECTION_POPUP_BOTTOM_PADDING, COLLECTION_POPUP_GAP_X, COLLECTION_POPUP_GAP_Y,
+    COLLECTION_POPUP_HEADER_HEIGHT, COLLECTION_POPUP_PADDING_X, MIN_CELL_HEIGHT,
 };
 use crate::types::{DesktopWidget, DesktopWidgetType};
 use crate::utils::make_rect;
@@ -36,13 +35,16 @@ impl DesktopApp {
     ) -> Option<crate::core::container::ContainerPtr> {
         let widget = self.widgets.get(widget_index)?;
         let data_ptr = widget as *const DesktopWidget as *mut DesktopWidget;
-        self.widget_container_ptrs.iter().copied().find(|&container| {
-            !container.is_null()
-                && self
-                    .container_widget_data
-                    .get(&((container as *mut ()) as usize))
-                    .is_some_and(|&data| std::ptr::addr_eq(data, data_ptr))
-        })
+        self.widget_container_ptrs
+            .iter()
+            .copied()
+            .find(|&container| {
+                !container.is_null()
+                    && self
+                        .container_widget_data
+                        .get(&((container as *mut ()) as usize))
+                        .is_some_and(|&data| std::ptr::addr_eq(data, data_ptr))
+            })
     }
 
     /// Legacy `GetOpenPopupWidget`.
@@ -80,7 +82,10 @@ impl DesktopApp {
         } else {
             self.popup_page_id.clone()
         };
-        let mut page = self.grid_pages.iter().find(|page| page.id == target_page_id);
+        let mut page = self
+            .grid_pages
+            .iter()
+            .find(|page| page.id == target_page_id);
         if page.is_none() && self.popup_has_anchor {
             page = self
                 .grid_pages
@@ -203,7 +208,11 @@ impl DesktopApp {
     #[must_use]
     pub(crate) fn get_collection_popup_cell_width(&self) -> i32 {
         let mut cell_w = CELL_WIDTH;
-        if let Some(page) = self.grid_pages.iter().find(|page| page.id == self.popup_page_id) {
+        if let Some(page) = self
+            .grid_pages
+            .iter()
+            .find(|page| page.id == self.popup_page_id)
+        {
             cell_w = page.cell_width;
         }
         cell_w.clamp(64, CELL_WIDTH)
@@ -213,7 +222,11 @@ impl DesktopApp {
     #[must_use]
     pub(crate) fn get_collection_popup_cell_height(&self) -> i32 {
         let mut cell_h = MIN_CELL_HEIGHT;
-        if let Some(page) = self.grid_pages.iter().find(|page| page.id == self.popup_page_id) {
+        if let Some(page) = self
+            .grid_pages
+            .iter()
+            .find(|page| page.id == self.popup_page_id)
+        {
             cell_h = page.cell_height;
         }
         cell_h.clamp(84, MIN_CELL_HEIGHT)
@@ -221,7 +234,11 @@ impl DesktopApp {
 
     /// Legacy `GetCollectionPopupRowCount`.
     #[must_use]
-    pub(crate) fn get_collection_popup_row_count(&self, widget: &DesktopWidget, popup: RECT) -> i32 {
+    pub(crate) fn get_collection_popup_row_count(
+        &self,
+        widget: &DesktopWidget,
+        popup: RECT,
+    ) -> i32 {
         let columns = self.get_collection_popup_column_count(popup);
         let item_count = i32::try_from(Self::get_popup_item_count(widget).max(1)).unwrap_or(1);
         (item_count + columns - 1) / columns
@@ -238,8 +255,7 @@ impl DesktopApp {
         let cell_h = self.get_collection_popup_cell_height();
         let rows = self.get_collection_popup_row_count(widget, popup);
         let visible_height = (content.bottom - content.top).max(1);
-        let content_height =
-            rows * cell_h.max(1) + (rows - 1).max(0) * COLLECTION_POPUP_GAP_Y;
+        let content_height = rows * cell_h.max(1) + (rows - 1).max(0) * COLLECTION_POPUP_GAP_Y;
         (content_height - visible_height).max(0)
     }
 

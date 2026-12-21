@@ -12,23 +12,22 @@ use std::time::{Duration, Instant};
 
 use windows::core::{PCWSTR, PWSTR};
 use windows::Win32::Networking::WinHttp::{
-    WinHttpCloseHandle, WinHttpConnect, WinHttpCrackUrl, WinHttpOpen,
-    WinHttpOpenRequest, WinHttpQueryDataAvailable, WinHttpQueryHeaders, WinHttpQueryOption,
-    WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetOption,
-    WinHttpSetTimeouts, URL_COMPONENTS,
-    WINHTTP_ACCESS_TYPE_NO_PROXY, WINHTTP_CONNECTION_INFO, WINHTTP_DISABLE_AUTHENTICATION,
-    WINHTTP_DISABLE_COOKIES, WINHTTP_FLAG_SECURE, WINHTTP_INTERNET_SCHEME_HTTP,
-    WINHTTP_INTERNET_SCHEME_HTTPS, WINHTTP_OPEN_REQUEST_FLAGS, WINHTTP_OPTION_CONNECTION_INFO,
-    WINHTTP_OPTION_DISABLE_FEATURE, WINHTTP_OPTION_REDIRECT_POLICY,
+    WinHttpCloseHandle, WinHttpConnect, WinHttpCrackUrl, WinHttpOpen, WinHttpOpenRequest,
+    WinHttpQueryDataAvailable, WinHttpQueryHeaders, WinHttpQueryOption, WinHttpReadData,
+    WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetOption, WinHttpSetTimeouts,
+    URL_COMPONENTS, WINHTTP_ACCESS_TYPE_NO_PROXY, WINHTTP_CONNECTION_INFO,
+    WINHTTP_DISABLE_AUTHENTICATION, WINHTTP_DISABLE_COOKIES, WINHTTP_FLAG_SECURE,
+    WINHTTP_INTERNET_SCHEME_HTTP, WINHTTP_INTERNET_SCHEME_HTTPS, WINHTTP_OPEN_REQUEST_FLAGS,
+    WINHTTP_OPTION_CONNECTION_INFO, WINHTTP_OPTION_DISABLE_FEATURE, WINHTTP_OPTION_REDIRECT_POLICY,
     WINHTTP_OPTION_REDIRECT_POLICY_NEVER, WINHTTP_OPTION_RESOLUTION_HOSTNAME,
     WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_LOCATION, WINHTTP_QUERY_STATUS_CODE,
 };
-use windows::Win32::UI::Shell::{UrlCombineW, URL_ESCAPE_UNSAFE};
 use windows::Win32::Networking::WinSock::{
     FreeAddrInfoW, GetAddrInfoW, InetNtopW, InetPtonW, WSAStartup, ADDRINFOW, AF_INET, AF_INET6,
     AF_UNSPEC, IN6_ADDR, IN_ADDR, IN_ADDR_0, IPPROTO_TCP, SOCKADDR, SOCKADDR_IN, SOCKADDR_IN6,
     SOCK_STREAM, WSADATA,
 };
+use windows::Win32::UI::Shell::{UrlCombineW, URL_ESCAPE_UNSAFE};
 
 const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
 
@@ -39,10 +38,7 @@ fn wide_nul(value: &str) -> Vec<u16> {
 fn wide_cstr_body(value: &str) -> Vec<u16> {
     // Mirrors C string semantics for WinHTTP calls taking NUL-terminated
     // pointers: content stops at the first embedded NUL.
-    value
-        .encode_utf16()
-        .take_while(|&unit| unit != 0)
-        .collect()
+    value.encode_utf16().take_while(|&unit| unit != 0).collect()
 }
 
 fn winhttp_url_slice(value: &str) -> Vec<u16> {
@@ -56,7 +52,10 @@ fn winhttp_url_slice(value: &str) -> Vec<u16> {
 }
 
 fn from_wide_until_nul(buffer: &[u16]) -> String {
-    let length = buffer.iter().position(|&unit| unit == 0).unwrap_or(buffer.len());
+    let length = buffer
+        .iter()
+        .position(|&unit| unit == 0)
+        .unwrap_or(buffer.len());
     String::from_utf16_lossy(&buffer[..length])
 }
 
@@ -140,10 +139,7 @@ fn is_blocked_ipv6(address: &IN6_ADDR) -> bool {
     if bytes[0] == 0xff {
         return true;
     }
-    if bytes[..10].iter().all(|&byte| byte == 0)
-        && bytes[10] == 0xff
-        && bytes[11] == 0xff
-    {
+    if bytes[..10].iter().all(|&byte| byte == 0) && bytes[10] == 0xff && bytes[11] == 0xff {
         let mapped = IN_ADDR {
             S_un: IN_ADDR_0 {
                 S_un_b: windows::Win32::Networking::WinSock::IN_ADDR_0_0 {
@@ -529,11 +525,7 @@ fn close_handle(handle: *mut c_void) {
     }
 }
 
-fn execute_request(
-    id: i32,
-    options: &HttpRequestOptions,
-    cancel: &AtomicBool,
-) -> HttpResponse {
+fn execute_request(id: i32, options: &HttpRequestOptions, cancel: &AtomicBool) -> HttpResponse {
     let mut response = HttpResponse {
         id,
         widget_id: options.widget_id.clone(),
@@ -617,9 +609,8 @@ fn execute_request(
         }
         let host_wide = wide_nul(&current_host);
         // SAFETY: host string is NUL-terminated; returned handle owned below.
-        let connection = unsafe {
-            WinHttpConnect(session, PCWSTR(host_wide.as_ptr()), components.nPort, 0)
-        };
+        let connection =
+            unsafe { WinHttpConnect(session, PCWSTR(host_wide.as_ptr()), components.nPort, 0) };
         if connection.is_null() {
             response.error = "WinHttpConnect failed".to_string();
             break;
@@ -725,8 +716,7 @@ fn execute_request(
                 cbSize: std::mem::size_of::<WINHTTP_CONNECTION_INFO>() as u32,
                 ..Default::default()
             };
-            let mut connection_info_size =
-                std::mem::size_of::<WINHTTP_CONNECTION_INFO>() as u32;
+            let mut connection_info_size = std::mem::size_of::<WINHTTP_CONNECTION_INFO>() as u32;
             // SAFETY: query fills connection_info with the remote address.
             let info_ok = unsafe {
                 WinHttpQueryOption(
@@ -783,8 +773,7 @@ fn execute_request(
                     std::ptr::null_mut(),
                 )
             };
-            let mut location: Vec<u16> =
-                vec![0; (location_size as usize / 2).max(1)];
+            let mut location: Vec<u16> = vec![0; (location_size as usize / 2).max(1)];
             // SAFETY: buffer sized from the previous query; `location_size`
             // is updated with the number of bytes written.
             let location_ok = location_size != 0
@@ -847,8 +836,7 @@ fn execute_request(
             {
                 break;
             }
-            let remaining =
-                (MAX_RESPONSE_BYTES + 1 - body_bytes.len()) as u32;
+            let remaining = (MAX_RESPONSE_BYTES + 1 - body_bytes.len()) as u32;
             let available = available.min(remaining);
             let mut chunk = vec![0u8; available as usize];
             let mut read: u32 = 0;
@@ -961,10 +949,7 @@ impl AsyncHttpService {
         let handle = thread::spawn(move || {
             let worker_options = options_for_worker;
             let response = execute_request(id, &worker_options, &cancel_for_worker);
-            if cacheable
-                && response.error.is_empty()
-                && (200..300).contains(&response.status)
-            {
+            if cacheable && response.error.is_empty() && (200..300).contains(&response.status) {
                 let mut state = inner_for_worker
                     .state
                     .lock()
@@ -1067,7 +1052,9 @@ mod tests {
         assert!(!http_security::is_allowed_remote_ip_literal("172.16.0.1"));
         assert!(http_security::is_allowed_remote_ip_literal("172.32.0.1"));
         assert!(!http_security::is_allowed_remote_ip_literal("::1"));
-        assert!(http_security::is_allowed_remote_ip_literal("2606:4700:4700::1111"));
+        assert!(http_security::is_allowed_remote_ip_literal(
+            "2606:4700:4700::1111"
+        ));
         assert!(!http_security::is_allowed_remote_ip_literal("not-an-ip"));
         assert_eq!(normalize_hostname("[Example.COM.]"), "example.com");
     }

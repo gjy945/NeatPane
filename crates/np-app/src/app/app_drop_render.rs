@@ -158,9 +158,7 @@ impl DesktopApp {
         context: &ID2D1DeviceContext,
         preview: &DropPreviewList,
     ) {
-        let Ok(target) =
-            windows::core::Interface::cast::<ID2D1RenderTarget>(context)
-        else {
+        let Ok(target) = windows::core::Interface::cast::<ID2D1RenderTarget>(context) else {
             return;
         };
         for landing in &preview.landings {
@@ -254,12 +252,17 @@ impl DesktopApp {
             .map(|index| &self.widgets[index] as *const crate::types::DesktopWidget as *mut _)
             .or_else(|| {
                 self.find_collection_group_index_for_child(widget_id)
-                    .map(|index| &self.widgets[index] as *const crate::types::DesktopWidget as *mut _)
+                    .map(|index| {
+                        &self.widgets[index] as *const crate::types::DesktopWidget as *mut _
+                    })
             })?;
-        self.widget_container_ptrs.iter().copied().find(|&container| {
-            self.widget_data_for_container(container)
-                .is_some_and(|container_data| std::ptr::eq(container_data, data))
-        })
+        self.widget_container_ptrs
+            .iter()
+            .copied()
+            .find(|&container| {
+                self.widget_data_for_container(container)
+                    .is_some_and(|container_data| std::ptr::eq(container_data, data))
+            })
     }
 
     pub(crate) fn widget_allows_desktop_key(
@@ -315,7 +318,12 @@ impl DesktopApp {
         }
         for item in &self.items {
             let key = to_upper_invariant(&item.layout_key);
-            if !key.is_empty() && !self.pending_landing_cache.existing_desktop_keys.contains(&key) {
+            if !key.is_empty()
+                && !self
+                    .pending_landing_cache
+                    .existing_desktop_keys
+                    .contains(&key)
+            {
                 continue;
             }
             if !item.name.is_empty() && !self.is_item_in_any_widget(item) {
@@ -333,7 +341,12 @@ impl DesktopApp {
 
         for item_index in 0..self.items.len() {
             let key = to_upper_invariant(&self.items[item_index].layout_key);
-            if key.is_empty() || self.pending_landing_cache.existing_desktop_keys.contains(&key) {
+            if key.is_empty()
+                || self
+                    .pending_landing_cache
+                    .existing_desktop_keys
+                    .contains(&key)
+            {
                 continue;
             }
             let item_name = self.items[item_index].name.clone();
@@ -367,8 +380,10 @@ impl DesktopApp {
                 }
 
                 if landing.kind == DropLandingKind::WidgetIndex && !landing.widget_id.is_empty() {
-                    let widget_container = self.find_widget_container_for_landing(&landing.widget_id);
-                    let Some(widget_index) = self.find_widget_index_by_id(&landing.widget_id) else {
+                    let widget_container =
+                        self.find_widget_container_for_landing(&landing.widget_id);
+                    let Some(widget_index) = self.find_widget_index_by_id(&landing.widget_id)
+                    else {
                         break;
                     };
                     if widget_index >= self.widgets.len() {
@@ -385,9 +400,12 @@ impl DesktopApp {
                             .iter()
                             .any(|existing| to_upper_invariant(existing) == key);
                         if !exists {
-                            let insert_at =
-                                landing.insert_index.min(self.widgets[widget_index].item_keys.len());
-                            self.widgets[widget_index].item_keys.insert(insert_at, key.clone());
+                            let insert_at = landing
+                                .insert_index
+                                .min(self.widgets[widget_index].item_keys.len());
+                            self.widgets[widget_index]
+                                .item_keys
+                                .insert(insert_at, key.clone());
                         }
                         if let Some(container) = widget_container {
                             // SAFETY: the container lives in the runtime tree.
@@ -419,8 +437,7 @@ impl DesktopApp {
                             (ref_page.columns.max(1), ref_page.rows.max(1));
                         self.saved_page_columns
                             .insert(cell.page_id.clone(), ref_columns);
-                        self.saved_page_rows
-                            .insert(cell.page_id.clone(), ref_rows);
+                        self.saved_page_rows.insert(cell.page_id.clone(), ref_rows);
                     }
 
                     let found = if Self::is_grid_area_valid(&cell, span)
@@ -448,11 +465,7 @@ impl DesktopApp {
                         crate::app::grid_geometry::slot_from_cell(&self.grid_pages, &cell);
                     self.items[item_index].grid_cell = cell.clone();
                     self.items[item_index].selected = true;
-                    crate::app::app_desktop_reload::mark_grid_area(
-                        &mut used_slots,
-                        &cell,
-                        span,
-                    );
+                    crate::app::app_desktop_reload::mark_grid_area(&mut used_slots, &cell, span);
                 }
 
                 entry_used[entry_index] = true;

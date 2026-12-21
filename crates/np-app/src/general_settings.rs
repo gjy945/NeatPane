@@ -210,7 +210,9 @@ mod tests {
     #[test]
     fn path_uses_the_general_file_name() {
         assert_eq!(
-            get_general_settings_path().file_name().and_then(|name| name.to_str()),
+            get_general_settings_path()
+                .file_name()
+                .and_then(|name| name.to_str()),
             Some("NeatPane.general.json")
         );
     }

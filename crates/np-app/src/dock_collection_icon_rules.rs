@@ -61,7 +61,11 @@ pub const fn calculate_layout(icon_rect: RECT) -> Layout {
     };
 
     let preferred_gap = clamp_i32((content_side * 4 + 50) / 100, 2, 4);
-    let max_gap = if content_side - 2 < 0 { 0 } else { content_side - 2 };
+    let max_gap = if content_side - 2 < 0 {
+        0
+    } else {
+        content_side - 2
+    };
     result.gap = if preferred_gap < max_gap {
         preferred_gap
     } else {

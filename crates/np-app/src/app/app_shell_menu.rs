@@ -4,15 +4,14 @@ use windows::core::{Interface, PCWSTR};
 use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
 use windows::Win32::UI::Shell::{
-    IContextMenu, IContextMenu2, IContextMenu3, IShellExtInit, IShellFolder,
-    SHBindToParent, SHParseDisplayName, CLSID_NewMenu, CMF_CANRENAME, CMF_EXPLORE, CMF_NORMAL,
+    CLSID_NewMenu, IContextMenu, IContextMenu2, IContextMenu3, ILFree, IShellExtInit, IShellFolder,
+    SHBindToParent, SHParseDisplayName, CMF_CANRENAME, CMF_EXPLORE, CMF_NORMAL,
     CMF_SYNCCASCADEMENU, CMINVOKECOMMANDINFOEX, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FO_DELETE,
-    ILFree,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreatePopupMenu, DestroyMenu, GetMenuItemCount, GetSubMenu, RemoveMenu, SetForegroundWindow,
-    TrackPopupMenuEx, MF_BYPOSITION,
-    SW_SHOWNORMAL, TPM_LEFTALIGN, TPM_LEFTBUTTON, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+    TrackPopupMenuEx, MF_BYPOSITION, SW_SHOWNORMAL, TPM_LEFTALIGN, TPM_LEFTBUTTON, TPM_RETURNCMD,
+    TPM_RIGHTBUTTON,
 };
 
 use crate::app::desktop_app::DesktopApp;
@@ -201,7 +200,8 @@ impl DesktopApp {
         }
 
         self.begin_shell_popup_menu_layer();
-        let command = unsafe { self.track_shell_context_menu(menu, &context_menu, screen_point, menu_owner) };
+        let command =
+            unsafe { self.track_shell_context_menu(menu, &context_menu, screen_point, menu_owner) };
         self.end_shell_popup_menu_layer();
 
         if let Some(command_offset) = command {
@@ -217,7 +217,11 @@ impl DesktopApp {
                 ptInvoke: screen_point,
                 ..Default::default()
             };
-            set_shell_invocation_directory(&mut invoke, &invocation_directory, &mut directory_storage);
+            set_shell_invocation_directory(
+                &mut invoke,
+                &invocation_directory,
+                &mut directory_storage,
+            );
             crate::crashlog::safe_invoke_command(&context_menu, &invoke);
             self.reload_items();
         }
@@ -227,7 +231,11 @@ impl DesktopApp {
     }
 
     /// Legacy `ShowShellContextMenuForPath` (folder background menu).
-    pub(crate) fn show_shell_context_menu_for_path(&mut self, folder_path: &str, screen_point: POINT) {
+    pub(crate) fn show_shell_context_menu_for_path(
+        &mut self,
+        folder_path: &str,
+        screen_point: POINT,
+    ) {
         let folder_path_wide = wide_z(folder_path);
         let mut pidl: *mut windows::Win32::UI::Shell::Common::ITEMIDLIST = std::ptr::null_mut();
         // SAFETY: the path is NUL-terminated and the PIDL is freed below.
@@ -248,10 +256,7 @@ impl DesktopApp {
         };
         // SAFETY: the child belongs to the parsed PIDL.
         let folder: Result<IShellFolder, _> = unsafe {
-            parent_folder.BindToObject(
-                child,
-                None::<&windows::Win32::System::Com::IBindCtx>,
-            )
+            parent_folder.BindToObject(child, None::<&windows::Win32::System::Com::IBindCtx>)
         };
         if folder.is_err() {
             unsafe { ILFree(Some(pidl.cast_const())) };
@@ -298,7 +303,8 @@ impl DesktopApp {
         }
 
         self.begin_shell_popup_menu_layer();
-        let command = unsafe { self.track_shell_context_menu(menu, &context_menu, screen_point, menu_owner) };
+        let command =
+            unsafe { self.track_shell_context_menu(menu, &context_menu, screen_point, menu_owner) };
         self.end_shell_popup_menu_layer();
 
         if let Some(command_offset) = command {
@@ -324,7 +330,11 @@ impl DesktopApp {
     }
 
     /// Legacy `ShowShellItemContextMenuForPath`.
-    pub(crate) fn show_shell_item_context_menu_for_path(&mut self, item_path: &str, screen_point: POINT) {
+    pub(crate) fn show_shell_item_context_menu_for_path(
+        &mut self,
+        item_path: &str,
+        screen_point: POINT,
+    ) {
         let item_path_wide = wide_z(item_path);
         let mut pidl: *mut windows::Win32::UI::Shell::Common::ITEMIDLIST = std::ptr::null_mut();
         // SAFETY: the path is NUL-terminated and the PIDL is freed below.
@@ -382,7 +392,8 @@ impl DesktopApp {
         }
 
         self.begin_shell_popup_menu_layer();
-        let command = unsafe { self.track_shell_context_menu(menu, &context_menu, screen_point, menu_owner) };
+        let command =
+            unsafe { self.track_shell_context_menu(menu, &context_menu, screen_point, menu_owner) };
         self.end_shell_popup_menu_layer();
 
         if let Some(command_offset) = command {
@@ -417,7 +428,11 @@ impl DesktopApp {
                 ptInvoke: screen_point,
                 ..Default::default()
             };
-            set_shell_invocation_directory(&mut invoke, &invocation_directory, &mut directory_storage);
+            set_shell_invocation_directory(
+                &mut invoke,
+                &invocation_directory,
+                &mut directory_storage,
+            );
             crate::crashlog::safe_invoke_command(&context_menu, &invoke);
             for widget_index in 0..self.widgets.len() {
                 if self.widgets[widget_index].widget_type == DesktopWidgetType::FolderMapping {
@@ -501,8 +516,7 @@ impl DesktopApp {
         let command = unsafe {
             TrackPopupMenuEx(
                 sub_menu,
-                (TPM_RETURNCMD | TPM_LEFTALIGN | TPM_LEFTBUTTON)
-                    .0,
+                (TPM_RETURNCMD | TPM_LEFTALIGN | TPM_LEFTBUTTON).0,
                 screen_point.x,
                 screen_point.y,
                 menu_owner,
@@ -543,4 +557,3 @@ impl DesktopApp {
         unsafe { self.restore_interaction_input_focus() };
     }
 }
-

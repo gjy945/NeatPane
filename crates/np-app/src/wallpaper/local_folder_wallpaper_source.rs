@@ -115,7 +115,8 @@ impl IWallpaperSource for LocalFolderWallpaperSource {
                 continue;
             }
             // Recursively scan images; directory-level errors skip the folder.
-            for image in super::folder_scan_rules::scan_folder_for_images(&folder.path, true, None) {
+            for image in super::folder_scan_rules::scan_folder_for_images(&folder.path, true, None)
+            {
                 let title = match image.path.rfind(['\\', '/']) {
                     Some(slash) => image.path[slash + 1..].to_string(),
                     None => image.path.clone(),
@@ -152,17 +153,14 @@ impl IWallpaperSource for LocalFolderWallpaperSource {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn local_folder_source_lists_images_and_videos() {
-        let dir = std::env::temp_dir().join(format!(
-            "neatpane_local_wp_test_{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("neatpane_local_wp_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let sub = dir.join("sub");
         std::fs::create_dir_all(&sub).unwrap();
@@ -171,21 +169,29 @@ mod tests {
         std::fs::write(sub.join("c.txt"), b"x").unwrap();
 
         let mut settings = WallpaperFolderSettings::default();
-        settings.folders.push(super::super::wallpaper_folder_settings::WallpaperFolderConfig {
-            id: "1".to_string(),
-            path: dir.to_string_lossy().to_string(),
-            enabled: true,
-        });
+        settings.folders.push(
+            super::super::wallpaper_folder_settings::WallpaperFolderConfig {
+                id: "1".to_string(),
+                path: dir.to_string_lossy().to_string(),
+                enabled: true,
+            },
+        );
         let mut source = LocalFolderWallpaperSource::new(&settings);
         assert_eq!(source.name(), "Local folders");
         assert_eq!(source.id(), "local_folder");
         let items = source.scan();
         assert_eq!(items.len(), 2);
-        let image = items.iter().find(|item| item.kind == WallpaperKind::Image).unwrap();
+        let image = items
+            .iter()
+            .find(|item| item.kind == WallpaperKind::Image)
+            .unwrap();
         assert_eq!(image.title, "a.png");
         assert_eq!(image.source_id, "local_folder");
         assert!(image.settable_as_wallpaper);
-        let video = items.iter().find(|item| item.kind == WallpaperKind::Video).unwrap();
+        let video = items
+            .iter()
+            .find(|item| item.kind == WallpaperKind::Video)
+            .unwrap();
         assert_eq!(video.title, "b.MP4");
         assert!(video.is_video);
         assert!(!video.settable_as_wallpaper);
@@ -194,10 +200,8 @@ mod tests {
 
     #[test]
     fn local_source_includes_explicit_files_without_duplicates() {
-        let dir = std::env::temp_dir().join(format!(
-            "neatpane_local_wp_files_{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("neatpane_local_wp_files_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let folder_image = dir.join("inside.png");
@@ -209,14 +213,22 @@ mod tests {
         }
 
         let mut settings = WallpaperFolderSettings::default();
-        settings.folders.push(super::super::wallpaper_folder_settings::WallpaperFolderConfig {
-            id: "1".to_string(),
-            path: dir.to_string_lossy().to_string(),
-            enabled: true,
-        });
-        settings.files.push(folder_image.to_string_lossy().to_string());
-        settings.files.push(extra_video.to_string_lossy().to_string());
-        settings.files.push(extra_image.to_string_lossy().to_string());
+        settings.folders.push(
+            super::super::wallpaper_folder_settings::WallpaperFolderConfig {
+                id: "1".to_string(),
+                path: dir.to_string_lossy().to_string(),
+                enabled: true,
+            },
+        );
+        settings
+            .files
+            .push(folder_image.to_string_lossy().to_string());
+        settings
+            .files
+            .push(extra_video.to_string_lossy().to_string());
+        settings
+            .files
+            .push(extra_image.to_string_lossy().to_string());
         settings.files.push(ignored.to_string_lossy().to_string());
 
         let mut source = LocalFolderWallpaperSource::new(&settings);

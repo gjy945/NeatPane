@@ -8,8 +8,7 @@ use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_PIXEL_FORMAT, D2D_SIZE_U,
 };
 use windows::Win32::Graphics::Direct2D::{
-    ID2D1Bitmap, ID2D1Bitmap1, ID2D1RenderTarget, D2D1_BITMAP_OPTIONS_NONE,
-    D2D1_BITMAP_PROPERTIES1,
+    ID2D1Bitmap, ID2D1Bitmap1, ID2D1RenderTarget, D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_PROPERTIES1,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::{
@@ -55,9 +54,7 @@ fn normalize_premultiplied_bgra(pixels: &mut [u32]) {
         if alpha == 0 || alpha == 255 {
             continue;
         }
-        if ((pixel >> 16) & 0xff) > alpha
-            || ((pixel >> 8) & 0xff) > alpha
-            || (pixel & 0xff) > alpha
+        if ((pixel >> 16) & 0xff) > alpha || ((pixel >> 8) & 0xff) > alpha || (pixel & 0xff) > alpha
         {
             needs_premultiply = true;
             break;
@@ -109,7 +106,9 @@ pub(crate) fn read_hbitmap_pixels(bitmap: HBITMAP) -> Option<IconPixelBuffer> {
     if !info.bmBits.is_null() && info.bmBitsPixel == 32 {
         let stride = info.bmWidthBytes.unsigned_abs() as usize;
         // SAFETY: the DIB owns `width * height` BGRA pixels with `stride` bytes per row.
-        let source = unsafe { std::slice::from_raw_parts(info.bmBits.cast::<u8>(), stride * height as usize) };
+        let source = unsafe {
+            std::slice::from_raw_parts(info.bmBits.cast::<u8>(), stride * height as usize)
+        };
         for y in 0..height as usize {
             let row = &source[y * stride..y * stride + width as usize * 4];
             for (x, chunk) in row.chunks_exact(4).enumerate() {
@@ -260,10 +259,7 @@ impl DesktopApp {
 
     /// Legacy `GetOrCreateD2DBitmap(HBITMAP)` using the beautify setting.
     #[must_use]
-    pub(crate) fn get_or_create_d2d_bitmap_default(
-        &self,
-        bitmap: HBITMAP,
-    ) -> Option<ID2D1Bitmap1> {
+    pub(crate) fn get_or_create_d2d_bitmap_default(&self, bitmap: HBITMAP) -> Option<ID2D1Bitmap1> {
         self.get_or_create_d2d_bitmap(bitmap, self.icon_beautify_enabled)
     }
 

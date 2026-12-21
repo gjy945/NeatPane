@@ -21,9 +21,7 @@ use windows::Win32::Graphics::Direct2D::{
     D2D1_GAMMA_2_2, D2D1_LAYER_OPTIONS1, D2D1_LAYER_PARAMETERS1,
     D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_ROUNDED_RECT,
 };
-use windows::Win32::Graphics::DirectWrite::{
-    DWRITE_FONT_WEIGHT, DWRITE_WORD_WRAPPING_NO_WRAP,
-};
+use windows::Win32::Graphics::DirectWrite::{DWRITE_FONT_WEIGHT, DWRITE_WORD_WRAPPING_NO_WRAP};
 use windows::Win32::Graphics::Gdi::HBITMAP;
 use windows::Win32::System::Com::IDataObject;
 use windows_numerics::{Matrix3x2, Vector2};
@@ -164,7 +162,7 @@ fn rounded_rect(rect: &RECT, radius: f32) -> D2D1_ROUNDED_RECT {
     D2D1_ROUNDED_RECT {
         rect: rect_f(rect),
         radiusX: radius,
-    radiusY: radius,
+        radiusY: radius,
     }
 }
 
@@ -179,7 +177,10 @@ fn inflate(rect: &mut RECT, dx: i32, dy: i32) {
     rect.bottom += dy;
 }
 
-fn layer_parameters(bounds: &RECT, geometry: &ID2D1RoundedRectangleGeometry) -> D2D1_LAYER_PARAMETERS1 {
+fn layer_parameters(
+    bounds: &RECT,
+    geometry: &ID2D1RoundedRectangleGeometry,
+) -> D2D1_LAYER_PARAMETERS1 {
     D2D1_LAYER_PARAMETERS1 {
         contentBounds: rect_f(bounds),
         geometricMask: ManuallyDrop::new(geometry.cast::<ID2D1Geometry>().ok()),
@@ -245,10 +246,9 @@ impl LuaScript {
         }
         drop(cached);
         // SAFETY: plain D2D geometry creation.
-        let geometry = unsafe {
-            factory.CreateRoundedRectangleGeometry(&rounded_rect(&frame, radius))
-        }
-        .ok()?;
+        let geometry =
+            unsafe { factory.CreateRoundedRectangleGeometry(&rounded_rect(&frame, radius)) }
+                .ok()?;
         self.clip_frame.set(frame);
         self.clip_radius.set(radius);
         *self.clip_geometry.borrow_mut() = Some(geometry.clone());
@@ -285,10 +285,7 @@ impl LuaScript {
         }
     }
 
-    fn safe_read_flags(
-        engine: Option<&dyn LuaWidgetEngine>,
-        script_path: &str,
-    ) -> (bool, bool) {
+    fn safe_read_flags(engine: Option<&dyn LuaWidgetEngine>, script_path: &str) -> (bool, bool) {
         let Some(engine) = engine else {
             return (false, true);
         };
@@ -299,16 +296,8 @@ impl LuaScript {
     }
 
     /// Legacy `LuaScript::Draw`.
-    pub fn draw_script(
-        &mut self,
-        context: &ID2D1DeviceContext,
-        rect: RECT,
-        state: i32,
-    ) {
-        let engine = self
-            .widget
-            .app_ref()
-            .and_then(|app| app.widget_engine());
+    pub fn draw_script(&mut self, context: &ID2D1DeviceContext, rect: RECT, state: i32) {
+        let engine = self.widget.app_ref().and_then(|app| app.widget_engine());
         self.draw_internal(context, rect, state, engine, false);
     }
 
@@ -425,7 +414,8 @@ impl LuaScript {
                     gradient_end_a = custom.gradient_end_a;
                     effect_settings = PersonalizationSettings::dark_preset();
                     effect_settings.glass_enabled = custom.glass_enabled;
-                    effect_settings.acrylic_enabled = custom.glass_enabled && custom.acrylic_enabled;
+                    effect_settings.acrylic_enabled =
+                        custom.glass_enabled && custom.acrylic_enabled;
                 }
             }
 
@@ -494,12 +484,8 @@ impl LuaScript {
                         engine.set_grid_cell_gap(page.gap_y);
                     } else {
                         engine.set_grid_cell_size(
-                            ((frame.right - frame.left)
-                                / data.grid_span.columns.max(1))
-                            .max(1),
-                            ((frame.bottom - frame.top)
-                                / data.grid_span.rows.max(1))
-                            .max(1),
+                            ((frame.right - frame.left) / data.grid_span.columns.max(1)).max(1),
+                            ((frame.bottom - frame.top) / data.grid_span.rows.max(1)).max(1),
                         );
                         engine.set_grid_cell_gap(self.widget.cu(8.0));
                     }
@@ -522,7 +508,8 @@ impl LuaScript {
                         engine.set_item_font_size_scale(app.item_font_size() / ITEM_FONT_SIZE);
                         if data.grid_cell.page_id != page.id {
                             data.grid_cell.page_id = page.id.clone();
-                            let correct_bounds = get_grid_rect(&pages, &data.grid_cell, data.grid_span);
+                            let correct_bounds =
+                                get_grid_rect(&pages, &data.grid_cell, data.grid_span);
                             let half_gap_x = self.widget.cu(2.0).max(page.gap_x / 2);
                             let half_gap_y = self.widget.cu(2.0).max(page.gap_y / 2);
                             let mut frame = correct_bounds;
@@ -541,8 +528,7 @@ impl LuaScript {
                 }
                 if !preview {
                     engine.set_widget_selected(&data.id, data.selected);
-                    engine
-                        .set_selected_widget_package_id(&app.selected_lua_widget_package_id());
+                    engine.set_selected_widget_package_id(&app.selected_lua_widget_package_id());
                 }
                 Self::safe_render_widget(
                     Some(&mut **engine),
@@ -597,11 +583,7 @@ impl LuaScript {
             }
         }
 
-        let show_handle = if data.bottom_bar_hover {
-            hovered
-        } else {
-            true
-        };
+        let show_handle = if data.bottom_bar_hover { hovered } else { true };
         if !show_handle {
             return;
         }
@@ -642,9 +624,9 @@ impl LuaScript {
                     },
                 };
                 // SAFETY: plain D2D gradient brush creation.
-                if let Ok(brush) = unsafe {
-                    target.CreateLinearGradientBrush(&properties, None, &stop_collection)
-                } {
+                if let Ok(brush) =
+                    unsafe { target.CreateLinearGradientBrush(&properties, None, &stop_collection) }
+                {
                     let radius = self.widget.cu(12.0) as f32;
                     let clip = self.cached_clip_geometry(app.d2d_factory().as_ref(), frame, radius);
                     let mut pushed = false;
@@ -656,9 +638,7 @@ impl LuaScript {
                     }
                     // SAFETY: plain D2D fill call.
                     if let Ok(generic) = brush.cast::<ID2D1Brush>() {
-                        unsafe {
-                            target.FillRectangle(&rect_f(&gradient_rect), &generic)
-                        };
+                        unsafe { target.FillRectangle(&rect_f(&gradient_rect), &generic) };
                     }
                     if pushed {
                         // SAFETY: paired with the successful PushLayer above.

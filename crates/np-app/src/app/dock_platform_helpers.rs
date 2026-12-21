@@ -36,13 +36,13 @@ use windows::Win32::UI::Shell::{
     SHGFI_PIDL, SHGFI_SYSICONINDEX, SHGFI_USEFILEATTRIBUTES,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, GetAncestor, GetClassNameW, GetClassLongPtrW, GetWindow, GetWindowLongPtrW,
-    GetWindowPlacement, GetWindowThreadProcessId, HICON, IsHungAppWindow, IsIconic, IsWindow,
+    DefWindowProcW, GetAncestor, GetClassLongPtrW, GetClassNameW, GetWindow, GetWindowLongPtrW,
+    GetWindowPlacement, GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsWindow,
     IsWindowVisible, PostMessageW, SendMessageTimeoutW, ShowWindowAsync, SystemParametersInfoW,
-    GCLP_HICON, GCLP_HICONSM, GWL_EXSTYLE, GW_OWNER, GA_ROOT, GA_ROOTOWNER, ICON_BIG, ICON_SMALL,
-    ICON_SMALL2, SC_CLOSE, SC_MINIMIZE, SMTO_ABORTIFHUNG, SMTO_BLOCK, SPI_GETMOUSEHOVERTIME,
-    SW_MINIMIZE, SW_RESTORE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WINDOWPLACEMENT, WM_CLOSE,
-    WM_GETICON, WM_SYSCOMMAND,
+    GA_ROOT, GA_ROOTOWNER, GCLP_HICON, GCLP_HICONSM, GWL_EXSTYLE, GW_OWNER, HICON, ICON_BIG,
+    ICON_SMALL, ICON_SMALL2, SC_CLOSE, SC_MINIMIZE, SMTO_ABORTIFHUNG, SMTO_BLOCK,
+    SPI_GETMOUSEHOVERTIME, SW_MINIMIZE, SW_RESTORE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    WINDOWPLACEMENT, WM_CLOSE, WM_GETICON, WM_SYSCOMMAND,
 };
 
 use crate::app::desktop_app::{DockAppIdentity, DockAppIdentityKind};
@@ -61,7 +61,10 @@ fn wide_z(text: &str) -> Vec<u16> {
 }
 
 fn format_wide(units: &[u16]) -> String {
-    let end = units.iter().position(|&unit| unit == 0).unwrap_or(units.len());
+    let end = units
+        .iter()
+        .position(|&unit| unit == 0)
+        .unwrap_or(units.len());
     String::from_utf16_lossy(&units[..end])
 }
 
@@ -212,14 +215,12 @@ pub fn parse_dock_steam_app_id(shortcut_path: &str) -> String {
         if !upper.starts_with(prefix) {
             continue;
         }
-        let end = prefix
-            .len()
-            .saturating_add(
-                upper[prefix.len()..]
-                    .bytes()
-                    .take_while(u8::is_ascii_digit)
-                    .count(),
-            );
+        let end = prefix.len().saturating_add(
+            upper[prefix.len()..]
+                .bytes()
+                .take_while(u8::is_ascii_digit)
+                .count(),
+        );
         if end == prefix.len() {
             return String::new();
         }
@@ -236,11 +237,8 @@ pub fn parse_dock_steam_app_id(shortcut_path: &str) -> String {
 
 /// Legacy `FindDockSteamAppInstallDirectory`.
 pub fn find_dock_steam_app_install_directory(app_id: &str) -> String {
-    let mut steam_path = read_dock_registry_string(
-        HKEY_CURRENT_USER,
-        "Software\\Valve\\Steam",
-        "SteamPath",
-    );
+    let mut steam_path =
+        read_dock_registry_string(HKEY_CURRENT_USER, "Software\\Valve\\Steam", "SteamPath");
     if steam_path.is_empty() {
         steam_path = read_dock_registry_string(
             HKEY_LOCAL_MACHINE,
@@ -347,9 +345,7 @@ pub fn read_dock_string_property(
         // SAFETY: `GetValue` succeeded, so the union holds an initialized value.
         let inner = unsafe { &*value.Anonymous.Anonymous };
         // SAFETY: `vt` selects the live arm of the union.
-        let is_wide_string = unsafe {
-            inner.vt == VT_LPWSTR && !inner.Anonymous.pwszVal.is_null()
-        };
+        let is_wide_string = unsafe { inner.vt == VT_LPWSTR && !inner.Anonymous.pwszVal.is_null() };
         if is_wide_string {
             // SAFETY: the pointer is a live NUL-terminated string owned by the
             // propvariant, which is cleared below.
@@ -378,9 +374,8 @@ pub fn read_dock_shell_item_string_property(path: &str, property_key: &PROPERTYK
     }
     let path = wide_z(path);
     // SAFETY: the parsing name is NUL-terminated.
-    let shell_item: windows::core::Result<IShellItem2> = unsafe {
-        SHCreateItemFromParsingName(PCWSTR(path.as_ptr()), None)
-    };
+    let shell_item: windows::core::Result<IShellItem2> =
+        unsafe { SHCreateItemFromParsingName(PCWSTR(path.as_ptr()), None) };
     let Ok(shell_item) = shell_item else {
         return String::new();
     };
@@ -408,9 +403,9 @@ pub fn query_dock_window_executable_path(window: HWND) -> String {
     }
 
     // SAFETY: opens a query-limited handle to the owning process.
-    let Ok(process) = (unsafe {
-        OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process_id)
-    }) else {
+    let Ok(process) =
+        (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process_id) })
+    else {
         return String::new();
     };
     let mut path = vec![0u16; 32768];
@@ -432,17 +427,13 @@ pub fn query_dock_window_executable_path(window: HWND) -> String {
     if !queried {
         return String::new();
     }
-    normalize_dock_executable_path(&String::from_utf16_lossy(
-        &path[..path_length as usize],
-    ))
+    normalize_dock_executable_path(&String::from_utf16_lossy(&path[..path_length as usize]))
 }
 
 /// Legacy `QueryDockWindowAppUserModelId`.
 pub fn query_dock_window_app_user_model_id(window: HWND) -> String {
     // SAFETY: COM call on a window handle; failures fall through.
-    if let Ok(property_store) =
-        unsafe { SHGetPropertyStoreForWindow::<IPropertyStore>(window) }
-    {
+    if let Ok(property_store) = unsafe { SHGetPropertyStoreForWindow::<IPropertyStore>(window) } {
         let app_user_model_id = read_dock_app_user_model_id(Some(&property_store));
         if !app_user_model_id.is_empty() {
             return app_user_model_id;
@@ -456,9 +447,9 @@ pub fn query_dock_window_app_user_model_id(window: HWND) -> String {
         return String::new();
     }
     // SAFETY: opens a query-limited handle to the owning process.
-    let Ok(process) = (unsafe {
-        OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process_id)
-    }) else {
+    let Ok(process) =
+        (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process_id) })
+    else {
         return String::new();
     };
     let mut length: u32 = 0;
@@ -585,8 +576,7 @@ pub fn create_dock_window_provided_icon_bitmap(window: HWND) -> Option<(HBITMAP,
                 Some(&mut icon_result),
             )
         }
-        .0
-            != 0;
+        .0 != 0;
         if sent && icon_result != 0 {
             icon = icon_result;
             break;
@@ -731,12 +721,7 @@ pub fn dock_windows_share_application_identity(first: HWND, second: HWND) -> boo
         return false;
     }
     // SAFETY: both windows were validated.
-    let (first, second) = unsafe {
-        (
-            GetAncestor(first, GA_ROOT),
-            GetAncestor(second, GA_ROOT),
-        )
-    };
+    let (first, second) = unsafe { (GetAncestor(first, GA_ROOT), GetAncestor(second, GA_ROOT)) };
     if first == second {
         return true;
     }
@@ -761,9 +746,7 @@ pub fn is_dock_task_window(window: HWND) -> bool {
         return false;
     }
     // SAFETY: window state query.
-    if !unsafe { IsWindowVisible(window) }.as_bool()
-        && !unsafe { IsIconic(window) }.as_bool()
-    {
+    if !unsafe { IsWindowVisible(window) }.as_bool() && !unsafe { IsIconic(window) }.as_bool() {
         return false;
     }
 
@@ -771,9 +754,14 @@ pub fn is_dock_task_window(window: HWND) -> bool {
     // SAFETY: the class name buffer is writable.
     let length = unsafe { GetClassNameW(window, &mut class_name) };
     let class_name = String::from_utf16_lossy(&class_name[..length.max(0) as usize]);
-    if ["Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"]
-        .iter()
-        .any(|name| class_name.eq_ignore_ascii_case(name))
+    if [
+        "Progman",
+        "WorkerW",
+        "Shell_TrayWnd",
+        "Shell_SecondaryTrayWnd",
+    ]
+    .iter()
+    .any(|name| class_name.eq_ignore_ascii_case(name))
     {
         return false;
     }
@@ -956,7 +944,11 @@ mod tests {
         .unwrap();
         assert_eq!(parse_dock_steam_app_id(&path_text), "");
 
-        std::fs::write(&path, "[InternetShortcut]\r\nURL=steam://rungameid/730abc\r\n").unwrap();
+        std::fs::write(
+            &path,
+            "[InternetShortcut]\r\nURL=steam://rungameid/730abc\r\n",
+        )
+        .unwrap();
         assert_eq!(parse_dock_steam_app_id(&path_text), "");
 
         let _ = std::fs::remove_file(&path);
@@ -964,10 +956,22 @@ mod tests {
 
     #[test]
     fn detects_paths_inside_directories() {
-        assert!(is_dock_path_inside_directory("C:\\Games\\App\\app.exe", "C:\\Games\\App"));
-        assert!(is_dock_path_inside_directory("C:\\Games\\App", "C:\\Games\\"));
-        assert!(!is_dock_path_inside_directory("C:\\Games\\App", "C:\\Games\\App"));
-        assert!(!is_dock_path_inside_directory("C:\\Games\\AppX", "C:\\Games\\App"));
+        assert!(is_dock_path_inside_directory(
+            "C:\\Games\\App\\app.exe",
+            "C:\\Games\\App"
+        ));
+        assert!(is_dock_path_inside_directory(
+            "C:\\Games\\App",
+            "C:\\Games\\"
+        ));
+        assert!(!is_dock_path_inside_directory(
+            "C:\\Games\\App",
+            "C:\\Games\\App"
+        ));
+        assert!(!is_dock_path_inside_directory(
+            "C:\\Games\\AppX",
+            "C:\\Games\\App"
+        ));
         assert!(!is_dock_path_inside_directory("", "C:\\Games"));
         assert!(!is_dock_path_inside_directory("C:\\Games", ""));
     }

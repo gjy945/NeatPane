@@ -43,7 +43,12 @@ fn pack_bgra(b: i32, g: i32, r: i32, a: i32) -> u32 {
 }
 
 fn pack_premultiplied_rgb(r: i32, g: i32, b: i32, a: i32) -> u32 {
-    pack_bgra((b * a + 127) / 255, (g * a + 127) / 255, (r * a + 127) / 255, a)
+    pack_bgra(
+        (b * a + 127) / 255,
+        (g * a + 127) / 255,
+        (r * a + 127) / 255,
+        a,
+    )
 }
 
 fn mix_color(start: IconColor, end: IconColor, amount: f32) -> IconColor {
@@ -241,7 +246,8 @@ fn fill_rounded_icon_background(
             } else {
                 0.0
             };
-            let red = (fill.r as f32 + (paint.border.r - fill.r) as f32 * border_mix).round() as i32;
+            let red =
+                (fill.r as f32 + (paint.border.r - fill.r) as f32 * border_mix).round() as i32;
             let green =
                 (fill.g as f32 + (paint.border.g - fill.g) as f32 * border_mix).round() as i32;
             let blue =
@@ -288,7 +294,9 @@ pub(crate) fn beautify_icon_pixels(
             app.icon_beautify_bg_end_g,
             app.icon_beautify_bg_end_b,
         ),
-        opacity: (app.icon_beautify_bg_opacity * 255.0).round().clamp(0.0, 255.0) as i32,
+        opacity: (app.icon_beautify_bg_opacity * 255.0)
+            .round()
+            .clamp(0.0, 255.0) as i32,
         gradient: app.icon_beautify_gradient_enabled,
         gradient_direction: app.icon_beautify_gradient_direction,
         ..IconBackgroundPaint::default()
@@ -306,8 +314,8 @@ pub(crate) fn beautify_icon_pixels(
     let padding = 5.max((width.min(height) as f32 * 0.16).round() as i32);
     let max_width = (width - padding * 2).max(1);
     let max_height = (height - padding * 2).max(1);
-    let scale = (max_width as f32 / source_width as f32)
-        .min(max_height as f32 / source_height as f32);
+    let scale =
+        (max_width as f32 / source_width as f32).min(max_height as f32 / source_height as f32);
     let dest_width = (source_width as f32 * scale).round().max(1.0) as i32;
     let dest_height = (source_height as f32 * scale).round().max(1.0) as i32;
     let dest_left = (width - dest_width) / 2;
@@ -324,11 +332,9 @@ pub(crate) fn beautify_icon_pixels(
     ];
 
     let sample_at = |x: i32, y: i32| {
-        let sx = bounds.left as f32
-            + ((x as f32 + 0.5) / dest_width as f32) * source_width as f32
-            - 0.5;
-        let sy = bounds.top as f32
-            + ((y as f32 + 0.5) / dest_height as f32) * source_height as f32
+        let sx =
+            bounds.left as f32 + ((x as f32 + 0.5) / dest_width as f32) * source_width as f32 - 0.5;
+        let sy = bounds.top as f32 + ((y as f32 + 0.5) / dest_height as f32) * source_height as f32
             - 0.5;
         sample_bgra_bilinear(source, width, height, sx, sy)
     };
@@ -344,15 +350,10 @@ pub(crate) fn beautify_icon_pixels(
             for &(dx, dy, opacity) in &SHADOW_PASSES {
                 let shadow_x = out_x + dx;
                 let shadow_y = out_y + dy;
-                if shadow_x < 0
-                    || shadow_y < 0
-                    || shadow_x >= width
-                    || shadow_y >= height
-                {
+                if shadow_x < 0 || shadow_y < 0 || shadow_x >= width || shadow_y >= height {
                     continue;
                 }
-                let mask =
-                    rounded_rect_mask_alpha(shadow_x, shadow_y, width, height, radius);
+                let mask = rounded_rect_mask_alpha(shadow_x, shadow_y, width, height, radius);
                 let shadow = make_icon_source_shadow(sampled, mask, opacity);
                 let index = (shadow_y * width + shadow_x) as usize;
                 output[index] = source_over_premultiplied(shadow, output[index]);

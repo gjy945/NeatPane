@@ -6,14 +6,7 @@ use crate::app::desktop_app::DesktopApp;
 use crate::app::grid_geometry::{find_grid_page, slot_from_cell};
 use crate::types::{GridCell, GridSpan};
 
-fn overlaps(
-    left: i32,
-    top: i32,
-    right: i32,
-    bottom: i32,
-    cell: &GridCell,
-    span: GridSpan,
-) -> bool {
+fn overlaps(left: i32, top: i32, right: i32, bottom: i32, cell: &GridCell, span: GridSpan) -> bool {
     cell.column < right
         && left < cell.column + span.columns.max(1)
         && cell.row < bottom
@@ -123,7 +116,10 @@ impl DesktopApp {
 
         displaced.sort_by(|&a, &b| {
             if self.items[a].grid_cell.page_id != self.items[b].grid_cell.page_id {
-                return self.items[a].grid_cell.page_id.cmp(&self.items[b].grid_cell.page_id);
+                return self.items[a]
+                    .grid_cell
+                    .page_id
+                    .cmp(&self.items[b].grid_cell.page_id);
             }
             let slot_a = slot_from_cell(&self.grid_pages, &self.items[a].grid_cell);
             let slot_b = slot_from_cell(&self.grid_pages, &self.items[b].grid_cell);
@@ -136,34 +132,24 @@ impl DesktopApp {
         let visible_page_ids: HashSet<String> =
             self.grid_pages.iter().map(|page| page.id.clone()).collect();
         let old_area_slot = slot_from_cell(&self.grid_pages, &old_cell);
-        let search_start =
-            slot_from_cell(&self.grid_pages, &target_cell) + target_span.rows.max(1);
+        let search_start = slot_from_cell(&self.grid_pages, &target_cell) + target_span.rows.max(1);
 
         for item_index in displaced {
             let span = self.items[item_index].grid_span;
             let mut placed = None;
             if is_move {
-                if let Some(cell) = self.try_find_free_cell(
-                    span,
-                    &used_slots,
-                    &old_cell.page_id,
-                    old_area_slot,
-                ) {
+                if let Some(cell) =
+                    self.try_find_free_cell(span, &used_slots, &old_cell.page_id, old_area_slot)
+                {
                     placed = Some(cell);
-                } else if let Some(cell) = self.try_find_free_cell(
-                    span,
-                    &used_slots,
-                    &target_cell.page_id,
-                    0,
-                ) {
+                } else if let Some(cell) =
+                    self.try_find_free_cell(span, &used_slots, &target_cell.page_id, 0)
+                {
                     placed = Some(cell);
                 }
-            } else if let Some(cell) = self.try_find_free_cell(
-                span,
-                &used_slots,
-                &target_cell.page_id,
-                search_start,
-            ) {
+            } else if let Some(cell) =
+                self.try_find_free_cell(span, &used_slots, &target_cell.page_id, search_start)
+            {
                 placed = Some(cell);
             }
 
@@ -203,11 +189,7 @@ impl DesktopApp {
             if let Some(cell) = placed {
                 self.items[item_index].slot = slot_from_cell(&self.grid_pages, &cell);
                 self.items[item_index].grid_cell = cell.clone();
-                crate::app::app_desktop_reload::mark_grid_area(
-                    &mut used_slots,
-                    &cell,
-                    span,
-                );
+                crate::app::app_desktop_reload::mark_grid_area(&mut used_slots, &cell, span);
             }
         }
 

@@ -208,7 +208,10 @@ fn apply_provider_meta(ui: &MainWindow, ctx: &Rc<UiContext>) {
             (
                 sorts,
                 meta_categories.iter().map(|(id, _)| id.clone()).collect(),
-                meta_categories.iter().map(|(_, label)| label.clone()).collect(),
+                meta_categories
+                    .iter()
+                    .map(|(_, label)| label.clone())
+                    .collect(),
             )
         }
     };
@@ -216,8 +219,7 @@ fn apply_provider_meta(ui: &MainWindow, ctx: &Rc<UiContext>) {
         let mut state = ctx.state.borrow_mut();
         state.library.online_sorts = sorts.clone();
         if !sorts.iter().any(|(id, _)| id == &state.library.online_sort) {
-            state.library.online_sort =
-                sorts.first().map(|(id, _)| id.clone()).unwrap_or_default();
+            state.library.online_sort = sorts.first().map(|(id, _)| id.clone()).unwrap_or_default();
         }
         let sort_index = sorts
             .iter()
@@ -250,7 +252,11 @@ fn apply_provider_meta(ui: &MainWindow, ctx: &Rc<UiContext>) {
 pub(crate) fn handle_wp_provider(ui: &MainWindow, ctx: &Rc<UiContext>, index: i32) {
     let provider = {
         let mut state = ctx.state.borrow_mut();
-        let Some((id, _)) = state.library.online_providers.get(index.max(0) as usize).cloned()
+        let Some((id, _)) = state
+            .library
+            .online_providers
+            .get(index.max(0) as usize)
+            .cloned()
         else {
             return;
         };
@@ -277,7 +283,11 @@ pub(crate) fn handle_wp_provider(ui: &MainWindow, ctx: &Rc<UiContext>, index: i3
 pub(crate) fn handle_wp_sort(ui: &MainWindow, ctx: &Rc<UiContext>, index: i32) {
     let (changed, source) = {
         let mut state = ctx.state.borrow_mut();
-        let Some((id, _)) = state.library.online_sorts.get(index.max(0) as usize).cloned()
+        let Some((id, _)) = state
+            .library
+            .online_sorts
+            .get(index.max(0) as usize)
+            .cloned()
         else {
             return;
         };
@@ -436,7 +446,13 @@ pub(crate) fn handle_wp_add_folder(ui: &MainWindow, ctx: &Rc<UiContext>) {
 }
 
 pub(crate) fn handle_wp_change_folder(ui: &MainWindow, ctx: &Rc<UiContext>) {
-    request(ui, ctx, "wallpaper.folder", "{\"replace\":true}", |_ui, _ctx, _| {});
+    request(
+        ui,
+        ctx,
+        "wallpaper.folder",
+        "{\"replace\":true}",
+        |_ui, _ctx, _| {},
+    );
 }
 
 pub(crate) fn handle_wp_add_file(ui: &MainWindow, ctx: &Rc<UiContext>) {
@@ -454,10 +470,7 @@ pub(crate) fn handle_wp_remove_file(ui: &MainWindow, ctx: &Rc<UiContext>, index:
     if path.is_empty() {
         return;
     }
-    let args = format!(
-        "{{\"path\":\"{}\"}}",
-        crate::utils::json_escape_utf8(&path)
-    );
+    let args = format!("{{\"path\":\"{}\"}}", crate::utils::json_escape_utf8(&path));
     request(ui, ctx, "wallpaper.removeFile", &args, |ui, ctx, result| {
         if result.is_ok() {
             super::toast(ui, "已移除");
@@ -480,19 +493,22 @@ pub(crate) fn handle_wp_remove_folder(ui: &MainWindow, ctx: &Rc<UiContext>, inde
     if path.is_empty() {
         return;
     }
-    let args = format!(
-        "{{\"path\":\"{}\"}}",
-        crate::utils::json_escape_utf8(&path)
+    let args = format!("{{\"path\":\"{}\"}}", crate::utils::json_escape_utf8(&path));
+    request(
+        ui,
+        ctx,
+        "wallpaper.removeFolder",
+        &args,
+        |ui, ctx, result| {
+            if result.is_ok() {
+                super::toast(ui, "已移除");
+                refresh_folders(ui, ctx);
+                load_library(ui, ctx, true);
+            } else if let Err(error) = result {
+                super::toast(ui, &format!("⚠ {error}"));
+            }
+        },
     );
-    request(ui, ctx, "wallpaper.removeFolder", &args, |ui, ctx, result| {
-        if result.is_ok() {
-            super::toast(ui, "已移除");
-            refresh_folders(ui, ctx);
-            load_library(ui, ctx, true);
-        } else if let Err(error) = result {
-            super::toast(ui, &format!("⚠ {error}"));
-        }
-    });
 }
 
 pub(crate) fn handle_wp_refresh_store(ui: &MainWindow, ctx: &Rc<UiContext>) {
@@ -534,32 +550,41 @@ pub(crate) fn handle_wp_launch_we(ui: &MainWindow, ctx: &Rc<UiContext>) {
 }
 
 fn launch_we(ui: &MainWindow, ctx: &Rc<UiContext>, after_steam_path: bool) {
-    request(ui, ctx, "wallpaper.launchWe", "{}", move |ui, ctx, result| {
-        let Ok(data) = result else {
-            super::toast(ui, "⚠ 启动失败");
-            return;
-        };
-        if jbool(&data, "ok") {
-            super::toast(ui, "正在启动 Wallpaper Engine…");
-            return;
-        }
-        let error = jstr(&data, "error");
-        match error.as_str() {
-            "not_installed" => {
-                if after_steam_path {
-                    super::toast(ui, "所选目录下仍未找到 wallpaper_engine，请确认 Steam 库中已安装 WE");
-                } else {
-                    super::toast(ui, "未自动找到 Wallpaper Engine，请选择 Steam 安装文件夹");
+    request(
+        ui,
+        ctx,
+        "wallpaper.launchWe",
+        "{}",
+        move |ui, ctx, result| {
+            let Ok(data) = result else {
+                super::toast(ui, "⚠ 启动失败");
+                return;
+            };
+            if jbool(&data, "ok") {
+                super::toast(ui, "正在启动 Wallpaper Engine…");
+                return;
+            }
+            let error = jstr(&data, "error");
+            match error.as_str() {
+                "not_installed" => {
+                    if after_steam_path {
+                        super::toast(
+                            ui,
+                            "所选目录下仍未找到 wallpaper_engine，请确认 Steam 库中已安装 WE",
+                        );
+                    } else {
+                        super::toast(ui, "未自动找到 Wallpaper Engine，请选择 Steam 安装文件夹");
+                        request(ui, ctx, "wallpaper.setSteamPath", "{}", |_ui, _ctx, _| {});
+                    }
+                }
+                "exe_missing" => {
+                    super::toast(ui, "Wallpaper Engine 主程序缺失，请选择 Steam 安装文件夹");
                     request(ui, ctx, "wallpaper.setSteamPath", "{}", |_ui, _ctx, _| {});
                 }
+                other => super::toast(ui, &format!("⚠ 启动失败: {other}")),
             }
-            "exe_missing" => {
-                super::toast(ui, "Wallpaper Engine 主程序缺失，请选择 Steam 安装文件夹");
-                request(ui, ctx, "wallpaper.setSteamPath", "{}", |_ui, _ctx, _| {});
-            }
-            other => super::toast(ui, &format!("⚠ 启动失败: {other}")),
-        }
-    });
+        },
+    );
 }
 
 pub(crate) fn handle_wp_open_location(ui: &MainWindow, ctx: &Rc<UiContext>, idx: i32) {
@@ -710,8 +735,12 @@ pub(crate) fn handle_delete_confirmed(ui: &MainWindow, ctx: &Rc<UiContext>, ok: 
             "{{\"dir\":\"{}\"}}",
             crate::utils::json_escape_utf8(&pending.dir)
         );
-        request(ui, ctx, "store.delete", &args, |ui, ctx, result| {
-            match result {
+        request(
+            ui,
+            ctx,
+            "store.delete",
+            &args,
+            |ui, ctx, result| match result {
                 Ok(_) => {
                     super::toast(ui, "✅ 已删除");
                     {
@@ -722,8 +751,8 @@ pub(crate) fn handle_delete_confirmed(ui: &MainWindow, ctx: &Rc<UiContext>, ok: 
                     load_library(ui, ctx, true);
                 }
                 Err(error) => super::toast(ui, &format!("⚠ {error}")),
-            }
-        });
+            },
+        );
     } else {
         if pending.path.is_empty() {
             return;
@@ -733,8 +762,12 @@ pub(crate) fn handle_delete_confirmed(ui: &MainWindow, ctx: &Rc<UiContext>, ok: 
             crate::utils::json_escape_utf8(&pending.path)
         );
         let title = pending.title.clone();
-        request(ui, ctx, "wallpaper.deleteFile", &args, move |ui, ctx, result| {
-            match result {
+        request(
+            ui,
+            ctx,
+            "wallpaper.deleteFile",
+            &args,
+            move |ui, ctx, result| match result {
                 Ok(data) => {
                     let error = jstr(&data, "error");
                     if !error.is_empty() {
@@ -747,19 +780,14 @@ pub(crate) fn handle_delete_confirmed(ui: &MainWindow, ctx: &Rc<UiContext>, ok: 
                     }
                 }
                 Err(error) => super::toast(ui, &format!("⚠ {error}")),
-            }
-        });
+            },
+        );
     }
 }
 
 pub(crate) fn handle_wp_card_action_clicked(_ui: &MainWindow, _ctx: &Rc<UiContext>, _idx: i32) {}
 
-pub(crate) fn handle_wp_card_action(
-    ui: &MainWindow,
-    ctx: &Rc<UiContext>,
-    idx: i32,
-    kind: i32,
-) {
+pub(crate) fn handle_wp_card_action(ui: &MainWindow, ctx: &Rc<UiContext>, idx: i32, kind: i32) {
     let (source, cell) = {
         let state = ctx.state.borrow();
         (state.library.source, find_cell(&state.library, idx))
@@ -790,8 +818,12 @@ pub(crate) fn handle_wp_card_action(
                 "{{\"path\":\"{}\",\"source\":\"{apply_source}\"}}",
                 crate::utils::json_escape_utf8(&cell.path)
             );
-            request(ui, ctx, "wallpaper.apply", &args, move |ui, ctx, result| {
-                match result {
+            request(
+                ui,
+                ctx,
+                "wallpaper.apply",
+                &args,
+                move |ui, ctx, result| match result {
                     Ok(_) => {
                         if let Some(note) = low_res_note {
                             super::toast(ui, &note);
@@ -802,8 +834,8 @@ pub(crate) fn handle_wp_card_action(
                         load_library(ui, ctx, true);
                     }
                     Err(error) => super::toast(ui, &format!("⚠ {error}")),
-                }
-            });
+                },
+            );
         }
         1 => {
             if cell.key.is_empty() {
@@ -943,10 +975,7 @@ pub(crate) fn load_library(ui: &MainWindow, ctx: &Rc<UiContext>, reset: bool) {
             return;
         };
         let scanning = jbool(&data, "scanning");
-        let has_folders = data
-            .find("hasFolders")
-            .map(|v| v.boolean)
-            .unwrap_or(true);
+        let has_folders = data.find("hasFolders").map(|v| v.boolean).unwrap_or(true);
         let total = jnum(&data, "count") as i32;
         let page_offset = jnum(&data, "offset") as i32;
         let page_len = data
@@ -1121,9 +1150,17 @@ fn load_downloads(ui: &MainWindow, ctx: &Rc<UiContext>, seq: u64) {
             cells.push(CardCell {
                 idx: cells.len() as i32,
                 title,
-                badge: if is_video { "视频".to_owned() } else { "图片".to_owned() },
+                badge: if is_video {
+                    "视频".to_owned()
+                } else {
+                    "图片".to_owned()
+                },
                 sub: format!("{:.1} MB", size as f64 / 1_048_576.0),
-                action: if in_use { "使用中".to_owned() } else { "应用".to_owned() },
+                action: if in_use {
+                    "使用中".to_owned()
+                } else {
+                    "应用".to_owned()
+                },
                 kind: if in_use { 3 } else { 0 },
                 in_use,
                 has_thumb: false,
@@ -1192,10 +1229,7 @@ fn make_list_cell(state: &super::UiState, source: i32, item: &JsonValue) -> Card
         let category = jstr(item, "category");
         let kind_name = jstr(item, "type");
         let needs_browser = jbool(item, "needsBrowser");
-        let downloaded = state
-            .library
-            .downloaded_store_ids
-            .contains(&store_id);
+        let downloaded = state.library.downloaded_store_ids.contains(&store_id);
         let badge = if needs_browser {
             "需浏览器引擎".to_owned()
         } else {
@@ -1305,11 +1339,7 @@ fn merge_badge(badge: &str, extra: &str) -> String {
 }
 
 fn find_cell(library: &LibraryState, idx: i32) -> Option<CardCell> {
-    library
-        .cells
-        .iter()
-        .find(|cell| cell.idx == idx)
-        .cloned()
+    library.cells.iter().find(|cell| cell.idx == idx).cloned()
 }
 
 // ── 缩略图 ───────────────────────────────────────────────────────────────
@@ -2146,7 +2176,10 @@ mod tests {
         data.extend_from_slice(&640u32.to_be_bytes());
         data.extend_from_slice(&360u32.to_be_bytes());
         std::fs::write(&path, &data).unwrap();
-        assert_eq!(image_file_dimensions(&path.to_string_lossy()), Some((640, 360)));
+        assert_eq!(
+            image_file_dimensions(&path.to_string_lossy()),
+            Some((640, 360))
+        );
         let _ = std::fs::remove_file(&path);
     }
 
@@ -2162,7 +2195,10 @@ mod tests {
         data.extend_from_slice(&562u16.to_be_bytes());
         data.extend_from_slice(&[0x03]);
         std::fs::write(&path, &data).unwrap();
-        assert_eq!(image_file_dimensions(&path.to_string_lossy()), Some((562, 371)));
+        assert_eq!(
+            image_file_dimensions(&path.to_string_lossy()),
+            Some((562, 371))
+        );
         let _ = std::fs::remove_file(&path);
     }
 

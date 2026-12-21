@@ -15,14 +15,9 @@ use windows::core::{implement, Interface, HSTRING, PCWSTR};
 use windows::Foundation::{IPropertyValue, PropertyValue};
 use windows::Graphics::Effects::{IGraphicsEffect, IGraphicsEffectSource};
 use windows::System::{DispatcherQueue, DispatcherQueueController};
-use windows::UI::Composition::{
-    Compositor, CompositionBrush, CompositionEffectBrush, CompositionEffectFactory,
-    CompositionEffectSourceParameter, CompositionGeometricClip, CompositionRoundedRectangleGeometry,
-    ContainerVisual, SpriteVisual, Visual, VisualCollection,
-};
 use windows::Win32::Foundation::{
-    GetLastError, E_BOUNDS, E_INVALIDARG, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE,
-    WPARAM, ERROR_CLASS_ALREADY_EXISTS,
+    GetLastError, ERROR_CLASS_ALREADY_EXISTS, E_BOUNDS, E_INVALIDARG, HINSTANCE, HWND, LPARAM,
+    LRESULT, POINT, RECT, SIZE, WPARAM,
 };
 use windows::Win32::Graphics::Direct2D::Common::D2D1_BORDER_MODE_HARD;
 use windows::Win32::Graphics::Direct2D::{
@@ -44,14 +39,20 @@ use windows::Win32::System::WinRT::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetClassInfoExW, GetParent, GetWindowLongPtrW,
-    GetWindowRect, LoadCursorW, RegisterClassExW, SetParent, SetWindowPos,
-    ShowWindow, GWL_EXSTYLE, HTTRANSPARENT, HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW,
-    SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE,
-    SW_SHOWNOACTIVATE, WM_ERASEBKGND, WM_NCHITTEST, WNDCLASSEXW, WS_CHILD, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE,
+    GetWindowRect, LoadCursorW, RegisterClassExW, SetParent, SetWindowPos, ShowWindow, GWL_EXSTYLE,
+    HTTRANSPARENT, HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, SWP_HIDEWINDOW, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE, WM_ERASEBKGND,
+    WM_NCHITTEST, WNDCLASSEXW, WS_CHILD, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE,
 };
-use windows_numerics::{Vector2, Vector3};
+use windows::UI::Composition::{
+    CompositionBrush, CompositionEffectBrush, CompositionEffectFactory,
+    CompositionEffectSourceParameter, CompositionGeometricClip,
+    CompositionRoundedRectangleGeometry, Compositor, ContainerVisual, SpriteVisual, Visual,
+    VisualCollection,
+};
 use windows_future::AsyncActionCompletedHandler;
+use windows_numerics::{Vector2, Vector3};
 
 const BACKDROP_WINDOW_CLASS_NAME: &str = "NeatPaneBackdropWindow";
 
@@ -109,8 +110,7 @@ fn register_backdrop_window_class() -> bool {
             lpszClassName: PCWSTR(name.as_ptr()),
             ..Default::default()
         };
-        RegisterClassExW(&window_class) != 0
-            || GetLastError() == ERROR_CLASS_ALREADY_EXISTS
+        RegisterClassExW(&window_class) != 0 || GetLastError() == ERROR_CLASS_ALREADY_EXISTS
     }
 }
 
@@ -333,12 +333,13 @@ impl DesktopBackdropCompositor {
             if shared.compositor.is_none() {
                 match Compositor::new() {
                     Ok(compositor) => shared.compositor = Some(compositor),
-                    Err(error) => {
-                        return Err(("backdrop.activate_compositor", error.code().0))
-                    }
+                    Err(error) => return Err(("backdrop.activate_compositor", error.code().0)),
                 }
             }
-            Ok((shared.compositor.clone(), shared.dispatcher_controller.clone()))
+            Ok((
+                shared.compositor.clone(),
+                shared.dispatcher_controller.clone(),
+            ))
         });
         match result {
             Ok((compositor, controller)) => {
@@ -460,8 +461,7 @@ impl DesktopBackdropCompositor {
             return false;
         }
         for panel in &self.panels {
-            let corner_diameter =
-                ((panel.corner_radius as f32 * 2.0).round() as i32).max(2);
+            let corner_diameter = ((panel.corner_radius as f32 * 2.0).round() as i32).max(2);
             // SAFETY: creates the rounded frame region.
             let frame_region = unsafe {
                 CreateRoundRectRgn(
@@ -511,8 +511,8 @@ impl DesktopBackdropCompositor {
             unsafe { GetWindowRgn(self.backdrop_window, current_region) }.0
         };
         // SAFETY: both regions are live.
-        let unchanged = current_region_type != 0
-            && unsafe { EqualRgn(panel_region, current_region) }.as_bool();
+        let unchanged =
+            current_region_type != 0 && unsafe { EqualRgn(panel_region, current_region) }.as_bool();
         if !current_region.0.is_null() {
             // SAFETY: the region was created above.
             unsafe {
@@ -588,8 +588,7 @@ impl DesktopBackdropCompositor {
             let notify_window = HWND(notify_raw as *mut core::ffi::c_void);
             // SAFETY: plain window query and notification post.
             unsafe {
-                if windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(notify_window))
-                    .as_bool()
+                if windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(notify_window)).as_bool()
                 {
                     let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
                         Some(notify_window),
@@ -801,11 +800,10 @@ impl DesktopBackdropCompositor {
         if !self.ensure_dispatcher_queue() || !register_backdrop_window_class() {
             if self.last_error.is_empty() {
                 // SAFETY: reads the last Win32 error.
-                self.last_error =
-                    format_hresult(&crate::l10n::tr("backdrop.register_class"), {
-                        let error = unsafe { GetLastError() };
-                        windows::core::HRESULT::from_win32(error.0).0
-                    });
+                self.last_error = format_hresult(&crate::l10n::tr("backdrop.register_class"), {
+                    let error = unsafe { GetLastError() };
+                    windows::core::HRESULT::from_win32(error.0).0
+                });
             }
             return false;
         }
@@ -851,11 +849,7 @@ impl DesktopBackdropCompositor {
                 origin.y,
                 size.cx,
                 size.cy,
-                if popup_mode {
-                    None
-                } else {
-                    Some(parent)
-                },
+                if popup_mode { None } else { Some(parent) },
                 None,
                 Some(HINSTANCE(
                     windows::Win32::System::LibraryLoader::GetModuleHandleW(None)
@@ -902,10 +896,7 @@ impl DesktopBackdropCompositor {
         let result = (|| -> windows::core::Result<()> {
             let compositor = self.compositor.as_ref().ok_or(E_BOUNDS)?;
             let root = compositor.CreateContainerVisual()?;
-            self.target
-                .as_ref()
-                .ok_or(E_BOUNDS)?
-                .SetRoot(&root)?;
+            self.target.as_ref().ok_or(E_BOUNDS)?.SetRoot(&root)?;
             self.root = Some(root);
             self.available = true;
             self.sync_window_placement();
@@ -973,7 +964,11 @@ impl DesktopBackdropCompositor {
         let _ = unsafe {
             SetWindowPos(
                 self.backdrop_window,
-                Some(if topmost { HWND_TOPMOST } else { HWND_NOTOPMOST }),
+                Some(if topmost {
+                    HWND_TOPMOST
+                } else {
+                    HWND_NOTOPMOST
+                }),
                 0,
                 0,
                 0,
@@ -1090,7 +1085,11 @@ impl DesktopBackdropCompositor {
             panel.seen = false;
         }
         self.sync_window_placement();
-        let reuse = if self.panels.len() == 1 { Some(0) } else { None };
+        let reuse = if self.panels.len() == 1 {
+            Some(0)
+        } else {
+            None
+        };
         let result = match self.add_panel_inner(frame, corner_key, blur_key, reuse) {
             Ok(()) => self.end_frame_inner(),
             Err(error) => Err(error),
@@ -1234,7 +1233,6 @@ impl DesktopBackdropCompositor {
     pub(crate) fn last_error(&self) -> &str {
         &self.last_error
     }
-
 }
 
 #[cfg(test)]
@@ -1243,8 +1241,18 @@ mod tests {
 
     #[test]
     fn panel_slot_selection_prefers_exact_frame_then_in_place_reuse() {
-        let a = RECT { left: 0, top: 0, right: 100, bottom: 30 };
-        let b = RECT { left: 0, top: 0, right: 140, bottom: 30 };
+        let a = RECT {
+            left: 0,
+            top: 0,
+            right: 100,
+            bottom: 30,
+        };
+        let b = RECT {
+            left: 0,
+            top: 0,
+            right: 140,
+            bottom: 30,
+        };
         // Exact geometry match: no recreate, no reuse count.
         assert_eq!(select_panel_slot(&[a], a, None), (Some(0), false));
         // Animation moved the frame: reuse the single retiring panel in place.

@@ -93,8 +93,7 @@ impl DesktopApp {
                 self.try_find_free_cell(span, &used_slots, &cell.page_id, start_slot)
             {
                 cell = free;
-            } else if let Some(free) =
-                self.try_find_free_cell(span, &used_slots, &cell.page_id, 0)
+            } else if let Some(free) = self.try_find_free_cell(span, &used_slots, &cell.page_id, 0)
             {
                 cell = free;
             } else if let Some(free) = self.try_find_free_cell(span, &used_slots, "", 0) {
@@ -209,13 +208,19 @@ impl DesktopApp {
     /// Folder picker used when creating a folder-mapping widget.
     fn pick_folder_for_mapping(&self) -> Option<String> {
         // SAFETY: standard COM activation of the file open dialog.
-        let dialog: IFileOpenDialog =
-            unsafe { windows::Win32::System::Com::CoCreateInstance(&FileOpenDialog, None, windows::Win32::System::Com::CLSCTX_INPROC_SERVER) }
-                .ok()?;
+        let dialog: IFileOpenDialog = unsafe {
+            windows::Win32::System::Com::CoCreateInstance(
+                &FileOpenDialog,
+                None,
+                windows::Win32::System::Com::CLSCTX_INPROC_SERVER,
+            )
+        }
+        .ok()?;
         // SAFETY: all COM calls use valid dialog/string pointers.
         unsafe {
             let _ = dialog.SetOptions(FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
-            let title = crate::app::desktop_app::wide_z(&crate::l10n::tr("app.interact.select_folder"));
+            let title =
+                crate::app::desktop_app::wide_z(&crate::l10n::tr("app.interact.select_folder"));
             let _ = dialog.SetTitle(windows::core::PCWSTR(title.as_ptr()));
             if dialog.Show(Some(self.hwnd)).is_err() {
                 return None;
@@ -380,11 +385,8 @@ impl DesktopApp {
             }
             widget.child_widget_ids.retain(|id| id != &child_id);
             if widget.active_category_id == child_id {
-                widget.active_category_id = widget
-                    .child_widget_ids
-                    .first()
-                    .cloned()
-                    .unwrap_or_default();
+                widget.active_category_id =
+                    widget.child_widget_ids.first().cloned().unwrap_or_default();
             }
         }
 
@@ -393,7 +395,9 @@ impl DesktopApp {
             insert_index = group.child_widget_ids.len();
         }
         insert_index = insert_index.min(group.child_widget_ids.len());
-        group.child_widget_ids.insert(insert_index, child_id.clone());
+        group
+            .child_widget_ids
+            .insert(insert_index, child_id.clone());
         if group.active_category_id.is_empty() {
             group.active_category_id = child_id;
         }
@@ -569,11 +573,8 @@ impl DesktopApp {
             }
             widget.child_widget_ids.retain(|id| id != &collection_id);
             if widget.active_category_id == collection_id {
-                widget.active_category_id = widget
-                    .child_widget_ids
-                    .first()
-                    .cloned()
-                    .unwrap_or_default();
+                widget.active_category_id =
+                    widget.child_widget_ids.first().cloned().unwrap_or_default();
             }
         }
 
@@ -582,7 +583,9 @@ impl DesktopApp {
             insert_index = group.child_widget_ids.len();
         }
         insert_index = insert_index.min(group.child_widget_ids.len());
-        group.child_widget_ids.insert(insert_index, collection_id.clone());
+        group
+            .child_widget_ids
+            .insert(insert_index, collection_id.clone());
         if group.active_category_id.is_empty() {
             group.active_category_id = collection_id.clone();
         }
@@ -699,8 +702,11 @@ impl DesktopApp {
             }
         }
         let page = page?;
-        let mut span = Self::clamp_widget_grid_span(child, child.grid_span, page.columns, page.rows);
-        preferred_cell.column = preferred_cell.column.clamp(0, (page.columns - span.columns).max(0));
+        let mut span =
+            Self::clamp_widget_grid_span(child, child.grid_span, page.columns, page.rows);
+        preferred_cell.column = preferred_cell
+            .column
+            .clamp(0, (page.columns - span.columns).max(0));
         preferred_cell.row = preferred_cell.row.clamp(0, (page.rows - span.rows).max(0));
 
         if used_slots.is_empty() {
@@ -799,7 +805,9 @@ impl DesktopApp {
             columns,
             rows,
         );
-        preferred_cell.column = preferred_cell.column.clamp(0, (columns - span.columns).max(0));
+        preferred_cell.column = preferred_cell
+            .column
+            .clamp(0, (columns - span.columns).max(0));
         preferred_cell.row = preferred_cell.row.clamp(0, (rows - span.rows).max(0));
 
         let mut used_slots: HashSet<String> = HashSet::new();
@@ -856,10 +864,8 @@ impl DesktopApp {
             return;
         }
         let mut active = self.widgets[group_index].active_category_id.clone();
-        let child_ids = take_all_for_release(
-            &mut self.widgets[group_index].child_widget_ids,
-            &mut active,
-        );
+        let child_ids =
+            take_all_for_release(&mut self.widgets[group_index].child_widget_ids, &mut active);
         self.widgets[group_index].active_category_id = active;
 
         let child_set: HashSet<String> = child_ids.iter().cloned().collect();
@@ -925,10 +931,8 @@ impl DesktopApp {
             return;
         }
         let mut active = self.widgets[group_index].active_category_id.clone();
-        let child_ids = take_all_for_release(
-            &mut self.widgets[group_index].child_widget_ids,
-            &mut active,
-        );
+        let child_ids =
+            take_all_for_release(&mut self.widgets[group_index].child_widget_ids, &mut active);
         self.widgets[group_index].active_category_id = active;
 
         let child_set: HashSet<String> = child_ids.iter().cloned().collect();
@@ -1025,9 +1029,8 @@ impl DesktopApp {
             .iter()
             .map(|key| to_upper_invariant(key))
             .collect();
-        let released_keys = claim_unique_allowed_items(&source_keys, &mut claimed_keys, |key| {
-            !key.is_empty()
-        });
+        let released_keys =
+            claim_unique_allowed_items(&source_keys, &mut claimed_keys, |key| !key.is_empty());
         if released_keys.is_empty() {
             return;
         }
@@ -1100,8 +1103,7 @@ impl DesktopApp {
                 continue;
             };
 
-            let slot_value =
-                slot_for_cell_in(&landing, &self.grid_pages, &self.saved_page_rows);
+            let slot_value = slot_for_cell_in(&landing, &self.grid_pages, &self.saved_page_rows);
             {
                 let item = &mut self.items[item_index];
                 item.grid_span = span;

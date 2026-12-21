@@ -48,7 +48,10 @@ impl DragTargetResolver {
         let source_surface = source.source_surface_kind();
         let target_surface = target.slot_surface_kind();
         let same_instance = source.origin.is_some_and(|origin| {
-            std::ptr::addr_eq(origin as *const dyn Container, target as *const dyn Container)
+            std::ptr::addr_eq(
+                origin as *const dyn Container,
+                target as *const dyn Container,
+            )
         });
         let relation = classify_relation(source_surface, target_surface, same_instance);
         accepts_slot_drop(source_surface, payload, target_surface, relation)
@@ -117,7 +120,6 @@ impl DragTargetResolver {
         DragTargetResolution::default()
     }
 }
-
 
 #[cfg(test)]
 mod tests {

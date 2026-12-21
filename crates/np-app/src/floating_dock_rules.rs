@@ -43,11 +43,17 @@ pub fn should_refocus_floating_dock_keyboard_session(
         && shell_popup_menu_layer_depth == 0
 }
 
-pub fn should_floating_dock_be_topmost(floating_dock_visible: bool, shell_popup_menu_layer_depth: i32) -> bool {
+pub fn should_floating_dock_be_topmost(
+    floating_dock_visible: bool,
+    shell_popup_menu_layer_depth: i32,
+) -> bool {
     floating_dock_visible && shell_popup_menu_layer_depth == 0
 }
 
-pub fn should_change_floating_dock_topmost(currently_topmost: bool, should_be_topmost: bool) -> bool {
+pub fn should_change_floating_dock_topmost(
+    currently_topmost: bool,
+    should_be_topmost: bool,
+) -> bool {
     currently_topmost != should_be_topmost
 }
 
@@ -333,7 +339,10 @@ pub fn floating_visibility_changes_static_scene(was_visible: bool, is_visible: b
     was_visible != is_visible
 }
 
-pub fn should_close_collection_popup(open_widget_index: usize, clicked_widget_index: usize) -> bool {
+pub fn should_close_collection_popup(
+    open_widget_index: usize,
+    clicked_widget_index: usize,
+) -> bool {
     open_widget_index != usize::MAX && open_widget_index == clicked_widget_index
 }
 
@@ -420,10 +429,18 @@ mod tests {
 
     #[test]
     fn foreground_and_topmost_rules() {
-        assert!(should_use_floating_dock_logical_foreground(true, false, true, false));
-        assert!(!should_use_floating_dock_logical_foreground(true, false, false, true));
-        assert!(should_refocus_floating_dock_keyboard_session(true, true, 0, 0));
-        assert!(!should_refocus_floating_dock_keyboard_session(true, true, 1, 0));
+        assert!(should_use_floating_dock_logical_foreground(
+            true, false, true, false
+        ));
+        assert!(!should_use_floating_dock_logical_foreground(
+            true, false, false, true
+        ));
+        assert!(should_refocus_floating_dock_keyboard_session(
+            true, true, 0, 0
+        ));
+        assert!(!should_refocus_floating_dock_keyboard_session(
+            true, true, 1, 0
+        ));
         assert!(should_floating_dock_be_topmost(true, 0));
         assert!(!should_floating_dock_be_topmost(true, 1));
         assert!(should_change_floating_dock_topmost(false, true));
@@ -634,15 +651,44 @@ mod tests {
         let preview_point = POINT { x: 650, y: 950 };
         let sibling_point = POINT { x: 950, y: 950 };
         let outside = POINT { x: 1500, y: 500 };
-        assert!(should_dismiss_for_pointer_down(false, false, outside, &dock, &popup, &preview));
-        assert!(!should_dismiss_for_pointer_down(false, false, inside, &dock, &popup, &preview));
-        assert!(!should_dismiss_for_pointer_down(false, false, dock_point, &dock, &popup, &preview));
-        assert!(!should_dismiss_for_pointer_down(false, false, preview_point, &dock, &popup, &preview));
-        assert!(!should_dismiss_for_pointer_down(true, false, outside, &dock, &popup, &preview));
-        assert!(!should_dismiss_for_pointer_down(false, true, outside, &dock, &popup, &preview));
+        assert!(should_dismiss_for_pointer_down(
+            false, false, outside, &dock, &popup, &preview
+        ));
+        assert!(!should_dismiss_for_pointer_down(
+            false, false, inside, &dock, &popup, &preview
+        ));
+        assert!(!should_dismiss_for_pointer_down(
+            false, false, dock_point, &dock, &popup, &preview
+        ));
+        assert!(!should_dismiss_for_pointer_down(
+            false,
+            false,
+            preview_point,
+            &dock,
+            &popup,
+            &preview
+        ));
+        assert!(!should_dismiss_for_pointer_down(
+            true, false, outside, &dock, &popup, &preview
+        ));
+        assert!(!should_dismiss_for_pointer_down(
+            false, true, outside, &dock, &popup, &preview
+        ));
         assert!(is_point_in_visible_layer(inside, &dock, &popup, &preview));
-        assert!(is_point_in_visible_layer(dock_point, &dock, &popup, &preview));
-        assert!(is_point_in_visible_layer(preview_point, &dock, &popup, &preview));
-        assert!(!is_point_in_visible_layer(sibling_point, &dock, &popup, &preview));
+        assert!(is_point_in_visible_layer(
+            dock_point, &dock, &popup, &preview
+        ));
+        assert!(is_point_in_visible_layer(
+            preview_point,
+            &dock,
+            &popup,
+            &preview
+        ));
+        assert!(!is_point_in_visible_layer(
+            sibling_point,
+            &dock,
+            &popup,
+            &preview
+        ));
     }
 }

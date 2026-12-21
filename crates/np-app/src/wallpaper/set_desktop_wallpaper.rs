@@ -111,6 +111,9 @@ mod tests {
     #[test]
     fn empty_or_missing_image_fails_without_com() {
         assert!(!set_system_desktop_wallpaper("", ""));
-        assert!(!set_system_desktop_wallpaper("C:\\np_missing_wallpaper_12345.jpg", ""));
+        assert!(!set_system_desktop_wallpaper(
+            "C:\\np_missing_wallpaper_12345.jpg",
+            ""
+        ));
     }
 }

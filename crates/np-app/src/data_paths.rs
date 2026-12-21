@@ -9,7 +9,7 @@ use windows::core::{PCWSTR, PWSTR};
 use windows::Win32::Storage::FileSystem::{
     CreateDirectoryW, FindClose, FindFirstFileW, FindNextFileW, GetFileAttributesW, MoveFileExW,
     RemoveDirectoryW, FILE_ATTRIBUTE_DIRECTORY, INVALID_FILE_ATTRIBUTES, MOVEFILE_COPY_ALLOWED,
-    MOVE_FILE_FLAGS, MOVEFILE_WRITE_THROUGH, WIN32_FIND_DATAW,
+    MOVEFILE_WRITE_THROUGH, MOVE_FILE_FLAGS, WIN32_FIND_DATAW,
 };
 use windows::Win32::System::Diagnostics::Debug::OutputDebugStringA;
 use windows::Win32::System::LibraryLoader::GetModuleFileNameW;

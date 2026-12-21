@@ -110,7 +110,8 @@ impl State {
         } as f32;
         let delta = elapsed as f32 / duration;
         let previous = self.progress;
-        self.progress = clamp_unit(self.progress + if self.target_visible { delta } else { -delta });
+        self.progress =
+            clamp_unit(self.progress + if self.target_visible { delta } else { -delta });
         if (self.target_visible && self.progress >= 1.0)
             || (!self.target_visible && self.progress <= 0.0)
         {
@@ -182,10 +183,22 @@ mod tests {
     #[test]
     fn existing_source_actions() {
         use ExistingSourceAction::*;
-        assert_eq!(resolve_existing_source_action(false, true, true), OpenAtRequestedAnchor);
-        assert_eq!(resolve_existing_source_action(true, true, true), CloseExisting);
-        assert_eq!(resolve_existing_source_action(true, false, true), KeepClosing);
-        assert_eq!(resolve_existing_source_action(true, false, false), ReopenExisting);
+        assert_eq!(
+            resolve_existing_source_action(false, true, true),
+            OpenAtRequestedAnchor
+        );
+        assert_eq!(
+            resolve_existing_source_action(true, true, true),
+            CloseExisting
+        );
+        assert_eq!(
+            resolve_existing_source_action(true, false, true),
+            KeepClosing
+        );
+        assert_eq!(
+            resolve_existing_source_action(true, false, false),
+            ReopenExisting
+        );
     }
 
     #[test]

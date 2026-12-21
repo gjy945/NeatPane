@@ -10,8 +10,7 @@ use std::sync::atomic::Ordering;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    GetDC, GetDeviceCaps, InvalidateRect, ReleaseDC, UpdateWindow, COLOR_WINDOW, HBRUSH,
-    LOGPIXELSX,
+    GetDC, GetDeviceCaps, InvalidateRect, ReleaseDC, UpdateWindow, COLOR_WINDOW, HBRUSH, LOGPIXELSX,
 };
 use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
 use windows::Win32::System::Threading::GetCurrentProcess;
@@ -21,7 +20,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowLongPtrW, GetWindowRect, KillTimer, RegisterClassExW, SendMessageW, SetTimer,
     SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, CREATESTRUCTW, CW_USEDEFAULT,
     GWLP_USERDATA, ICON_BIG, ICON_SMALL, IDC_ARROW, MINMAXINFO, SIZE_MINIMIZED, SM_CXSCREEN,
-    SM_CYSCREEN, SW_HIDE, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, WM_CLOSE, WM_DESTROY,
+    SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, WM_CLOSE, WM_DESTROY,
     WM_DPICHANGED, WM_GETMINMAXINFO, WM_NCCREATE, WM_SETICON, WM_SIZE, WM_TIMER, WNDCLASSEXW,
     WS_EX_APPWINDOW, WS_OVERLAPPEDWINDOW,
 };
@@ -83,11 +82,9 @@ impl SettingsWindow {
             window_class.cbSize = std::mem::size_of::<WNDCLASSEXW>() as u32;
             window_class.lpfnWndProc = Some(settings_window_proc);
             window_class.hInstance = instance;
-            window_class.hCursor = windows::Win32::UI::WindowsAndMessaging::LoadCursorW(
-                None,
-                IDC_ARROW,
-            )
-            .unwrap_or_default();
+            window_class.hCursor =
+                windows::Win32::UI::WindowsAndMessaging::LoadCursorW(None, IDC_ARROW)
+                    .unwrap_or_default();
             window_class.hIcon = icon.unwrap_or_default();
             window_class.hIconSm = icon.unwrap_or_default();
             window_class.hbrBackground = HBRUSH((COLOR_WINDOW.0 + 1) as isize as *mut c_void);
@@ -155,32 +152,21 @@ impl SettingsWindow {
             Some(&mut categorized_tab_font_size_loaded),
         );
         load_dock_settings(&get_dock_settings_path(), &mut self.dock_settings_);
-        load_general_settings(
-            &get_general_settings_path(),
-            &mut self.general_settings_,
-        );
+        load_general_settings(&get_general_settings_path(), &mut self.general_settings_);
         if self.general_settings_.language != "system"
             && !l10n::has_language(&self.general_settings_.language)
         {
             self.general_settings_.language = "system".to_owned();
         }
         self.category_settings_ = crate::category_settings::CategorySettings::defaults();
-        load_category_settings(
-            &get_category_settings_path(),
-            &mut self.category_settings_,
-        );
+        load_category_settings(&get_category_settings_path(), &mut self.category_settings_);
         if !categorized_tab_font_size_loaded {
             // The value lived in the category settings before 1.0.1.0; migrate
             // it once so resetting category rules no longer resets the shared
             // appearance of the three categorized widgets.
-            self.personalization_.categorized_tab_font_size = self
-                .category_settings_
-                .tab_font_size
-                .clamp(10.0, 22.0);
-            save_personalization(
-                &get_personalization_path(),
-                &self.personalization_,
-            );
+            self.personalization_.categorized_tab_font_size =
+                self.category_settings_.tab_font_size.clamp(10.0, 22.0);
+            save_personalization(&get_personalization_path(), &self.personalization_);
         }
 
         let mut rect = RECT::default();
@@ -235,10 +221,7 @@ impl SettingsWindow {
             if created {
                 self.register_web_settings_commands();
                 self.register_slint_commands();
-                write_diagnostic_log_entry(
-                    "[settings] Slint UI ready",
-                    DiagnosticLogLevel::Info,
-                );
+                write_diagnostic_log_entry("[settings] Slint UI ready", DiagnosticLogLevel::Info);
             } else {
                 self.web_ui_ = None;
                 write_diagnostic_log_entry(
@@ -432,20 +415,19 @@ impl SettingsWindow {
                 cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32,
                 ..Default::default()
             };
-            let ok = unsafe {
-                GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.cb)
-            }
-            .is_ok();
+            let ok =
+                unsafe { GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.cb) }
+                    .is_ok();
             if ok {
                 counters.WorkingSetSize as f64 / (1024.0 * 1024.0)
             } else {
                 0.0
             }
         };
-        let playing = crate::wallpaper::video_wallpaper_player::DynamicWallpaperManager::is_playing()
-            || crate::wallpaper::web_wallpaper_host::is_web_wallpaper_playing();
-        let paused =
-            crate::wallpaper::video_wallpaper_player::DynamicWallpaperManager::is_paused();
+        let playing =
+            crate::wallpaper::video_wallpaper_player::DynamicWallpaperManager::is_playing()
+                || crate::wallpaper::web_wallpaper_host::is_web_wallpaper_playing();
+        let paused = crate::wallpaper::video_wallpaper_player::DynamicWallpaperManager::is_paused();
         web_ui.post_event(
             "status",
             &format!(
@@ -601,15 +583,16 @@ unsafe extern "system" fn settings_window_proc(
                 // SAFETY: the pointer belongs to the live settings window.
                 let window = unsafe { &mut *app };
                 if let Some(web_ui) = window.web_ui_.as_ref() {
-                    web_ui.resize(loword(lparam.0 as usize) as i32, hiword(lparam.0 as usize) as i32);
+                    web_ui.resize(
+                        loword(lparam.0 as usize) as i32,
+                        hiword(lparam.0 as usize) as i32,
+                    );
                 }
                 let mut client = RECT::default();
                 if !window.hwnd_.0.is_null()
                     && unsafe { GetClientRect(window.hwnd_, &mut client) }.is_ok()
                 {
-                    let _ = unsafe {
-                        InvalidateRect(Some(window.hwnd_), Some(&client), true)
-                    };
+                    let _ = unsafe { InvalidateRect(Some(window.hwnd_), Some(&client), true) };
                     let _ = unsafe { UpdateWindow(window.hwnd_) };
                 }
             }

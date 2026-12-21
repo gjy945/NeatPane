@@ -187,12 +187,7 @@ mod tests {
     use super::*;
     use crate::widget_package::PackageSourceRef;
 
-    fn installed_package(
-        id: &str,
-        version: &str,
-        provider: &str,
-        item: &str,
-    ) -> InstalledPackage {
+    fn installed_package(id: &str, version: &str, provider: &str, item: &str) -> InstalledPackage {
         InstalledPackage {
             manifest: crate::widget_package::PackageManifest {
                 id: id.to_owned(),

@@ -139,11 +139,7 @@ impl RotatorInner {
             // Wait for the interval, an external advance request, or stop.
             let (next_guard, wait_result) = self
                 .cv
-                .wait_timeout_while(
-                    guard,
-                    Duration::from_secs(minutes as u64 * 60),
-                    predicate,
-                )
+                .wait_timeout_while(guard, Duration::from_secs(minutes as u64 * 60), predicate)
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             guard = next_guard;
             let timed_out = wait_result.timed_out();

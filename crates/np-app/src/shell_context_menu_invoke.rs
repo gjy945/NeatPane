@@ -10,14 +10,13 @@ use windows::Win32::Storage::FileSystem::{
 };
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::UI::Shell::{
-    CMINVOKECOMMANDINFOEX, FOLDERID_Desktop, KF_FLAG_DEFAULT, SHGetKnownFolderPath,
+    FOLDERID_Desktop, SHGetKnownFolderPath, CMINVOKECOMMANDINFOEX, KF_FLAG_DEFAULT,
 };
 
 pub fn desktop_shell_invocation_directory() -> String {
     // SAFETY: `SHGetKnownFolderPath` returns a valid string freed below.
-    let Ok(path) = (unsafe {
-        SHGetKnownFolderPath(&FOLDERID_Desktop, KF_FLAG_DEFAULT, None)
-    }) else {
+    let Ok(path) = (unsafe { SHGetKnownFolderPath(&FOLDERID_Desktop, KF_FLAG_DEFAULT, None) })
+    else {
         return String::new();
     };
     if path.is_null() {
@@ -59,10 +58,7 @@ impl ShellInvocationDirectoryStorage {
             directory_wide: if directory.is_empty() {
                 Vec::new()
             } else {
-                directory
-                    .encode_utf16()
-                    .chain(std::iter::once(0))
-                    .collect()
+                directory.encode_utf16().chain(std::iter::once(0)).collect()
             },
             ansi_storage: Vec::new(),
         }
@@ -82,14 +78,7 @@ impl ShellInvocationDirectoryStorage {
 
         // SAFETY: the wide string is NUL-terminated and querying the required size is valid.
         let byte_count = unsafe {
-            WideCharToMultiByte(
-                CP_ACP,
-                0,
-                &self.directory_wide,
-                None,
-                PCSTR::null(),
-                None,
-            )
+            WideCharToMultiByte(CP_ACP, 0, &self.directory_wide, None, PCSTR::null(), None)
         };
         if byte_count <= 0 {
             return;
@@ -155,10 +144,7 @@ mod tests {
         let wide = unsafe { invoke.lpDirectoryW.to_string() }.unwrap();
         assert_eq!(wide, "C:\\Temp");
         let ansi_bytes = storage.ansi_storage.clone();
-        let ansi = unsafe {
-            std::ffi::CStr::from_ptr(invoke.lpDirectory.0.cast())
-                .to_bytes()
-        };
+        let ansi = unsafe { std::ffi::CStr::from_ptr(invoke.lpDirectory.0.cast()).to_bytes() };
         assert_eq!(ansi, &ansi_bytes[..ansi.len()]);
     }
 }

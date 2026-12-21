@@ -19,13 +19,11 @@ use crate::app::dock_platform_helpers::{
     dock_window_matches_app_identity, is_dock_task_window, query_dock_window_executable_path,
     request_dock_window_close,
 };
-use crate::constants::{
-    DOCK_WINDOW_CLOSE_PENDING_TIMEOUT_MS, DOCK_WINDOW_PREVIEW_HOVER_TIMER_ID,
-};
+use crate::constants::{DOCK_WINDOW_CLOSE_PENDING_TIMEOUT_MS, DOCK_WINDOW_PREVIEW_HOVER_TIMER_ID};
 use crate::core::item::Item;
 use crate::dock_window_preview::DockWindowPreviewItem;
 use crate::dock_window_rules::should_follow_dock_preview_anchor;
-use crate::types::{DockEntryType, DesktopItem};
+use crate::types::{DesktopItem, DockEntryType};
 use crate::utils::to_upper_invariant;
 
 /// Legacy `DockItemWindowKey`.
@@ -84,12 +82,10 @@ impl DesktopApp {
             return false;
         }
         self.prune_dock_pending_close_windows();
-        self.dock_pending_close_windows
-            .keys()
-            .any(|window| {
-                let handle = HWND(*window as *mut core::ffi::c_void);
-                dock_window_matches_app_identity(handle, identity)
-            })
+        self.dock_pending_close_windows.keys().any(|window| {
+            let handle = HWND(*window as *mut core::ffi::c_void);
+            dock_window_matches_app_identity(handle, identity)
+        })
     }
 
     /// Legacy `RequestTrackedDockWindowClose`.
@@ -107,8 +103,7 @@ impl DesktopApp {
         self.cancel_dock_window_activation_observation(root);
         // SAFETY: plain tick count query.
         let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
-        self.dock_pending_close_windows
-            .insert(root.0 as isize, now);
+        self.dock_pending_close_windows.insert(root.0 as isize, now);
         if request_dock_window_close(root) {
             return true;
         }
@@ -206,8 +201,7 @@ impl DesktopApp {
         if !unsafe { &*dock }.contains_interactive_point(client_point) {
             return false;
         }
-        target.floating_layer =
-            self.floating_dock_visible && dock == self.floating_dock_container;
+        target.floating_layer = self.floating_dock_visible && dock == self.floating_dock_container;
 
         let mut anchor = RECT::default();
         let mut found = false;
@@ -253,8 +247,7 @@ impl DesktopApp {
             let frequent = unsafe { &*frequent };
             let item_index = frequent.item_index();
             if item_index < self.items.len()
-                && self.get_dock_window_visual_state(item_index)
-                    != DockWindowVisualState::Closed
+                && self.get_dock_window_visual_state(item_index) != DockWindowVisualState::Closed
             {
                 target.identity = self.resolve_dock_app_identity(item_index);
                 anchor = frequent.bounds();
@@ -294,10 +287,9 @@ impl DesktopApp {
             right: points[1].x,
             bottom: points[1].y,
         };
-        target.target_token =
-            crate::app::dock_platform_helpers::dock_window_preview_target_token(
-                &target.identity_key,
-            );
+        target.target_token = crate::app::dock_platform_helpers::dock_window_preview_target_token(
+            &target.identity_key,
+        );
         !target.target_token.is_empty()
     }
 
@@ -324,8 +316,10 @@ impl DesktopApp {
         // a matching identity with a moved anchor must follow in place instead
         // of tearing the preview down and re-showing it.
         if preview_matches_target && preview_visible {
-            let anchor_changed =
-                !rect_equal(&self.dock_window_preview_anchor_screen, &target.anchor_screen);
+            let anchor_changed = !rect_equal(
+                &self.dock_window_preview_anchor_screen,
+                &target.anchor_screen,
+            );
             if should_follow_dock_preview_anchor(
                 preview_visible,
                 preview_matches_target,
@@ -338,11 +332,7 @@ impl DesktopApp {
             }
         }
         let transition = self.dock_window_preview_hover.update_target(
-            if has_target {
-                &target.target_token
-            } else {
-                ""
-            },
+            if has_target { &target.target_token } else { "" },
             preview_visible,
             preview_matches_target,
         );
@@ -394,14 +384,12 @@ impl DesktopApp {
 
         let mut cursor_screen = POINT::default();
         // SAFETY: writable cursor point.
-        let _ = unsafe {
-            windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut cursor_screen)
-        };
+        let _ =
+            unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut cursor_screen) };
         let mut cursor_client = cursor_screen;
         // SAFETY: plain coordinate conversion for the overlay window.
-        let _ = unsafe {
-            windows::Win32::Graphics::Gdi::ScreenToClient(self.hwnd, &mut cursor_client)
-        };
+        let _ =
+            unsafe { windows::Win32::Graphics::Gdi::ScreenToClient(self.hwnd, &mut cursor_client) };
 
         let mut target = DockWindowPreviewTarget::default();
         let has_target = self.general_settings.dock_enabled

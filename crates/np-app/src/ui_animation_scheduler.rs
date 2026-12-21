@@ -11,9 +11,8 @@ use std::sync::OnceLock;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, LPARAM, RECT};
 use windows::Win32::Graphics::Gdi::{
-    EnumDisplayMonitors, EnumDisplaySettingsExW, GetMonitorInfoW, DEVMODEW,
-    ENUM_CURRENT_SETTINGS, ENUM_DISPLAY_SETTINGS_FLAGS, HDC, HMONITOR, MONITORINFO,
-    MONITORINFOEXW,
+    EnumDisplayMonitors, EnumDisplaySettingsExW, GetMonitorInfoW, DEVMODEW, ENUM_CURRENT_SETTINGS,
+    ENUM_DISPLAY_SETTINGS_FLAGS, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW,
 };
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use windows::Win32::System::SystemInformation::GetTickCount64;
@@ -325,8 +324,7 @@ impl UiAnimationScheduler {
         self.timer_entries.insert(
             token,
             TimerEntry {
-                due_milliseconds: Self::monotonic_milliseconds()
-                    + f64::from(delay_milliseconds),
+                due_milliseconds: Self::monotonic_milliseconds() + f64::from(delay_milliseconds),
                 interval_milliseconds: 0.0,
                 repeating: false,
                 callback: Rc::new(RefCell::new(callback)),

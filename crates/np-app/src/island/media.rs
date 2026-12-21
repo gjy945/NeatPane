@@ -333,7 +333,7 @@ mod tests {
         assert_eq!(promo.title, MEDIA_FALLBACK_TITLE);
         assert_eq!(promo.key, format!("{}|", MEDIA_FALLBACK_TITLE));
         assert_eq!(gate.last_key, promo.key);
-        assert_eq!(gate.playing, true);
+        assert!(gate.playing);
         // Paused videos still promote so the resident capsule is shown.
         let mut paused_gate = MediaGate::default();
         let plan = paused_gate.observe(2000, Some(obs(false, "Video", "Author")), true);
@@ -353,7 +353,7 @@ mod tests {
         let plan = gate.observe(1500, Some(obs(true, "Song", "Artist")), true);
         assert_eq!(plan.block, "toggle_guard");
         assert!(!gate.playing);
-        assert!(plan.playing_changed == false);
+        assert!(!plan.playing_changed);
         // After the guard, external readback must stay stable for 450ms.
         let plan = gate.observe(1950, Some(obs(true, "Song", "Artist")), true);
         assert_eq!(plan.block, "playing_debounce");
@@ -378,7 +378,10 @@ mod tests {
         // re-promotes the same key.
         let plan = gate.observe(1700, Some(obs(false, "Song", "Artist")), true);
         assert!(plan.block != "dismissed");
-        assert!(plan.allow_re_promote, "pause after clear must recover Media");
+        assert!(
+            plan.allow_re_promote,
+            "pause after clear must recover Media"
+        );
         let promo = gate.re_promotion().expect("re-promote on pause");
         assert!(!promo.playing, "promoted state follows observed pause");
         let plan = gate.observe(2200, Some(obs(true, "Song", "Artist")), true);
@@ -458,8 +461,14 @@ mod tests {
     fn key_ping_pong_before_debounce_is_discarded() {
         let mut gate = MediaGate::default();
         gate.observe(1000, Some(obs(true, "A", "x")), true);
-        assert_eq!(gate.observe(1200, Some(obs(true, "B", "x")), true).decision, "key_debounce");
-        assert_eq!(gate.observe(1400, Some(obs(true, "C", "x")), true).decision, "key_debounce");
+        assert_eq!(
+            gate.observe(1200, Some(obs(true, "B", "x")), true).decision,
+            "key_debounce"
+        );
+        assert_eq!(
+            gate.observe(1400, Some(obs(true, "C", "x")), true).decision,
+            "key_debounce"
+        );
         // B/C never stable, A reappears as the same key.
         let plan = gate.observe(1600, Some(obs(true, "A", "x")), true);
         assert_eq!(plan.decision, "same_key");
@@ -477,8 +486,7 @@ mod tests {
         let plan = gate.observe(1000, Some(obs(true, "Song", "Artist")), true);
         let promo = plan.promotion.expect("Idle -> Media promotion");
         model.enqueue(
-            IslandEvent::new(EventKind::Media, promo.title, promo.detail)
-                .with_source_key("media"),
+            IslandEvent::new(EventKind::Media, promo.title, promo.detail).with_source_key("media"),
             1000,
         );
         assert_eq!(model.phase(), IslandPhase::Expanded);
@@ -501,8 +509,7 @@ mod tests {
         let promo = gate.re_promotion().expect("re-promote after replay");
         assert!(promo.re_promote);
         model.enqueue(
-            IslandEvent::new(EventKind::Media, promo.title, promo.detail)
-                .with_source_key("media"),
+            IslandEvent::new(EventKind::Media, promo.title, promo.detail).with_source_key("media"),
             2100,
         );
         assert_ne!(model.phase(), IslandPhase::Idle);

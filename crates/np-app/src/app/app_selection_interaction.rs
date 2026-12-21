@@ -210,7 +210,8 @@ impl DesktopApp {
         if self.popup_widget_index == self.marquee_widget_index {
             return self.popup_scroll_offset;
         }
-        let data_ptr = &self.widgets[self.marquee_widget_index] as *const _ as *mut crate::types::DesktopWidget;
+        let data_ptr = &self.widgets[self.marquee_widget_index] as *const _
+            as *mut crate::types::DesktopWidget;
         for instance in &self.widget_instances {
             if instance.widget_data() != Some(data_ptr) {
                 continue;
@@ -249,7 +250,10 @@ impl DesktopApp {
             if !self.hwnd.0.is_null() {
                 // SAFETY: reads the overlay client rectangle.
                 unsafe {
-                    let _ = windows::Win32::UI::WindowsAndMessaging::GetClientRect(self.hwnd, &mut client);
+                    let _ = windows::Win32::UI::WindowsAndMessaging::GetClientRect(
+                        self.hwnd,
+                        &mut client,
+                    );
                 }
             }
             return client;
@@ -258,7 +262,8 @@ impl DesktopApp {
             let popup = self.get_collection_popup_rect(&self.widgets[self.popup_widget_index]);
             return Self::get_collection_popup_content_rect(popup);
         }
-        let data_ptr = &self.widgets[self.marquee_widget_index] as *const _ as *mut crate::types::DesktopWidget;
+        let data_ptr = &self.widgets[self.marquee_widget_index] as *const _
+            as *mut crate::types::DesktopWidget;
         for instance in &self.widget_instances {
             if instance.widget_data() != Some(data_ptr) {
                 continue;
@@ -348,7 +353,8 @@ impl DesktopApp {
                     self.items[item_index].selected = selected;
                 }
             } else {
-                let data_ptr = &self.widgets[self.marquee_widget_index] as *const _ as *mut crate::types::DesktopWidget;
+                let data_ptr = &self.widgets[self.marquee_widget_index] as *const _
+                    as *mut crate::types::DesktopWidget;
                 for instance in &self.widget_instances {
                     if instance.widget_data() != Some(data_ptr) {
                         continue;

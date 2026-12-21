@@ -8,14 +8,24 @@ use super::super::ui::{MainWindow, UiContext};
 use super::super::{CategoryRule, SettingCard, SettingItem};
 use super::{
     bool_str, jnum, jstr, push_setting_card, request, strings, update_item_view, CardModels,
-    Registry, FPS_LIMIT_LABELS, FPS_LIMIT_VALUES, RULE_KEYS, UiState,
+    Registry, UiState, FPS_LIMIT_LABELS, FPS_LIMIT_VALUES, RULE_KEYS,
 };
 use crate::json_value::JsonValue;
 
 // ── 卡片构建 ─────────────────────────────────────────────────────────────
 
 pub(crate) fn rebuild_settings(ui: &MainWindow, ctx: &Rc<UiContext>) {
-    let (wallpaper, general, personalization, category, about, registry, version, debug, category_rules) = {
+    let (
+        wallpaper,
+        general,
+        personalization,
+        category,
+        about,
+        registry,
+        version,
+        debug,
+        category_rules,
+    ) = {
         let state = ctx.state.borrow();
         let Some(settings) = state.settings.as_ref() else {
             return;
@@ -148,12 +158,7 @@ fn build_general(
             vec![
                 switch("g.autoStart", "开机自启", gb("autoStart")),
                 software_desktop,
-                select_owned(
-                    "g.language",
-                    "界面语言",
-                    language_index,
-                    &language_options,
-                ),
+                select_owned("g.language", "界面语言", language_index, &language_options),
             ],
         ),
         push_setting_card(
@@ -169,18 +174,10 @@ fn build_general(
     ];
 
     if let Some(dock) = dock {
-        let dnum = |key: &str| {
-            dock.find(key)
-                .map(|v| v.number)
-                .unwrap_or(0.0)
-        };
+        let dnum = |key: &str| dock.find(key).map(|v| v.number).unwrap_or(0.0);
         let dbool = |key: &str| dock.find(key).is_some_and(|v| v.boolean);
         let p = settings.find("personalization");
-        let pnum = |key: &str| {
-            p.and_then(|p| p.find(key))
-                .map(|v| v.number)
-                .unwrap_or(1.0)
-        };
+        let pnum = |key: &str| p.and_then(|p| p.find(key)).map(|v| v.number).unwrap_or(1.0);
         let dock_enabled = dbool("enabled");
         let thickness = dnum("thicknessScale").clamp(0.5, 1.0);
         let thickness_pct = (thickness * 100.0).round() as f32;
@@ -325,7 +322,11 @@ fn build_general(
             "rightCompactWidget",
         )));
         let mut topbar_items = vec![
-            switch("topbar.enabled", "启用灵动岛（独立悬浮，不替换原生任务栏）", enabled),
+            switch(
+                "topbar.enabled",
+                "启用灵动岛（独立悬浮，不替换原生任务栏）",
+                enabled,
+            ),
             select(
                 "topbar.theme",
                 "灵动岛明暗主题",
@@ -356,26 +357,83 @@ fn build_general(
                 right_widget_index,
                 &widget_options,
             ),
-            switch("topbar.showMediaCenter", "媒体卡片（切歌 / 频谱 / 快捷控制）", tbool("showMediaCenter")),
-            switch("topbar.showClipboard", "剪贴板复制提示", tbool("showClipboard")),
-            switch("topbar.showScreenshot", "截图保存提示", tbool("showScreenshot")),
-            switch("topbar.hoverExpand", "空载悬停微扩与视线跟随（不展开大卡片）", tbool("hoverExpand")),
+            switch(
+                "topbar.showMediaCenter",
+                "媒体卡片（切歌 / 频谱 / 快捷控制）",
+                tbool("showMediaCenter"),
+            ),
+            switch(
+                "topbar.showClipboard",
+                "剪贴板复制提示",
+                tbool("showClipboard"),
+            ),
+            switch(
+                "topbar.showScreenshot",
+                "截图保存提示",
+                tbool("showScreenshot"),
+            ),
+            switch(
+                "topbar.hoverExpand",
+                "空载悬停微扩与视线跟随（不展开大卡片）",
+                tbool("hoverExpand"),
+            ),
             switch("topbar.edgeEcho", "触发瞬间边缘回波高光", tbool("edgeEcho")),
-            switch("topbar.autoHideIdle", "空闲收拢为贴边细条（向外拖拽可强制收拢）", tbool("autoHideIdle")),
-            switch("topbar.hiddenHoverWake", "收起后悬浮细条自动展开（关闭时仅点击或事件唤醒）", tbool("hiddenHoverWake")),
-            switch("topbar.showWeather", "空载右侧显示天气（快捷同步 Windows 任务栏天气）", tbool("showWeather")),
+            switch(
+                "topbar.autoHideIdle",
+                "空闲收拢为贴边细条（向外拖拽可强制收拢）",
+                tbool("autoHideIdle"),
+            ),
+            switch(
+                "topbar.hiddenHoverWake",
+                "收起后悬浮细条自动展开（关闭时仅点击或事件唤醒）",
+                tbool("hiddenHoverWake"),
+            ),
+            switch(
+                "topbar.showWeather",
+                "空载右侧显示天气（快捷同步 Windows 任务栏天气）",
+                tbool("showWeather"),
+            ),
             switch("topbar.mute", "免打扰（收拢为低亮度微光）", tbool("mute")),
-            switch("topbar.easterEggs", "性格彩蛋（Peek / Dizzy / Smug / Pocket）", tbool("easterEggs")),
-            switch("topbar.dodgePointer", "空载微闪避（默认关闭，光标逼近时侧滑让路）", tbool("dodgePointer")),
-            switch("topbar.lowPowerMode", "低功耗 / 无模糊降级模式", tbool("lowPowerMode")),
-            switch("topbar.reducedMotion", "减少动态效果（立即切换，关闭弹性/回波/视线跟随）", tbool("reducedMotion")),
-            switch("topbar.autoPopup", "新通知自动弹出卡片（关闭时仅在胶囊驻留并记录历史）", tbool("autoPopup")),
-            switch("topbar.gameMode", "游戏模式（识别到全屏游戏时显示 CPU / GPU / 内存 / 帧率）", tbool("gameMode")),
+            switch(
+                "topbar.easterEggs",
+                "性格彩蛋（Peek / Dizzy / Smug / Pocket）",
+                tbool("easterEggs"),
+            ),
+            switch(
+                "topbar.dodgePointer",
+                "空载微闪避（默认关闭，光标逼近时侧滑让路）",
+                tbool("dodgePointer"),
+            ),
+            switch(
+                "topbar.lowPowerMode",
+                "低功耗 / 无模糊降级模式",
+                tbool("lowPowerMode"),
+            ),
+            switch(
+                "topbar.reducedMotion",
+                "减少动态效果（立即切换，关闭弹性/回波/视线跟随）",
+                tbool("reducedMotion"),
+            ),
+            switch(
+                "topbar.autoPopup",
+                "新通知自动弹出卡片（关闭时仅在胶囊驻留并记录历史）",
+                tbool("autoPopup"),
+            ),
+            switch(
+                "topbar.gameMode",
+                "游戏模式（识别到全屏游戏时显示 CPU / GPU / 内存 / 帧率）",
+                tbool("gameMode"),
+            ),
         ];
         for item in topbar_items.iter_mut().skip(1) {
             item.enabled = enabled;
         }
-        cards.push(push_setting_card(registry, "顶部灵动岛（Dynamic Island）", "", topbar_items));
+        cards.push(push_setting_card(
+            registry,
+            "顶部灵动岛（Dynamic Island）",
+            "",
+            topbar_items,
+        ));
     }
 
     if let Some(history) = settings.find("islandHistory") {
@@ -394,9 +452,7 @@ fn build_general(
                     .find("detail")
                     .map(|value| value.string.clone())
                     .unwrap_or_default();
-                let read = entry
-                    .find("read")
-                    .is_some_and(|value| value.boolean);
+                let read = entry.find("read").is_some_and(|value| value.boolean);
                 let kind = entry
                     .find("kind")
                     .map(|value| value.string.clone())
@@ -430,7 +486,12 @@ fn build_personalization(
     let p = settings.find("personalization");
     let display = settings.find("display");
     let pn = |key: &str| p.and_then(|v| v.find(key)).map(|v| v.number).unwrap_or(0.0);
-    let dn = |key: &str| display.and_then(|v| v.find(key)).map(|v| v.number).unwrap_or(0.0);
+    let dn = |key: &str| {
+        display
+            .and_then(|v| v.find(key))
+            .map(|v| v.number)
+            .unwrap_or(0.0)
+    };
     let theme_mode = settings
         .find("general")
         .and_then(|general| general.find("themeMode"))
@@ -787,7 +848,12 @@ pub(crate) fn value(id: &str, label: &str, text: &str) -> SettingItem {
     item
 }
 
-pub(crate) fn select_owned(id: &str, label: &str, index: f32, options: &[SharedString]) -> SettingItem {
+pub(crate) fn select_owned(
+    id: &str,
+    label: &str,
+    index: f32,
+    options: &[SharedString],
+) -> SettingItem {
     let mut item = base(id, 2, label);
     item.num = index.max(0.0);
     item.options = ModelRc::new(VecModel::from(options.to_vec()));
@@ -891,7 +957,13 @@ pub(crate) fn handle_theme_mode_changed(ui: &MainWindow, ctx: &Rc<UiContext>, mo
     let mode = mode.clamp(0, 2);
     ui.set_theme_mode(mode);
     update_item_view(ctx, "p.themeMode", Some(mode as f32), "");
-    write_group(ui, ctx, "general", &format!("{{\"themeMode\":{mode}}}"), false);
+    write_group(
+        ui,
+        ctx,
+        "general",
+        &format!("{{\"themeMode\":{mode}}}"),
+        false,
+    );
     let label = match mode {
         0 => "跟随系统",
         1 => "浅色",
@@ -1034,8 +1106,12 @@ pub(crate) fn handle_item_action(
             crate::utils::json_escape_utf8(key),
             crate::utils::json_escape_utf8(&typed)
         );
-        request(ui, ctx, "online.config.save", &args, |ui, ctx, result| {
-            match result {
+        request(
+            ui,
+            ctx,
+            "online.config.save",
+            &args,
+            |ui, ctx, result| match result {
                 Ok(data) => {
                     let mut state = ctx.state.borrow_mut();
                     state.online_wallhaven_key = jstr(&data, "wallhaven");
@@ -1044,8 +1120,8 @@ pub(crate) fn handle_item_action(
                     super::load_online_meta(ui, ctx);
                 }
                 Err(error) => super::toast(ui, &format!("⚠ {error}")),
-            }
-        });
+            },
+        );
         return;
     }
 
@@ -1076,10 +1152,7 @@ pub(crate) fn handle_item_action(
                 };
                 (format!("{{\"material\":\"{material}\"}}"), false)
             }
-            "enabled" => (
-                format!("{{\"enabled\":{}}}", bool_str(value > 0.5)),
-                true,
-            ),
+            "enabled" => (format!("{{\"enabled\":{}}}", bool_str(value > 0.5)), true),
             "showMediaCenter" => (
                 format!("{{\"showMediaCenter\":{}}}", bool_str(value > 0.5)),
                 false,
@@ -1108,14 +1181,8 @@ pub(crate) fn handle_item_action(
                 format!("{{\"showWeather\":{}}}", bool_str(value > 0.5)),
                 false,
             ),
-            "edgeEcho" => (
-                format!("{{\"edgeEcho\":{}}}", bool_str(value > 0.5)),
-                false,
-            ),
-            "mute" => (
-                format!("{{\"mute\":{}}}", bool_str(value > 0.5)),
-                false,
-            ),
+            "edgeEcho" => (format!("{{\"edgeEcho\":{}}}", bool_str(value > 0.5)), false),
+            "mute" => (format!("{{\"mute\":{}}}", bool_str(value > 0.5)), false),
             "easterEggs" => (
                 format!("{{\"easterEggs\":{}}}", bool_str(value > 0.5)),
                 false,
@@ -1136,10 +1203,7 @@ pub(crate) fn handle_item_action(
                 format!("{{\"autoPopup\":{}}}", bool_str(value > 0.5)),
                 false,
             ),
-            "gameMode" => (
-                format!("{{\"gameMode\":{}}}", bool_str(value > 0.5)),
-                false,
-            ),
+            "gameMode" => (format!("{{\"gameMode\":{}}}", bool_str(value > 0.5)), false),
             "leftCompactWidget" | "rightCompactWidget" => {
                 let index = value.round().max(0.0) as usize;
                 let id = crate::island::widgets::COMPACT_WIDGETS
@@ -1174,7 +1238,10 @@ pub(crate) fn handle_item_action(
                 let index = value.round().max(0.0) as usize;
                 let code = codes.get(index).cloned().unwrap_or_default();
                 (
-                    format!("{{\"language\":\"{}\"}}", crate::utils::json_escape_utf8(&code)),
+                    format!(
+                        "{{\"language\":\"{}\"}}",
+                        crate::utils::json_escape_utf8(&code)
+                    ),
                     false,
                 )
             }
@@ -1193,7 +1260,13 @@ pub(crate) fn handle_item_action(
     if id == "p.themeMode" {
         let mode = value.round().clamp(0.0, 2.0) as i32;
         ui.set_theme_mode(mode);
-        write_group(ui, ctx, "general", &format!("{{\"themeMode\":{mode}}}"), false);
+        write_group(
+            ui,
+            ctx,
+            "general",
+            &format!("{{\"themeMode\":{mode}}}"),
+            false,
+        );
         return;
     }
     if let Some(rest) = id.strip_prefix("p.") {
@@ -1305,14 +1378,15 @@ pub(crate) fn handle_item_action(
             "taskbarPolicy" => (
                 format!(
                     "{{\"taskbarPolicy\":\"{}\"}}",
-                    if value.round() >= 1.0 { "autoHide" } else { "keep" }
+                    if value.round() >= 1.0 {
+                        "autoHide"
+                    } else {
+                        "keep"
+                    }
                 ),
                 false,
             ),
-            "enabled" => (
-                format!("{{\"enabled\":{}}}", bool_str(value > 0.5)),
-                true,
-            ),
+            "enabled" => (format!("{{\"enabled\":{}}}", bool_str(value > 0.5)), true),
             "showFrequentItems" => (
                 format!("{{\"showFrequentItems\":{}}}", bool_str(value > 0.5)),
                 true,
@@ -1348,10 +1422,7 @@ pub(crate) fn handle_item_action(
     }
     if let Some(rest) = id.strip_prefix("tb.") {
         let (payload, reload) = match rest {
-            "themeMode" => (
-                format!("{{\"themeMode\":{}}}", value.round() as i32),
-                true,
-            ),
+            "themeMode" => (format!("{{\"themeMode\":{}}}", value.round() as i32), true),
             "contentTheme" => {
                 let mode = taskbar_mode(ctx);
                 let content = if mode == 8 {
@@ -1369,17 +1440,11 @@ pub(crate) fn handle_item_action(
                 false,
             ),
             "appearanceGlass" => (
-                format!(
-                    "{{\"appearanceGlassEnabled\":{}}}",
-                    bool_str(value > 0.5)
-                ),
+                format!("{{\"appearanceGlassEnabled\":{}}}", bool_str(value > 0.5)),
                 true,
             ),
             "appearanceAcrylic" => (
-                format!(
-                    "{{\"appearanceAcrylicEnabled\":{}}}",
-                    bool_str(value > 0.5)
-                ),
+                format!("{{\"appearanceAcrylicEnabled\":{}}}", bool_str(value > 0.5)),
                 false,
             ),
             _ => return,
@@ -1388,7 +1453,10 @@ pub(crate) fn handle_item_action(
         return;
     }
     if id == "debug.anim" {
-        let payload = format!("{{\"animationDiagnosticsEnabled\":{}}}", bool_str(value > 0.5));
+        let payload = format!(
+            "{{\"animationDiagnosticsEnabled\":{}}}",
+            bool_str(value > 0.5)
+        );
         let args = format!("{{\"group\":\"debug\",\"data\":{payload}}}");
         request(ui, ctx, "settings.write", &args, |ui, ctx, _| {
             request(
@@ -1418,9 +1486,7 @@ fn taskbar_mode(ctx: &Rc<UiContext>) -> i32 {
     else {
         return 0;
     };
-    let backdrop = taskbar
-        .find("backdropEnabled")
-        .is_some_and(|v| v.boolean);
+    let backdrop = taskbar.find("backdropEnabled").is_some_and(|v| v.boolean);
     let follow = taskbar
         .find("followPersonalization")
         .is_some_and(|v| v.boolean);
@@ -1461,10 +1527,7 @@ fn is_percent_slider(id: &str) -> bool {
 fn is_plain_slider(id: &str) -> bool {
     matches!(
         id,
-        "p.cornerRadius"
-            | "p.barHeight"
-            | "p.categorizedTabFontSize"
-            | "d.itemFontSize"
+        "p.cornerRadius" | "p.barHeight" | "p.categorizedTabFontSize" | "d.itemFontSize"
     )
 }
 
@@ -1592,24 +1655,22 @@ pub(crate) fn apply_slider_value(ui: &MainWindow, ctx: &Rc<UiContext>, id: &str,
     }
 }
 
-fn write_group(
-    ui: &MainWindow,
-    ctx: &Rc<UiContext>,
-    group: &str,
-    payload: &str,
-    reload: bool,
-) {
+fn write_group(ui: &MainWindow, ctx: &Rc<UiContext>, group: &str, payload: &str, reload: bool) {
     let args = format!("{{\"group\":\"{group}\",\"data\":{payload}}}");
-    request(ui, ctx, "settings.write", &args, move |ui, ctx, result| {
-        match result {
+    request(
+        ui,
+        ctx,
+        "settings.write",
+        &args,
+        move |ui, ctx, result| match result {
             Ok(_) => {
                 if reload {
                     refresh_settings(ui, ctx);
                 }
             }
             Err(error) => super::toast(ui, &format!("⚠ {error}")),
-        }
-    });
+        },
+    );
 }
 
 // ── 按钮 / 颜色 ─────────────────────────────────────────────────────────
@@ -1621,25 +1682,27 @@ pub(crate) fn handle_item_click(ui: &MainWindow, ctx: &Rc<UiContext>, id: &str) 
                 refresh_wallpaper_state(ui, ctx);
             });
         }
-        "p.color.widgetBg" | "p.color.widgetBorder" | "d.color.beautifyStart"
-        | "d.color.beautifyEnd" | "tb.color.bg" | "tb.color.border" => {
+        "p.color.widgetBg"
+        | "p.color.widgetBorder"
+        | "d.color.beautifyStart"
+        | "d.color.beautifyEnd"
+        | "tb.color.bg"
+        | "tb.color.border" => {
             pick_color(ui, ctx, id);
         }
-        "cat.reset.tabFontSize" => {
-            write_group(ui, ctx, "category", "{\"tabFontSize\":15}", true)
-        }
-        "about.open.changelog" => {
-            open_url(ui, ctx, "https://github.com/gjy945/NeatPane/releases")
-        }
-        "p.reset.spacing" => {
-            write_group(ui, ctx, "personalization", "{\"componentSpacingPct\":100}", true)
-        }
+        "cat.reset.tabFontSize" => write_group(ui, ctx, "category", "{\"tabFontSize\":15}", true),
+        "about.open.changelog" => open_url(ui, ctx, "https://github.com/gjy945/NeatPane/releases"),
+        "p.reset.spacing" => write_group(
+            ui,
+            ctx,
+            "personalization",
+            "{\"componentSpacingPct\":100}",
+            true,
+        ),
         "p.reset.cornerRadius" => {
             write_group(ui, ctx, "personalization", "{\"cornerRadius\":12}", true)
         }
-        "p.reset.barHeight" => {
-            write_group(ui, ctx, "personalization", "{\"barHeight\":24}", true)
-        }
+        "p.reset.barHeight" => write_group(ui, ctx, "personalization", "{\"barHeight\":24}", true),
         "p.reset.tabFontSize" => write_group(
             ui,
             ctx,
@@ -1653,36 +1716,20 @@ pub(crate) fn handle_item_click(ui: &MainWindow, ctx: &Rc<UiContext>, id: &str) 
         "p.reset.titleOpacity" => {
             write_group(ui, ctx, "personalization", "{\"titleOpacity\":1}", true)
         }
-        "p.reset.dockIconOpacity" => write_group(
-            ui,
-            ctx,
-            "personalization",
-            "{\"dockIconOpacity\":1}",
-            true,
-        ),
-        "p.reset.dockTitleOpacity" => write_group(
-            ui,
-            ctx,
-            "personalization",
-            "{\"dockTitleOpacity\":1}",
-            true,
-        ),
-        "d.reset.iconSpacing" => {
-            write_group(ui, ctx, "display", "{\"iconSpacingPct\":100}", true)
+        "p.reset.dockIconOpacity" => {
+            write_group(ui, ctx, "personalization", "{\"dockIconOpacity\":1}", true)
         }
-        "d.reset.itemFontSize" => {
-            write_group(ui, ctx, "display", "{\"itemFontSize\":15}", true)
+        "p.reset.dockTitleOpacity" => {
+            write_group(ui, ctx, "personalization", "{\"dockTitleOpacity\":1}", true)
         }
+        "d.reset.iconSpacing" => write_group(ui, ctx, "display", "{\"iconSpacingPct\":100}", true),
+        "d.reset.itemFontSize" => write_group(ui, ctx, "display", "{\"itemFontSize\":15}", true),
         "d.reset.itemFontWeight" => {
             write_group(ui, ctx, "display", "{\"itemFontWeight\":600}", true)
         }
-        "dock.reset.thickness" => {
-            write_group(ui, ctx, "dock", "{\"thicknessScale\":1}", true)
-        }
+        "dock.reset.thickness" => write_group(ui, ctx, "dock", "{\"thicknessScale\":1}", true),
         "about.open.github" => open_url(ui, ctx, "https://github.com/gjy945/"),
-        "about.open.releases" => {
-            open_url(ui, ctx, "https://github.com/gjy945/NeatPane/releases")
-        }
+        "about.open.releases" => open_url(ui, ctx, "https://github.com/gjy945/NeatPane/releases"),
         "about.open.source" => open_url(ui, ctx, "https://github.com/gjy945/NeatPane"),
         "tb.restartExplorer" => {
             request(
@@ -1723,9 +1770,7 @@ fn pick_color(ui: &MainWindow, ctx: &Rc<UiContext>, id: &str) {
         let state = ctx.state.borrow();
         let settings = state.settings.as_ref();
         let source = match id {
-            "tb.color.bg" | "tb.color.border" => {
-                settings.and_then(|s| s.find("taskbar")).cloned()
-            }
+            "tb.color.bg" | "tb.color.border" => settings.and_then(|s| s.find("taskbar")).cloned(),
             "d.color.beautifyStart" | "d.color.beautifyEnd" => {
                 settings.and_then(|s| s.find("display")).cloned()
             }
@@ -1763,9 +1808,7 @@ fn pick_color(ui: &MainWindow, ctx: &Rc<UiContext>, id: &str) {
             "tb.color.border" => ("taskbar", "appearanceBorder"),
             _ => return,
         };
-        let payload = format!(
-            "{{\"{prefix}R\":{r},\"{prefix}G\":{g},\"{prefix}B\":{b}}}"
-        );
+        let payload = format!("{{\"{prefix}R\":{r},\"{prefix}G\":{g},\"{prefix}B\":{b}}}");
         write_group(ui, ctx, group, &payload, false);
     });
 }
@@ -1855,25 +1898,31 @@ fn write_category_rules(ui: &MainWindow, ctx: &Rc<UiContext>, rules: &[CategoryR
             crate::utils::json_escape_utf8(&rule.extensions)
         ));
     }
-    let args = format!(
-        "{{\"group\":\"category\",\"data\":{{\"rules\":[{rules_json}]}}}}"
-    );
-    request(ui, ctx, "settings.write", &args, |ui, ctx, result| {
-        match result {
+    let args = format!("{{\"group\":\"category\",\"data\":{{\"rules\":[{rules_json}]}}}}");
+    request(
+        ui,
+        ctx,
+        "settings.write",
+        &args,
+        |ui, ctx, result| match result {
             Ok(_) => refresh_settings(ui, ctx),
             Err(error) => super::toast(ui, &format!("⚠ {error}")),
-        }
-    });
+        },
+    );
 }
 
 pub(crate) fn handle_category_reset(ui: &MainWindow, ctx: &Rc<UiContext>) {
     let args = "{\"group\":\"category\",\"data\":{\"restoreDefaults\":true}}";
-    request(ui, ctx, "settings.write", args, |ui, ctx, result| {
-        match result {
+    request(
+        ui,
+        ctx,
+        "settings.write",
+        args,
+        |ui, ctx, result| match result {
             Ok(_) => refresh_settings(ui, ctx),
             Err(error) => super::toast(ui, &format!("⚠ {error}")),
-        }
-    });
+        },
+    );
 }
 
 // 供其他模块使用

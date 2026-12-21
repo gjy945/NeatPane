@@ -17,9 +17,7 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::DestroyIcon;
 
 use crate::app::desktop_app::DesktopApp;
-use crate::constants::{
-    ICON_BEAUTIFY_CORNER_RADIUS_RATIO, ICON_BITMAP_SIZE,
-};
+use crate::constants::{ICON_BEAUTIFY_CORNER_RADIUS_RATIO, ICON_BITMAP_SIZE};
 use crate::utils::{create_alpha_bitmap_from_icon, create_fa_text_format};
 
 fn color(r: f32, g: f32, b: f32, a: f32) -> D2D1_COLOR_F {
@@ -45,11 +43,9 @@ impl DesktopApp {
         if rect.right <= rect.left || rect.bottom <= rect.top {
             return;
         }
-        let radius = Self::get_beautified_icon_corner_radius(
-            rect.right - rect.left,
-            rect.bottom - rect.top,
-        )
-        .min((rect.right - rect.left).min(rect.bottom - rect.top) as f32 * 0.5);
+        let radius =
+            Self::get_beautified_icon_corner_radius(rect.right - rect.left, rect.bottom - rect.top)
+                .min((rect.right - rect.left).min(rect.bottom - rect.top) as f32 * 0.5);
         self.draw_d2d_rounded_rectangle_stroke_impl(
             context,
             rect,
@@ -225,16 +221,15 @@ impl DesktopApp {
             color(0.78, 0.82, 0.90, self.icon_beautify_bg_opacity)
         };
         self.draw_beautified_icon_plate(context, rect, fill, border, 1.0);
-        let font_size = (rect.right - rect.left)
-            .min(rect.bottom - rect.top) as f32
-            * 0.52;
+        let font_size = (rect.right - rect.left).min(rect.bottom - rect.top) as f32 * 0.52;
         let Some(format) = create_fa_text_format(self.dwrite_factory.as_ref(), font_size) else {
             return;
         };
         let glyph = if directory { "\u{f07b}" } else { "\u{f15b}" };
         let wide: Vec<u16> = glyph.encode_utf16().collect();
         let destination = Self::to_d2d_rect_impl(rect);
-        let Some(brush) = self.cached_brush(context, color(1.0, 219.0 / 255.0, 118.0 / 255.0, 0.94))
+        let Some(brush) =
+            self.cached_brush(context, color(1.0, 219.0 / 255.0, 118.0 / 255.0, 0.94))
         else {
             return;
         };
@@ -286,7 +281,11 @@ impl DesktopApp {
         // the immutable `Ref` is dropped: the borrow would otherwise live for
         // the whole `if let` (including the `else` branch) and panic the
         // `borrow_mut` below.
-        let cached = self.placeholder_icon_cache.borrow().get(&cache_key).cloned();
+        let cached = self
+            .placeholder_icon_cache
+            .borrow()
+            .get(&cache_key)
+            .cloned();
         let bitmap = if let Some(cached) = cached {
             cached
         } else {

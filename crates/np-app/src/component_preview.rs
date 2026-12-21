@@ -11,6 +11,7 @@ use std::rc::Rc;
 use std::sync::OnceLock;
 
 use windows::core::PCSTR;
+use windows::Win32::Foundation::GetLastError;
 use windows::Win32::Foundation::{
     COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM,
 };
@@ -18,27 +19,25 @@ use windows::Win32::Graphics::Gdi::{
     AlphaBlend, CreateCompatibleDC, CreateDIBSection, CreateFontW, CreatePen, CreateRoundRectRgn,
     CreateSolidBrush, DeleteDC, DeleteObject, DrawTextW, ExtTextOutW, FillRect, GetGlyphOutlineW,
     GetMonitorInfoW, GetStockObject, MonitorFromPoint, RoundRect, SelectObject, SetBkMode,
-    SetTextAlign, SetTextColor, SetWindowRgn, BI_RGB, BITMAPINFO, BITMAPINFOHEADER,
-    BLENDFUNCTION, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_CHARSET, DEFAULT_PITCH,
-    DIB_RGB_COLORS, DRAW_TEXT_FORMAT, DT_CALCRECT, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT,
-    DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DT_WORDBREAK, ETO_CLIPPED, FF_DONTCARE, FIXED,
-    FW_NORMAL, FW_SEMIBOLD, GGO_METRICS, GLYPHMETRICS, HDC, HFONT, HGDIOBJ, MAT2,
-    MONITORINFO, MONITOR_DEFAULTTONEAREST, NULL_BRUSH, PS_SOLID, TA_BASELINE, TA_LEFT,
-    TA_NOUPDATECP, TEXT_ALIGN_OPTIONS, TRANSPARENT, AC_SRC_ALPHA, AC_SRC_OVER,
+    SetTextAlign, SetTextColor, SetWindowRgn, AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO,
+    BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS,
+    DEFAULT_CHARSET, DEFAULT_PITCH, DIB_RGB_COLORS, DRAW_TEXT_FORMAT, DT_CALCRECT, DT_CENTER,
+    DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DT_WORDBREAK, ETO_CLIPPED,
+    FF_DONTCARE, FIXED, FW_NORMAL, FW_SEMIBOLD, GGO_METRICS, GLYPHMETRICS, HDC, HFONT, HGDIOBJ,
+    MAT2, MONITORINFO, MONITOR_DEFAULTTONEAREST, NULL_BRUSH, PS_SOLID, TA_BASELINE, TA_LEFT,
+    TA_NOUPDATECP, TEXT_ALIGN_OPTIONS, TRANSPARENT,
 };
-use windows::Win32::Foundation::GetLastError;
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SPACE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos,
-    GetWindowLongPtrW, GetWindowRect, IsWindow, IsWindowVisible, KillTimer, LoadCursorW,
-    RegisterClassExW, SetCursor, SetTimer, SetWindowLongPtrW, ShowWindow,
-    UpdateLayeredWindow, CREATESTRUCTW, GWLP_USERDATA, IDC_ARROW, IDC_HAND,
-    SW_HIDE, SW_SHOWNOACTIVATE, ULW_ALPHA, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
-    WM_NCCREATE, WM_NCDESTROY, WM_NCHITTEST, WM_SETCURSOR, WM_TIMER,
-    WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos, GetWindowLongPtrW, GetWindowRect,
+    IsWindow, IsWindowVisible, KillTimer, LoadCursorW, RegisterClassExW, SetCursor, SetTimer,
+    SetWindowLongPtrW, ShowWindow, UpdateLayeredWindow, CREATESTRUCTW, GWLP_USERDATA, IDC_ARROW,
+    IDC_HAND, SW_HIDE, SW_SHOWNOACTIVATE, ULW_ALPHA, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONUP,
+    WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCCREATE, WM_NCDESTROY, WM_NCHITTEST, WM_SETCURSOR,
+    WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 
 use crate::menu_icon_render::resolve_palette;
@@ -192,7 +191,10 @@ fn draw_centered_text(dc: HDC, font: HFONT, color: COLORREF, text: &str, mut rec
             &mut rect,
             DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
         );
-        let _ = SetBkMode(dc, windows::Win32::Graphics::Gdi::BACKGROUND_MODE(old_mode as u32));
+        let _ = SetBkMode(
+            dc,
+            windows::Win32::Graphics::Gdi::BACKGROUND_MODE(old_mode as u32),
+        );
         SetTextColor(dc, old_color);
         if let Some(old) = old_font {
             SelectObject(dc, old);
@@ -200,13 +202,7 @@ fn draw_centered_text(dc: HDC, font: HFONT, color: COLORREF, text: &str, mut rec
     }
 }
 
-fn draw_centered_glyph(
-    dc: HDC,
-    font: HFONT,
-    color: COLORREF,
-    glyph: char,
-    rect: &RECT,
-) -> RECT {
+fn draw_centered_glyph(dc: HDC, font: HFONT, color: COLORREF, glyph: char, rect: &RECT) -> RECT {
     let mut ink_bounds = RECT::default();
     // SAFETY: plain GDI glyph measurement and text drawing.
     unsafe {
@@ -249,8 +245,7 @@ fn draw_centered_glyph(
             // actual black box instead.
             let origin_x = ink_bounds.left - metrics.gmptGlyphOrigin.x;
             let baseline_y = ink_bounds.top + metrics.gmptGlyphOrigin.y;
-            let old_alignment =
-                SetTextAlign(dc, TA_LEFT | TA_BASELINE | TA_NOUPDATECP);
+            let old_alignment = SetTextAlign(dc, TA_LEFT | TA_BASELINE | TA_NOUPDATECP);
             let glyph_wide = [glyph as u16];
             let _ = ExtTextOutW(
                 dc,
@@ -274,7 +269,10 @@ fn draw_centered_glyph(
             );
         }
 
-        let _ = SetBkMode(dc, windows::Win32::Graphics::Gdi::BACKGROUND_MODE(old_mode as u32));
+        let _ = SetBkMode(
+            dc,
+            windows::Win32::Graphics::Gdi::BACKGROUND_MODE(old_mode as u32),
+        );
         SetTextColor(dc, old_color);
         if let Some(old) = old_font {
             SelectObject(dc, old);
@@ -301,8 +299,16 @@ fn draw_wrapped_text(
         let old_color = SetTextColor(dc, color);
         let old_mode = SetBkMode(dc, TRANSPARENT);
         let mut text = wide(text);
-        DrawTextW(dc, &mut text, &mut rect, flags | DT_NOPREFIX | DT_END_ELLIPSIS);
-        let _ = SetBkMode(dc, windows::Win32::Graphics::Gdi::BACKGROUND_MODE(old_mode as u32));
+        DrawTextW(
+            dc,
+            &mut text,
+            &mut rect,
+            flags | DT_NOPREFIX | DT_END_ELLIPSIS,
+        );
+        let _ = SetBkMode(
+            dc,
+            windows::Win32::Graphics::Gdi::BACKGROUND_MODE(old_mode as u32),
+        );
         SetTextColor(dc, old_color);
         if let Some(old) = old_font {
             SelectObject(dc, old);
@@ -314,7 +320,13 @@ fn has_visible_text(text: &str) -> bool {
     text.chars().any(|character| !character.is_whitespace())
 }
 
-fn measure_text_height(dc: HDC, font: HFONT, text: &str, width: i32, flags: DRAW_TEXT_FORMAT) -> i32 {
+fn measure_text_height(
+    dc: HDC,
+    font: HFONT,
+    text: &str,
+    width: i32,
+    flags: DRAW_TEXT_FORMAT,
+) -> i32 {
     if dc.0.is_null() || font.0.is_null() || !has_visible_text(text) || width <= 0 {
         return 0;
     }
@@ -328,7 +340,12 @@ fn measure_text_height(dc: HDC, font: HFONT, text: &str, width: i32, flags: DRAW
             bottom: 0,
         };
         let mut text = wide(text);
-        DrawTextW(dc, &mut text, &mut bounds, flags | DT_NOPREFIX | DT_CALCRECT);
+        DrawTextW(
+            dc,
+            &mut text,
+            &mut bounds,
+            flags | DT_NOPREFIX | DT_CALCRECT,
+        );
         SelectObject(dc, old_font);
         (bounds.bottom - bounds.top).max(0)
     }
@@ -367,9 +384,14 @@ fn draw_bitmap(destination: HDC, image: &Bitmap, bounds: &RECT) {
             ..Default::default()
         };
         let mut pixels: *mut c_void = std::ptr::null_mut();
-        let Ok(bitmap) =
-            CreateDIBSection(Some(destination), &info, DIB_RGB_COLORS, &mut pixels, None, 0)
-        else {
+        let Ok(bitmap) = CreateDIBSection(
+            Some(destination),
+            &info,
+            DIB_RGB_COLORS,
+            &mut pixels,
+            None,
+            0,
+        ) else {
             return;
         };
         let source = CreateCompatibleDC(Some(destination));
@@ -495,8 +517,7 @@ pub struct PreviewOption {
 }
 
 /// Render callback signature for one card.
-pub type CardRender =
-    Box<dyn FnMut(i32, i32, u32, &ApplySettings, bool) -> Bitmap + 'static>;
+pub type CardRender = Box<dyn FnMut(i32, i32, u32, &ApplySettings, bool) -> Bitmap + 'static>;
 
 /// One preview page.
 #[derive(Clone)]
@@ -620,8 +641,7 @@ struct WindowCompositionAttributeData {
 
 type SetWindowCompositionAttributeFn =
     unsafe extern "system" fn(HWND, *mut WindowCompositionAttributeData) -> i32;
-type DwmSetWindowAttributeFn =
-    unsafe extern "system" fn(HWND, u32, *const c_void, u32) -> i32;
+type DwmSetWindowAttributeFn = unsafe extern "system" fn(HWND, u32, *const c_void, u32) -> i32;
 type DwmExtendFrameIntoClientAreaFn = unsafe extern "system" fn(HWND, *const Margins) -> i32;
 
 #[repr(C)]
@@ -648,7 +668,10 @@ fn load_function<T: Copy>(module: &windows::Win32::Foundation::HMODULE, name: &s
     // target signature is verified by each named export.
     unsafe {
         let address = GetProcAddress(*module, PCSTR(name_bytes.as_ptr()))?;
-        Some(std::mem::transmute_copy::<unsafe extern "system" fn() -> isize, T>(&address))
+        Some(std::mem::transmute_copy::<
+            unsafe extern "system" fn() -> isize,
+            T,
+        >(&address))
     }
 }
 
@@ -666,7 +689,10 @@ fn appearance_fns() -> &'static AppearanceFns {
                 .as_ref()
                 .and_then(|module| load_function(module, "DwmExtendFrameIntoClientArea"));
             let composition = user32.and_then(|module| {
-                load_function::<SetWindowCompositionAttributeFn>(&module, "SetWindowCompositionAttribute")
+                load_function::<SetWindowCompositionAttributeFn>(
+                    &module,
+                    "SetWindowCompositionAttribute",
+                )
             });
             AppearanceFns {
                 set_window_composition_attribute: composition,
@@ -914,8 +940,7 @@ impl Window {
             modern_menu_appearance_rules::resolve_for_current_windows(appearance, light_theme);
         self.light_theme =
             modern_menu_appearance_rules::is_light_theme(effective_appearance, light_theme);
-        self.blur_enabled =
-            modern_menu_appearance_rules::uses_system_blur(effective_appearance);
+        self.blur_enabled = modern_menu_appearance_rules::uses_system_blur(effective_appearance);
         self.on_apply = on_apply;
         self.component_hovered = false;
         self.current_card = self.current_card.min(self.model.cards.len() - 1);
@@ -1070,8 +1095,7 @@ impl Window {
         if self.model.cards.is_empty() {
             return;
         }
-        let next = (self.current_card as i32 + delta)
-            .clamp(0, self.model.cards.len() as i32 - 1);
+        let next = (self.current_card as i32 + delta).clamp(0, self.model.cards.len() as i32 - 1);
         if next == self.current_card as i32 {
             return;
         }
@@ -1362,9 +1386,21 @@ impl Window {
         self.width = scale(360, self.dpi).max(preview_width + (padding + preview_inset) * 2);
 
         let (title_font, card_title_font, body_font, glyph_font) = (
-            create_font(scale(17, self.dpi), FW_SEMIBOLD.0, windows::core::w!("Segoe UI")),
-            create_font(scale(13, self.dpi), FW_SEMIBOLD.0, windows::core::w!("Segoe UI")),
-            create_font(scale(11, self.dpi), FW_NORMAL.0, windows::core::w!("Segoe UI")),
+            create_font(
+                scale(17, self.dpi),
+                FW_SEMIBOLD.0,
+                windows::core::w!("Segoe UI"),
+            ),
+            create_font(
+                scale(13, self.dpi),
+                FW_SEMIBOLD.0,
+                windows::core::w!("Segoe UI"),
+            ),
+            create_font(
+                scale(11, self.dpi),
+                FW_NORMAL.0,
+                windows::core::w!("Segoe UI"),
+            ),
             create_font(
                 scale(15, self.dpi),
                 FW_SEMIBOLD.0,
@@ -1508,7 +1544,8 @@ impl Window {
         }
         let pixel_count = self.width as usize * self.height as usize;
         // SAFETY: the DIB section has exactly this many pixels.
-        let pixels = unsafe { std::slice::from_raw_parts_mut(raw_pixels.cast::<u32>(), pixel_count) };
+        let pixels =
+            unsafe { std::slice::from_raw_parts_mut(raw_pixels.cast::<u32>(), pixel_count) };
         pixels.fill(0);
 
         let palette = resolve_palette(self.light_theme);
@@ -1963,7 +2000,14 @@ impl Window {
 
         // SAFETY: plain region ownership transfer; the window owns it on success.
         unsafe {
-            let region = CreateRoundRectRgn(0, 0, self.width + 1, self.height + 1, radius * 2, radius * 2);
+            let region = CreateRoundRectRgn(
+                0,
+                0,
+                self.width + 1,
+                self.height + 1,
+                radius * 2,
+                radius * 2,
+            );
             if !region.0.is_null() && SetWindowRgn(self.hwnd, Some(region), false) == 0 {
                 let _ = DeleteObject(gdi(region.0));
             }
@@ -2046,11 +2090,7 @@ unsafe extern "system" fn window_proc(
         if message == WM_NCCREATE {
             let create = lparam.0 as *const CREATESTRUCTW;
             if !create.is_null() {
-                SetWindowLongPtrW(
-                    hwnd,
-                    GWLP_USERDATA,
-                    (*create).lpCreateParams as isize,
-                );
+                SetWindowLongPtrW(hwnd, GWLP_USERDATA, (*create).lpCreateParams as isize);
             }
         }
         let self_pointer = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut Window;
@@ -2272,8 +2312,14 @@ mod tests {
             show_search_box: true,
             ..Default::default()
         };
-        assert_eq!(settings_cache_suffix(&settings, true), ":settings:10101:hover");
-        assert_eq!(settings_cache_suffix(&settings, false), ":settings:10101:idle");
+        assert_eq!(
+            settings_cache_suffix(&settings, true),
+            ":settings:10101:hover"
+        );
+        assert_eq!(
+            settings_cache_suffix(&settings, false),
+            ":settings:10101:idle"
+        );
     }
 
     #[test]
@@ -2293,9 +2339,7 @@ mod tests {
             ..Default::default()
         };
         set_option_value(&mut settings, OptionSetting::ScrollContainerMode, false);
-        if settings.kind == ApplyKind::Collection
-            && !settings.scroll_container_mode
-        {
+        if settings.kind == ApplyKind::Collection && !settings.scroll_container_mode {
             settings.list_mode = false;
         }
         assert!(!settings.list_mode);

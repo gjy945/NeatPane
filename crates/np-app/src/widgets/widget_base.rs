@@ -22,8 +22,8 @@ use windows::core::Interface;
 use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, POINT, RECT};
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D1_GRADIENT_STOP, D2D_RECT_F};
 use windows::Win32::Graphics::Direct2D::{
-    ID2D1Brush, ID2D1DeviceContext, ID2D1Factory1, ID2D1Geometry, ID2D1Layer,
-    ID2D1RenderTarget, ID2D1RoundedRectangleGeometry, ID2D1SolidColorBrush, ID2D1StrokeStyle,
+    ID2D1Brush, ID2D1DeviceContext, ID2D1Factory1, ID2D1Geometry, ID2D1Layer, ID2D1RenderTarget,
+    ID2D1RoundedRectangleGeometry, ID2D1SolidColorBrush, ID2D1StrokeStyle,
     D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_EXTEND_MODE_CLAMP,
     D2D1_GAMMA_2_2, D2D1_LAYER_OPTIONS1, D2D1_LAYER_PARAMETERS1,
     D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_ROUNDED_RECT,
@@ -59,12 +59,10 @@ use crate::utils::{
     scale_widget_cu, scale_widget_font_cu,
 };
 use crate::widget_preview_scene::{WidgetPreviewScene, WidgetRenderOptions};
+use crate::widget_spacing_rules::scaled_component_inset;
 use crate::widgets::collection_group_rules::distribute_widths_to_fill;
 use crate::widgets::widget_chrome_rules::bottom_bar_side_inset;
-use crate::widgets::widget_drop_feedback::{
-    WidgetDropVisual, ACCENT_DARK, ACCENT_LIGHT,
-};
-use crate::widget_spacing_rules::scaled_component_inset;
+use crate::widgets::widget_drop_feedback::{WidgetDropVisual, ACCENT_DARK, ACCENT_LIGHT};
 
 /// Fine-grained hit result for a widget's chrome areas.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -353,7 +351,10 @@ fn inflate(rect: &mut RECT, dx: i32, dy: i32) {
     rect.bottom += dy;
 }
 
-fn layer_parameters(bounds: &RECT, geometry: &ID2D1RoundedRectangleGeometry) -> D2D1_LAYER_PARAMETERS1 {
+fn layer_parameters(
+    bounds: &RECT,
+    geometry: &ID2D1RoundedRectangleGeometry,
+) -> D2D1_LAYER_PARAMETERS1 {
     D2D1_LAYER_PARAMETERS1 {
         contentBounds: rect_f(bounds),
         geometricMask: ManuallyDrop::new(geometry.cast::<ID2D1Geometry>().ok()),
@@ -576,7 +577,12 @@ impl Widget {
 
     /// Legacy `GetCuTextFormat(float, bool, bool)`.
     #[must_use]
-    pub fn cu_text_format(&self, value: f32, bold: bool, centered: bool) -> Option<IDWriteTextFormat> {
+    pub fn cu_text_format(
+        &self,
+        value: f32,
+        bold: bool,
+        centered: bool,
+    ) -> Option<IDWriteTextFormat> {
         let factory = self.app_ref()?.dwrite_factory()?;
         let size = self.font_cu(value);
         let key = (size * 100.0).round() as i32
@@ -611,9 +617,8 @@ impl Widget {
     ) -> Option<IDWriteTextFormat> {
         let factory = self.app_ref()?.dwrite_factory()?;
         let size = self.font_cu(value);
-        let key = (size * 100.0).round() as i32
-            | ((weight.0) << 14)
-            | if centered { 1 << 25 } else { 0 };
+        let key =
+            (size * 100.0).round() as i32 | ((weight.0) << 14) | if centered { 1 << 25 } else { 0 };
         if let Some(format) = self.cu_text_format_cache.borrow().get(&key) {
             return Some(format.clone());
         }
@@ -737,7 +742,8 @@ impl Item for Widget {
     }
 
     fn title(&self) -> String {
-        self.data_ref().map_or_else(String::new, |data| data.title.clone())
+        self.data_ref()
+            .map_or_else(String::new, |data| data.title.clone())
     }
 
     fn path(&self) -> String {
@@ -903,7 +909,9 @@ impl WidgetContainer {
         let clamped_side_inset = side_inset.min(max_side_inset);
         make_rect(
             frame.left + clamped_side_inset,
-            frame.top.max(frame.bottom - handle_height - self.widget.cu(2.0)),
+            frame
+                .top
+                .max(frame.bottom - handle_height - self.widget.cu(2.0)),
             frame.right - clamped_side_inset,
             frame.bottom - self.widget.cu(2.0),
         )
@@ -1066,8 +1074,7 @@ impl WidgetContainer {
                     return l10n::tr("widget.desktop.no_create_shortcut");
                 }
                 if data.date_headers
-                    && origin
-                        .is_some_and(|other| std::ptr::addr_eq(other, this))
+                    && origin.is_some_and(|other| std::ptr::addr_eq(other, this))
                     && matches!(region, HitRegion::SortBefore | HitRegion::SortAfter)
                 {
                     return l10n::tr("widget.desktop.sort_after_date");
@@ -1108,7 +1115,10 @@ impl WidgetContainer {
         single_column: bool,
     ) {
         let Some(slot) = slot else {
-            if matches!(region, HitRegion::None | HitRegion::Blocked | HitRegion::Handoff) {
+            if matches!(
+                region,
+                HitRegion::None | HitRegion::Blocked | HitRegion::Handoff
+            ) {
                 return;
             }
             // Empty containers have no slot to draw an insertion line on.
@@ -1183,10 +1193,9 @@ impl WidgetContainer {
         }
         drop(cached);
         // SAFETY: plain D2D geometry creation.
-        let geometry = unsafe {
-            factory.CreateRoundedRectangleGeometry(&rounded_rect(&frame, radius))
-        }
-        .ok()?;
+        let geometry =
+            unsafe { factory.CreateRoundedRectangleGeometry(&rounded_rect(&frame, radius)) }
+                .ok()?;
         self.clip_frame.set(frame);
         self.clip_radius.set(radius);
         *self.clip_geometry.borrow_mut() = Some(geometry.clone());
@@ -1328,18 +1337,12 @@ impl WidgetContainer {
                     &target,
                     frame,
                     radius,
-                    color(
-                        drop_accent[0],
-                        drop_accent[1],
-                        drop_accent[2],
-                        tint_alpha,
-                    ),
+                    color(drop_accent[0], drop_accent[1], drop_accent[2], tint_alpha),
                     color(0.0, 0.0, 0.0, 0.0),
                     0.0,
                 );
             }
-            let compact =
-                data.grid_span.columns <= 1 && data.grid_span.rows <= 1;
+            let compact = data.grid_span.columns <= 1 && data.grid_span.rows <= 1;
             if compact && drop_visual.target > 0.001 {
                 // Compact widgets cannot expand their layout without jitter;
                 // reveal an inner receive mat that eases outward instead.
@@ -1399,7 +1402,8 @@ impl WidgetContainer {
         if show_gradient {
             let grad_rect = make_rect(
                 frame.left,
-                body.top.max(frame.bottom - self.widget.cu(self.widget.bar_height() * 1.5)),
+                body.top
+                    .max(frame.bottom - self.widget.cu(self.widget.bar_height() * 1.5)),
                 frame.right,
                 frame.bottom,
             );
@@ -1411,17 +1415,16 @@ impl WidgetContainer {
                     },
                     D2D1_GRADIENT_STOP {
                         position: 1.0,
-                        color: color(
-                            fill_color.r,
-                            fill_color.g,
-                            fill_color.b,
-                            gradient_end_a,
-                        ),
+                        color: color(fill_color.r, fill_color.g, fill_color.b, gradient_end_a),
                     },
                 ];
                 // SAFETY: plain D2D gradient resource creation.
                 if let Ok(stop_collection) = unsafe {
-                    target.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
+                    target.CreateGradientStopCollection(
+                        &stops,
+                        D2D1_GAMMA_2_2,
+                        D2D1_EXTEND_MODE_CLAMP,
+                    )
                 } {
                     let properties = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
                         startPoint: Vector2 {
@@ -1435,17 +1438,10 @@ impl WidgetContainer {
                     };
                     // SAFETY: plain D2D gradient brush creation.
                     if let Ok(brush) = unsafe {
-                        target.CreateLinearGradientBrush(
-                            &properties,
-                            None,
-                            &stop_collection,
-                        )
+                        target.CreateLinearGradientBrush(&properties, None, &stop_collection)
                     } {
-                        let clip = self.cached_clip_geometry(
-                            app.d2d_factory().as_ref(),
-                            frame,
-                            radius,
-                        );
+                        let clip =
+                            self.cached_clip_geometry(app.d2d_factory().as_ref(), frame, radius);
                         let mut pushed = false;
                         if let Some(geometry) = &clip {
                             let parameters = layer_parameters(&frame, geometry);
@@ -1455,9 +1451,7 @@ impl WidgetContainer {
                         }
                         // SAFETY: plain D2D fill call.
                         if let Ok(generic) = brush.cast::<ID2D1Brush>() {
-                            unsafe {
-                                target.FillRectangle(&rect_f(&grad_rect), &generic)
-                            };
+                            unsafe { target.FillRectangle(&rect_f(&grad_rect), &generic) };
                         }
                         if pushed {
                             // SAFETY: paired with the successful PushLayer above.
@@ -1469,12 +1463,8 @@ impl WidgetContainer {
         }
 
         // 4. Bottom-bar items.
-        let show_handle = persistent_bottom_bar
-            || if data.bottom_bar_hover {
-                hovered
-            } else {
-                true
-            };
+        let show_handle =
+            persistent_bottom_bar || if data.bottom_bar_hover { hovered } else { true };
         if show_handle {
             if !data.title.is_empty() && data.show_title {
                 let title_rect = self.title_rect();
@@ -1482,9 +1472,8 @@ impl WidgetContainer {
                 let title_height = title_rect.bottom - title_rect.top;
                 if title_width > 0 && title_height > 0 {
                     if let Some(factory) = app.dwrite_factory() {
-                        let weight_value = (app.item_font_weight()
-                            - if light_theme { 200 } else { 0 })
-                        .max(100);
+                        let weight_value =
+                            (app.item_font_weight() - if light_theme { 200 } else { 0 }).max(100);
                         let format = self.widget.cu_text_format_weight(
                             self.widget.bar_height() * 0.542,
                             DWRITE_FONT_WEIGHT(weight_value),
@@ -1503,10 +1492,9 @@ impl WidgetContainer {
                             };
                             if let Ok(layout) = layout {
                                 if !light_theme {
-                                    if let Some(brush) = app.solid_brush(
-                                        &target,
-                                        color(0.0, 0.0, 0.0, 0.72),
-                                    ) {
+                                    if let Some(brush) =
+                                        app.solid_brush(&target, color(0.0, 0.0, 0.0, 0.72))
+                                    {
                                         // SAFETY: plain D2D text drawing.
                                         unsafe {
                                             target.DrawTextLayout(
@@ -1607,12 +1595,7 @@ impl WidgetContainer {
                     frame,
                     radius,
                     color(0.0, 0.0, 0.0, 0.0),
-                    color(
-                        drop_accent[0],
-                        drop_accent[1],
-                        drop_accent[2],
-                        border_alpha,
-                    ),
+                    color(drop_accent[0], drop_accent[1], drop_accent[2], border_alpha),
                     drop_visual.border_width(),
                 );
             }
@@ -1653,7 +1636,8 @@ impl WidgetContainer {
         draw_buttons: &dyn Fn(&ID2D1DeviceContext, RECT, bool),
     ) {
         let previous = self.widget.render_options();
-        self.widget.set_render_options(Some(options as *const WidgetRenderOptions));
+        self.widget
+            .set_render_options(Some(options as *const WidgetRenderOptions));
         self.set_hosted_frame(Some(frame));
         self.draw_chrome(context, options.pointer, scroll, draw_content, draw_buttons);
         self.set_hosted_frame(None);
@@ -1802,7 +1786,12 @@ pub fn draw_scrollbar_at(
     let track_bottom = body.bottom - ((4.0 * cell_scale).round() as i32).max(1);
     let track_height = (track_bottom - track_top).max(1);
 
-    let track_rect = make_rect(track_left, track_top, track_left + track_width, track_bottom);
+    let track_rect = make_rect(
+        track_left,
+        track_top,
+        track_left + track_width,
+        track_bottom,
+    );
     let track_color = if light_theme {
         color(0.0, 0.0, 0.0, 0.08)
     } else {
@@ -1816,8 +1805,8 @@ pub fn draw_scrollbar_at(
 
     let ratio = (visible_height as f32 / content_height as f32).clamp(0.08, 1.0);
     let scroll_ratio = (scroll_offset as f32 / max_scroll as f32).clamp(0.0, 1.0);
-    let thumb_height = ((track_height as f32 * ratio) as i32)
-        .max(((20.0 * cell_scale).round() as i32).max(8));
+    let thumb_height =
+        ((track_height as f32 * ratio) as i32).max(((20.0 * cell_scale).round() as i32).max(8));
     let travel = track_height - thumb_height;
     let thumb_top = track_top + (travel as f32 * scroll_ratio) as i32;
     let thumb_rect = make_rect(
@@ -1933,9 +1922,7 @@ impl ScrollingItemWidget {
         if is_rect_empty_rect(&body) {
             return RECT::default();
         }
-        let bottom = body
-            .bottom
-            .min(body.top + self.container.widget.cu(30.0));
+        let bottom = body.bottom.min(body.top + self.container.widget.cu(30.0));
         if bottom > body.top {
             make_rect(body.left, body.top, body.right, bottom)
         } else {
@@ -2027,11 +2014,15 @@ impl ScrollingItemWidget {
         available_width: i32,
     ) -> Vec<i32> {
         let mut widths = Vec::with_capacity(labels.len());
-        let format = self
+        let format =
+            self.container
+                .widget
+                .cu_text_format(self.categorized_tab_font_size(), true, true);
+        let dwrite = self
             .container
             .widget
-            .cu_text_format(self.categorized_tab_font_size(), true, true);
-        let dwrite = self.container.widget.app_ref().and_then(|app| app.dwrite_factory());
+            .app_ref()
+            .and_then(|app| app.dwrite_factory());
         let font_height = self.container.widget.font_cu(24.0);
         for label in labels {
             let mut measured = 0;
@@ -2039,9 +2030,9 @@ impl ScrollingItemWidget {
                 if !label.is_empty() {
                     let label_wide = wide(label);
                     // SAFETY: plain DWrite layout measurement.
-                    if let Ok(layout) = unsafe {
-                        dwrite.CreateTextLayout(&label_wide, format, 4096.0, font_height)
-                    } {
+                    if let Ok(layout) =
+                        unsafe { dwrite.CreateTextLayout(&label_wide, format, 4096.0, font_height) }
+                    {
                         let mut metrics = DWRITE_TEXT_METRICS::default();
                         // SAFETY: plain DWrite metric query.
                         if unsafe { layout.GetMetrics(&mut metrics) }.is_ok() {
@@ -2344,8 +2335,7 @@ impl ScrollingItemWidget {
             let mut copied = false;
             if self.has_search_selection() {
                 let selected = String::from_utf16_lossy(
-                    &self.search_text
-                        [self.search_selection_start()..self.search_selection_end()],
+                    &self.search_text[self.search_selection_start()..self.search_selection_end()],
                 );
                 copied = copy_text_to_clipboard(&selected);
             }
@@ -2503,8 +2493,10 @@ impl ScrollingItemWidget {
     fn replace_search_selection(&mut self, text: &[u16]) {
         self.erase_search_selection();
         self.search_cursor_pos = self.search_cursor_pos.min(self.search_text.len());
-        self.search_text
-            .splice(self.search_cursor_pos..self.search_cursor_pos, text.iter().copied());
+        self.search_text.splice(
+            self.search_cursor_pos..self.search_cursor_pos,
+            text.iter().copied(),
+        );
         self.search_cursor_pos += text.len();
         self.search_selection_anchor = self.search_cursor_pos;
         self.container.invalidate_slots();
@@ -2557,10 +2549,7 @@ impl ScrollingItemWidget {
             search_rect.bottom,
         );
         let dwrite = app.dwrite_factory();
-        let format = self
-            .container
-            .widget
-            .cu_text_format(15.0, false, false);
+        let format = self.container.widget.cu_text_format(15.0, false, false);
         let (Some(dwrite), Some(format)) = (dwrite, format) else {
             return if point.x <= text_rect.left {
                 0
@@ -2616,16 +2605,12 @@ impl ScrollingItemWidget {
             search_rect.bottom,
         );
         let dwrite = app.dwrite_factory()?;
-        let format = self
-            .container
-            .widget
-            .cu_text_format(15.0, false, false)?;
+        let format = self.container.widget.cu_text_format(15.0, false, false)?;
         let (display, display_cursor, _, _) = self.search_display_units();
         let width = (text_rect.right - text_rect.left).max(1) as f32;
         let height = (text_rect.bottom - text_rect.top).max(1) as f32;
         // SAFETY: plain DWrite layout.
-        let layout = unsafe { dwrite.CreateTextLayout(&display, &format, width, height) }
-            .ok()?;
+        let layout = unsafe { dwrite.CreateTextLayout(&display, &format, width, height) }.ok()?;
         let safe_cursor = display_cursor.min(display.len());
         let mut hit_position = 0u32;
         let mut trailing = false;
@@ -2642,7 +2627,13 @@ impl ScrollingItemWidget {
         let mut metrics = DWRITE_HIT_TEST_METRICS::default();
         // SAFETY: plain DWrite hit test.
         if unsafe {
-            layout.HitTestTextPosition(hit_position, trailing, &mut caret_x, &mut caret_y, &mut metrics)
+            layout.HitTestTextPosition(
+                hit_position,
+                trailing,
+                &mut caret_x,
+                &mut caret_y,
+                &mut metrics,
+            )
         }
         .is_err()
         {
@@ -2654,7 +2645,9 @@ impl ScrollingItemWidget {
             left,
             top,
             left + 1,
-            top + (metrics.height.max(self.container.widget.font_cu(15.0))).round().max(1.0) as i32,
+            top + (metrics.height.max(self.container.widget.font_cu(15.0)))
+                .round()
+                .max(1.0) as i32,
         ))
     }
 
@@ -2687,16 +2680,28 @@ impl ScrollingItemWidget {
             color(1.0, 1.0, 1.0, 1.0)
         };
         let fill_alpha = if self.search_focused {
-            if light { 0.10 } else { 0.12 }
+            if light {
+                0.10
+            } else {
+                0.12
+            }
         } else if hovered {
-            if light { 0.06 } else { 0.08 }
+            if light {
+                0.06
+            } else {
+                0.08
+            }
         } else if light {
             0.035
         } else {
             0.05
         };
         let stroke_alpha = if self.search_focused {
-            if light { 0.52 } else { 0.62 }
+            if light {
+                0.52
+            } else {
+                0.62
+            }
         } else if light {
             0.14
         } else {
@@ -2710,10 +2715,7 @@ impl ScrollingItemWidget {
             color(state_color.r, state_color.g, state_color.b, stroke_alpha),
         );
 
-        let format = self
-            .container
-            .widget
-            .cu_text_format(15.0, false, false);
+        let format = self.container.widget.cu_text_format(15.0, false, false);
         let dwrite = app.dwrite_factory();
         let (Some(format), Some(dwrite)) = (format, dwrite) else {
             return;
@@ -2748,9 +2750,7 @@ impl ScrollingItemWidget {
 
         let clip = rect_f(&text_rect);
         // SAFETY: paired with PopAxisAlignedClip below.
-        unsafe {
-            context.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE)
-        };
+        unsafe { context.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE) };
 
         if self.search_focused
             && self.search_composition_text.is_empty()
@@ -2760,21 +2760,12 @@ impl ScrollingItemWidget {
             let length = (self.search_selection_end() - self.search_selection_start()) as u32;
             let mut count = 0u32;
             // SAFETY: first pass only requests the metric count.
-            let _ = unsafe {
-                layout.HitTestTextRange(start, length, 0.0, 0.0, None, &mut count)
-            };
+            let _ = unsafe { layout.HitTestTextRange(start, length, 0.0, 0.0, None, &mut count) };
             if count > 0 {
                 let mut metrics = vec![DWRITE_HIT_TEST_METRICS::default(); count as usize];
                 // SAFETY: the buffer has room for `count` metrics.
                 if unsafe {
-                    layout.HitTestTextRange(
-                        start,
-                        length,
-                        0.0,
-                        0.0,
-                        Some(&mut metrics),
-                        &mut count,
-                    )
+                    layout.HitTestTextRange(start, length, 0.0, 0.0, Some(&mut metrics), &mut count)
                 }
                 .is_ok()
                 {
@@ -2793,16 +2784,18 @@ impl ScrollingItemWidget {
                                 text_rect.top + (hit.top + hit.height) as i32,
                             );
                             // SAFETY: plain D2D fill call.
-                            unsafe {
-                                target.FillRectangle(&rect_f(&rect), &brush)
-                            };
+                            unsafe { target.FillRectangle(&rect_f(&rect), &brush) };
                         }
                     }
                 }
             }
         }
 
-        let text_color = if showing_placeholder { placeholder } else { foreground };
+        let text_color = if showing_placeholder {
+            placeholder
+        } else {
+            foreground
+        };
         if let Some(brush) = app.solid_brush(&target, text_color) {
             // SAFETY: plain D2D text drawing.
             unsafe {
@@ -2848,9 +2841,7 @@ impl ScrollingItemWidget {
                 {
                     if let Some(brush) = app.solid_brush(&target, foreground) {
                         for hit in metrics.iter().take(count as usize) {
-                            let y = text_rect.top as f32
-                                + hit.top
-                                + (hit.height - 1.5).max(1.0);
+                            let y = text_rect.top as f32 + hit.top + (hit.height - 1.5).max(1.0);
                             let rect = make_rect(
                                 text_rect.left + hit.left as i32,
                                 y as i32,
@@ -2858,9 +2849,7 @@ impl ScrollingItemWidget {
                                 (y + 1.5) as i32,
                             );
                             // SAFETY: plain D2D fill call.
-                            unsafe {
-                                target.FillRectangle(&rect_f(&rect), &brush)
-                            };
+                            unsafe { target.FillRectangle(&rect_f(&rect), &brush) };
                         }
                     }
                 }
@@ -2884,7 +2873,13 @@ impl ScrollingItemWidget {
             let mut metrics = DWRITE_HIT_TEST_METRICS::default();
             // SAFETY: plain DWrite hit test.
             if unsafe {
-                layout.HitTestTextPosition(hit_position, trailing, &mut caret_x, &mut caret_y, &mut metrics)
+                layout.HitTestTextPosition(
+                    hit_position,
+                    trailing,
+                    &mut caret_x,
+                    &mut caret_y,
+                    &mut metrics,
+                )
             }
             .is_ok()
             {
@@ -2894,10 +2889,12 @@ impl ScrollingItemWidget {
                         (text_rect.top as f32 + caret_y) as i32,
                         (text_rect.left as f32
                             + caret_x
-                            + (self.container.widget.cu(1.5) as f32).max(1.0)) as i32,
+                            + (self.container.widget.cu(1.5) as f32).max(1.0))
+                            as i32,
                         (text_rect.top as f32
                             + caret_y
-                            + metrics.height.max(self.container.widget.font_cu(15.0))) as i32,
+                            + metrics.height.max(self.container.widget.font_cu(15.0)))
+                            as i32,
                     );
                     // SAFETY: plain D2D fill call.
                     unsafe { target.FillRectangle(&rect_f(&rect), &brush) };
@@ -2948,10 +2945,8 @@ impl ScrollingItemWidget {
             let format = app.item_text_format()?;
             let title_wide = wide(title);
             // SAFETY: plain DWrite layout creation.
-            let layout = unsafe {
-                dwrite.CreateTextLayout(&title_wide, &format, width, height)
-            }
-            .ok()?;
+            let layout =
+                unsafe { dwrite.CreateTextLayout(&title_wide, &format, width, height) }.ok()?;
             let full_range = DWRITE_TEXT_RANGE {
                 startPosition: 0,
                 length: title.len() as u32,
@@ -3037,7 +3032,12 @@ impl ScrollingItemWidget {
             );
         }
         let item_height = (cell.bottom - cell.top).max(1);
-        let icon_size = self.container.widget.cu(32.0).min(item_height - self.container.widget.cu(4.0)).max(1);
+        let icon_size = self
+            .container
+            .widget
+            .cu(32.0)
+            .min(item_height - self.container.widget.cu(4.0))
+            .max(1);
         let icon_rect = make_rect(
             cell.left + self.container.widget.cu(4.0),
             cell.top + (item_height - icon_size) / 2,
@@ -3090,7 +3090,12 @@ impl ScrollingItemWidget {
         let height = rect.bottom - rect.top;
 
         if width > height * 2 {
-            let icon_size = self.container.widget.cu(32.0).min((height - self.container.widget.cu(4.0)).max(1)).max(1);
+            let icon_size = self
+                .container
+                .widget
+                .cu(32.0)
+                .min((height - self.container.widget.cu(4.0)).max(1))
+                .max(1);
             let icon_rect = make_rect(
                 rect.left + self.container.widget.cu(4.0),
                 rect.top + (height - icon_size) / 2,
@@ -3110,7 +3115,14 @@ impl ScrollingItemWidget {
             let icon_rect = app.item_icon_rect(rect);
             app.draw_privacy_fa_icon(&target, icon_rect, is_directory);
             if show_label {
-                app.draw_item_text(&target, rect, &label, false, 1.0, app.is_light_content_theme());
+                app.draw_item_text(
+                    &target,
+                    rect,
+                    &label,
+                    false,
+                    1.0,
+                    app.is_light_content_theme(),
+                );
             }
             return;
         }
@@ -3151,9 +3163,11 @@ impl ScrollingItemWidget {
         );
         let light = app.is_light_content_theme();
         let title_format = if light {
-            self.container
-                .widget
-                .cu_text_format_weight(12.0, windows::Win32::Graphics::DirectWrite::DWRITE_FONT_WEIGHT_LIGHT, true)
+            self.container.widget.cu_text_format_weight(
+                12.0,
+                windows::Win32::Graphics::DirectWrite::DWRITE_FONT_WEIGHT_LIGHT,
+                true,
+            )
         } else {
             self.container.widget.cu_text_format(12.0, false, true)
         }
@@ -3525,9 +3539,9 @@ pub fn create_widget(
         DesktopWidgetType::LuaScript => {
             WidgetInstance::LuaScript(crate::widgets::lua_script::LuaScript::new(Some(data), app))
         }
-        DesktopWidgetType::Guide => {
-            WidgetInstance::Guide(crate::widgets::guide_widget::GuideWidget::new(Some(data), app))
-        }
+        DesktopWidgetType::Guide => WidgetInstance::Guide(
+            crate::widgets::guide_widget::GuideWidget::new(Some(data), app),
+        ),
         DesktopWidgetType::Count => return None,
     };
     Some(Box::new(instance))
@@ -3670,7 +3684,10 @@ mod tests {
             WidgetContainer::drop_insert_index(Some(1), HitRegion::SortBefore, 4),
             1
         );
-        assert_eq!(WidgetContainer::drop_insert_index(None, HitRegion::None, 4), 4);
+        assert_eq!(
+            WidgetContainer::drop_insert_index(None, HitRegion::None, 4),
+            4
+        );
     }
 
     #[test]

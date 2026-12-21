@@ -11,8 +11,7 @@ use std::time::{Duration, Instant};
 use windows::core::{w, Interface, PCWSTR};
 use windows::Win32::Foundation::{POINT, RECT};
 use windows::Win32::Graphics::Direct3D::{
-    D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL_10_0, D3D_FEATURE_LEVEL_10_1,
-    D3D_FEATURE_LEVEL_11_0,
+    D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL_10_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_11_0,
 };
 use windows::Win32::Graphics::Direct3D11::{
     D3D11CreateDevice, ID3D11Device, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION,
@@ -173,9 +172,8 @@ fn dirty_rects(duplication: &IDXGIOutputDuplication, metadata_bytes: u32) -> Vec
     let mut buffer = vec![RECT::default(); count];
     let mut size = 0u32;
     // SAFETY: buffer holds `capacity` bytes and `size` is writable.
-    let mut result = unsafe {
-        duplication.GetFrameDirtyRects(capacity, buffer.as_mut_ptr(), &mut size)
-    };
+    let mut result =
+        unsafe { duplication.GetFrameDirtyRects(capacity, buffer.as_mut_ptr(), &mut size) };
     if result.is_err() && size > capacity {
         let capacity = size.min(16 * 1024 * 1024);
         let count = (capacity as usize).div_ceil(std::mem::size_of::<RECT>());
@@ -208,12 +206,7 @@ impl FpsSampler {
             let foreground = unsafe { GetForegroundWindow() };
             let monitor = if foreground.0.is_null() {
                 // SAFETY: plain point lookup for the primary monitor.
-                unsafe {
-                    MonitorFromPoint(
-                        POINT { x: 0, y: 0 },
-                        MONITOR_DEFAULTTOPRIMARY,
-                    )
-                }
+                unsafe { MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY) }
             } else {
                 // SAFETY: plain monitor lookup for the foreground window.
                 unsafe { MonitorFromWindow(foreground, MONITOR_DEFAULTTONEAREST) }
@@ -243,8 +236,7 @@ impl FpsSampler {
                 Ok(()) => {
                     let mut changed_outside_island = false;
                     if info.TotalMetadataBufferSize > 0 {
-                        let rects =
-                            dirty_rects(&state.duplication, info.TotalMetadataBufferSize);
+                        let rects = dirty_rects(&state.duplication, info.TotalMetadataBufferSize);
                         changed_outside_island = rects.iter().any(|rect| {
                             rect.right > rect.left
                                 && rect.bottom > rect.top
@@ -255,8 +247,7 @@ impl FpsSampler {
                     let _ = unsafe { state.duplication.ReleaseFrame() };
                     drop(resource);
                     if changed_outside_island {
-                        game_frames = game_frames
-                            .saturating_add(info.AccumulatedFrames.max(1));
+                        game_frames = game_frames.saturating_add(info.AccumulatedFrames.max(1));
                     }
                 }
                 Err(error) if waitable(&error) => continue,

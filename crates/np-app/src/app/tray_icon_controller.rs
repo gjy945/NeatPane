@@ -91,7 +91,10 @@ impl TrayIconController {
     }
 
     pub fn show_balloon(&mut self, owner: HWND, title: &str, message: &str) -> bool {
-        if owner.0.is_null() || !unsafe { IsWindow(Some(owner)) }.as_bool() || !self.add(owner, false) {
+        if owner.0.is_null()
+            || !unsafe { IsWindow(Some(owner)) }.as_bool()
+            || !self.add(owner, false)
+        {
             return false;
         }
 

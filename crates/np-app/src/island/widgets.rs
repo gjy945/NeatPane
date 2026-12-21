@@ -290,7 +290,11 @@ impl WidgetClock {
     }
 
     pub fn days_in_year(self) -> u32 {
-        if is_leap_year(self.year) { 366 } else { 365 }
+        if is_leap_year(self.year) {
+            366
+        } else {
+            365
+        }
     }
 
     pub fn day_progress(self) -> f32 {
@@ -443,7 +447,11 @@ pub fn generic_widget_width_dip(primary: &str, secondary: &str) -> f32 {
     (primary_w + secondary_w + 1.5).max(18.0)
 }
 
-fn generic_view(kind: CompactWidgetKind, primary: impl Into<String>, secondary: impl Into<String>) -> CompactWidgetView {
+fn generic_view(
+    kind: CompactWidgetKind,
+    primary: impl Into<String>,
+    secondary: impl Into<String>,
+) -> CompactWidgetView {
     let primary = primary.into();
     let secondary = secondary.into();
     let width_dip = generic_widget_width_dip(&primary, &secondary);
@@ -494,23 +502,43 @@ pub fn resolve_compact_widget(
         }
         CompactWidgetKind::DayProgress => {
             let clock = inputs.clock?;
-            Some(generic_view(kind, progress_text(clock.day_progress()), "今日"))
+            Some(generic_view(
+                kind,
+                progress_text(clock.day_progress()),
+                "今日",
+            ))
         }
         CompactWidgetKind::WeekProgress => {
             let clock = inputs.clock?;
-            Some(generic_view(kind, progress_text(clock.week_progress()), "本周"))
+            Some(generic_view(
+                kind,
+                progress_text(clock.week_progress()),
+                "本周",
+            ))
         }
         CompactWidgetKind::MonthProgress => {
             let clock = inputs.clock?;
-            Some(generic_view(kind, progress_text(clock.month_progress()), "本月"))
+            Some(generic_view(
+                kind,
+                progress_text(clock.month_progress()),
+                "本月",
+            ))
         }
         CompactWidgetKind::QuarterProgress => {
             let clock = inputs.clock?;
-            Some(generic_view(kind, progress_text(clock.quarter_progress()), "本季"))
+            Some(generic_view(
+                kind,
+                progress_text(clock.quarter_progress()),
+                "本季",
+            ))
         }
         CompactWidgetKind::YearProgress => {
             let clock = inputs.clock?;
-            Some(generic_view(kind, progress_text(clock.year_progress()), "本年"))
+            Some(generic_view(
+                kind,
+                progress_text(clock.year_progress()),
+                "本年",
+            ))
         }
         CompactWidgetKind::Weather => {
             let weather = inputs.weather?;
@@ -799,10 +827,8 @@ pub fn idle_compact_layout(
             }
         }
         Some(view) => {
-            let total = left_shift
-                + COMPACT_CONTENT_LEFT_DIP
-                + view.width_dip
-                + COMPACT_RIGHT_PAD_DIP;
+            let total =
+                left_shift + COMPACT_CONTENT_LEFT_DIP + view.width_dip + COMPACT_RIGHT_PAD_DIP;
             IdleCompactLayout {
                 total_width_dip: total,
                 left_shift_dip: left_shift,
@@ -881,7 +907,10 @@ mod tests {
         assert_eq!(normalize_widget_id("batteryPercent"), "battery");
         assert_eq!(normalize_widget_id("ram"), "memory");
         assert_eq!(normalize_widget_id("nonsense"), "none");
-        assert_eq!(CompactWidgetKind::from_id("nonsense"), CompactWidgetKind::None);
+        assert_eq!(
+            CompactWidgetKind::from_id("nonsense"),
+            CompactWidgetKind::None
+        );
     }
 
     #[test]
@@ -1027,15 +1056,14 @@ mod tests {
             clock: Some(WidgetClock::now()),
             ..Default::default()
         };
-        let widgets = resolve_compact_widgets(
-            CompactWidgetKind::None,
-            CompactWidgetKind::Weather,
-            &inputs,
-        );
+        let widgets =
+            resolve_compact_widgets(CompactWidgetKind::None, CompactWidgetKind::Weather, &inputs);
         let layout = idle_compact_layout(widgets.left.as_ref(), widgets.right.as_ref());
         assert_eq!(layout.left_shift_dip, 0.0);
         assert!((layout.eye_center_x_dip - weather::WEATHER_EYE_CENTER_DIP).abs() < 1e-6);
-        assert!((layout.total_width_dip - weather::idle_weather_width_dip("-3°C", "晴朗")).abs() < 1e-4);
+        assert!(
+            (layout.total_width_dip - weather::idle_weather_width_dip("-3°C", "晴朗")).abs() < 1e-4
+        );
         assert!(layout.right_is_weather);
         assert!(layout.left_separator_x_dip.is_none());
     }
@@ -1056,11 +1084,8 @@ mod tests {
             clock: Some(clock),
             ..Default::default()
         };
-        let widgets = resolve_compact_widgets(
-            CompactWidgetKind::Cpu,
-            CompactWidgetKind::Clock,
-            &inputs,
-        );
+        let widgets =
+            resolve_compact_widgets(CompactWidgetKind::Cpu, CompactWidgetKind::Clock, &inputs);
         let left = widgets.left.as_ref().expect("cpu placeholder view");
         // CPU has no telemetry yet in this input, so use clock on the left.
         let _ = left;
@@ -1078,11 +1103,8 @@ mod tests {
         assert!(layout.total_width_dip > weather::idle_weather_width_dip("-3°C", "晴朗"));
         assert!(layout.right_is_weather);
 
-        let widgets = resolve_compact_widgets(
-            CompactWidgetKind::None,
-            CompactWidgetKind::Clock,
-            &inputs,
-        );
+        let widgets =
+            resolve_compact_widgets(CompactWidgetKind::None, CompactWidgetKind::Clock, &inputs);
         let layout = idle_compact_layout(widgets.left.as_ref(), widgets.right.as_ref());
         assert!(layout.right_is_generic);
         assert_eq!(
@@ -1138,9 +1160,7 @@ mod tests {
         }
         let last_right = layout.cell_lefts_dip[3] + layout.cell_widths_dip[3];
         assert!(last_right < layout.total_width_dip);
-        assert!(
-            (layout.total_width_dip - (last_right + GAME_HUD_RIGHT_PAD_DIP)).abs() < 0.01
-        );
+        assert!((layout.total_width_dip - (last_right + GAME_HUD_RIGHT_PAD_DIP)).abs() < 0.01);
         for index in 0..4 {
             assert!(
                 (layout.cell_widths_dip[index]

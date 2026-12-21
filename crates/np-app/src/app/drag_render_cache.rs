@@ -3,8 +3,8 @@
 //! Cached off-screen surface used while rendering a drag preview.
 
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D_RECT_F, D2D_SIZE_F, D2D_SIZE_U, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F,
-    D2D1_PIXEL_FORMAT,
+    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_F,
+    D2D_SIZE_U,
 };
 use windows::Win32::Graphics::Direct2D::{
     ID2D1Bitmap1, ID2D1Device, ID2D1DeviceContext, D2D1_BITMAP_OPTIONS_TARGET,
@@ -71,7 +71,8 @@ impl DragRenderCache {
 
         if self.context.is_none() {
             // SAFETY: creates a cache-owned device context.
-            let Ok(context) = (unsafe { device.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE) })
+            let Ok(context) =
+                (unsafe { device.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE) })
             else {
                 return false;
             };
@@ -93,9 +94,7 @@ impl DragRenderCache {
             colorContext: std::mem::ManuallyDrop::new(None),
         };
         // SAFETY: creates the cache target bitmap.
-        let Ok(bitmap) = (unsafe {
-            context.CreateBitmap(pixel_size, None, 0, &properties)
-        }) else {
+        let Ok(bitmap) = (unsafe { context.CreateBitmap(pixel_size, None, 0, &properties) }) else {
             return false;
         };
         self.bitmap = Some(bitmap.clone());

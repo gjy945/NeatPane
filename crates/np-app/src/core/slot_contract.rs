@@ -232,8 +232,8 @@ use DragPayloadKind::{
     FileSourceWidget, FolderEntry, FolderMappingWidget, OtherWidget,
 };
 use SlotSurfaceKind::{
-    Collection, CollectionGroup, Desktop, Dock, External, FileCategories, FileGroup,
-    FolderMapping, Guide,
+    Collection, CollectionGroup, Desktop, Dock, External, FileCategories, FileGroup, FolderMapping,
+    Guide,
 };
 
 /// Surface registry, one entry per kind in declaration order.
@@ -546,9 +546,7 @@ pub fn relation_matches(
         DragRelation::SameInstance | DragRelation::SameSurface => {
             source == target && source != External
         }
-        DragRelation::CrossSurface => {
-            source != target && source != External && target != External
-        }
+        DragRelation::CrossSurface => source != target && source != External && target != External,
         DragRelation::ExternalIngress => source == External && target != External,
         DragRelation::ExternalEgress => source != External && target == External,
     }
@@ -762,9 +760,7 @@ pub fn evaluate_slot_drop(
     let route = evaluate_slot_drop_unchecked(source, payload, target, relation);
     let crosses_surface_frame = matches!(
         relation,
-        DragRelation::CrossSurface
-            | DragRelation::ExternalIngress
-            | DragRelation::ExternalEgress
+        DragRelation::CrossSurface | DragRelation::ExternalIngress | DragRelation::ExternalEgress
     );
     if crosses_surface_frame
         && (!surface_supports(source, InteractionCapability::CrossDisplayCoordinates)
@@ -794,9 +790,9 @@ pub fn accepts_slot_drop(
 mod tests {
     use super::{
         accepts_slot_drop, classify_payload, classify_relation, describe, is_known_surface,
-        payload_for_widget_type, surface_builds_slots, surface_for_widget_type,
-        surface_supports, DragPayloadFlags, DragPayloadKind, DragRelation, InteractionCapability,
-        SlotSurfaceKind, WIDGET_CONTRACT_DESCRIPTORS,
+        payload_for_widget_type, surface_builds_slots, surface_for_widget_type, surface_supports,
+        DragPayloadFlags, DragPayloadKind, DragRelation, InteractionCapability, SlotSurfaceKind,
+        WIDGET_CONTRACT_DESCRIPTORS,
     };
     use crate::types::DesktopWidgetType;
 

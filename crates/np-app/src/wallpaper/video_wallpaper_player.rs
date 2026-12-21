@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, Once, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use windows::core::{BOOL, Interface, PCSTR, PCWSTR};
+use windows::core::{Interface, BOOL, PCSTR, PCWSTR};
 use windows::Win32::Foundation::{HWND, RECT, RPC_E_CHANGED_MODE};
 use windows::Win32::Graphics::Direct3D11::ID3D11Device;
 use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
@@ -20,7 +20,9 @@ use windows::Win32::Media::Audio::{
     eMultimedia, eRender, AudioSessionState, AudioSessionStateActive, IAudioSessionControl2,
     IAudioSessionManager2, IMMDeviceEnumerator, MMDeviceEnumerator,
 };
-use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED};
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED,
+};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryA};
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use windows::Win32::System::Threading::GetCurrentProcessId;
@@ -33,8 +35,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use super::dynamic_wallpaper_host::DynamicWallpaperHost;
 use super::wallpaper_playback_settings::{
     clamp_volume, normalize_fps_limit, wallpaper_playback_settings_default_file_name,
-    wallpaper_playback_settings_load, wallpaper_playback_settings_save,
-    WallpaperPlaybackSettings,
+    wallpaper_playback_settings_load, wallpaper_playback_settings_save, WallpaperPlaybackSettings,
 };
 use crate::data_paths::get_data_file_path;
 use crate::utils::{write_diagnostic_log_entry, DiagnosticLogLevel};
@@ -73,12 +74,16 @@ fn is_foreground_desktop_context() -> bool {
     if fg.0.is_null() || !unsafe { IsWindow(Some(fg)) }.as_bool() {
         return true; // no foreground window treated as desktop
     }
-    let sw = unsafe { windows::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
-        windows::Win32::UI::WindowsAndMessaging::SM_CXSCREEN,
-    ) };
-    let sh = unsafe { windows::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
-        windows::Win32::UI::WindowsAndMessaging::SM_CYSCREEN,
-    ) };
+    let sw = unsafe {
+        windows::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
+            windows::Win32::UI::WindowsAndMessaging::SM_CXSCREEN,
+        )
+    };
+    let sh = unsafe {
+        windows::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
+            windows::Win32::UI::WindowsAndMessaging::SM_CYSCREEN,
+        )
+    };
     let mut cur = fg;
     while !cur.0.is_null() {
         let class_name = window_class_name(cur);
@@ -136,12 +141,16 @@ fn foreground_app_state() -> (bool, bool) {
     maximized = unsafe { IsZoomed(fg) }.as_bool();
     let mut wr = RECT::default();
     if unsafe { GetWindowRect(fg, &mut wr) }.is_ok() {
-        let sw = unsafe { windows::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
-            windows::Win32::UI::WindowsAndMessaging::SM_CXSCREEN,
-        ) };
-        let sh = unsafe { windows::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
-            windows::Win32::UI::WindowsAndMessaging::SM_CYSCREEN,
-        ) };
+        let sw = unsafe {
+            windows::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
+                windows::Win32::UI::WindowsAndMessaging::SM_CXSCREEN,
+            )
+        };
+        let sh = unsafe {
+            windows::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
+                windows::Win32::UI::WindowsAndMessaging::SM_CYSCREEN,
+            )
+        };
         // Only a truly fullscreen borderless window counts, to avoid
         // misclassifying maximized windows.
         if wr.left <= 0
@@ -267,23 +276,22 @@ fn cond_sleep() -> bool {
             return;
         };
         let Some(procedure) = (unsafe {
-            GetProcAddress(user32, PCSTR(c"RegisterSuspendResumeNotification".as_ptr().cast()))
+            GetProcAddress(
+                user32,
+                PCSTR(c"RegisterSuspendResumeNotification".as_ptr().cast()),
+            )
         }) else {
             return;
         };
-        let register: RegisterSuspendResumeNotificationProc = unsafe { std::mem::transmute(procedure) };
+        let register: RegisterSuspendResumeNotificationProc =
+            unsafe { std::mem::transmute(procedure) };
         let params: &'static mut LocalSubscribeParams = Box::leak(Box::new(LocalSubscribeParams {
             version: 0,
             callback: sleep_notify_callback as *const c_void,
             context: std::ptr::null(),
         }));
         // DEVICE_NOTIFY_CALLBACK = 2
-        let _ = unsafe {
-            register(
-                params as *mut LocalSubscribeParams as *mut c_void,
-                2,
-            )
-        };
+        let _ = unsafe { register(params as *mut LocalSubscribeParams as *mut c_void, 2) };
     });
     SYSTEM_SUSPENDED.load(Ordering::Relaxed)
 }
@@ -516,13 +524,10 @@ struct MpvEventLogMessage {
 struct MpvApi {
     mpv_create: unsafe extern "C" fn() -> MpvHandle,
     mpv_initialize: unsafe extern "C" fn(MpvHandle) -> i32,
-    mpv_set_property:
-        unsafe extern "C" fn(MpvHandle, *const c_char, i32, *mut c_void) -> i32,
-    mpv_set_property_string:
-        unsafe extern "C" fn(MpvHandle, *const c_char, *const c_char) -> i32,
+    mpv_set_property: unsafe extern "C" fn(MpvHandle, *const c_char, i32, *mut c_void) -> i32,
+    mpv_set_property_string: unsafe extern "C" fn(MpvHandle, *const c_char, *const c_char) -> i32,
     mpv_command: unsafe extern "C" fn(MpvHandle, *const *const c_char) -> i32,
-    mpv_get_property:
-        unsafe extern "C" fn(MpvHandle, *const c_char, i32, *mut c_void) -> i32,
+    mpv_get_property: unsafe extern "C" fn(MpvHandle, *const c_char, i32, *mut c_void) -> i32,
     mpv_terminate_destroy: unsafe extern "C" fn(MpvHandle),
     mpv_wait_event: unsafe extern "C" fn(MpvHandle, f64) -> *mut MpvEvent,
     mpv_request_log_messages: unsafe extern "C" fn(MpvHandle, *const c_char) -> i32,
@@ -548,8 +553,7 @@ fn ensure_mpv_loaded() -> Option<&'static MpvApi> {
 fn load_mpv_api() -> Option<MpvApi> {
     {
         // SAFETY: NUL-terminated literal library name.
-        let Ok(module) = (unsafe { LoadLibraryA(PCSTR(c"mpv-2.dll".as_ptr().cast())) })
-        else {
+        let Ok(module) = (unsafe { LoadLibraryA(PCSTR(c"mpv-2.dll".as_ptr().cast())) }) else {
             write_diagnostic_log_entry(
                 "[wallpaper] LoadLibrary mpv-2.dll FAILED",
                 DiagnosticLogLevel::Error,
@@ -563,77 +567,67 @@ fn load_mpv_api() -> Option<MpvApi> {
             );
             return None;
         }
-            macro_rules! bind_required {
-                ($name:literal, $ty:ty) => {{
-                    let procedure = unsafe {
-                        GetProcAddress(module, PCSTR(concat!($name, "\0").as_ptr().cast()))
-                    };
-                    let Some(procedure) = procedure else {
-                        write_diagnostic_log_entry(
-                            &format!("[wallpaper] mpv export missing: {}", $name),
-                            DiagnosticLogLevel::Error,
-                        );
-                        return None;
-                    };
-                    Some(unsafe {
-                        std::mem::transmute::<unsafe extern "system" fn() -> isize, $ty>(
-                            procedure,
-                        )
-                    })
-                }};
-            }
-            let mpv_create =
-                bind_required!("mpv_create", unsafe extern "C" fn() -> MpvHandle)?;
-            let mpv_initialize =
-                bind_required!("mpv_initialize", unsafe extern "C" fn(MpvHandle) -> i32)?;
-            let mpv_set_property = bind_required!(
-                "mpv_set_property",
-                unsafe extern "C" fn(MpvHandle, *const c_char, i32, *mut c_void) -> i32
-            )?;
-            let mpv_set_property_string = bind_required!(
-                "mpv_set_property_string",
-                unsafe extern "C" fn(MpvHandle, *const c_char, *const c_char) -> i32
-            )?;
-            let mpv_command = bind_required!(
-                "mpv_command",
-                unsafe extern "C" fn(MpvHandle, *const *const c_char) -> i32
-            )?;
-            let mpv_get_property = bind_required!(
-                "mpv_get_property",
-                unsafe extern "C" fn(MpvHandle, *const c_char, i32, *mut c_void) -> i32
-            )?;
-            let mpv_terminate_destroy = bind_required!(
-                "mpv_terminate_destroy",
-                unsafe extern "C" fn(MpvHandle)
-            )?;
-            let mpv_wait_event = bind_required!(
-                "mpv_wait_event",
-                unsafe extern "C" fn(MpvHandle, f64) -> *mut MpvEvent
-            )?;
-            let mpv_request_log_messages = bind_required!(
-                "mpv_request_log_messages",
-                unsafe extern "C" fn(MpvHandle, *const c_char) -> i32
-            )?;
-            let mpv_free =
-                bind_required!("mpv_free", unsafe extern "C" fn(*mut c_void))?;
-            let api = MpvApi {
-                mpv_create,
-                mpv_initialize,
-                mpv_set_property,
-                mpv_set_property_string,
-                mpv_command,
-                mpv_get_property,
-                mpv_terminate_destroy,
-                mpv_wait_event,
-                mpv_request_log_messages,
-                mpv_free,
-            };
-            write_diagnostic_log_entry(
-                "[wallpaper] mpv-2.dll loaded",
-                DiagnosticLogLevel::Info,
-            );
-            Some(api)
+        macro_rules! bind_required {
+            ($name:literal, $ty:ty) => {{
+                let procedure =
+                    unsafe { GetProcAddress(module, PCSTR(concat!($name, "\0").as_ptr().cast())) };
+                let Some(procedure) = procedure else {
+                    write_diagnostic_log_entry(
+                        &format!("[wallpaper] mpv export missing: {}", $name),
+                        DiagnosticLogLevel::Error,
+                    );
+                    return None;
+                };
+                Some(unsafe {
+                    std::mem::transmute::<unsafe extern "system" fn() -> isize, $ty>(procedure)
+                })
+            }};
         }
+        let mpv_create = bind_required!("mpv_create", unsafe extern "C" fn() -> MpvHandle)?;
+        let mpv_initialize =
+            bind_required!("mpv_initialize", unsafe extern "C" fn(MpvHandle) -> i32)?;
+        let mpv_set_property = bind_required!(
+            "mpv_set_property",
+            unsafe extern "C" fn(MpvHandle, *const c_char, i32, *mut c_void) -> i32
+        )?;
+        let mpv_set_property_string = bind_required!(
+            "mpv_set_property_string",
+            unsafe extern "C" fn(MpvHandle, *const c_char, *const c_char) -> i32
+        )?;
+        let mpv_command = bind_required!(
+            "mpv_command",
+            unsafe extern "C" fn(MpvHandle, *const *const c_char) -> i32
+        )?;
+        let mpv_get_property = bind_required!(
+            "mpv_get_property",
+            unsafe extern "C" fn(MpvHandle, *const c_char, i32, *mut c_void) -> i32
+        )?;
+        let mpv_terminate_destroy =
+            bind_required!("mpv_terminate_destroy", unsafe extern "C" fn(MpvHandle))?;
+        let mpv_wait_event = bind_required!(
+            "mpv_wait_event",
+            unsafe extern "C" fn(MpvHandle, f64) -> *mut MpvEvent
+        )?;
+        let mpv_request_log_messages = bind_required!(
+            "mpv_request_log_messages",
+            unsafe extern "C" fn(MpvHandle, *const c_char) -> i32
+        )?;
+        let mpv_free = bind_required!("mpv_free", unsafe extern "C" fn(*mut c_void))?;
+        let api = MpvApi {
+            mpv_create,
+            mpv_initialize,
+            mpv_set_property,
+            mpv_set_property_string,
+            mpv_command,
+            mpv_get_property,
+            mpv_terminate_destroy,
+            mpv_wait_event,
+            mpv_request_log_messages,
+            mpv_free,
+        };
+        write_diagnostic_log_entry("[wallpaper] mpv-2.dll loaded", DiagnosticLogLevel::Info);
+        Some(api)
+    }
 }
 
 fn c_string_lossy(value: &str) -> CString {
@@ -738,9 +732,8 @@ impl Shared {
     fn set_mpv_string_property(api: &MpvApi, mpv: MpvHandle, key: &str, value: &str) {
         let key_c = c_property(key);
         let value_c = c_string_lossy(value);
-        let result = unsafe {
-            (api.mpv_set_property_string)(mpv, key_c.as_ptr(), value_c.as_ptr())
-        };
+        let result =
+            unsafe { (api.mpv_set_property_string)(mpv, key_c.as_ptr(), value_c.as_ptr()) };
         if result < 0 {
             write_diagnostic_log_entry(
                 &format!("[wallpaper] set {}={} failed (rc={})", key, value, result),
@@ -812,9 +805,7 @@ impl Shared {
     fn apply_render_prefs(&self, api: &MpvApi, mpv: MpvHandle) {
         let prefs = *self.rule_prefs.lock().unwrap_or_else(|e| e.into_inner());
         let source_fps = *self.source_fps.lock().unwrap_or_else(|e| e.into_inner());
-        let fps_cap = if prefs.fps_limit > 0
-            && source_fps > f64::from(prefs.fps_limit) + 0.5
-        {
+        let fps_cap = if prefs.fps_limit > 0 && source_fps > f64::from(prefs.fps_limit) + 0.5 {
             prefs.fps_limit
         } else {
             0
@@ -824,7 +815,10 @@ impl Shared {
             quality: prefs.quality.clamp(0, 2),
             power_saving: prefs.power_saving,
         };
-        let mut applied = self.applied_render.lock().unwrap_or_else(|e| e.into_inner());
+        let mut applied = self
+            .applied_render
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let previous = *applied;
         if previous == Some(desired) {
             return;
@@ -845,7 +839,11 @@ impl Shared {
                 api,
                 mpv,
                 "vd-lavc-skipframe",
-                if desired.power_saving { "nonref" } else { "default" },
+                if desired.power_saving {
+                    "nonref"
+                } else {
+                    "default"
+                },
             );
         }
         *applied = Some(desired);
@@ -853,11 +851,7 @@ impl Shared {
 
     fn loadfile(api: &MpvApi, mpv: MpvHandle, path_utf8: &CString) -> i32 {
         let command = c_string_lossy("loadfile");
-        let args: [*const c_char; 3] = [
-            command.as_ptr(),
-            path_utf8.as_ptr(),
-            std::ptr::null(),
-        ];
+        let args: [*const c_char; 3] = [command.as_ptr(), path_utf8.as_ptr(), std::ptr::null()];
         unsafe { (api.mpv_command)(mpv, args.as_ptr()) }
     }
 
@@ -883,7 +877,11 @@ impl Shared {
         }
         state.stopped_by_rule = false;
         let hwnd_raw = self.hwnd_host.load(Ordering::SeqCst);
-        let video_path = self.video_path.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let video_path = self
+            .video_path
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
         if hwnd_raw == 0 || video_path.is_empty() {
             return;
         }
@@ -898,7 +896,10 @@ impl Shared {
         let hwnd = HWND(hwnd_raw as *mut c_void);
         Self::configure_mpv_common(api, mpv, hwnd, false);
         *self.source_fps.lock().unwrap_or_else(|e| e.into_inner()) = 0.0;
-        *self.applied_render.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *self
+            .applied_render
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = None;
         self.apply_render_prefs(api, mpv);
         if unsafe { (api.mpv_initialize)(mpv) } < 0 {
             unsafe { (api.mpv_terminate_destroy)(mpv) };
@@ -961,9 +962,7 @@ impl Shared {
 
     fn rule_thread_main(shared: Arc<Shared>) {
         let mut last_action = -1i32;
-        while shared.playing.load(Ordering::Relaxed)
-            && !shared.rule_stop.load(Ordering::Relaxed)
-        {
+        while shared.playing.load(Ordering::Relaxed) && !shared.rule_stop.load(Ordering::Relaxed) {
             // Capture mpv events (especially loadfile failure / playback end)
             // and record the real error. All mpv accesses check for null
             // because a STOP rule empties the handle while the thread keeps
@@ -1032,10 +1031,8 @@ impl Shared {
                                     )
                                 };
                                 if ok >= 0 && fps.is_finite() && fps > 0.0 {
-                                    *shared
-                                        .source_fps
-                                        .lock()
-                                        .unwrap_or_else(|e| e.into_inner()) = fps;
+                                    *shared.source_fps.lock().unwrap_or_else(|e| e.into_inner()) =
+                                        fps;
                                 }
                                 shared.apply_render_prefs(api, local);
                             } else if event_id == MPV_EVENT_LOG_MESSAGE {
@@ -1161,16 +1158,18 @@ impl VideoWallpaperPlayer {
         let Some(api) = ensure_mpv_loaded() else {
             return false;
         };
-        self.shared.hwnd_host.store(hwnd_host.0 as isize, Ordering::SeqCst);
-        *self.shared.video_path.lock().unwrap_or_else(|e| e.into_inner()) =
-            video_path.to_string();
+        self.shared
+            .hwnd_host
+            .store(hwnd_host.0 as isize, Ordering::SeqCst);
+        *self
+            .shared
+            .video_path
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = video_path.to_string();
 
         let mpv = unsafe { (api.mpv_create)() };
         if mpv.is_null() {
-            write_diagnostic_log_entry(
-                "[wallpaper] mpv_create FAILED",
-                DiagnosticLogLevel::Error,
-            );
+            write_diagnostic_log_entry("[wallpaper] mpv_create FAILED", DiagnosticLogLevel::Error);
             return false;
         }
         {
@@ -1179,8 +1178,16 @@ impl VideoWallpaperPlayer {
             state.stopped_by_rule = false;
         }
         Shared::configure_mpv_common(api, mpv, hwnd_host, true);
-        *self.shared.source_fps.lock().unwrap_or_else(|e| e.into_inner()) = 0.0;
-        *self.shared.applied_render.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *self
+            .shared
+            .source_fps
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = 0.0;
+        *self
+            .shared
+            .applied_render
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = None;
         self.shared.apply_render_prefs(api, mpv);
         let log_level = c_string_lossy("warn");
         let _ = unsafe { (api.mpv_request_log_messages)(mpv, log_level.as_ptr()) };
@@ -1191,18 +1198,23 @@ impl VideoWallpaperPlayer {
                 DiagnosticLogLevel::Error,
             );
             unsafe { (api.mpv_terminate_destroy)(mpv) };
-            self.shared.mpv.lock().unwrap_or_else(|e| e.into_inner()).handle = None;
+            self.shared
+                .mpv
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .handle = None;
             return false;
         }
 
         let path_utf8 = c_string_lossy(video_path);
         if Shared::loadfile(api, mpv, &path_utf8) < 0 {
-            write_diagnostic_log_entry(
-                "[wallpaper] loadfile FAILED",
-                DiagnosticLogLevel::Error,
-            );
+            write_diagnostic_log_entry("[wallpaper] loadfile FAILED", DiagnosticLogLevel::Error);
             unsafe { (api.mpv_terminate_destroy)(mpv) };
-            self.shared.mpv.lock().unwrap_or_else(|e| e.into_inner()).handle = None;
+            self.shared
+                .mpv
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .handle = None;
             return false;
         }
 
@@ -1260,7 +1272,11 @@ impl VideoWallpaperPlayer {
     pub fn stop(&self) {
         self.shared.playing.store(false, Ordering::SeqCst);
         self.shared.paused.store(false, Ordering::SeqCst);
-        let handle = self.rule_thread.lock().unwrap_or_else(|e| e.into_inner()).take();
+        let handle = self
+            .rule_thread
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
         if let Some(handle) = handle {
             self.shared.rule_stop.store(true, Ordering::Relaxed);
             let _ = handle.join();
@@ -1306,7 +1322,11 @@ impl VideoWallpaperPlayer {
         rule_screen_saver: i32,
         rule_battery_saver: i32,
     ) {
-        *self.shared.rule_prefs.lock().unwrap_or_else(|e| e.into_inner()) = RulePrefs {
+        *self
+            .shared
+            .rule_prefs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = RulePrefs {
             fps_limit,
             quality,
             power_saving,
@@ -1367,7 +1387,9 @@ fn apply_result_mutex() -> &'static Mutex<ApplyResult> {
 }
 
 fn report_apply_result(ok: bool, error: String) {
-    let mut result = apply_result_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    let mut result = apply_result_mutex()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     result.ready = true;
     result.ok = ok;
     result.error = error.clone();
@@ -1383,10 +1405,7 @@ fn report_apply_result(ok: bool, error: String) {
     // 让设置页立即反馈应用结果：动态壁纸在后台线程异步完成，
     // 失败时若没有任何提示，用户会以为“应用壁纸没有反应”。
     if !ok {
-        let payload = format!(
-            "{{\"msg\":\"{}\"}}",
-            crate::utils::json_escape_utf8(&error)
-        );
+        let payload = format!("{{\"msg\":\"{}\"}}", crate::utils::json_escape_utf8(&error));
         crate::settings_slint::post_event_to_ui("wallpaper.applyFailed", &payload);
     }
 }
@@ -1421,12 +1440,7 @@ fn load_and_apply_prefs(player: &VideoWallpaperPlayer) {
     );
 }
 
-fn persist_current_playback(
-    video_path: &str,
-    source_id: &str,
-    volume: f32,
-    muted: bool,
-) {
+fn persist_current_playback(video_path: &str, source_id: &str, volume: f32, muted: bool) {
     let mut persist = WallpaperPlaybackSettings::default();
     let path = playback_settings_path();
     wallpaper_playback_settings_load(&path, &mut persist);
@@ -1461,7 +1475,11 @@ impl DynamicWallpaperManager {
         if host.0.is_null() {
             return fail("无法挂载桌面（WorkerW 未找到），请重启桌面，或以管理员身份运行。");
         }
-        if player_slot().lock().unwrap_or_else(|e| e.into_inner()).is_some() {
+        if player_slot()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
+        {
             stop_current_player();
             DynamicWallpaperHost::release();
             host = DynamicWallpaperHost::acquire(hinstance);
@@ -1498,7 +1516,11 @@ impl DynamicWallpaperManager {
             );
             return;
         }
-        if player_slot().lock().unwrap_or_else(|e| e.into_inner()).is_some() {
+        if player_slot()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
+        {
             stop_current_player();
             DynamicWallpaperHost::release();
             host = DynamicWallpaperHost::acquire(hinstance);
@@ -1520,7 +1542,8 @@ impl DynamicWallpaperManager {
             if !player.start(host, None, &video_path) {
                 report_apply_result(
                     false,
-                    "视频解码/渲染初始化失败，路径可能损坏、编码不受支持或缺少 libmpv。".to_string(),
+                    "视频解码/渲染初始化失败，路径可能损坏、编码不受支持或缺少 libmpv。"
+                        .to_string(),
                 );
                 return;
             }
@@ -1543,7 +1566,9 @@ impl DynamicWallpaperManager {
     }
 
     pub fn poll_apply_result(error_out: Option<&mut String>) -> bool {
-        let mut result = apply_result_mutex().lock().unwrap_or_else(|e| e.into_inner());
+        let mut result = apply_result_mutex()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         if !result.ready {
             return false;
         }
@@ -1688,12 +1713,18 @@ mod tests {
         // configured 0 (keep) never triggers.
         assert_eq!(eval_category(Cat::Sleep, true, 0, 0), None);
         // Debounce threshold: count 1 < 2 -> none, next triggers.
-        assert_eq!(eval_category(Cat::Sleep, true, 1, 0), Some(RuleAction::Pause));
+        assert_eq!(
+            eval_category(Cat::Sleep, true, 1, 0),
+            Some(RuleAction::Pause)
+        );
         assert_eq!(eval_category(Cat::Sleep, false, 1, 0), None);
         for _ in 0..4 {
             assert_eq!(eval_category(Cat::Sleep, true, 2, 5), None);
         }
-        assert_eq!(eval_category(Cat::Sleep, true, 2, 5), Some(RuleAction::Close));
+        assert_eq!(
+            eval_category(Cat::Sleep, true, 2, 5),
+            Some(RuleAction::Close)
+        );
         // Mute only maps for the audio category.
         assert_eq!(
             eval_category(Cat::Audio, true, 3, 0),

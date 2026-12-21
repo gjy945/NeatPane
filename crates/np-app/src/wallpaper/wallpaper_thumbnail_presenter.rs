@@ -5,19 +5,19 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
+use windows::Win32::Foundation::GENERIC_READ;
 use windows::Win32::Graphics::Direct3D::D3D11_SRV_DIMENSION_TEXTURE2D;
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11_BIND_SHADER_RESOURCE, D3D11_SUBRESOURCE_DATA,
-    D3D11_TEXTURE2D_DESC, D3D11_USAGE_IMMUTABLE, ID3D11Device, ID3D11DeviceContext,
-    ID3D11ShaderResourceView, ID3D11Texture2D,
+    ID3D11Device, ID3D11DeviceContext, ID3D11ShaderResourceView, ID3D11Texture2D,
+    D3D11_BIND_SHADER_RESOURCE, D3D11_SUBRESOURCE_DATA, D3D11_TEXTURE2D_DESC,
+    D3D11_USAGE_IMMUTABLE,
 };
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
 use windows::Win32::Graphics::Imaging::{
-    CLSID_WICImagingFactory, GUID_WICPixelFormat32bppBGRA, IWICBitmapDecoder,
-    IWICImagingFactory, WICBitmapDitherTypeNone, WICBitmapInterpolationModeFant,
-    WICBitmapPaletteTypeCustom, WICDecodeMetadataCacheOnDemand,
+    CLSID_WICImagingFactory, GUID_WICPixelFormat32bppBGRA, IWICBitmapDecoder, IWICImagingFactory,
+    WICBitmapDitherTypeNone, WICBitmapInterpolationModeFant, WICBitmapPaletteTypeCustom,
+    WICDecodeMetadataCacheOnDemand,
 };
-use windows::Win32::Foundation::GENERIC_READ;
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
 
 use super::thumbnail_cache_service::ThumbnailCacheService;
@@ -30,10 +30,7 @@ struct Entry {
     failed: bool,
 }
 
-fn decode_to_pixels(
-    path: &str,
-    thumb_size: u32,
-) -> Option<(Vec<u8>, u32, u32)> {
+fn decode_to_pixels(path: &str, thumb_size: u32) -> Option<(Vec<u8>, u32, u32)> {
     unsafe {
         let factory: IWICImagingFactory =
             CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
@@ -203,11 +200,8 @@ impl ThumbnailPresenter {
         };
         let mut srv: Option<ID3D11ShaderResourceView> = None;
         let created = unsafe {
-            self.device.CreateShaderResourceView(
-                &texture,
-                Some(&srv_desc),
-                Some(&mut srv),
-            )
+            self.device
+                .CreateShaderResourceView(&texture, Some(&srv_desc), Some(&mut srv))
         };
         let srv = match (created, srv) {
             (Ok(()), Some(srv)) => srv,

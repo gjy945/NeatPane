@@ -12,17 +12,12 @@ use windows::Win32::System::Com::{
     COINIT_APARTMENTTHREADED, STGM_READ,
 };
 use windows::Win32::UI::Shell::{
-    ILClone, ILFree, IShellLinkW, SHGetNameFromIDList, SHGetPathFromIDListW,
-    SHParseDisplayName, SIGDN_DESKTOPABSOLUTEPARSING, SIGDN_NORMALDISPLAY,
-    SIGDN_PARENTRELATIVEPARSING,
+    ILClone, ILFree, IShellLinkW, SHGetNameFromIDList, SHGetPathFromIDListW, SHParseDisplayName,
+    SIGDN_DESKTOPABSOLUTEPARSING, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING,
 };
-use windows::Win32::UI::WindowsAndMessaging::{
-    PeekMessageW, PostMessageW, MSG, PM_NOREMOVE,
-};
+use windows::Win32::UI::WindowsAndMessaging::{PeekMessageW, PostMessageW, MSG, PM_NOREMOVE};
 
-use crate::app::desktop_app::{
-    DesktopApp, IconLoadPhase, IconLoadResult, IconLoadTask, SendPidl,
-};
+use crate::app::desktop_app::{DesktopApp, IconLoadPhase, IconLoadResult, IconLoadTask, SendPidl};
 use crate::constants::{ICON_LOADED_MESSAGE, TRANSPARENT_KEY};
 use crate::shortcut_application_rules as shortcut_rules;
 use crate::utils::get_high_resolution_shell_icon_bitmap;
@@ -140,11 +135,11 @@ fn detect_shortcut(task: &IconLoadTask) -> (bool, bool) {
         // SAFETY: `pidl` is valid for the call.
         if unsafe { SHGetPathFromIDListW(pidl, &mut path) }.as_bool() {
             // SAFETY: `path` contains a NUL-terminated string.
-            let shell_link: windows::core::Result<IShellLinkW> = unsafe {
-                CoCreateInstance(&CLSID_SHELL_LINK, None, CLSCTX_INPROC_SERVER)
-            };
+            let shell_link: windows::core::Result<IShellLinkW> =
+                unsafe { CoCreateInstance(&CLSID_SHELL_LINK, None, CLSCTX_INPROC_SERVER) };
             if let Ok(shell_link) = shell_link {
-                let persist: windows::core::Result<IPersistFile> = windows::core::Interface::cast(&shell_link);
+                let persist: windows::core::Result<IPersistFile> =
+                    windows::core::Interface::cast(&shell_link);
                 if let Ok(persist) = persist {
                     let wide_path = PCWSTR(path.as_ptr());
                     // SAFETY: COM call on a live interface.
@@ -154,14 +149,11 @@ fn detect_shortcut(task: &IconLoadTask) -> (bool, bool) {
                         } else {
                             let mut target = vec![0u16; 32768];
                             // SAFETY: COM call with a writable buffer.
-                            let _ = unsafe {
-                                shell_link.GetPath(&mut target, std::ptr::null_mut(), 0)
-                            };
+                            let _ =
+                                unsafe { shell_link.GetPath(&mut target, std::ptr::null_mut(), 0) };
                             let target = &target[..z_len(&target)];
-                            is_application_shortcut = shortcut_rules::has_extension(
-                                target,
-                                &wide_z(".exe"),
-                            );
+                            is_application_shortcut =
+                                shortcut_rules::has_extension(target, &wide_z(".exe"));
                         }
                     }
                 }
@@ -258,8 +250,7 @@ impl DesktopApp {
                     }
                 }
 
-                let (is_shortcut, is_application_shortcut) = if task.phase
-                    == IconLoadPhase::Phase1
+                let (is_shortcut, is_application_shortcut) = if task.phase == IconLoadPhase::Phase1
                 {
                     detect_shortcut(&task)
                 } else {
@@ -302,7 +293,9 @@ impl DesktopApp {
                         }
                         if let Some(bitmap) = result.bitmap {
                             // SAFETY: the bitmap is owned here.
-                            unsafe { let _ = DeleteObject(bitmap.into()); }
+                            unsafe {
+                                let _ = DeleteObject(bitmap.into());
+                            }
                         }
                     }
                 } else {
@@ -332,8 +325,7 @@ impl DesktopApp {
         {
             return false;
         }
-        let widget_ptr =
-            &mut self.widgets[widget_index] as *mut crate::types::DesktopWidget;
+        let widget_ptr = &mut self.widgets[widget_index] as *mut crate::types::DesktopWidget;
         // SAFETY: the pointer targets the widget just indexed.
         self.apply_folder_icon_result_to_ptr(result, widget_ptr, false)
     }
@@ -342,8 +334,7 @@ impl DesktopApp {
         if !popup {
             return false;
         }
-        let widget_ptr =
-            &mut *self.dock_folder_popup_widget as *mut crate::types::DesktopWidget;
+        let widget_ptr = &mut *self.dock_folder_popup_widget as *mut crate::types::DesktopWidget;
         self.apply_folder_icon_result_to_ptr(result, widget_ptr, true)
     }
 
@@ -391,12 +382,10 @@ impl DesktopApp {
         }
         if let Some((folder_path, sys_icon_index, parsing_name)) = phase2_pending {
             let wide = wide_z(&folder_path);
-            let mut pidl: *mut windows::Win32::UI::Shell::Common::ITEMIDLIST =
-                std::ptr::null_mut();
+            let mut pidl: *mut windows::Win32::UI::Shell::Common::ITEMIDLIST = std::ptr::null_mut();
             // SAFETY: valid path; the returned PIDL is owned by the task.
-            let parsed = unsafe {
-                SHParseDisplayName(PCWSTR(wide.as_ptr()), None, &mut pidl, 0, None)
-            };
+            let parsed =
+                unsafe { SHParseDisplayName(PCWSTR(wide.as_ptr()), None, &mut pidl, 0, None) };
             if parsed.is_ok() && !pidl.is_null() {
                 self.enqueue_icon_load(IconLoadTask {
                     serial: result.serial,
@@ -415,11 +404,7 @@ impl DesktopApp {
         if !self.hwnd.0.is_null() {
             // SAFETY: plain invalidation of the overlay window.
             unsafe {
-                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
-                    Some(self.hwnd),
-                    None,
-                    false,
-                );
+                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);
             }
         }
         if popup {
@@ -459,12 +444,13 @@ impl DesktopApp {
             {
                 if message.lParam.0 != 0 {
                     // SAFETY: the worker allocated this result box.
-                    let result = unsafe {
-                        Box::from_raw(message.lParam.0 as usize as *mut IconLoadResult)
-                    };
+                    let result =
+                        unsafe { Box::from_raw(message.lParam.0 as usize as *mut IconLoadResult) };
                     if let Some(bitmap) = result.bitmap {
                         // SAFETY: the bitmap is owned here.
-                        unsafe { let _ = DeleteObject(bitmap.into()); }
+                        unsafe {
+                            let _ = DeleteObject(bitmap.into());
+                        }
                     }
                 }
             }
@@ -530,7 +516,9 @@ impl DesktopApp {
         if result.serial != self.icon_load_serial {
             if let Some(bitmap) = result.bitmap.take() {
                 // SAFETY: the bitmap is owned here.
-                unsafe { let _ = DeleteObject(bitmap.into()); }
+                unsafe {
+                    let _ = DeleteObject(bitmap.into());
+                }
             }
             return;
         }
@@ -598,7 +586,9 @@ impl DesktopApp {
         }
         if let Some(bitmap) = result.bitmap {
             // SAFETY: the bitmap is owned here.
-            unsafe { let _ = DeleteObject(bitmap.into()); }
+            unsafe {
+                let _ = DeleteObject(bitmap.into());
+            }
         }
     }
 }

@@ -350,6 +350,7 @@ pub fn id_for_expression(expression: EyeExpression) -> FaceId {
 ///   dizzy/peek etc.);
 /// - quiet resident media playback drifts into `daydream_drift`;
 /// - personality eggs are suppressed when the global switch is off.
+///
 /// Idle standby stage derived from time since the last user interaction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IdleStage {
@@ -477,9 +478,8 @@ mod tests {
             Smug, Pocket,
         ] {
             let id = id_for_expression(expression);
-            assert_eq!(
-                spec_for_id(id).key.is_empty(),
-                false,
+            assert!(
+                !spec_for_id(id).key.is_empty(),
                 "missing spec for {expression:?}"
             );
         }

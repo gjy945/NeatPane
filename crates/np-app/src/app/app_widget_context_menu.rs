@@ -9,12 +9,11 @@ use windows::Win32::UI::WindowsAndMessaging::MB_ICONINFORMATION;
 
 use crate::app::app_context_commands::{
     menu_row, menu_separator, CONTEXT_LUA_WIDGET_MENU_FIRST, CONTEXT_LUA_WIDGET_MENU_LAST,
-    CONTEXT_MORE_COMMAND, CONTEXT_NEW_MENU, CONTEXT_PASTE_COMMAND,
-    CONTEXT_WIDGET_DELETE, CONTEXT_WIDGET_EDIT, CONTEXT_WIDGET_KEEP_WHEN_HIDDEN_OFF,
-    CONTEXT_WIDGET_KEEP_WHEN_HIDDEN_ON, CONTEXT_WIDGET_MANUAL_COLLECT,
-    CONTEXT_WIDGET_OPEN_FOLDER, CONTEXT_WIDGET_OPEN, CONTEXT_WIDGET_PRIVACY_MODE_OFF,
-    CONTEXT_WIDGET_PRIVACY_MODE_ON, CONTEXT_WIDGET_RENAME, CONTEXT_WIDGET_SHOW_ON_HOVER_OFF,
-    CONTEXT_WIDGET_SHOW_ON_HOVER_ON, CONTEXT_WIDGET_SORT_BY_DATE,
+    CONTEXT_MORE_COMMAND, CONTEXT_NEW_MENU, CONTEXT_PASTE_COMMAND, CONTEXT_WIDGET_DELETE,
+    CONTEXT_WIDGET_EDIT, CONTEXT_WIDGET_KEEP_WHEN_HIDDEN_OFF, CONTEXT_WIDGET_KEEP_WHEN_HIDDEN_ON,
+    CONTEXT_WIDGET_MANUAL_COLLECT, CONTEXT_WIDGET_OPEN, CONTEXT_WIDGET_OPEN_FOLDER,
+    CONTEXT_WIDGET_PRIVACY_MODE_OFF, CONTEXT_WIDGET_PRIVACY_MODE_ON, CONTEXT_WIDGET_RENAME,
+    CONTEXT_WIDGET_SHOW_ON_HOVER_OFF, CONTEXT_WIDGET_SHOW_ON_HOVER_ON, CONTEXT_WIDGET_SORT_BY_DATE,
     CONTEXT_WIDGET_SORT_BY_DATE_DESC, CONTEXT_WIDGET_SORT_BY_NAME,
     CONTEXT_WIDGET_SORT_BY_NAME_DESC, CONTEXT_WIDGET_SORT_BY_TYPE,
     CONTEXT_WIDGET_SORT_BY_TYPE_DESC, CONTEXT_WIDGET_TOGGLE_AUTO_COLLECT,
@@ -220,21 +219,20 @@ impl DesktopApp {
 
         // Script-provided rows are computed once and reused by the command
         // half (legacy `GetContextMenu` before `ShowModernMenu`).
-        let lua_menu_items = if self.widgets[widget_index].widget_type
-            == DesktopWidgetType::LuaScript
-        {
-            let widget_id = self.widgets[widget_index].id.clone();
-            let package_id = self.widgets[widget_index].package_id.clone();
-            match self.widget_engine.as_mut() {
-                Some(engine) => {
-                    engine.ensure_widget_loaded(&widget_id, &package_id);
-                    engine.get_context_menu(&widget_id)
+        let lua_menu_items =
+            if self.widgets[widget_index].widget_type == DesktopWidgetType::LuaScript {
+                let widget_id = self.widgets[widget_index].id.clone();
+                let package_id = self.widgets[widget_index].package_id.clone();
+                match self.widget_engine.as_mut() {
+                    Some(engine) => {
+                        engine.ensure_widget_loaded(&widget_id, &package_id);
+                        engine.get_context_menu(&widget_id)
+                    }
+                    None => Vec::new(),
                 }
-                None => Vec::new(),
-            }
-        } else {
-            Vec::new()
-        };
+            } else {
+                Vec::new()
+            };
 
         let widget = &self.widgets[widget_index];
         let mut effective_source_index = widget_index;
@@ -257,12 +255,18 @@ impl DesktopApp {
                 "app.interact.icon_view_state"
             }),
         );
-        let category_visibility_label =
-            visibility_label(&crate::l10n::tr("app.interact.file_categories"), widget.show_file_categories);
-        let search_visibility_label =
-            visibility_label(&crate::l10n::tr("app.interact.search_box"), widget.show_search_box);
-        let date_visibility_label =
-            visibility_label(&crate::l10n::tr("app.interact.date_header"), widget.date_headers);
+        let category_visibility_label = visibility_label(
+            &crate::l10n::tr("app.interact.file_categories"),
+            widget.show_file_categories,
+        );
+        let search_visibility_label = visibility_label(
+            &crate::l10n::tr("app.interact.search_box"),
+            widget.show_search_box,
+        );
+        let date_visibility_label = visibility_label(
+            &crate::l10n::tr("app.interact.date_header"),
+            widget.date_headers,
+        );
         let collection_mode_label = status_label(
             &crate::l10n::tr("app.interact.display_mode"),
             &crate::l10n::tr(if widget.scroll_container_mode {
@@ -366,10 +370,7 @@ impl DesktopApp {
                         .is_some_and(|source| source.auto_collect);
                     items.push(menu_row(
                         CONTEXT_WIDGET_TOGGLE_AUTO_COLLECT,
-                        &toggle_label(
-                            &crate::l10n::tr("app.interact.auto_collect"),
-                            auto_collect,
-                        ),
+                        &toggle_label(&crate::l10n::tr("app.interact.auto_collect"), auto_collect),
                         true,
                         menu_fluent_glyphs::K_AUTO_COLLECT,
                         IconFont::FluentRegular,
@@ -564,8 +565,7 @@ impl DesktopApp {
                     IconFont::FluentRegular,
                 ));
                 for (index, item) in lua_menu_items.iter().enumerate() {
-                    let command =
-                        CONTEXT_LUA_WIDGET_MENU_FIRST.saturating_add(index as u32);
+                    let command = CONTEXT_LUA_WIDGET_MENU_FIRST.saturating_add(index as u32);
                     if command > CONTEXT_LUA_WIDGET_MENU_LAST {
                         break;
                     }
@@ -710,7 +710,10 @@ impl DesktopApp {
         };
         items.push(menu_row(
             hover_toggle_command,
-            &toggle_label(&crate::l10n::tr("app.interact.hover_only"), widget.show_on_hover_only),
+            &toggle_label(
+                &crate::l10n::tr("app.interact.hover_only"),
+                widget.show_on_hover_only,
+            ),
             true,
             GLYPH_HOVER,
             IconFont::FluentRegular,
@@ -736,7 +739,10 @@ impl DesktopApp {
         if privacy_applies {
             items.push(menu_row(
                 privacy_toggle_command,
-                &toggle_label(&crate::l10n::tr("app.interact.privacy_mode"), widget.privacy_mode),
+                &toggle_label(
+                    &crate::l10n::tr("app.interact.privacy_mode"),
+                    widget.privacy_mode,
+                ),
                 true,
                 if widget.privacy_mode {
                     GLYPH_PRIVACY_ON
@@ -880,7 +886,8 @@ impl DesktopApp {
                         group.invalidate_hosted_view();
                     }
                 } else if widget_type == DesktopWidgetType::FolderMapping {
-                    if let Some(instance_index) = self.widget_instance_index_for_data(widget_index) {
+                    if let Some(instance_index) = self.widget_instance_index_for_data(widget_index)
+                    {
                         if let WidgetInstance::FolderMapping(mapping) =
                             &mut *self.widget_instances[instance_index]
                         {
@@ -951,10 +958,14 @@ impl DesktopApp {
                 self.delete_widget(widget_index);
             }
             CONTEXT_PASTE_COMMAND => {
-                if self.widgets.get(effective_source_index).is_some_and(|source| {
-                    source.widget_type == DesktopWidgetType::FolderMapping
-                        && !source.source_folder_path.is_empty()
-                }) {
+                if self
+                    .widgets
+                    .get(effective_source_index)
+                    .is_some_and(|source| {
+                        source.widget_type == DesktopWidgetType::FolderMapping
+                            && !source.source_folder_path.is_empty()
+                    })
+                {
                     self.paste_clipboard_to_folder_mapping(effective_source_index);
                 } else if self
                     .widgets
@@ -965,12 +976,17 @@ impl DesktopApp {
                 }
             }
             CONTEXT_NEW_MENU => {
-                if self.widgets.get(effective_source_index).is_some_and(|source| {
-                    source.widget_type == DesktopWidgetType::FolderMapping
-                        && !source.source_folder_path.is_empty()
-                }) {
-                    let folder_path =
-                        self.widgets[effective_source_index].source_folder_path.clone();
+                if self
+                    .widgets
+                    .get(effective_source_index)
+                    .is_some_and(|source| {
+                        source.widget_type == DesktopWidgetType::FolderMapping
+                            && !source.source_folder_path.is_empty()
+                    })
+                {
+                    let folder_path = self.widgets[effective_source_index]
+                        .source_folder_path
+                        .clone();
                     self.show_new_menu_and_invoke(screen_point, &folder_path);
                     self.refresh_folder_mapping_widget(effective_source_index);
                     self.rebuild_containers_and_items();
@@ -1004,12 +1020,17 @@ impl DesktopApp {
                 }
             }
             CONTEXT_MORE_COMMAND => {
-                if self.widgets.get(effective_source_index).is_some_and(|source| {
-                    source.widget_type == DesktopWidgetType::FolderMapping
-                        && !source.source_folder_path.is_empty()
-                }) {
-                    let folder_path =
-                        self.widgets[effective_source_index].source_folder_path.clone();
+                if self
+                    .widgets
+                    .get(effective_source_index)
+                    .is_some_and(|source| {
+                        source.widget_type == DesktopWidgetType::FolderMapping
+                            && !source.source_folder_path.is_empty()
+                    })
+                {
+                    let folder_path = self.widgets[effective_source_index]
+                        .source_folder_path
+                        .clone();
                     self.show_shell_context_menu_for_path(&folder_path, screen_point);
                 }
             }
@@ -1118,7 +1139,8 @@ impl DesktopApp {
         self.dock_entries.retain(|entry| {
             !(matches!(
                 entry.entry_type,
-                crate::types::DockEntryType::Collection | crate::types::DockEntryType::FolderMapping
+                crate::types::DockEntryType::Collection
+                    | crate::types::DockEntryType::FolderMapping
             ) && entry.reference == deleted_widget_id)
         });
         self.ensure_nav_tab_order();
@@ -1139,33 +1161,36 @@ impl DesktopApp {
             return;
         };
         match kind {
-            WidgetInvalidation::Slots => {
-                match &mut *self.widget_instances[instance_index] {
-                    WidgetInstance::FileGroup(group) => group.invalidate_hosted_view(),
-                    WidgetInstance::CollectionGroup(group) => {
-                        group.scrolling.container.invalidate_slots();
-                    }
-                    WidgetInstance::Collection(collection) => {
-                        collection.scrolling.container.invalidate_slots();
-                    }
-                    WidgetInstance::FileCategories(categories) => {
-                        categories.scrolling.container.invalidate_slots();
-                    }
-                    WidgetInstance::FolderMapping(mapping) => {
-                        mapping.scrolling.container.invalidate_slots();
-                    }
-                    WidgetInstance::Guide(guide) => guide.container.invalidate_slots(),
-                    WidgetInstance::LuaScript(_) => {}
+            WidgetInvalidation::Slots => match &mut *self.widget_instances[instance_index] {
+                WidgetInstance::FileGroup(group) => group.invalidate_hosted_view(),
+                WidgetInstance::CollectionGroup(group) => {
+                    group.scrolling.container.invalidate_slots();
                 }
-            }
-            WidgetInvalidation::FileCategories => match &mut *self.widget_instances[instance_index] {
-                WidgetInstance::FileCategories(categories) => categories.invalidate_category_cache(),
+                WidgetInstance::Collection(collection) => {
+                    collection.scrolling.container.invalidate_slots();
+                }
+                WidgetInstance::FileCategories(categories) => {
+                    categories.scrolling.container.invalidate_slots();
+                }
+                WidgetInstance::FolderMapping(mapping) => {
+                    mapping.scrolling.container.invalidate_slots();
+                }
+                WidgetInstance::Guide(guide) => guide.container.invalidate_slots(),
+                WidgetInstance::LuaScript(_) => {}
+            },
+            WidgetInvalidation::FileCategories => match &mut *self.widget_instances[instance_index]
+            {
+                WidgetInstance::FileCategories(categories) => {
+                    categories.invalidate_category_cache()
+                }
                 WidgetInstance::FolderMapping(mapping) => mapping.invalidate_filter_cache(),
                 WidgetInstance::FileGroup(group) => group.invalidate_hosted_view(),
                 _ => {}
             },
             WidgetInvalidation::SearchBox => match &mut *self.widget_instances[instance_index] {
-                WidgetInstance::FileCategories(categories) => categories.invalidate_category_cache(),
+                WidgetInstance::FileCategories(categories) => {
+                    categories.invalidate_category_cache()
+                }
                 WidgetInstance::FolderMapping(mapping) => mapping.invalidate_filter_cache(),
                 WidgetInstance::CollectionGroup(group) => group.invalidate_filter_cache(),
                 WidgetInstance::FileGroup(group) => group.invalidate_hosted_view(),

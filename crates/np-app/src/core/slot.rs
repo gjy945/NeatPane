@@ -183,13 +183,7 @@ impl Slot {
         if let Some(parent) = self.parent {
             // SAFETY: the parent outlives the slot and is not borrowed elsewhere.
             unsafe {
-                (*parent).on_items_dropped(
-                    source_items,
-                    origin,
-                    self as *mut Slot,
-                    region,
-                    mods,
-                );
+                (*parent).on_items_dropped(source_items, origin, self as *mut Slot, region, mods);
             }
         }
     }

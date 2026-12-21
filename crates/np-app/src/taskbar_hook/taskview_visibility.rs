@@ -4,10 +4,9 @@
 //! TranslucentTB, GPL-3.0-only). They are queried only inside Explorer and
 //! failure is treated as an optional detector being unavailable.
 
-use windows::core::{GUID, HRESULT, IUnknown, IUnknown_Vtbl};
+use windows::core::{IUnknown, IUnknown_Vtbl, GUID, HRESULT};
 
-pub const IMMERSIVE_SHELL_CLSID: GUID =
-    GUID::from_u128(0xC2F03A33_21F5_47FA_B4BB_156362A2F239);
+pub const IMMERSIVE_SHELL_CLSID: GUID = GUID::from_u128(0xC2F03A33_21F5_47FA_B4BB_156362A2F239);
 pub const MULTITASKING_VIEW_VISIBILITY_SERVICE_SID: GUID =
     GUID::from_u128(0x785702DD_B8EF_469F_8C19_E91B5F4CA564);
 
@@ -27,8 +26,10 @@ pub const IID_IMULTITASKING_VIEW_VISIBILITY_SERVICE: GUID =
 #[allow(non_snake_case)]
 pub struct IMultitaskingViewVisibilityNotificationVtbl {
     pub base__: IUnknown_Vtbl,
-    pub MultitaskingViewShown: unsafe extern "system" fn(*mut core::ffi::c_void, MultitaskingViewType) -> HRESULT,
-    pub MultitaskingViewDismissed: unsafe extern "system" fn(*mut core::ffi::c_void, MultitaskingViewType) -> HRESULT,
+    pub MultitaskingViewShown:
+        unsafe extern "system" fn(*mut core::ffi::c_void, MultitaskingViewType) -> HRESULT,
+    pub MultitaskingViewDismissed:
+        unsafe extern "system" fn(*mut core::ffi::c_void, MultitaskingViewType) -> HRESULT,
 }
 
 #[repr(C)]

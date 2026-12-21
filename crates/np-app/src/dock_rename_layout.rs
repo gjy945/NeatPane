@@ -16,12 +16,8 @@ pub fn calculate_adjacent_edit_rect(
     margin: i32,
 ) -> RECT {
     let safe_margin = margin.max(0);
-    let available_width = 1.max(
-        (work_area.right - work_area.left) - safe_margin * 2,
-    );
-    let available_height = 1.max(
-        (work_area.bottom - work_area.top) - safe_margin * 2,
-    );
+    let available_width = 1.max((work_area.right - work_area.left) - safe_margin * 2);
+    let available_height = 1.max((work_area.bottom - work_area.top) - safe_margin * 2);
     let width = desired_width.clamp(1, available_width);
     let height = desired_height.clamp(1, available_height);
     let spacing = gap.max(0);
@@ -78,15 +74,7 @@ mod tests {
     fn bottom_dock_places_the_editor_above_the_anchor() {
         let anchor = rect(400, 1000, 600, 1040);
         let work = rect(0, 0, 1920, 1080);
-        let edit = calculate_adjacent_edit_rect(
-            anchor,
-            work,
-            DockPosition::Bottom,
-            200,
-            30,
-            4,
-            8,
-        );
+        let edit = calculate_adjacent_edit_rect(anchor, work, DockPosition::Bottom, 200, 30, 4, 8);
         assert_eq!(edit, rect(400, 966, 600, 996));
     }
 
@@ -94,15 +82,7 @@ mod tests {
     fn right_dock_places_the_editor_to_the_left() {
         let anchor = rect(1880, 500, 1920, 600);
         let work = rect(0, 0, 1920, 1080);
-        let edit = calculate_adjacent_edit_rect(
-            anchor,
-            work,
-            DockPosition::Right,
-            160,
-            24,
-            6,
-            8,
-        );
+        let edit = calculate_adjacent_edit_rect(anchor, work, DockPosition::Right, 160, 24, 6, 8);
         assert_eq!(edit, rect(1714, 538, 1874, 562));
     }
 
@@ -110,15 +90,8 @@ mod tests {
     fn editor_is_clamped_inside_the_work_area() {
         let anchor = rect(10, 10, 30, 30);
         let work = rect(0, 0, 800, 600);
-        let edit = calculate_adjacent_edit_rect(
-            anchor,
-            work,
-            DockPosition::Top,
-            2000,
-            2000,
-            -5,
-            10,
-        );
+        let edit =
+            calculate_adjacent_edit_rect(anchor, work, DockPosition::Top, 2000, 2000, -5, 10);
         assert_eq!(edit.left, 10);
         assert_eq!(edit.top, 10);
         assert_eq!(edit.right, 790);
@@ -129,15 +102,7 @@ mod tests {
     fn zero_margin_still_uses_the_work_area() {
         let anchor = rect(0, 0, 100, 20);
         let work = rect(0, 0, 300, 200);
-        let edit = calculate_adjacent_edit_rect(
-            anchor,
-            work,
-            DockPosition::Left,
-            1000,
-            1000,
-            0,
-            0,
-        );
+        let edit = calculate_adjacent_edit_rect(anchor, work, DockPosition::Left, 1000, 1000, 0, 0);
         assert_eq!(edit, rect(0, 0, 300, 200));
     }
 }

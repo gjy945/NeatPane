@@ -16,7 +16,7 @@ use std::thread::JoinHandle;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{ERROR_CANCELLED, FILETIME, HWND, S_OK};
 use windows::Win32::System::Com::{
-    CoCreateInstance, CoTaskMemFree, CoSetProxyBlanket, CLSCTX_INPROC_SERVER, EOAC_NONE,
+    CoCreateInstance, CoSetProxyBlanket, CoTaskMemFree, CLSCTX_INPROC_SERVER, EOAC_NONE,
     RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE,
 };
 use windows::Win32::System::Diagnostics::Debug::OutputDebugStringA;
@@ -25,24 +25,21 @@ use windows::Win32::System::Registry::{
     RegCloseKey, RegDeleteValueW, RegOpenKeyExW, HKEY_CURRENT_USER, KEY_SET_VALUE,
 };
 use windows::Win32::System::SystemInformation::{GetLocalTime, GetTickCount64};
-use windows::Win32::System::Threading::{
-    GetCurrentProcessId, WaitForSingleObject,
-};
+use windows::Win32::System::Threading::{GetCurrentProcessId, WaitForSingleObject};
 use windows::Win32::System::Variant::{VariantClear, VARIANT, VT_BSTR};
 use windows::Win32::System::Wmi::{
     IEnumWbemClassObject, IWbemClassObject, IWbemLocator, WbemLocator, WBEM_FLAG_FORWARD_ONLY,
     WBEM_FLAG_RETURN_IMMEDIATELY, WBEM_GENERIC_FLAG_TYPE,
 };
-use windows::Win32::UI::Shell::{
-    FileOpenDialog, FileSaveDialog, IFileOpenDialog, IFileSaveDialog, IShellItem,
-    SHELLEXECUTEINFOW, ShellExecuteExW, ShellExecuteW,
-    FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_OVERWRITEPROMPT, FOS_PATHMUSTEXIST,
-    FOS_PICKFOLDERS, SEE_MASK_NOCLOSEPROCESS, SIGDN_FILESYSPATH,
-};
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+use windows::Win32::UI::Shell::{
+    FileOpenDialog, FileSaveDialog, IFileOpenDialog, IFileSaveDialog, IShellItem, ShellExecuteExW,
+    ShellExecuteW, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_OVERWRITEPROMPT, FOS_PATHMUSTEXIST,
+    FOS_PICKFOLDERS, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, SIGDN_FILESYSPATH,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
-    MessageBoxW, IDYES, MB_DEFBUTTON2, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONWARNING,
-    MB_OK, MB_YESNO, MESSAGEBOX_STYLE, SW_HIDE, SW_SHOW,
+    MessageBoxW, IDYES, MB_DEFBUTTON2, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK,
+    MB_YESNO, MESSAGEBOX_STYLE, SW_HIDE, SW_SHOW,
 };
 
 use crate::autostart_task::{
@@ -55,21 +52,21 @@ use crate::data_paths::{
 };
 use crate::deployment_context::{
     get_installed_packaged_auto_start_state, get_package_local_state_path, is_packaged,
-    is_packaged_auto_start_state_enabled, set_packaged_auto_start_enabled,
-    PackagedAutoStartState, VERSION,
+    is_packaged_auto_start_state_enabled, set_packaged_auto_start_enabled, PackagedAutoStartState,
+    VERSION,
 };
 use crate::dock_settings::DockSettings;
 use crate::full_data_backup::{BackupInfo, FullDataBackupManager};
 use crate::general_settings::GeneralSettings;
+use crate::l10n;
+use crate::personalization::PersonalizationSettings;
+use crate::portable_data_migration::{copy_data_tree, queue};
+use crate::settings::web_settings_bridge::WebSettingsBridge;
 use crate::wallpaper::sucrose_store_wallpaper_source::SucroseStoreWallpaperSource;
 use crate::wallpaper::thumbnail_cache_service::ThumbnailCacheService;
 use crate::wallpaper::wallpaper_folder_settings::WallpaperFolderSettings;
 use crate::wallpaper::wallpaper_rotator::WallpaperRotator;
 use crate::wallpaper::wallpaper_source::WallpaperItem;
-use crate::l10n;
-use crate::personalization::PersonalizationSettings;
-use crate::portable_data_migration::{copy_data_tree, queue};
-use crate::settings::web_settings_bridge::WebSettingsBridge;
 use crate::widget_engine::WidgetEngine;
 use crate::widget_package::import_legacy_loose_widget_pairs;
 
@@ -176,10 +173,7 @@ fn com_filters(filters: &[(&str, &str)]) -> (Vec<Vec<u16>>, Vec<Vec<u16>>) {
     )
 }
 
-fn build_filter_specs(
-    names: &[Vec<u16>],
-    specs: &[Vec<u16>],
-) -> Vec<COMDLG_FILTERSPEC> {
+fn build_filter_specs(names: &[Vec<u16>], specs: &[Vec<u16>]) -> Vec<COMDLG_FILTERSPEC> {
     names
         .iter()
         .zip(specs.iter())
@@ -204,20 +198,15 @@ fn is_cancelled(error: &windows::core::Error) -> bool {
     error.code() == windows::core::HRESULT::from_win32(ERROR_CANCELLED.0)
 }
 
-fn pick_settings_file(
-    owner: HWND,
-    title: &str,
-    filters: &[(&str, &str)],
-) -> Option<PathBuf> {
+fn pick_settings_file(owner: HWND, title: &str, filters: &[(&str, &str)]) -> Option<PathBuf> {
     // SAFETY: standard COM activation of the file open dialog.
     let dialog: IFileOpenDialog =
         unsafe { CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER) }.ok()?;
     // SAFETY: all COM calls use valid dialog/string pointers.
     unsafe {
         if let Ok(options) = dialog.GetOptions() {
-            let _ = dialog.SetOptions(
-                options | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST | FOS_PATHMUSTEXIST,
-            );
+            let _ = dialog
+                .SetOptions(options | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST | FOS_PATHMUSTEXIST);
         }
         let title_wide = wide_z(title);
         let _ = dialog.SetTitle(PCWSTR(title_wide.as_ptr()));
@@ -283,9 +272,8 @@ fn pick_folder(owner: HWND, title: &str) -> Result<PathBuf, windows::core::Error
     // SAFETY: all COM calls use valid dialog/string pointers.
     unsafe {
         if let Ok(options) = dialog.GetOptions() {
-            let _ = dialog.SetOptions(
-                options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST,
-            );
+            let _ = dialog
+                .SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
         }
         let title_wide = wide_z(title);
         let _ = dialog.SetTitle(PCWSTR(title_wide.as_ptr()));
@@ -379,24 +367,16 @@ fn paths_overlap(first: &Path, second: &Path) -> bool {
 fn query_portable_auto_start_command_via_wmi() -> String {
     // SAFETY: COM activation and WMI calls are balanced; strings are owned BSTRs.
     unsafe {
-        let Ok(locator) = CoCreateInstance::<_, IWbemLocator>(
-            &WbemLocator,
-            None,
-            CLSCTX_INPROC_SERVER,
-        ) else {
+        let Ok(locator) =
+            CoCreateInstance::<_, IWbemLocator>(&WbemLocator, None, CLSCTX_INPROC_SERVER)
+        else {
             return String::new();
         };
         let namespace = windows::core::BSTR::from("ROOT\\CIMV2");
         let empty = windows::core::BSTR::from("");
-        let Ok(services) = locator.ConnectServer(
-            &namespace,
-            &empty,
-            &empty,
-            &empty,
-            0,
-            &empty,
-            None,
-        ) else {
+        let Ok(services) =
+            locator.ConnectServer(&namespace, &empty, &empty, &empty, 0, &empty, None)
+        else {
             return String::new();
         };
         if CoSetProxyBlanket(
@@ -417,9 +397,8 @@ fn query_portable_auto_start_command_via_wmi() -> String {
         let query = windows::core::BSTR::from(
             "SELECT Command FROM Win32_StartupCommand WHERE Name='NeatPane'",
         );
-        let flags = WBEM_GENERIC_FLAG_TYPE(
-            WBEM_FLAG_FORWARD_ONLY.0 | WBEM_FLAG_RETURN_IMMEDIATELY.0,
-        );
+        let flags =
+            WBEM_GENERIC_FLAG_TYPE(WBEM_FLAG_FORWARD_ONLY.0 | WBEM_FLAG_RETURN_IMMEDIATELY.0);
         let Ok(results): Result<IEnumWbemClassObject, _> =
             services.ExecQuery(&language, &query, flags, None)
         else {
@@ -436,13 +415,7 @@ fn query_portable_auto_start_command_via_wmi() -> String {
         };
         let mut command = VARIANT::default();
         let name = wide_z("Command");
-        let get_result = item.Get(
-            PCWSTR(name.as_ptr()),
-            0,
-            &mut command,
-            None,
-            None,
-        );
+        let get_result = item.Get(PCWSTR(name.as_ptr()), 0, &mut command, None, None);
         let mut value = String::new();
         if get_result.is_ok() {
             let inner = &*command.Anonymous.Anonymous;
@@ -457,15 +430,11 @@ fn query_portable_auto_start_command_via_wmi() -> String {
 
 fn read_portable_auto_start_command() -> String {
     if is_packaged() {
-        static LAST_QUERY_TICK: std::sync::atomic::AtomicU32 =
-            std::sync::atomic::AtomicU32::new(0);
-        static CACHED_COMMAND: std::sync::Mutex<String> =
-            std::sync::Mutex::new(String::new());
+        static LAST_QUERY_TICK: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        static CACHED_COMMAND: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
         let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount() };
         let last = LAST_QUERY_TICK.load(std::sync::atomic::Ordering::SeqCst);
-        if last == 0
-            || now.wrapping_sub(last) >= K_PORTABLE_AUTO_START_QUERY_INTERVAL_MS
-        {
+        if last == 0 || now.wrapping_sub(last) >= K_PORTABLE_AUTO_START_QUERY_INTERVAL_MS {
             let command = query_portable_auto_start_command_via_wmi();
             if let Ok(mut cached) = CACHED_COMMAND.lock() {
                 *cached = command;
@@ -509,7 +478,6 @@ pub struct SettingsWindow {
     pub(crate) personalization_preview_dirty_: bool,
     pub(crate) personalization_save_requested_: bool,
 
-
     pub(crate) general_settings_: GeneralSettings,
     pub(crate) general_settings_dirty_: bool,
 
@@ -552,7 +520,6 @@ pub struct SettingsWindow {
 
     pub(crate) packaged_auto_start_state_known_: Cell<bool>,
     pub(crate) packaged_auto_start_enabled_: Cell<bool>,
-
 
     pub(crate) reload_callback_: Option<VoidCallback>,
     pub(crate) layout_restore_callback_: Option<VoidCallback>,
@@ -803,9 +770,8 @@ impl SettingsWindow {
                 name.truncate(name.len() - 5);
             }
             let mut st = windows::Win32::Foundation::SYSTEMTIME::default();
-            let _ = unsafe {
-                windows::Win32::System::Time::FileTimeToSystemTime(&timestamp, &mut st)
-            };
+            let _ =
+                unsafe { windows::Win32::System::Time::FileTimeToSystemTime(&timestamp, &mut st) };
             let time_str = format!(
                 "{:04}-{:02}-{:02} {:02}:{:02}",
                 st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute
@@ -833,19 +799,21 @@ impl SettingsWindow {
 
         let safe_name: String = name
             .chars()
-            .map(|ch| if ch == ':' || ch == '\\' || ch == '/' { '_' } else { ch })
+            .map(|ch| {
+                if ch == ':' || ch == '\\' || ch == '/' {
+                    '_'
+                } else {
+                    ch
+                }
+            })
             .collect();
-        let mut backup_layout =
-            backup_dir.join(format!("{safe_name}.json"));
-        let mut backup_storage =
-            backup_dir.join(format!("{safe_name}.storage.json"));
+        let mut backup_layout = backup_dir.join(format!("{safe_name}.json"));
+        let mut backup_storage = backup_dir.join(format!("{safe_name}.storage.json"));
 
         let mut counter = 1;
         while backup_layout.exists() {
-            backup_layout =
-                backup_dir.join(format!("{safe_name}({counter}).json"));
-            backup_storage =
-                backup_dir.join(format!("{safe_name}({counter}).storage.json"));
+            backup_layout = backup_dir.join(format!("{safe_name}({counter}).json"));
+            backup_storage = backup_dir.join(format!("{safe_name}({counter}).storage.json"));
             counter += 1;
         }
 
@@ -1185,14 +1153,7 @@ impl SettingsWindow {
         let (process_id, tick) = unsafe { (GetCurrentProcessId(), GetTickCount64()) };
         let token = format!(
             "{:04}{:02}{:02}-{:02}{:02}{:02}-{}-{}",
-            now.wYear,
-            now.wMonth,
-            now.wDay,
-            now.wHour,
-            now.wMinute,
-            now.wSecond,
-            process_id,
-            tick
+            now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond, process_id, tick
         );
 
         let migration_root = state_root.join("TempState").join("PortableMigration");
@@ -1252,17 +1213,15 @@ impl SettingsWindow {
     pub fn migrate_all_data(&mut self) {
         let title = localized("app.settings.data_migration");
         let fail_title = localized("app.settings.migrate_data_failed");
-        let selected = match pick_folder(
-            self.hwnd_,
-            &localized("app.settings.select_migration_data"),
-        ) {
-            Ok(path) => path,
-            Err(error) if is_cancelled(&error) => return,
-            Err(_) => {
-                message_box(self.hwnd_, &fail_title, &title, MB_OK | MB_ICONERROR);
-                return;
-            }
-        };
+        let selected =
+            match pick_folder(self.hwnd_, &localized("app.settings.select_migration_data")) {
+                Ok(path) => path,
+                Err(error) if is_cancelled(&error) => return,
+                Err(_) => {
+                    message_box(self.hwnd_, &fail_title, &title, MB_OK | MB_ICONERROR);
+                    return;
+                }
+            };
 
         let mut source_data = selected.clone();
         let mut source_legacy_widgets = PathBuf::new();
@@ -1317,14 +1276,7 @@ impl SettingsWindow {
         let (process_id, tick) = unsafe { (GetCurrentProcessId(), GetTickCount64()) };
         let token = format!(
             "{:04}{:02}{:02}-{:02}{:02}{:02}-{}-{}",
-            now.wYear,
-            now.wMonth,
-            now.wDay,
-            now.wHour,
-            now.wMinute,
-            now.wSecond,
-            process_id,
-            tick
+            now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond, process_id, tick
         );
 
         let migration_root = state_root.join("TempState").join("PortableMigration");
@@ -1550,4 +1502,3 @@ fn run_elevated_autostart(path: &mut [u16], parameters: &str) {
         }
     }
 }
-

@@ -27,7 +27,12 @@ impl DesktopApp {
         if self.is_collection_popup_interactive() && self.dock_folder_popup_open {
             let mut selected_member = usize::MAX;
             let mut selected_count = 0usize;
-            for (index, entry) in self.dock_folder_popup_widget.folder_entries.iter().enumerate() {
+            for (index, entry) in self
+                .dock_folder_popup_widget
+                .folder_entries
+                .iter()
+                .enumerate()
+            {
                 if !entry.selected {
                     continue;
                 }
@@ -70,9 +75,7 @@ impl DesktopApp {
             let mut found_container = false;
             let mut grouped_tab_rename = false;
             if self.is_grouped_collection(&self.widgets[selected_widget_index]) {
-                if let Some(group_index) = self
-                    .find_collection_group_index_for_child(&widget_id)
-                {
+                if let Some(group_index) = self.find_collection_group_index_for_child(&widget_id) {
                     if let Some(tab) = self.collection_group_tab_rect(group_index, &widget_id) {
                         frame = tab;
                         handle = tab;
@@ -92,7 +95,8 @@ impl DesktopApp {
                 if let Some(instance_index) =
                     self.widget_instance_index_for_data(selected_widget_index)
                 {
-                    if let Some(container) = self.widget_instances[instance_index].widget_container_ref()
+                    if let Some(container) =
+                        self.widget_instances[instance_index].widget_container_ref()
                     {
                         frame = container.frame_rect();
                         handle = container.move_handle_rect();
@@ -104,8 +108,8 @@ impl DesktopApp {
                 && self.widgets[selected_widget_index].widget_type == DesktopWidgetType::LuaScript
             {
                 frame = self.get_standalone_widget_frame_rect(&self.widgets[selected_widget_index]);
-                handle =
-                    self.get_standalone_widget_move_handle_rect(&self.widgets[selected_widget_index]);
+                handle = self
+                    .get_standalone_widget_move_handle_rect(&self.widgets[selected_widget_index]);
             }
             let edit_height = if grouped_tab_rename {
                 24.max(handle.bottom - handle.top)
@@ -224,7 +228,14 @@ impl DesktopApp {
         let font_px = (self.item_font_size * rename_scale).round() as i32;
         let margin_px = (6.0 * rename_scale).round() as i32;
         let selection_end = rename_initial_selection_end(&item_name, is_directory);
-        if !self.create_rename_edit(text_rect, &item_name, style, font_px, margin_px, selection_end) {
+        if !self.create_rename_edit(
+            text_rect,
+            &item_name,
+            style,
+            font_px,
+            margin_px,
+            selection_end,
+        ) {
             return;
         }
         if visibility_widget_index < self.widgets.len() {

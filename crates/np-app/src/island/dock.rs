@@ -37,6 +37,7 @@ impl DockEdge {
         }
     }
 
+    #[allow(clippy::should_implement_trait)]
     pub fn from_str(value: &str) -> Option<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
             "top" => Some(Self::Top),
@@ -303,7 +304,10 @@ mod tests {
             DockEdge::Top
         );
         // With zero hysteresis it degrades to the plain nearest edge.
-        assert_eq!(snap_edge_hysteretic(&mon, corner, DockEdge::Top, 0), DockEdge::Right);
+        assert_eq!(
+            snap_edge_hysteretic(&mon, corner, DockEdge::Top, 0),
+            DockEdge::Right
+        );
     }
 
     #[test]
@@ -331,10 +335,19 @@ mod tests {
     fn offset_is_normalized_and_clamped() {
         let mon = monitor(0, 0, 1000, 800, 96);
         assert!((edge_offset(&mon, DockEdge::Top, POINT { x: 0, y: 0 }, 100) - 0.0).abs() < 0.001);
-        assert!((edge_offset(&mon, DockEdge::Top, POINT { x: 1000, y: 0 }, 100) - 1.0).abs() < 0.001);
-        assert!((edge_offset(&mon, DockEdge::Top, POINT { x: 500, y: 0 }, 100) - 0.5).abs() < 0.001);
-        assert!((edge_offset(&mon, DockEdge::Left, POINT { x: 0, y: 400 }, 50) - 0.5).abs() < 0.001);
-        assert_eq!(edge_offset(&mon, DockEdge::Right, POINT { x: 0, y: 0 }, 100), 0.0);
+        assert!(
+            (edge_offset(&mon, DockEdge::Top, POINT { x: 1000, y: 0 }, 100) - 1.0).abs() < 0.001
+        );
+        assert!(
+            (edge_offset(&mon, DockEdge::Top, POINT { x: 500, y: 0 }, 100) - 0.5).abs() < 0.001
+        );
+        assert!(
+            (edge_offset(&mon, DockEdge::Left, POINT { x: 0, y: 400 }, 50) - 0.5).abs() < 0.001
+        );
+        assert_eq!(
+            edge_offset(&mon, DockEdge::Right, POINT { x: 0, y: 0 }, 100),
+            0.0
+        );
     }
 
     #[test]
@@ -372,16 +385,61 @@ mod tests {
     fn drag_outward_past_each_edge_forces_hidden() {
         let start = POINT { x: 500, y: 300 };
         // Top: up. Bottom: down. Left: left. Right: right.
-        assert!(drag_outward_hidden(start, POINT { x: 500, y: 280 }, DockEdge::Top, 16));
-        assert!(!drag_outward_hidden(start, POINT { x: 500, y: 290 }, DockEdge::Top, 16));
-        assert!(drag_outward_hidden(start, POINT { x: 500, y: 320 }, DockEdge::Bottom, 16));
-        assert!(!drag_outward_hidden(start, POINT { x: 500, y: 290 }, DockEdge::Bottom, 16));
-        assert!(drag_outward_hidden(start, POINT { x: 480, y: 300 }, DockEdge::Left, 16));
-        assert!(!drag_outward_hidden(start, POINT { x: 490, y: 300 }, DockEdge::Left, 16));
-        assert!(drag_outward_hidden(start, POINT { x: 520, y: 300 }, DockEdge::Right, 16));
+        assert!(drag_outward_hidden(
+            start,
+            POINT { x: 500, y: 280 },
+            DockEdge::Top,
+            16
+        ));
+        assert!(!drag_outward_hidden(
+            start,
+            POINT { x: 500, y: 290 },
+            DockEdge::Top,
+            16
+        ));
+        assert!(drag_outward_hidden(
+            start,
+            POINT { x: 500, y: 320 },
+            DockEdge::Bottom,
+            16
+        ));
+        assert!(!drag_outward_hidden(
+            start,
+            POINT { x: 500, y: 290 },
+            DockEdge::Bottom,
+            16
+        ));
+        assert!(drag_outward_hidden(
+            start,
+            POINT { x: 480, y: 300 },
+            DockEdge::Left,
+            16
+        ));
+        assert!(!drag_outward_hidden(
+            start,
+            POINT { x: 490, y: 300 },
+            DockEdge::Left,
+            16
+        ));
+        assert!(drag_outward_hidden(
+            start,
+            POINT { x: 520, y: 300 },
+            DockEdge::Right,
+            16
+        ));
         // Movement along the edge never triggers hide.
-        assert!(!drag_outward_hidden(start, POINT { x: 800, y: 300 }, DockEdge::Top, 16));
-        assert!(!drag_outward_hidden(start, POINT { x: 500, y: 900 }, DockEdge::Left, 16));
+        assert!(!drag_outward_hidden(
+            start,
+            POINT { x: 800, y: 300 },
+            DockEdge::Top,
+            16
+        ));
+        assert!(!drag_outward_hidden(
+            start,
+            POINT { x: 500, y: 900 },
+            DockEdge::Left,
+            16
+        ));
     }
 
     #[test]

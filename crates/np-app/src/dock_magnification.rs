@@ -40,7 +40,13 @@ pub fn has_crossed_focus_switch_boundary(
 
 pub fn expand_focus_retention_bounds(mut visual_bounds: RECT) -> RECT {
     // SAFETY: `visual_bounds` is a valid stack rect.
-    let _ = unsafe { InflateRect(&mut visual_bounds, FOCUS_EXIT_HYSTERESIS_PIXELS, FOCUS_EXIT_HYSTERESIS_PIXELS) };
+    let _ = unsafe {
+        InflateRect(
+            &mut visual_bounds,
+            FOCUS_EXIT_HYSTERESIS_PIXELS,
+            FOCUS_EXIT_HYSTERESIS_PIXELS,
+        )
+    };
     visual_bounds
 }
 
@@ -55,7 +61,9 @@ pub fn interpolate_scale(from: f32, to: f32, progress: f32) -> f32 {
 }
 
 pub fn growth_for_scale(scale: f32, base_icon_size: i32) -> i32 {
-    (base_icon_size.max(1) as f32 * (scale.max(1.0) - 1.0)).round().max(0.0) as i32
+    (base_icon_size.max(1) as f32 * (scale.max(1.0) - 1.0))
+        .round()
+        .max(0.0) as i32
 }
 
 pub fn scale_for_axis_distance(center_distance: f32, item_pitch: i32) -> f32 {
@@ -65,7 +73,11 @@ pub fn scale_for_axis_distance(center_distance: f32, item_pitch: i32) -> f32 {
         return interpolate_scale(FOCUS_SCALE, FIRST_NEIGHBOR_SCALE, distance_in_items);
     }
     if distance_in_items < 2.0 {
-        return interpolate_scale(FIRST_NEIGHBOR_SCALE, SECOND_NEIGHBOR_SCALE, distance_in_items - 1.0);
+        return interpolate_scale(
+            FIRST_NEIGHBOR_SCALE,
+            SECOND_NEIGHBOR_SCALE,
+            distance_in_items - 1.0,
+        );
     }
     if distance_in_items < INFLUENCE_RADIUS_IN_ITEMS {
         return interpolate_scale(SECOND_NEIGHBOR_SCALE, 1.0, distance_in_items - 2.0);
@@ -90,11 +102,11 @@ pub fn integrated_growth_in_items(distance_in_items: f64) -> f64 {
 
     if whole_segments < 3 && distance > f64::from(whole_segments) {
         let progress = distance - f64::from(whole_segments);
-        let smooth_step_integral = progress * progress * progress
-            - 0.5 * progress * progress * progress * progress;
+        let smooth_step_integral =
+            progress * progress * progress - 0.5 * progress * progress * progress * progress;
         let index = whole_segments as usize;
-        integral += growth[index] * progress
-            + (growth[index + 1] - growth[index]) * smooth_step_integral;
+        integral +=
+            growth[index] * progress + (growth[index + 1] - growth[index]) * smooth_step_integral;
     }
     integral
 }
@@ -430,7 +442,10 @@ mod tests {
         assert!((full - 0.33).abs() < 1e-6);
         assert_eq!(integrated_growth_in_items(0.0), 0.0);
         assert!(axis_shift_for_distance(0, 64, 48) == 0);
-        assert_eq!(axis_shift_for_distance(-3, 1, 100), -(100.0 * full).round() as i32);
+        assert_eq!(
+            axis_shift_for_distance(-3, 1, 100),
+            -(100.0 * full).round() as i32
+        );
         assert_eq!(maximum_axis_shift(100), 33);
     }
 
@@ -513,7 +528,12 @@ mod tests {
         );
         assert_eq!(moved, rect(0, 4, 500, 96));
         assert_eq!(
-            extend_panel_along_dock_axis(rect(0, 0, 100, 40), &rect(20, -10, 80, 50), DockPosition::Left, 5),
+            extend_panel_along_dock_axis(
+                rect(0, 0, 100, 40),
+                &rect(20, -10, 80, 50),
+                DockPosition::Left,
+                5
+            ),
             rect(0, -15, 100, 55)
         );
     }

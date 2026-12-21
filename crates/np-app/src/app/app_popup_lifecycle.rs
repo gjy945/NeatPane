@@ -47,9 +47,8 @@ impl DesktopApp {
             self.reset_collection_popup_animation_cache();
             return;
         }
-        self.popup_animation.open(
-            UiAnimationScheduler::monotonic_milliseconds().max(0.0) as u64,
-        );
+        self.popup_animation
+            .open(UiAnimationScheduler::monotonic_milliseconds().max(0.0) as u64);
         if !self.start_collection_popup_composition_animation() {
             let _ = self.update_collection_popup_composition_animation(true);
             self.ensure_ui_animation_frame();
@@ -111,8 +110,8 @@ impl DesktopApp {
         self.popup_category_id.clear();
         self.popup_rect = windows::Win32::Foundation::RECT::default();
         if self.floating_dock_visible {
-            self.floating_dock_container = self
-                .select_floating_dock_container_for_monitor(self.floating_dock_monitor);
+            self.floating_dock_container =
+                self.select_floating_dock_container_for_monitor(self.floating_dock_monitor);
             // SAFETY: the floating host is live.
             unsafe { self.update_floating_dock_window_bounds(false) };
             self.invalidate_floating_dock_window(true);
@@ -290,9 +289,8 @@ impl DesktopApp {
         if self.popup_animation_overlay.active {
             self.clear_desktop_behind_composition_animation(self.popup_animation_cache_rect);
         }
-        self.popup_animation.close(
-            UiAnimationScheduler::monotonic_milliseconds().max(0.0) as u64,
-        );
+        self.popup_animation
+            .close(UiAnimationScheduler::monotonic_milliseconds().max(0.0) as u64);
         if self.popup_animation.is_hidden() {
             self.finalize_close_collection_popup();
             return;
@@ -303,5 +301,4 @@ impl DesktopApp {
         }
         self.invalidate_collection_popup_animation(true);
     }
-
 }

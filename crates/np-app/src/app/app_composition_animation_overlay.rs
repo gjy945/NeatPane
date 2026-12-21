@@ -10,8 +10,7 @@ use windows::Win32::Graphics::Direct2D::{
     ID2D1DeviceContext, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_UNIT_MODE_PIXELS,
 };
 use windows::Win32::Graphics::DirectComposition::{
-    IDCompositionAnimation, IDCompositionDesktopDevice, IDCompositionVisual,
-    IDCompositionVisual2,
+    IDCompositionAnimation, IDCompositionDesktopDevice, IDCompositionVisual, IDCompositionVisual2,
 };
 use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Graphics::Dxgi::Common::{
@@ -54,9 +53,7 @@ fn create_smooth_step_animation(
 
 impl DesktopApp {
     /// Legacy `ResetCompositionAnimationOverlay`.
-    pub(crate) fn reset_composition_animation_overlay(
-        overlay: &mut UiCompositionAnimationOverlay,
-    ) {
+    pub(crate) fn reset_composition_animation_overlay(overlay: &mut UiCompositionAnimationOverlay) {
         if let Some(effect) = &overlay.effect {
             // SAFETY: the effect group is live.
             let _ = unsafe { effect.SetOpacity2(0.0) };
@@ -114,9 +111,13 @@ impl DesktopApp {
             };
             // SAFETY: configuring the fresh DComp objects.
             let setup = unsafe {
-                effect.SetOpacity2(0.0).and_then(|()| visual.SetEffect(&effect))
+                effect
+                    .SetOpacity2(0.0)
+                    .and_then(|()| visual.SetEffect(&effect))
                     .and_then(|()| visual.SetTransform(&scale_transform))
-                    .and_then(|()| root_visual.AddVisual(&visual, true, None::<&IDCompositionVisual>))
+                    .and_then(|()| {
+                        root_visual.AddVisual(&visual, true, None::<&IDCompositionVisual>)
+                    })
             };
             if setup.is_err() {
                 return false;
@@ -139,9 +140,9 @@ impl DesktopApp {
         };
         let mut update_offset = POINT::default();
         // SAFETY: begins the snapshot draw on the fresh surface.
-        let Ok(context) = (unsafe {
-            surface.BeginDraw::<ID2D1DeviceContext>(None, &mut update_offset)
-        }) else {
+        let Ok(context) =
+            (unsafe { surface.BeginDraw::<ID2D1DeviceContext>(None, &mut update_offset) })
+        else {
             return false;
         };
         let drawn = {
@@ -150,12 +151,14 @@ impl DesktopApp {
                 context.SetDpi(96.0, 96.0);
                 context.SetUnitMode(D2D1_UNIT_MODE_PIXELS);
                 context.SetTransform(&windows_numerics::Matrix3x2::identity());
-                context.Clear(Some(&windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F {
-                    r: 0.0,
-                    g: 0.0,
-                    b: 0.0,
-                    a: 0.0,
-                }));
+                context.Clear(Some(
+                    &windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F {
+                        r: 0.0,
+                        g: 0.0,
+                        b: 0.0,
+                        a: 0.0,
+                    },
+                ));
             }
             cache.draw_at(
                 Some(&context),
@@ -253,25 +256,21 @@ impl DesktopApp {
         if !overlay.active || duration_milliseconds == 0 {
             return false;
         }
-        let (Some(device), Some(scale_transform), Some(effect)) =
-            (device, overlay.scale_transform.as_ref(), overlay.effect.as_ref())
+        let (Some(device), Some(scale_transform), Some(effect)) = (
+            device,
+            overlay.scale_transform.as_ref(),
+            overlay.effect.as_ref(),
+        ) else {
+            return false;
+        };
+        let Some(scale_animation) =
+            create_smooth_step_animation(device, from_scale, to_scale, duration_milliseconds)
         else {
             return false;
         };
-        let Some(scale_animation) = create_smooth_step_animation(
-            device,
-            from_scale,
-            to_scale,
-            duration_milliseconds,
-        ) else {
-            return false;
-        };
-        let Some(opacity_animation) = create_smooth_step_animation(
-            device,
-            from_opacity,
-            to_opacity,
-            duration_milliseconds,
-        ) else {
+        let Some(opacity_animation) =
+            create_smooth_step_animation(device, from_opacity, to_opacity, duration_milliseconds)
+        else {
             return false;
         };
         let local_anchor_x = (anchor.x - overlay.bounds.left) as f32;
@@ -320,7 +319,9 @@ impl DesktopApp {
         self.composition_commit_pending = false;
         if let Err(error) = &result {
             // SAFETY: resets the composition surface after a failed commit.
-            unsafe { self.recover_composition_render_failure("Batched DComp Commit", error.clone()) };
+            unsafe {
+                self.recover_composition_render_failure("Batched DComp Commit", error.clone())
+            };
         }
         if self.floating_dock_visible {
             if let Err(error) = &result {
@@ -406,12 +407,8 @@ impl DesktopApp {
                 false,
             );
             let mut update = RECT::default();
-            if !windows::Win32::Graphics::Gdi::GetUpdateRect(
-                self.hwnd,
-                Some(&mut update),
-                false,
-            )
-            .as_bool()
+            if !windows::Win32::Graphics::Gdi::GetUpdateRect(self.hwnd, Some(&mut update), false)
+                .as_bool()
             {
                 return;
             }
@@ -541,9 +538,8 @@ impl DesktopApp {
                 }
                 app.popup_animation_completion_token = 0;
                 app.popup_animation_compositor_driven = false;
-                app.popup_animation.advance(
-                    UiAnimationScheduler::monotonic_milliseconds().max(0.0) as u64,
-                );
+                app.popup_animation
+                    .advance(UiAnimationScheduler::monotonic_milliseconds().max(0.0) as u64);
                 if app.popup_animation.is_animating() {
                     if app.start_collection_popup_composition_animation() {
                         return;
@@ -689,9 +685,8 @@ impl DesktopApp {
                 }
                 app.lua_widget_panel_animation_completion_token = 0;
                 app.lua_widget_panel_animation_compositor_driven = false;
-                app.lua_widget_panel_animation.advance(
-                    UiAnimationScheduler::monotonic_milliseconds().max(0.0) as u64,
-                );
+                app.lua_widget_panel_animation
+                    .advance(UiAnimationScheduler::monotonic_milliseconds().max(0.0) as u64);
                 if app.lua_widget_panel_animation.is_animating() {
                     if app.start_lua_widget_panel_composition_animation() {
                         return;

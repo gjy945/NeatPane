@@ -52,11 +52,21 @@ mod tests {
     #[test]
     fn collect_all_panels_respects_active_interactions() {
         let client = rect(0, 0, 100, 100);
-        assert!(should_collect_all_panels(true, true, true, true, None, &client));
-        assert!(should_collect_all_panels(false, false, false, false, None, &client));
-        assert!(!should_collect_all_panels(false, true, false, false, None, &client));
-        assert!(!should_collect_all_panels(false, false, true, false, None, &client));
-        assert!(!should_collect_all_panels(false, false, false, true, None, &client));
+        assert!(should_collect_all_panels(
+            true, true, true, true, None, &client
+        ));
+        assert!(should_collect_all_panels(
+            false, false, false, false, None, &client
+        ));
+        assert!(!should_collect_all_panels(
+            false, true, false, false, None, &client
+        ));
+        assert!(!should_collect_all_panels(
+            false, false, true, false, None, &client
+        ));
+        assert!(!should_collect_all_panels(
+            false, false, false, true, None, &client
+        ));
         assert!(!should_collect_all_panels(
             false,
             false,

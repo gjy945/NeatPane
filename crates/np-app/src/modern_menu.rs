@@ -49,32 +49,33 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::OnceLock;
 
-use windows::core::{w, PCWSTR};
 use windows::core::BOOL;
+use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{
     COLORREF, HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM,
 };
+use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateDIBSection, CreateFontW, CreatePen, CreateRoundRectRgn,
-    CreateSolidBrush, DeleteDC, DeleteObject, FillRect, GetDC, GetMonitorInfoW, GetTextExtentPoint32W,
-    IntersectClipRect, LineTo, MonitorFromPoint, MoveToEx, OffsetRect, ReleaseDC, RestoreDC,
-    IntersectRect, SaveDC, SelectObject, SetWindowRgn, AC_SRC_ALPHA, AC_SRC_OVER, ANTIALIASED_QUALITY,
-    BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS,
-    DEFAULT_CHARSET, DEFAULT_PITCH, DIB_RGB_COLORS, FF_DONTCARE, FW_NORMAL, HDC, HFONT,
-    HGDIOBJ, MONITORINFO, MONITOR_DEFAULTTONEAREST, OUT_DEFAULT_PRECIS, OUT_TT_ONLY_PRECIS,
-    PS_SOLID,
+    CreateSolidBrush, DeleteDC, DeleteObject, FillRect, GetDC, GetMonitorInfoW,
+    GetTextExtentPoint32W, IntersectClipRect, IntersectRect, LineTo, MonitorFromPoint, MoveToEx,
+    OffsetRect, ReleaseDC, RestoreDC, SaveDC, SelectObject, SetWindowRgn, AC_SRC_ALPHA,
+    AC_SRC_OVER, ANTIALIASED_QUALITY, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION,
+    CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH, DIB_RGB_COLORS,
+    FF_DONTCARE, FW_NORMAL, HDC, HFONT, HGDIOBJ, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    OUT_DEFAULT_PRECIS, OUT_TT_ONLY_PRECIS, PS_SOLID,
 };
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
 };
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::Ole::CF_UNICODETEXT;
-use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::System::Threading::WaitForSingleObject;
+use windows::Win32::System::WindowsProgramming::MulDiv;
 use windows::Win32::UI::Controls::{ODS_DISABLED, ODS_GRAYED, ODS_SELECTED};
 use windows::Win32::UI::Input::Ime::{
     ImmGetCompositionStringW, ImmGetContext, ImmReleaseContext, ImmSetCandidateWindow,
-    ImmSetCompositionWindow, CANDIDATEFORM, COMPOSITIONFORM, CFS_CANDIDATEPOS, CFS_POINT,
+    ImmSetCompositionWindow, CANDIDATEFORM, CFS_CANDIDATEPOS, CFS_POINT, COMPOSITIONFORM,
     GCS_COMPSTR, GCS_CURSORPOS, GCS_RESULTSTR, HIMC,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -86,18 +87,16 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos,
     GetSystemMetrics, GetWindowLongPtrW, IsWindow, IsWindowVisible, KillTimer, LoadCursorW,
     MsgWaitForMultipleObjectsEx, PeekMessageW, PostMessageW, PostQuitMessage, RegisterClassExW,
-    SetCursor, SetForegroundWindow, SetTimer, SetWindowLongPtrW,
-    SetWindowPos, ShowWindow, TranslateMessage, UpdateLayeredWindow, CREATESTRUCTW, GWLP_USERDATA,
-    HTCLIENT, IDC_ARROW, IDC_IBEAM, MA_ACTIVATE, MA_NOACTIVATE, MSG, PM_REMOVE,
-    QS_ALLINPUT, SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE, SW_SHOWNOACTIVATE,
-    ULW_ALPHA, WA_INACTIVE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE, WM_APP, WM_CHAR,
-    MWMO_INPUTAVAILABLE,
-    WM_ERASEBKGND, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_KEYDOWN,
-    WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_NCCREATE, WM_NCHITTEST, WM_SETCURSOR, WM_TIMER, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WM_QUIT,
+    SetCursor, SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+    TranslateMessage, UpdateLayeredWindow, CREATESTRUCTW, GWLP_USERDATA, HTCLIENT, IDC_ARROW,
+    IDC_IBEAM, MA_ACTIVATE, MA_NOACTIVATE, MSG, MWMO_INPUTAVAILABLE, PM_REMOVE, QS_ALLINPUT,
+    SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE, SW_SHOWNOACTIVATE, ULW_ALPHA,
+    WA_INACTIVE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE, WM_APP, WM_CHAR, WM_ERASEBKGND,
+    WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_LBUTTONUP,
+    WM_MOUSEACTIVATE, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE, WM_NCHITTEST,
+    WM_QUIT, WM_SETCURSOR, WM_TIMER, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_POPUP,
 };
-use windows::Win32::System::WindowsProgramming::MulDiv;
 
 use crate::menu_icon_render::{self, ItemView, Palette, TextInputView};
 use crate::menu_quick_icon::MenuQuickIcon;
@@ -806,8 +805,15 @@ impl MenuController {
                     && unsafe { (*popup.items)[index as usize].text_input };
                 // SAFETY: loading a stock cursor.
                 unsafe {
-                    let cursor = LoadCursorW(None, if over_text_input { IDC_IBEAM } else { IDC_ARROW })
-                        .unwrap_or_default();
+                    let cursor = LoadCursorW(
+                        None,
+                        if over_text_input {
+                            IDC_IBEAM
+                        } else {
+                            IDC_ARROW
+                        },
+                    )
+                    .unwrap_or_default();
                     SetCursor(Some(cursor));
                 }
                 LRESULT(1)
@@ -904,7 +910,11 @@ impl MenuController {
         let extended_style = WINDOW_EX_STYLE(
             WS_EX_LAYERED.0
                 | WS_EX_TOOLWINDOW.0
-                | if self.options.topmost { WS_EX_TOPMOST.0 } else { 0 }
+                | if self.options.topmost {
+                    WS_EX_TOPMOST.0
+                } else {
+                    0
+                }
                 | if depth > 0 { WS_EX_NOACTIVATE.0 } else { 0 },
         );
         let owner = if depth > 0 && !self.popups.is_empty() {
@@ -928,7 +938,11 @@ impl MenuController {
                 popup.panel_screen_origin.y - self.shadow_size,
                 popup.window_width,
                 popup.window_height,
-                if owner.is_invalid() { None } else { Some(owner) },
+                if owner.is_invalid() {
+                    None
+                } else {
+                    Some(owner)
+                },
                 None,
                 windows::Win32::System::LibraryLoader::GetModuleHandleW(None)
                     .ok()
@@ -946,12 +960,17 @@ impl MenuController {
 
         self.popups.push(popup);
         let popup: *mut Popup = std::ptr::from_mut(
-            self.popups.last_mut().expect("popup was just pushed").as_mut(),
+            self.popups
+                .last_mut()
+                .expect("popup was just pushed")
+                .as_mut(),
         );
         let popup = unsafe { &mut *popup };
         let input_index = {
             let items = unsafe { &*popup.items };
-            items.iter().position(|item| item.text_input && item.enabled)
+            items
+                .iter()
+                .position(|item| item.text_input && item.enabled)
         };
         if let Some(index) = input_index {
             let cursor = unsafe { (*popup.items)[index].input_text.len() };
@@ -1002,8 +1021,10 @@ impl MenuController {
                             SelectObject(screen_dc, old_font);
                         }
                     }
-                    inline_widths[i] =
-                        self.metrics.row_height.max(label_size.cx + self.metrics.outer_inset * 4);
+                    inline_widths[i] = self
+                        .metrics
+                        .row_height
+                        .max(label_size.cx + self.metrics.outer_inset * 4);
                 }
                 continue;
             }
@@ -1027,17 +1048,12 @@ impl MenuController {
             let mut quick_cell_width = self.metrics.quick_action_minimum_width;
             if !screen_dc.0.is_null() {
                 // SAFETY: measuring quick-action labels with the quick font.
-                let old_font =
-                    unsafe { SelectObject(screen_dc, HGDIOBJ(self.quick_text_font.0)) };
+                let old_font = unsafe { SelectObject(screen_dc, HGDIOBJ(self.quick_text_font.0)) };
                 for &index in &quick_indices {
-                    let label = items[index]
-                        .label
-                        .split('\t')
-                        .next()
-                        .unwrap_or_default();
+                    let label = items[index].label.split('\t').next().unwrap_or_default();
                     let label_size = measure_text(screen_dc, label);
-                    quick_cell_width = quick_cell_width
-                        .max(label_size.cx + self.metrics.outer_inset * 4);
+                    quick_cell_width =
+                        quick_cell_width.max(label_size.cx + self.metrics.outer_inset * 4);
                 }
                 if !old_font.0.is_null() {
                     unsafe {
@@ -1046,9 +1062,8 @@ impl MenuController {
                 }
             }
             quick_cell_width = quick_cell_width.min(self.metrics.quick_action_maximum_width);
-            width = width.max(
-                quick_cell_width * quick_indices.len() as i32 + self.metrics.outer_inset * 2,
-            );
+            width = width
+                .max(quick_cell_width * quick_indices.len() as i32 + self.metrics.outer_inset * 2);
             popup.quick_action_cell_width = quick_cell_width;
         }
         if !screen_dc.0.is_null() {
@@ -1070,8 +1085,7 @@ impl MenuController {
         let mut content_top = self.shadow_size + self.panel_padding;
         if !quick_indices.is_empty() {
             let action_left = self.shadow_size + self.metrics.outer_inset;
-            let action_width =
-                popup.quick_action_cell_width * quick_indices.len() as i32;
+            let action_width = popup.quick_action_cell_width * quick_indices.len() as i32;
             popup.quick_action_right = action_left + action_width;
             for (column, &index) in quick_indices.iter().enumerate() {
                 let left = action_left + popup.quick_action_cell_width * column as i32;
@@ -1114,8 +1128,7 @@ impl MenuController {
                     let track_right = self.shadow_size + width - self.panel_padding;
                     let mut left = track_left;
                     for &action_index in &regular_indices[position..=run_end] {
-                        let action_width =
-                            self.metrics.row_height.max(inline_widths[action_index]);
+                        let action_width = self.metrics.row_height.max(inline_widths[action_index]);
                         popup.item_rects[action_index] = RECT {
                             left,
                             top: content_top,
@@ -1156,10 +1169,7 @@ impl MenuController {
                     (width / count).max(1)
                 };
                 let mut left = self.shadow_size;
-                for (i, &action_index) in regular_indices[position..=run_end]
-                    .iter()
-                    .enumerate()
-                {
+                for (i, &action_index) in regular_indices[position..=run_end].iter().enumerate() {
                     let action = &items[action_index];
                     let flexible = !action.label.is_empty() && !action.compact_inline_action;
                     let requested_width = if action.label.is_empty() {
@@ -1212,10 +1222,9 @@ impl MenuController {
             position += 1;
         }
         popup.panel_width = width;
-        popup.horizontal_scroll_offset = popup.horizontal_scroll_offset.clamp(
-            0,
-            max_horizontal_scroll_value(popup),
-        );
+        popup.horizontal_scroll_offset = popup
+            .horizontal_scroll_offset
+            .clamp(0, max_horizontal_scroll_value(popup));
         popup.content_height = content_top - self.shadow_size - self.panel_padding;
 
         // SAFETY: plain monitor queries.
@@ -1225,8 +1234,7 @@ impl MenuController {
             ..Default::default()
         };
         // SAFETY: valid monitor info buffer.
-        let has_monitor =
-            unsafe { GetMonitorInfoW(monitor, &mut monitor_info) }.as_bool();
+        let has_monitor = unsafe { GetMonitorInfoW(monitor, &mut monitor_info) }.as_bool();
         if !has_monitor {
             // SAFETY: plain system metric queries.
             monitor_info.rcWork = RECT {
@@ -1253,8 +1261,7 @@ impl MenuController {
         }
         let max_panel_height =
             (self.metrics.row_height + self.panel_padding * 2).max(available_panel_height);
-        popup.panel_height =
-            (popup.content_height + self.panel_padding * 2).min(max_panel_height);
+        popup.panel_height = (popup.content_height + self.panel_padding * 2).min(max_panel_height);
         popup.viewport_height = popup.panel_height - self.panel_padding * 2;
         popup.window_width = popup.panel_width + self.shadow_size * 2;
         popup.window_height = popup.panel_height + self.shadow_size * 2;
@@ -1320,15 +1327,17 @@ impl MenuController {
 
         left = left.clamp(
             monitor_info.rcWork.left,
-            monitor_info.rcWork.left.max(
-                monitor_info.rcWork.right - popup.panel_width,
-            ),
+            monitor_info
+                .rcWork
+                .left
+                .max(monitor_info.rcWork.right - popup.panel_width),
         );
         top = top.clamp(
             monitor_info.rcWork.top,
-            monitor_info.rcWork.top.max(
-                monitor_info.rcWork.bottom - popup.panel_height,
-            ),
+            monitor_info
+                .rcWork
+                .top
+                .max(monitor_info.rcWork.bottom - popup.panel_height),
         );
         popup.panel_screen_origin = POINT { x: left, y: top };
     }
@@ -1647,7 +1656,11 @@ impl MenuController {
         let mut position = match found {
             Some(position) if !from_boundary => position as i32,
             _ => {
-                if direction > 0 { -1 } else { count }
+                if direction > 0 {
+                    -1
+                } else {
+                    count
+                }
             }
         };
         for _ in 0..count {
@@ -1700,11 +1713,11 @@ impl MenuController {
             let index = popup.navigation_order[((start + step) % count) as usize];
             let item = unsafe { &(*popup.items)[index] };
             let label = item.label.trim_start_matches(['&']).trim_start();
-            let label_first = label.chars().next().map(|value| value.to_lowercase().next());
-            if is_selectable(item)
-                && !label.is_empty()
-                && label_first.flatten() == Some(target)
-            {
+            let label_first = label
+                .chars()
+                .next()
+                .map(|value| value.to_lowercase().next());
+            if is_selectable(item) && !label.is_empty() && label_first.flatten() == Some(target) {
                 self.ensure_visible(popup, index);
                 self.set_hovered_item(popup, index as i32, true);
                 return;
@@ -1730,8 +1743,9 @@ impl MenuController {
             } else if row.right - popup.horizontal_scroll_offset > viewport_right {
                 popup.horizontal_scroll_offset = row.right - viewport_right;
             }
-            popup.horizontal_scroll_offset =
-                popup.horizontal_scroll_offset.clamp(0, max_horizontal_scroll_value(popup));
+            popup.horizontal_scroll_offset = popup
+                .horizontal_scroll_offset
+                .clamp(0, max_horizontal_scroll_value(popup));
         }
     }
 
@@ -1791,12 +1805,11 @@ impl MenuController {
             }
             self.popups.pop();
         }
-        self.active_depth = self
-            .active_depth
-            .min((self.popups.len() as i32 - 1).max(0));
-        let has_focused_input = self
-            .active_popup_ptr()
-            .is_some_and(|popup| self.find_focused_text_input(unsafe { &mut *popup }).is_some());
+        self.active_depth = self.active_depth.min((self.popups.len() as i32 - 1).max(0));
+        let has_focused_input = self.active_popup_ptr().is_some_and(|popup| {
+            self.find_focused_text_input(unsafe { &mut *popup })
+                .is_some()
+        });
         if !has_focused_input {
             self.text_input_command = 0;
             self.text_input_cursor = 0;
@@ -1837,7 +1850,9 @@ impl MenuController {
     }
 
     fn first_detached_popup_depth(&self) -> i32 {
-        if self.popups.is_empty() || self.popups[0].items != std::ptr::from_ref(&self.root_items).cast_mut() {
+        if self.popups.is_empty()
+            || self.popups[0].items != std::ptr::from_ref(&self.root_items).cast_mut()
+        {
             return 0;
         }
         for i in 1..self.popups.len() {
@@ -1984,7 +1999,12 @@ impl MenuController {
 
         // SAFETY: plain screen DC.
         let dc = unsafe { GetDC(None) };
-        let mut position = unsafe { (*popup.items)[index as usize].input_text.encode_utf16().count() };
+        let mut position = unsafe {
+            (*popup.items)[index as usize]
+                .input_text
+                .encode_utf16()
+                .count()
+        };
         if !dc.0.is_null() {
             let input_text = unsafe { (*popup.items)[index as usize].input_text.clone() };
             let units: Vec<u16> = input_text.encode_utf16().collect();
@@ -2137,7 +2157,8 @@ impl MenuController {
                     std::ptr::copy_nonoverlapping(selected.as_ptr(), destination, selected.len());
                     *destination.add(selected.len()) = 0;
                     let _ = GlobalUnlock(memory);
-                    if SetClipboardData(u32::from(CF_UNICODETEXT.0), Some(HANDLE(memory.0))).is_ok() {
+                    if SetClipboardData(u32::from(CF_UNICODETEXT.0), Some(HANDLE(memory.0))).is_ok()
+                    {
                         copied = true;
                     } else {
                         let _ = windows::Win32::Foundation::GlobalFree(Some(memory));
@@ -2241,7 +2262,10 @@ impl MenuController {
             } else {
                 let (selection_start, selection_end) = {
                     let item = unsafe { &(*popup.items)[index] };
-                    (self.text_selection_start(item), self.text_selection_end(item))
+                    (
+                        self.text_selection_start(item),
+                        self.text_selection_end(item),
+                    )
                 };
                 if !shift && selection_start != selection_end {
                     self.text_input_cursor = if key == VK_LEFT.0 {
@@ -2280,7 +2304,11 @@ impl MenuController {
         true
     }
 
-    fn read_ime_string(&self, context: HIMC, index: windows::Win32::UI::Input::Ime::IME_COMPOSITION_STRING) -> String {
+    fn read_ime_string(
+        &self,
+        context: HIMC,
+        index: windows::Win32::UI::Input::Ime::IME_COMPOSITION_STRING,
+    ) -> String {
         // SAFETY: IME composition buffers are queried twice: size, then data.
         unsafe {
             let bytes = ImmGetCompositionStringW(context, index, None, 0);
@@ -2324,8 +2352,7 @@ impl MenuController {
         if flags & (GCS_COMPSTR.0 | GCS_CURSORPOS.0) != 0 {
             self.text_input_composition = self.read_ime_string(context, GCS_COMPSTR);
             // SAFETY: plain IME cursor query.
-            let cursor =
-                unsafe { ImmGetCompositionStringW(context, GCS_CURSORPOS, None, 0) };
+            let cursor = unsafe { ImmGetCompositionStringW(context, GCS_CURSORPOS, None, 0) };
             let composition_length = self.text_input_composition.encode_utf16().count();
             self.text_input_composition_cursor = if cursor >= 0 {
                 (cursor as usize).min(composition_length)
@@ -2375,10 +2402,8 @@ impl MenuController {
             display_units = units[..start].to_vec();
             display_units.extend_from_slice(&composition);
             display_units.extend_from_slice(&units[end..]);
-            display_cursor = composition_start
-                + self
-                    .text_input_composition_cursor
-                    .min(composition.len());
+            display_cursor =
+                composition_start + self.text_input_composition_cursor.min(composition.len());
         }
 
         let mut row = popup.item_rects[index];
@@ -2405,7 +2430,8 @@ impl MenuController {
                 let mut prefix = SIZE::default();
                 // SAFETY: the prefix lies within the display buffer.
                 unsafe {
-                    let _ = GetTextExtentPoint32W(dc, &display_units[..display_cursor], &mut prefix);
+                    let _ =
+                        GetTextExtentPoint32W(dc, &display_units[..display_cursor], &mut prefix);
                 }
                 advance = prefix.cx;
             }
@@ -2479,14 +2505,7 @@ impl MenuController {
         let mut raw_pixels: *mut c_void = std::ptr::null_mut();
         // SAFETY: standard DIB section creation.
         let bitmap = unsafe {
-            CreateDIBSection(
-                None,
-                &bitmap_info,
-                DIB_RGB_COLORS,
-                &mut raw_pixels,
-                None,
-                0,
-            )
+            CreateDIBSection(None, &bitmap_info, DIB_RGB_COLORS, &mut raw_pixels, None, 0)
         };
         // SAFETY: plain memory DC creation.
         let memory_dc = unsafe { CreateCompatibleDC(None) };
@@ -2799,7 +2818,11 @@ impl MenuController {
                 center_y + if top { half / 2 } else { -half / 2 },
                 None,
             );
-            let _ = LineTo(dc, center_x, center_y + if top { -half / 2 } else { half / 2 });
+            let _ = LineTo(
+                dc,
+                center_x,
+                center_y + if top { -half / 2 } else { half / 2 },
+            );
             let _ = LineTo(
                 dc,
                 center_x + half,
@@ -2989,13 +3012,22 @@ impl MenuController {
         if let Some(setter) = functions.set_window_attribute {
             // SAFETY: valid attribute buffer.
             unsafe {
-                let _ = setter(window, DWMWA_USE_IMMERSIVE_DARK_MODE, (&dark_mode as *const BOOL).cast(), std::mem::size_of::<BOOL>() as u32);
+                let _ = setter(
+                    window,
+                    DWMWA_USE_IMMERSIVE_DARK_MODE,
+                    (&dark_mode as *const BOOL).cast(),
+                    std::mem::size_of::<BOOL>() as u32,
+                );
             }
         }
         // Opaque menus already draw their rounded panel and shadow into the
         // layered bitmap. Letting DWM decorate the complete HWND would add a
         // second outline around the transparent shadow margin.
-        let corner: i32 = if self.blur_enabled { DWMWCP_ROUND } else { DWMWCP_DONOTROUND };
+        let corner: i32 = if self.blur_enabled {
+            DWMWCP_ROUND
+        } else {
+            DWMWCP_DONOTROUND
+        };
         if let Some(setter) = functions.set_window_attribute {
             // SAFETY: valid attribute buffer.
             unsafe {
@@ -3150,8 +3182,7 @@ struct WindowCompositionAttributeData {
     size: usize,
 }
 
-type DwmSetWindowAttributeFn =
-    unsafe extern "system" fn(HWND, u32, *const c_void, u32) -> i32;
+type DwmSetWindowAttributeFn = unsafe extern "system" fn(HWND, u32, *const c_void, u32) -> i32;
 type DwmExtendFrameIntoClientAreaFn = unsafe extern "system" fn(HWND, *const Margins) -> i32;
 type SetWindowCompositionAttributeFn =
     unsafe extern "system" fn(HWND, *mut WindowCompositionAttributeData) -> i32;
@@ -3175,13 +3206,14 @@ fn window_appearance_functions() -> &'static WindowAppearanceFunctions {
             let user32 = GetModuleHandleW(w!("user32.dll")).ok();
             WindowAppearanceFunctions {
                 set_window_attribute: dwm.and_then(|module| {
-                    GetProcAddress(module, PCSTR(c"DwmSetWindowAttribute".as_ptr().cast()))
-                        .map(|address| {
+                    GetProcAddress(module, PCSTR(c"DwmSetWindowAttribute".as_ptr().cast())).map(
+                        |address| {
                             std::mem::transmute::<
                                 unsafe extern "system" fn() -> isize,
                                 DwmSetWindowAttributeFn,
                             >(address)
-                        })
+                        },
+                    )
                 }),
                 extend_frame: dwm.and_then(|module| {
                     GetProcAddress(

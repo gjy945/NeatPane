@@ -2,23 +2,25 @@
 //!
 //! Pointer leave, Dock click release and primary-button drag completion.
 
+use crate::shell_file_operation_worker::ShellFileOperationStep;
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{InvalidateRect, UpdateWindow};
+use windows::Win32::System::Ole::{DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE};
 use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetCapture, ReleaseCapture, VK_CONTROL, VK_MENU, VK_SHIFT,
 };
+use windows::Win32::UI::Shell::{FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FO_DELETE};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetSystemMetrics, GetWindowThreadProcessId, IsWindow, KillTimer, SM_CXDRAG, SM_CYDRAG,
 };
-use windows::Win32::System::Ole::{DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE};
-use windows::Win32::UI::Shell::{FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FO_DELETE};
-use crate::shell_file_operation_worker::ShellFileOperationStep;
 
 use crate::app::desktop_app::{DesktopApp, FloatingDockCloseFocusPolicy, WidgetAction};
 use crate::core::drop_model::{DragSourceList, DropAction, MK_ALT, MK_CONTROL, MK_SHIFT};
 use crate::core::item::{Item, ItemKind};
-use crate::core::slot_contract::{accepts_slot_drop, payload_for_widget_type, DragRelation, SlotSurfaceKind};
+use crate::core::slot_contract::{
+    accepts_slot_drop, payload_for_widget_type, DragRelation, SlotSurfaceKind,
+};
 use crate::desktop_hover_rules::{can_clear_passive_hover, owns_interaction_capture};
 use crate::dock_window_rules::{
     requires_floating_dock_minimize_capture_isolation, should_suppress_dock_click_release,
@@ -40,7 +42,8 @@ impl DesktopApp {
         let mut screen = point;
         if !self.hwnd.0.is_null() && unsafe { IsWindow(Some(self.hwnd)) }.as_bool() {
             // SAFETY: plain coordinate mapping.
-            let _ = unsafe { windows::Win32::Graphics::Gdi::ClientToScreen(self.hwnd, &mut screen) };
+            let _ =
+                unsafe { windows::Win32::Graphics::Gdi::ClientToScreen(self.hwnd, &mut screen) };
         }
         screen
     }
@@ -49,7 +52,8 @@ impl DesktopApp {
     pub(crate) unsafe fn on_mouse_leave(&mut self) {
         // SAFETY: plain cursor query.
         let mut cursor_screen = POINT::default();
-        let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut cursor_screen) };
+        let _ =
+            unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut cursor_screen) };
         let pointer_still_interacts_with_dock_preview = self
             .dock_window_preview
             .as_ref()
@@ -95,11 +99,8 @@ impl DesktopApp {
         // immediately.
         // SAFETY: plain capture query.
         let capture_window = unsafe { GetCapture() };
-        let owns_capture = owns_interaction_capture(
-            capture_window,
-            self.hwnd,
-            self.floating_dock_hwnd,
-        );
+        let owns_capture =
+            owns_interaction_capture(capture_window, self.hwnd, self.floating_dock_hwnd);
         if can_clear_passive_hover(
             owns_capture,
             self.mouse_down,
@@ -132,7 +133,9 @@ impl DesktopApp {
         if foreground_tick != 0 && foreground_tick != self.desktop_hover_foreground_observed_tick {
             // Foreground/minimize transitions can make Explorer restack the
             // desktop content child without its separate backdrop sibling.
-            self.desktop_backdrop_compositor.borrow_mut().reattach(self.hwnd);
+            self.desktop_backdrop_compositor
+                .borrow_mut()
+                .reattach(self.hwnd);
         }
         let mut cursor_point = POINT::default();
         if self.try_get_desktop_hover_point_from_cursor(&mut cursor_point) {
@@ -151,7 +154,8 @@ impl DesktopApp {
             unsafe { GetWindowThreadProcessId(capture_window, Some(&mut capture_process_id)) };
         }
         let owns_capture = capture_process_id != 0
-            && capture_process_id == unsafe { windows::Win32::System::Threading::GetCurrentProcessId() };
+            && capture_process_id
+                == unsafe { windows::Win32::System::Threading::GetCurrentProcessId() };
         if !can_clear_passive_hover(
             owns_capture,
             self.mouse_down,
@@ -171,8 +175,8 @@ impl DesktopApp {
             .dock_window_preview
             .as_ref()
             .is_some_and(crate::dock_window_preview::DockWindowPreview::is_visible);
-        let foreground_already_reconciled = foreground_tick != 0
-            && self.desktop_hover_foreground_observed_tick == foreground_tick;
+        let foreground_already_reconciled =
+            foreground_tick != 0 && self.desktop_hover_foreground_observed_tick == foreground_tick;
         if foreground_already_reconciled
             && pointer_already_cleared
             && self.nav_hover_side == 0
@@ -214,7 +218,8 @@ impl DesktopApp {
                 // SAFETY: the pressed item lives during the click.
                 let bounds = unsafe { (*hit).bounds() };
                 // SAFETY: the dock container lives in the runtime tree.
-                let anchor = unsafe { (*dock).get_element_visual_rect(bounds, self.mouse_down_point) };
+                let anchor =
+                    unsafe { (*dock).get_element_visual_rect(bounds, self.mouse_down_point) };
                 if anchor.right > anchor.left && anchor.bottom > anchor.top {
                     let mut points = [
                         POINT {
@@ -296,7 +301,9 @@ impl DesktopApp {
 
         let mut app_item_index = frequent_item_index;
         if app_item_index >= self.items.len() && entry_type == DockEntryType::DesktopItem {
-            app_item_index = self.find_item_index_by_key(&reference).unwrap_or(usize::MAX);
+            app_item_index = self
+                .find_item_index_by_key(&reference)
+                .unwrap_or(usize::MAX);
         }
         let mut wait_for_double_click = false;
         if app_item_index < self.items.len() && !folder_entry {
@@ -359,8 +366,10 @@ impl DesktopApp {
         self.dock_pending_double_click_frequent_item = usize::MAX;
         self.dock_pending_double_click_tick = 0;
 
-        if should_suppress_dock_click_release(pressed_entry_index, self.dock_suppress_click_release_entry)
-        {
+        if should_suppress_dock_click_release(
+            pressed_entry_index,
+            self.dock_suppress_click_release_entry,
+        ) {
             self.dock_suppress_click_release_entry = usize::MAX;
             return true;
         }
@@ -521,7 +530,11 @@ impl DesktopApp {
     }
 
     /// Legacy `OnLeftButtonUp`.
-    pub(crate) unsafe fn on_left_button_up(&mut self, _wp: windows::Win32::Foundation::WPARAM, lp: LPARAM) {
+    pub(crate) unsafe fn on_left_button_up(
+        &mut self,
+        _wp: windows::Win32::Foundation::WPARAM,
+        lp: LPARAM,
+    ) {
         if self.middle_button_widget_move {
             return;
         }
@@ -533,9 +546,7 @@ impl DesktopApp {
         let mut commit_visual_before_drop = false;
         self.hide_drag_hint_window();
 
-        if self.lua_widget_panel_mouse_down
-            && !self.lua_widget_panel_request.widget_id.is_empty()
-        {
+        if self.lua_widget_panel_mouse_down && !self.lua_widget_panel_request.widget_id.is_empty() {
             let widget_id = self.lua_widget_panel_request.widget_id.clone();
             let content = self.get_lua_widget_panel_content_rect();
             let local_x = up_point.x - content.left;
@@ -544,22 +555,8 @@ impl DesktopApp {
                 let host_input_handled =
                     engine.handle_host_input_pointer_up(&widget_id, local_x, local_y);
                 if !host_input_handled && pt_in_rect(&content, up_point) {
-                    engine.invoke_mouse_event(
-                        &widget_id,
-                        "onPanelMouseUp",
-                        local_x,
-                        local_y,
-                        1,
-                        0,
-                    );
-                    engine.invoke_mouse_event(
-                        &widget_id,
-                        "onPanelClick",
-                        local_x,
-                        local_y,
-                        1,
-                        0,
-                    );
+                    engine.invoke_mouse_event(&widget_id, "onPanelMouseUp", local_x, local_y, 1, 0);
+                    engine.invoke_mouse_event(&widget_id, "onPanelClick", local_x, local_y, 1, 0);
                 }
             }
             self.lua_widget_panel_mouse_down = false;
@@ -571,11 +568,8 @@ impl DesktopApp {
             if !self.hwnd.0.is_null() {
                 // SAFETY: plain invalidation of the overlay window.
                 unsafe {
-                    let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
-                        Some(self.hwnd),
-                        None,
-                        false,
-                    );
+                    let _ =
+                        windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);
                 }
             }
             return;
@@ -691,22 +685,8 @@ impl DesktopApp {
             } else if self.hit_test_standalone_widget(widget_index, up_point) == WidgetHit::Content
             {
                 if let Some(engine) = self.widget_engine.as_mut() {
-                    engine.invoke_mouse_event(
-                        &widget.id,
-                        "onMouseUp",
-                        local_x,
-                        local_y,
-                        1,
-                        0,
-                    );
-                    engine.invoke_mouse_event(
-                        &widget.id,
-                        "onClick",
-                        local_x,
-                        local_y,
-                        1,
-                        0,
-                    );
+                    engine.invoke_mouse_event(&widget.id, "onMouseUp", local_x, local_y, 1, 0);
+                    engine.invoke_mouse_event(&widget.id, "onClick", local_x, local_y, 1, 0);
                 }
             }
             self.mouse_down = false;
@@ -718,18 +698,22 @@ impl DesktopApp {
             let _ = unsafe { ReleaseCapture() };
             if !self.hwnd.0.is_null() {
                 // SAFETY: plain invalidation of the overlay window.
-                unsafe { let _ = InvalidateRect(Some(self.hwnd), None, false); };
+                unsafe {
+                    let _ = InvalidateRect(Some(self.hwnd), None, false);
+                };
             }
             return;
         }
 
         // ── Widget action completion ────────────────────────────
-        if self.widget_action != WidgetAction::None && self.mouse_down_widget_index < self.widgets.len()
+        if self.widget_action != WidgetAction::None
+            && self.mouse_down_widget_index < self.widgets.len()
         {
             if self.widget_action == WidgetAction::Move {
                 let moving_payload =
                     payload_for_widget_type(self.widgets[self.mouse_down_widget_index].widget_type);
-                let can_collection_group = self.widget_collection_group_target_index < self.widgets.len()
+                let can_collection_group = self.widget_collection_group_target_index
+                    < self.widgets.len()
                     && self.widgets[self.widget_collection_group_target_index].widget_type
                         == crate::types::DesktopWidgetType::CollectionGroup
                     && accepts_slot_drop(
@@ -778,18 +762,18 @@ impl DesktopApp {
                     }
                 } else if can_dock {
                     let widget_index = self.mouse_down_widget_index;
-                    let source = self
-                        .widget_instances
-                        .iter_mut()
-                        .find_map(|instance| {
-                            if instance.widget_data() == Some(&mut self.widgets[widget_index]) {
-                                Some(instance.item_ptr())
-                            } else {
-                                None
-                            }
-                        });
+                    let source = self.widget_instances.iter_mut().find_map(|instance| {
+                        if instance.widget_data() == Some(&mut self.widgets[widget_index]) {
+                            Some(instance.item_ptr())
+                        } else {
+                            None
+                        }
+                    });
                     if let Some(source) = source {
-                        let mods = if unsafe { GetAsyncKeyState(VK_CONTROL.0 as i32) } as u16 & 0x8000 != 0 {
+                        let mods = if unsafe { GetAsyncKeyState(VK_CONTROL.0 as i32) } as u16
+                            & 0x8000
+                            != 0
+                        {
                             MK_CONTROL
                         } else {
                             0
@@ -872,22 +856,8 @@ impl DesktopApp {
                     == crate::widgets::widget_base::WidgetHit::Content
                 {
                     if let Some(engine) = self.widget_engine.as_mut() {
-                        engine.invoke_mouse_event(
-                            &widget.id,
-                            "onMouseUp",
-                            local_x,
-                            local_y,
-                            1,
-                            0,
-                        );
-                        engine.invoke_mouse_event(
-                            &widget.id,
-                            "onClick",
-                            local_x,
-                            local_y,
-                            1,
-                            0,
-                        );
+                        engine.invoke_mouse_event(&widget.id, "onMouseUp", local_x, local_y, 1, 0);
+                        engine.invoke_mouse_event(&widget.id, "onClick", local_x, local_y, 1, 0);
                     }
                 }
             }
@@ -956,8 +926,7 @@ impl DesktopApp {
                 if unsafe { GetAsyncKeyState(VK_SHIFT.0 as i32) } as u16 & 0x8000 != 0 {
                     drop_preview_mods |= MK_SHIFT;
                 }
-                commit_visual_before_drop =
-                    target_region == crate::core::slot::HitRegion::Handoff;
+                commit_visual_before_drop = target_region == crate::core::slot::HitRegion::Handoff;
                 if !commit_visual_before_drop {
                     let drop_preview = self.build_drop_preview_list_full(
                         self.drag_session.source_list(),
@@ -1001,8 +970,8 @@ impl DesktopApp {
         let current_point = self.drag_session.current_point();
         let target_region = self.drag_session.target_region();
         let target_slot = self.drag_session.target_slot();
-        let source_is_dock_folder_popup = source
-            .is_some_and(|origin| self.is_dock_folder_popup_container(origin));
+        let source_is_dock_folder_popup =
+            source.is_some_and(|origin| self.is_dock_folder_popup_container(origin));
         let target_container_is_dock_folder_popup = self
             .drag_session
             .target_container()
@@ -1019,8 +988,9 @@ impl DesktopApp {
                 if !target_item.is_null() {
                     let kind = unsafe { (*target_item).kind() };
                     if kind == ItemKind::DockEntry {
-                        let entry_index =
-                            unsafe { (*(target_item as *mut crate::core::dock::DockEntryItem)).entry_index() };
+                        let entry_index = unsafe {
+                            (*(target_item as *mut crate::core::dock::DockEntryItem)).entry_index()
+                        };
                         if entry_index < self.dock_entries.len()
                             && self.dock_entries[entry_index].entry_type
                                 == DockEntryType::Collection
@@ -1132,21 +1102,21 @@ impl DesktopApp {
                             key_state,
                             DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK,
                         );
-                        let action = if selected_effect
-                            == DROPEFFECT_LINK
-                        {
+                        let action = if selected_effect == DROPEFFECT_LINK {
                             DropAction::Link
-                        } else if selected_effect
-                            == DROPEFFECT_COPY
-                        {
+                        } else if selected_effect == DROPEFFECT_COPY {
                             DropAction::Copy
                         } else {
                             DropAction::Move
                         };
                         let file_sources: DragSourceList = source_list.clone();
                         if action == DropAction::Link {
-                            let succeeded =
-                                self.materialize_files_to_folder(&file_sources, &target_path, action, None);
+                            let succeeded = self.materialize_files_to_folder(
+                                &file_sources,
+                                &target_path,
+                                action,
+                                None,
+                            );
                             if succeeded {
                                 self.reload_items();
                                 if (source_is_dock_folder_popup
@@ -1183,10 +1153,11 @@ impl DesktopApp {
                     if let Some(data_obj) = self.create_data_object_for_items(&source_items) {
                         if let Some(drop_target) = self.shell_drop_target_for_item(target_item) {
                             let screen = self.client_to_screen_point(current_point);
-                            let pointl = windows::Win32::Foundation::POINTL { x: screen.x, y: screen.y };
-                            let mut effect = DROPEFFECT_COPY
-                                | DROPEFFECT_MOVE
-                                | DROPEFFECT_LINK;
+                            let pointl = windows::Win32::Foundation::POINTL {
+                                x: screen.x,
+                                y: screen.y,
+                            };
+                            let mut effect = DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK;
                             let mut key_state = MK_LBUTTON;
                             if (mods & MK_CONTROL) != 0 {
                                 key_state |= MK_CONTROL as u32;
@@ -1198,7 +1169,9 @@ impl DesktopApp {
                                 key_state |= MK_SHIFT as u32;
                             }
                             let shell_key_state =
-                                windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS(key_state);
+                                windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS(
+                                    key_state,
+                                );
                             // SAFETY: OLE drop target call sequence.
                             unsafe {
                                 if drop_target
@@ -1207,8 +1180,12 @@ impl DesktopApp {
                                 {
                                     let _ =
                                         drop_target.DragOver(shell_key_state, pointl, &mut effect);
-                                    let _ =
-                                        drop_target.Drop(&data_obj, shell_key_state, pointl, &mut effect);
+                                    let _ = drop_target.Drop(
+                                        &data_obj,
+                                        shell_key_state,
+                                        pointl,
+                                        &mut effect,
+                                    );
                                 }
                             }
                         }
@@ -1216,8 +1193,7 @@ impl DesktopApp {
                         self.clear_selection();
                         self.end_drag_session();
                         self.reload_items();
-                        if (source_is_dock_folder_popup
-                            || target_container_is_dock_folder_popup)
+                        if (source_is_dock_folder_popup || target_container_is_dock_folder_popup)
                             && self.dock_folder_popup_open
                         {
                             self.refresh_dock_folder_popup();
@@ -1309,7 +1285,11 @@ impl DesktopApp {
     }
 
     /// Legacy `OnMiddleButtonUp`.
-    pub(crate) unsafe fn on_middle_button_up(&mut self, wp: windows::Win32::Foundation::WPARAM, lp: LPARAM) {
+    pub(crate) unsafe fn on_middle_button_up(
+        &mut self,
+        wp: windows::Win32::Foundation::WPARAM,
+        lp: LPARAM,
+    ) {
         if !self.middle_button_widget_move {
             return;
         }

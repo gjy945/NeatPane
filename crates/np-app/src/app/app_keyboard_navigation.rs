@@ -156,8 +156,7 @@ impl DesktopApp {
         let verb_ansi: Vec<u8> = verb.bytes().chain(std::iter::once(0)).collect();
         let verb_wide: Vec<u16> = verb.encode_utf16().chain(std::iter::once(0)).collect();
         let info = windows::Win32::UI::Shell::CMINVOKECOMMANDINFOEX {
-            cbSize: std::mem::size_of::<windows::Win32::UI::Shell::CMINVOKECOMMANDINFOEX>()
-                as u32,
+            cbSize: std::mem::size_of::<windows::Win32::UI::Shell::CMINVOKECOMMANDINFOEX>() as u32,
             fMask: 0x0000_4000 | 0x0000_0002, // CMIC_MASK_UNICODE | CMIC_MASK_HWND
             hwnd: self.shell_dialog_owner_hwnd(),
             lpVerb: windows::core::PCSTR(verb_ansi.as_ptr()),
@@ -276,7 +275,10 @@ impl DesktopApp {
             }
             let mut first_idx = 0usize;
             if !mouse_page_id.is_empty() {
-                match targets.iter().position(|target| target.page_id == mouse_page_id) {
+                match targets
+                    .iter()
+                    .position(|target| target.page_id == mouse_page_id)
+                {
                     Some(index) => first_idx = index,
                     None => first_idx = 0,
                 }
@@ -344,12 +346,7 @@ impl DesktopApp {
                         continue;
                     }
                     if target.page_id == current.page_id
-                        && spans_overlap(
-                            current.row,
-                            current.row_span,
-                            target.row,
-                            target.row_span,
-                        )
+                        && spans_overlap(current.row, current.row_span, target.row, target.row_span)
                         && target.column < current.column
                         && target.column > best_col
                     {
@@ -388,12 +385,7 @@ impl DesktopApp {
                         continue;
                     }
                     if target.page_id == current.page_id
-                        && spans_overlap(
-                            current.row,
-                            current.row_span,
-                            target.row,
-                            target.row_span,
-                        )
+                        && spans_overlap(current.row, current.row_span, target.row, target.row_span)
                         && target.column > current.column
                         && (best_col < 0 || target.column < best_col)
                     {
@@ -470,9 +462,7 @@ impl DesktopApp {
         };
 
         let max_scroll = match &mut *self.widget_instances[instance_index] {
-            WidgetInstance::Collection(collection) => {
-                collection.scroll_max_offset()
-            }
+            WidgetInstance::Collection(collection) => collection.scroll_max_offset(),
             WidgetInstance::CollectionGroup(group) => {
                 member_count = group.slot_count();
                 group.max_scroll_offset()
@@ -511,7 +501,9 @@ impl DesktopApp {
         } else {
             i64::from(row) * i64::from(max_scroll) / i64::from(total_rows - 1)
         };
-        let scroll = i32::try_from(scroll).unwrap_or(i32::MAX).clamp(0, max_scroll);
+        let scroll = i32::try_from(scroll)
+            .unwrap_or(i32::MAX)
+            .clamp(0, max_scroll);
         if scroll == self.widgets[widget_index].scroll_offset {
             return;
         }
@@ -802,7 +794,12 @@ impl DesktopApp {
                     self.widgets[nav_widget_index].grid_span.columns.max(1)
                 };
                 if (0..columns).contains(&current) {
-                    self.collection_group_focus_tab(nav_widget_index, &child_ids, active_tab, false);
+                    self.collection_group_focus_tab(
+                        nav_widget_index,
+                        &child_ids,
+                        active_tab,
+                        false,
+                    );
                     return;
                 }
             }
@@ -1057,7 +1054,10 @@ impl DesktopApp {
             i32::try_from(next_idx).unwrap_or(i32::MAX)
         };
 
-        self.scroll_widget_to_member(nav_widget_index, i32::try_from(next_idx).unwrap_or(i32::MAX));
+        self.scroll_widget_to_member(
+            nav_widget_index,
+            i32::try_from(next_idx).unwrap_or(i32::MAX),
+        );
 
         // Collection large-folder mode: an out-of-inline member opens the
         // popup; moving back inline closes it again.
@@ -1079,9 +1079,7 @@ impl DesktopApp {
                     };
                     self.open_collection_popup_at(nav_widget_index, anchor);
                 }
-            } else if self.popup_widget_index == nav_widget_index
-                && (columns > 1 || rows > 1)
-            {
+            } else if self.popup_widget_index == nav_widget_index && (columns > 1 || rows > 1) {
                 // 退回内联区域时保留刚导航选中的成员项，但仍播放关闭动画。
                 self.close_collection_popup(false);
             }
@@ -1153,8 +1151,8 @@ impl DesktopApp {
                 .iter()
                 .position(|id| *id == active_id)
                 .unwrap_or(0);
-            let show_category_row =
-                show_file_categories && !(show_search_box && !group.scrolling.search_text().is_empty());
+            let show_category_row = show_file_categories
+                && !(show_search_box && !group.scrolling.search_text().is_empty());
             let category_ids = if show_category_row {
                 group.hosted_visible_category_ids()
             } else {

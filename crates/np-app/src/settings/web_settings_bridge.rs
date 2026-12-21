@@ -17,7 +17,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, PostMessageW, RegisterClassExW,
-    HWND_MESSAGE, WNDCLASSEXW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP,
+    HWND_MESSAGE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WNDCLASSEXW,
 };
 
 use crate::data_paths::get_data_directory_path;
@@ -424,17 +424,16 @@ fn execute_command(impl_ref: &Impl, id: i32, cmd: &str, args: &JsonValue) -> Str
     let handlers = impl_ref.handlers.lock().unwrap();
     if let Some(handler_fn) = handlers.get(cmd) {
         write_diagnostic_log_entry(&format!("[webui] cmd: {cmd}"), DiagnosticLogLevel::Info);
-        let data_json =
-            match std::panic::catch_unwind(AssertUnwindSafe(|| handler_fn(args))) {
-                Ok(data) => data,
-                Err(_) => {
-                    write_diagnostic_log_entry(
-                        &format!("[webui] cmd threw: {cmd}"),
-                        DiagnosticLogLevel::Error,
-                    );
-                    "{}".to_owned()
-                }
-            };
+        let data_json = match std::panic::catch_unwind(AssertUnwindSafe(|| handler_fn(args))) {
+            Ok(data) => data,
+            Err(_) => {
+                write_diagnostic_log_entry(
+                    &format!("[webui] cmd threw: {cmd}"),
+                    DiagnosticLogLevel::Error,
+                );
+                "{}".to_owned()
+            }
+        };
         let reply = make_response_frame(id, true, &data_json);
         write_diagnostic_log_entry(
             &format!("[webui] reply len={}", reply.len()),
@@ -632,7 +631,11 @@ struct ExecuteScriptHandler {
 }
 
 handler_refcount!(env_handler_add_ref_impl, env_handler_release_fn, EnvHandler);
-handler_refcount!(ctrl_handler_add_ref_impl, ctrl_handler_release_fn, CtrlHandler);
+handler_refcount!(
+    ctrl_handler_add_ref_impl,
+    ctrl_handler_release_fn,
+    CtrlHandler
+);
 handler_refcount!(
     nav_handler_add_ref_impl,
     nav_handler_release_fn,
@@ -864,7 +867,10 @@ unsafe extern "system" fn ctrl_invoke(
     );
 
     let url = "https://tidy.local/web-settings/index.html";
-    write_diagnostic_log_entry(&format!("[webui] navigate: {url}"), DiagnosticLogLevel::Info);
+    write_diagnostic_log_entry(
+        &format!("[webui] navigate: {url}"),
+        DiagnosticLogLevel::Info,
+    );
     unsafe {
         let _ = core_navigate(core, url);
     }
@@ -1210,7 +1216,9 @@ impl WebSettingsBridge {
                     core_remove_source_changed(core.0, impl_ref.source_changed_token);
                 }
             }
-            impl_ref.core_atomic.store(std::ptr::null_mut(), Ordering::SeqCst);
+            impl_ref
+                .core_atomic
+                .store(std::ptr::null_mut(), Ordering::SeqCst);
             if let Some(controller) = impl_ref.controller.take() {
                 let _ = controller_close(controller.0);
                 drop(controller);
@@ -1379,7 +1387,12 @@ mod tests {
         assert_eq!(cmd, "ping");
         assert!(args.is_object());
         assert_eq!(args.find("x").unwrap().number, 3.0);
-        assert!(!parse_request_frame("{\"probe\":\"x\"}", &mut id, &mut cmd, &mut args));
+        assert!(!parse_request_frame(
+            "{\"probe\":\"x\"}",
+            &mut id,
+            &mut cmd,
+            &mut args
+        ));
         assert_eq!(id, 0);
         assert!(cmd.is_empty());
     }

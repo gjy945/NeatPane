@@ -53,9 +53,8 @@ pub fn spring_step_axis(
     let a = delta;
     let b = (velocity + zeta * omega * delta) / omega_d;
     let x = target + decay * (a * cos + b * sin);
-    let v = decay
-        * ((-zeta * omega * a + omega_d * b) * cos
-            + (-zeta * omega * b - omega_d * a) * sin);
+    let v =
+        decay * ((-zeta * omega * a + omega_d * b) * cos + (-zeta * omega * b - omega_d * a) * sin);
     (x, v)
 }
 

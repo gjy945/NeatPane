@@ -99,8 +99,10 @@ pub fn expanded_dual_slots(
         right: inner.left + eye_slot_w,
         bottom: inner.bottom,
     };
-    let title_left = inner.left + eye_slot_w + dip_to_px(EXPANDED_EYE_TITLE_GAP_DIP.round() as i32, dpi);
-    let row1_bottom = (inner.top + dip_to_px(EXPANDED_DUAL_HEADER_DIP.round() as i32, dpi)).min(inner.bottom);
+    let title_left =
+        inner.left + eye_slot_w + dip_to_px(EXPANDED_EYE_TITLE_GAP_DIP.round() as i32, dpi);
+    let row1_bottom =
+        (inner.top + dip_to_px(EXPANDED_DUAL_HEADER_DIP.round() as i32, dpi)).min(inner.bottom);
     let s_pad_x = dip_to_px(EXPANDED_DUAL_SIDE_PAD_DIP, dpi);
     let s_pad_y = dip_to_px(EXPANDED_DUAL_VERT_PAD_DIP, dpi);
     let second_inner = RECT {
@@ -175,11 +177,7 @@ impl IslandFlushEdges {
 /// Resolves flush edges from the shell rect and monitor work area in the same
 /// coordinate space. `tolerance_px` absorbs DPI rounding at the boundary.
 #[must_use]
-pub fn island_flush_edges(
-    shell: RECT,
-    work_area: RECT,
-    tolerance_px: i32,
-) -> IslandFlushEdges {
+pub fn island_flush_edges(shell: RECT, work_area: RECT, tolerance_px: i32) -> IslandFlushEdges {
     let tolerance = tolerance_px.max(0);
     IslandFlushEdges {
         top: (shell.top - work_area.top).abs() <= tolerance,
@@ -363,9 +361,7 @@ pub fn query_monitor_at_point(point: POINT) -> Option<MonitorRect> {
 /// when the monitor policy changes the active monitor.
 pub fn query_monitor_by_key(key: &str) -> Option<MonitorRect> {
     use windows::Win32::Foundation::{LPARAM, RECT};
-    use windows::Win32::Graphics::Gdi::{
-        EnumDisplayMonitors, HDC, HMONITOR,
-    };
+    use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, HDC, HMONITOR};
     struct Search<'a> {
         key: &'a str,
         found: Option<MonitorRect>,
@@ -388,7 +384,12 @@ pub fn query_monitor_by_key(key: &str) -> Option<MonitorRect> {
     let mut search = Search { key, found: None };
     // SAFETY: callback and lparam live for the duration of the enumeration.
     let _ = unsafe {
-        EnumDisplayMonitors(None, None, Some(callback), LPARAM(&mut search as *mut _ as isize))
+        EnumDisplayMonitors(
+            None,
+            None,
+            Some(callback),
+            LPARAM(&mut search as *mut _ as isize),
+        )
     };
     search.found
 }
@@ -507,7 +508,12 @@ mod tests {
             right: 1920,
             bottom: 1040,
         };
-        let top = RECT { left: 860, top: 0, right: 1060, bottom: 76 };
+        let top = RECT {
+            left: 860,
+            top: 0,
+            right: 1060,
+            bottom: 76,
+        };
         assert_eq!(
             island_flush_edges(top, work, 1),
             IslandFlushEdges {
@@ -515,7 +521,12 @@ mod tests {
                 ..IslandFlushEdges::default()
             }
         );
-        let corner = RECT { left: 1820, top: 0, right: 1920, bottom: 76 };
+        let corner = RECT {
+            left: 1820,
+            top: 0,
+            right: 1920,
+            bottom: 76,
+        };
         assert_eq!(
             island_flush_edges(corner, work, 1),
             IslandFlushEdges {
@@ -524,8 +535,12 @@ mod tests {
                 ..IslandFlushEdges::default()
             }
         );
-        let floating = RECT { left: 860, top: 6, right: 1060, bottom: 82 };
+        let floating = RECT {
+            left: 860,
+            top: 6,
+            right: 1060,
+            bottom: 82,
+        };
         assert!(!island_flush_edges(floating, work, 1).any());
     }
-
 }

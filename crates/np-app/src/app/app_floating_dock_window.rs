@@ -12,7 +12,7 @@ use windows::Win32::System::Ole::RegisterDragDrop;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, GetCursorPos, GetWindowLongPtrW, GetWindowRect, IsWindow,
     IsWindowVisible, SetWindowPos, GWL_EXSTYLE, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE,
-    SWP_NOZORDER, SWP_SHOWWINDOW, WS_EX_TOPMOST, WS_POPUP, WINDOW_EX_STYLE as Win32WindowExStyle,
+    SWP_NOZORDER, SWP_SHOWWINDOW, WINDOW_EX_STYLE as Win32WindowExStyle, WS_EX_TOPMOST, WS_POPUP,
 };
 
 use crate::app::desktop_app::DesktopApp;
@@ -159,10 +159,7 @@ impl DesktopApp {
     }
 
     /// Legacy `FinalizeFloatingDockBackdropCleanup`.
-    pub(crate) unsafe fn finalize_floating_dock_backdrop_cleanup(
-        &mut self,
-        commit_token: usize,
-    ) {
+    pub(crate) unsafe fn finalize_floating_dock_backdrop_cleanup(&mut self, commit_token: usize) {
         if commit_token != 0
             && self.floating_dock_desktop_commit_pending
             && commit_token as u64 == self.floating_dock_backdrop_commit_token
@@ -222,7 +219,8 @@ impl DesktopApp {
                 crate::app::desktop_app::FloatingDockCloseFocusPolicy::PreserveCurrent,
             )
         };
-        self.floating_dock_backdrop_commit_token = self.floating_dock_backdrop_commit_token.wrapping_add(1);
+        self.floating_dock_backdrop_commit_token =
+            self.floating_dock_backdrop_commit_token.wrapping_add(1);
         self.floating_dock_backdrop_cleanup_pending = false;
         self.floating_dock_reveal_commit_pending = false;
         self.floating_dock_desktop_commit_pending = false;
@@ -298,8 +296,7 @@ impl DesktopApp {
             }
             // SAFETY: dock container pointers reference live `DockContainer`s.
             let dock = unsafe {
-                &**container as *const dyn crate::core::container::Container
-                    as *const DockContainer
+                &**container as *const dyn crate::core::container::Container as *const DockContainer
             };
             if fallback.is_null() {
                 fallback = dock as *mut DockContainer;
@@ -434,8 +431,7 @@ impl DesktopApp {
             should_floating_dock_be_topmost(true, self.shell_popup_menu_layer_depth);
 
         // SAFETY: the floating container points into the runtime tree.
-        let next_dock_rect =
-            unsafe { (*self.floating_dock_container).get_interactive_bounds() };
+        let next_dock_rect = unsafe { (*self.floating_dock_container).get_interactive_bounds() };
         // SAFETY: the floating container points into the runtime tree.
         let next_tooltip_rect = unsafe {
             (*self.floating_dock_container).get_hovered_title_bounds(self.last_mouse_point)
@@ -484,10 +480,10 @@ impl DesktopApp {
         self.floating_dock_popup_rect = next_popup_rect;
         self.floating_dock_tooltip_rect = next_tooltip_rect;
 
-        let width = (self.floating_dock_source_rect.right - self.floating_dock_source_rect.left)
-            .max(1);
-        let height = (self.floating_dock_source_rect.bottom - self.floating_dock_source_rect.top)
-            .max(1);
+        let width =
+            (self.floating_dock_source_rect.right - self.floating_dock_source_rect.left).max(1);
+        let height =
+            (self.floating_dock_source_rect.bottom - self.floating_dock_source_rect.top).max(1);
 
         let dock_region_rect = expand_for_border_overdraw(self.floating_dock_rect);
         let dock_local =
@@ -532,7 +528,12 @@ impl DesktopApp {
             if !added_region.0.is_null() {
                 // SAFETY: both regions are live.
                 unsafe {
-                    CombineRgn(Some(window_region), Some(window_region), Some(added_region), RGN_OR);
+                    CombineRgn(
+                        Some(window_region),
+                        Some(window_region),
+                        Some(added_region),
+                        RGN_OR,
+                    );
                     let _ = DeleteObject(added_region.into());
                 }
             }
@@ -560,8 +561,8 @@ impl DesktopApp {
             return;
         }
 
-        let first_reveal =
-            self.floating_dock_reveal_pending || !unsafe { IsWindowVisible(self.floating_dock_hwnd) }.as_bool();
+        let first_reveal = self.floating_dock_reveal_pending
+            || !unsafe { IsWindowVisible(self.floating_dock_hwnd) }.as_bool();
         if first_reveal {
             // A no-activate popup can otherwise remain underneath the foreground
             // process. Keep the floating host topmost for its entire visible

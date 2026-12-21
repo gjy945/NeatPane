@@ -11,10 +11,13 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use windows::core::{Interface, PCWSTR};
-use windows_future::IAsyncOperation;
+use windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager as MediaSessionManager;
+use windows::Media::Control::GlobalSystemMediaTransportControlsSessionPlaybackStatus as PlaybackStatus;
 use windows::Win32::Foundation::{FILETIME, NO_ERROR, WIN32_ERROR};
 use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter3, IDXGIFactory6};
-use windows::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIfTable2, MIB_IF_TABLE2, MIB_IF_ROW2};
+use windows::Win32::NetworkManagement::IpHelper::{
+    FreeMibTable, GetIfTable2, MIB_IF_ROW2, MIB_IF_TABLE2,
+};
 use windows::Win32::NetworkManagement::Ndis::{IfOperStatusUp, MediaConnectStateConnected};
 use windows::Win32::System::Performance::{
     PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData, PdhGetFormattedCounterArrayW,
@@ -30,8 +33,7 @@ use windows::Win32::System::SystemInformation::{
 };
 use windows::Win32::System::Threading::GetSystemTimes;
 use windows::Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED};
-use windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager as MediaSessionManager;
-use windows::Media::Control::GlobalSystemMediaTransportControlsSessionPlaybackStatus as PlaybackStatus;
+use windows_future::IAsyncOperation;
 
 /// CPU snapshot.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -224,7 +226,10 @@ fn wide(value: &str) -> Vec<u16> {
 }
 
 fn from_wide_until_nul(buffer: &[u16]) -> String {
-    let length = buffer.iter().position(|&unit| unit == 0).unwrap_or(buffer.len());
+    let length = buffer
+        .iter()
+        .position(|&unit| unit == 0)
+        .unwrap_or(buffer.len());
     String::from_utf16_lossy(&buffer[..length])
 }
 
@@ -277,9 +282,9 @@ impl ServiceState {
 
         let mem_path = wide("\\GPU Adapter Memory(*)\\Dedicated Usage");
         let mut mem_counter = PDH_HCOUNTER::default();
-        let mem_added = unsafe {
-            PdhAddEnglishCounterW(query, PCWSTR(mem_path.as_ptr()), 0, &mut mem_counter)
-        } == 0;
+        let mem_added =
+            unsafe { PdhAddEnglishCounterW(query, PCWSTR(mem_path.as_ptr()), 0, &mut mem_counter) }
+                == 0;
         // SAFETY: priming collection as in the legacy implementation.
         let _ = unsafe { PdhCollectQueryData(query) };
 
@@ -417,14 +422,8 @@ impl ServiceState {
         let mut kernel = FILETIME::default();
         let mut user = FILETIME::default();
         // SAFETY: three valid out pointers.
-        let times_ok = unsafe {
-            GetSystemTimes(
-                Some(&mut idle),
-                Some(&mut kernel),
-                Some(&mut user),
-            )
-        }
-        .is_ok();
+        let times_ok =
+            unsafe { GetSystemTimes(Some(&mut idle), Some(&mut kernel), Some(&mut user)) }.is_ok();
         if times_ok {
             let idle_value = filetime_value(&idle);
             let kernel_value = filetime_value(&kernel);
@@ -436,8 +435,7 @@ impl ServiceState {
             let idle_delta = idle_value.wrapping_sub(previous.idle);
             cpu.available = previous.kernel != 0 && total_delta > 0;
             if cpu.available {
-                cpu.usage_percent = (100.0
-                    * total_delta.wrapping_sub(idle_delta) as f64
+                cpu.usage_percent = (100.0 * total_delta.wrapping_sub(idle_delta) as f64
                     / total_delta as f64)
                     .clamp(0.0, 100.0);
             }
@@ -506,8 +504,7 @@ impl ServiceState {
                         continue;
                     }
                     network.connected = true;
-                    network.received_bytes =
-                        network.received_bytes.wrapping_add(row.InOctets);
+                    network.received_bytes = network.received_bytes.wrapping_add(row.InOctets);
                     network.sent_bytes = network.sent_bytes.wrapping_add(row.OutOctets);
                 }
                 FreeMibTable(table as *const c_void);
@@ -521,14 +518,10 @@ impl ServiceState {
                 && previous.received > 0
                 && network.received_bytes >= previous.received
             {
-                network.download_bytes_per_sec = ((network.received_bytes - previous.received)
-                    as f64
-                    / elapsed_seconds) as u64;
+                network.download_bytes_per_sec =
+                    ((network.received_bytes - previous.received) as f64 / elapsed_seconds) as u64;
             }
-            if elapsed_seconds > 0.0
-                && previous.sent > 0
-                && network.sent_bytes >= previous.sent
-            {
+            if elapsed_seconds > 0.0 && previous.sent > 0 && network.sent_bytes >= previous.sent {
                 network.upload_bytes_per_sec =
                     ((network.sent_bytes - previous.sent) as f64 / elapsed_seconds) as u64;
             }
@@ -745,10 +738,7 @@ fn current_media_manager() -> windows::core::Result<MediaSessionManager> {
     Ok(manager)
 }
 
-fn sample_media_session(
-    next: &mut MediaSnapshot,
-    pending_action: &AtomicU8,
-) -> Result<(), String> {
+fn sample_media_session(next: &mut MediaSnapshot, pending_action: &AtomicU8) -> Result<(), String> {
     let result = (|| -> windows::core::Result<()> {
         let manager = current_media_manager()?;
         let session = manager.GetCurrentSession().ok();
@@ -927,7 +917,11 @@ impl SystemSnapshotService {
     }
 
     pub fn get_last_error(&self) -> String {
-        let state = self.state.snapshots.lock().unwrap_or_else(|e| e.into_inner());
+        let state = self
+            .state
+            .snapshots
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         if state.system_error.is_empty() {
             return state.media_error.clone();
         }
@@ -986,10 +980,7 @@ mod tests {
 
     #[test]
     fn percentage_helpers_match_legacy_comparisons() {
-        assert!(cpu_equal(
-            &CpuSnapshot::default(),
-            &CpuSnapshot::default()
-        ));
+        assert!(cpu_equal(&CpuSnapshot::default(), &CpuSnapshot::default()));
         assert!(memory_equal(
             &MemorySnapshot::default(),
             &MemorySnapshot::default()

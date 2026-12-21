@@ -14,9 +14,7 @@ use windows::Win32::UI::Shell::{ILFindLastID, ILFree, SHBindToParent, SHParseDis
 const MK_LBUTTON: u32 = 0x0001;
 
 use crate::app::desktop_app::{wide_z, DesktopApp};
-use crate::core::drop_model::{
-    DragSourceList, DropLanding, DropLandingKind, DropPayload,
-};
+use crate::core::drop_model::{DragSourceList, DropLanding, DropLandingKind, DropPayload};
 
 impl DesktopApp {
     /// Legacy `RefreshCollectedKeysCache`.
@@ -141,9 +139,8 @@ impl DesktopApp {
             })
             .collect();
         // SAFETY: the children belong to the bound parent folder.
-        let data_object = unsafe {
-            parent_folder.GetUIObjectOf::<IDataObject>(HWND::default(), &children, None)
-        };
+        let data_object =
+            unsafe { parent_folder.GetUIObjectOf::<IDataObject>(HWND::default(), &children, None) };
         free_pidls(&pidls);
         data_object.ok()
     }
@@ -168,7 +165,10 @@ impl DesktopApp {
         if target_index < 0 || target_index as usize >= self.items.len() {
             return;
         }
-        let target_child = self.items[target_index as usize].child_pidl.get().cast_const();
+        let target_child = self.items[target_index as usize]
+            .child_pidl
+            .get()
+            .cast_const();
         let Some(data_object) = self.create_selected_data_object() else {
             return;
         };
@@ -274,7 +274,8 @@ impl DesktopApp {
                 target_cell.page_id = first_page.id.clone();
             }
         }
-        let Some(page) = crate::app::grid_geometry::find_grid_page(&self.grid_pages, &target_cell.page_id)
+        let Some(page) =
+            crate::app::grid_geometry::find_grid_page(&self.grid_pages, &target_cell.page_id)
         else {
             return landings;
         };
@@ -292,7 +293,10 @@ impl DesktopApp {
                 return landings;
             }
             for entry in &source_list.entries {
-                let Some((_, cell)) = moves.iter().find(|(index, _)| *index == entry.desktop_index) else {
+                let Some((_, cell)) = moves
+                    .iter()
+                    .find(|(index, _)| *index == entry.desktop_index)
+                else {
                     continue;
                 };
                 landings.push(DropLanding {
@@ -332,7 +336,8 @@ impl DesktopApp {
             if self.is_item_in_any_widget(item) {
                 continue;
             }
-            if internal_move && source_keys.contains(&crate::utils::to_upper_invariant(&item.layout_key))
+            if internal_move
+                && source_keys.contains(&crate::utils::to_upper_invariant(&item.layout_key))
             {
                 continue;
             }
@@ -398,8 +403,7 @@ impl DesktopApp {
                     &used_slots,
                     &cursor,
                     span,
-                )
-            {
+                ) {
                 Some(cursor.clone())
             } else {
                 try_place_rightward_in(

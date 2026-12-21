@@ -17,11 +17,13 @@ use crate::core::container::{BarStyle, Container, ContainerPtr, SlotCache};
 use crate::core::item::{DesktopIcon, Item, ItemPtr};
 use crate::core::slot::{HitRegion, Slot};
 use crate::core::slot_contract::{self, SlotSurfaceKind};
-use crate::types::{DesktopItem, DesktopWidget, DesktopWidgetType, GridPage, IconState, OwnedBitmap};
+use crate::types::{
+    DesktopItem, DesktopWidget, DesktopWidgetType, GridPage, IconState, OwnedBitmap,
+};
 use crate::utils::{is_rect_empty_rect, make_rect, rects_intersect};
 use crate::widget_spacing_rules::collection_row_offset_for_component_spacing;
 
-use super::widget_base::{WidgetApp, WidgetHit, WidgetScrollMetrics, ScrollingItemWidget};
+use super::widget_base::{ScrollingItemWidget, WidgetApp, WidgetHit, WidgetScrollMetrics};
 
 fn color(r: f32, g: f32, b: f32, a: f32) -> D2D1_COLOR_F {
     D2D1_COLOR_F { r, g, b, a }
@@ -67,7 +69,10 @@ pub struct Collection {
 impl Collection {
     /// Creates a collection over the legacy data and app pointers.
     #[must_use]
-    pub fn new(data: Option<*mut DesktopWidget>, app: Option<super::widget_base::WidgetAppPtr>) -> Self {
+    pub fn new(
+        data: Option<*mut DesktopWidget>,
+        app: Option<super::widget_base::WidgetAppPtr>,
+    ) -> Self {
         Self {
             scrolling: ScrollingItemWidget::new(data, app),
             slot_item_cache: RefCell::new(Vec::new()),
@@ -99,11 +104,7 @@ impl Collection {
 
     fn scroll_content_rect(&self) -> RECT {
         let mut body = self.scrolling.container.body_rect();
-        inflate(
-            &mut body,
-            -self.widget().cu(4.0),
-            -self.widget().cu(8.0),
-        );
+        inflate(&mut body, -self.widget().cu(4.0), -self.widget().cu(8.0));
         body
     }
 
@@ -204,11 +205,7 @@ impl Collection {
                 content.right,
                 content.top + (linear_index as i32 + 1) * item_height - scroll,
             );
-            inflate(
-                &mut rect,
-                -self.widget().cu(4.0),
-                -self.widget().cu(2.0),
-            );
+            inflate(&mut rect, -self.widget().cu(4.0), -self.widget().cu(2.0));
             return rect;
         }
         let columns = data.grid_span.columns.max(1);
@@ -337,11 +334,7 @@ impl Collection {
         }
 
         let mut body = body;
-        inflate(
-            &mut body,
-            -self.widget().cu(4.0),
-            -self.widget().cu(4.0),
-        );
+        inflate(&mut body, -self.widget().cu(4.0), -self.widget().cu(4.0));
         let page = self
             .pages()
             .into_iter()
@@ -389,7 +382,11 @@ impl Collection {
     }
 
     #[allow(clippy::vec_box)]
-    fn create_icon(&self, item: *mut DesktopItem, cache: &RefCell<Vec<Box<DesktopIcon>>>) -> ItemPtr {
+    fn create_icon(
+        &self,
+        item: *mut DesktopItem,
+        cache: &RefCell<Vec<Box<DesktopIcon>>>,
+    ) -> ItemPtr {
         let app_host = self.app().map(|app| app.item_render_host_ptr());
         let icon = Box::new(DesktopIcon::new(item, Some(self.self_ptr()), app_host));
         let mut cache = cache.borrow_mut();
@@ -426,9 +423,7 @@ impl Collection {
         }
         let width = rect.right - rect.left;
         let height = rect.bottom - rect.top;
-        let available = 1.max(
-            (width - self.widget().cu(6.0)).min(height - self.widget().cu(4.0)),
-        );
+        let available = 1.max((width - self.widget().cu(6.0)).min(height - self.widget().cu(4.0)));
         let icon_size = self
             .widget()
             .cu(16.0)
@@ -492,7 +487,12 @@ impl Collection {
             let content = self.content_viewport_rect();
             let clip = app.to_d2d_rect(content);
             // SAFETY: paired with PopAxisAlignedClip below.
-            unsafe { context.PushAxisAlignedClip(&clip, windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_PER_PRIMITIVE) };
+            unsafe {
+                context.PushAxisAlignedClip(
+                    &clip,
+                    windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                )
+            };
             for slot in self.scrolling.container.cached_slots() {
                 let item_key_index = slot.index();
                 if item_key_index >= data.item_keys.len() {
@@ -512,7 +512,8 @@ impl Collection {
                 let item = unsafe { &*item_ptr };
                 if !data.list_mode {
                     if privacy_active {
-                        self.scrolling.draw_privacy_placeholder(context, cell, &item.name, false, true);
+                        self.scrolling
+                            .draw_privacy_placeholder(context, cell, &item.name, false, true);
                     } else {
                         let hovered = !preview
                             && !item.selected
@@ -535,7 +536,8 @@ impl Collection {
                         };
                     }
                 } else if privacy_active {
-                    self.scrolling.draw_privacy_placeholder(context, cell, &item.name, false, true);
+                    self.scrolling
+                        .draw_privacy_placeholder(context, cell, &item.name, false, true);
                 } else {
                     self.scrolling.draw_list_item(
                         context,
@@ -573,12 +575,14 @@ impl Collection {
             }
             if compact {
                 if privacy_active {
-                    self.scrolling.draw_privacy_placeholder(context, slot_rect, &item.name, false, false);
+                    self.scrolling
+                        .draw_privacy_placeholder(context, slot_rect, &item.name, false, false);
                 } else {
                     self.draw_thumbnail(context, item, slot_rect, item.selected, icon_alpha);
                 }
             } else if privacy_active {
-                self.scrolling.draw_privacy_placeholder(context, slot_rect, &item.name, false, true);
+                self.scrolling
+                    .draw_privacy_placeholder(context, slot_rect, &item.name, false, true);
             } else {
                 let hovered = !preview
                     && pt_in_rect(&slot_rect, app.last_mouse_point())
@@ -638,17 +642,14 @@ impl Collection {
                 if let Some(item_ptr) = self.resolve_item(&data.item_keys[key_index]) {
                     let item = unsafe { &*item_ptr };
                     if privacy_active {
-                        self.scrolling.draw_privacy_placeholder(context, tile, &item.name, false, true);
+                        self.scrolling
+                            .draw_privacy_placeholder(context, tile, &item.name, false, true);
                     } else {
                         self.draw_thumbnail(context, item, tile, item.selected, icon_alpha);
                     }
                 }
             } else if !has_remaining_icon {
-                inflate(
-                    &mut tile,
-                    -self.widget().cu(2.0),
-                    -self.widget().cu(2.0),
-                );
+                inflate(&mut tile, -self.widget().cu(2.0), -self.widget().cu(2.0));
                 app.draw_d2d_rounded_rectangle(
                     &target,
                     tile,
@@ -669,12 +670,7 @@ impl Collection {
     }
 
     /// Legacy `Collection::DrawButtons`.
-    pub fn draw_buttons(
-        &self,
-        context: &ID2D1DeviceContext,
-        handle_rect: RECT,
-        _hovered: bool,
-    ) {
+    pub fn draw_buttons(&self, context: &ID2D1DeviceContext, handle_rect: RECT, _hovered: bool) {
         let Some(data) = self.data() else {
             return;
         };
@@ -717,7 +713,11 @@ impl Collection {
         };
         app.draw_d2d_text(
             &target,
-            if data.list_mode { "\u{F462}" } else { "\u{F4ED}" },
+            if data.list_mode {
+                "\u{F462}"
+            } else {
+                "\u{F4ED}"
+            },
             toggle_button,
             fluent_format.as_ref(),
             text_color,
@@ -749,11 +749,7 @@ impl Collection {
         let mut body = self.scrolling.container.body_rect();
         let compact = data.grid_span.columns <= 1 && data.grid_span.rows <= 1;
         if compact {
-            inflate(
-                &mut body,
-                -self.widget().cu(6.0),
-                -self.widget().cu(6.0),
-            );
+            inflate(&mut body, -self.widget().cu(6.0), -self.widget().cu(6.0));
             return body;
         }
         match Self::all_button_slot(data) {
@@ -1251,11 +1247,10 @@ impl Container for Collection {
         };
         // SAFETY: the slot list is built and not mutated during this call.
         let slots = unsafe { std::slice::from_raw_parts(base_ptr, base_len) };
-        let (base_index, base_region) = self.scrolling.container.hit_test_drag(
-            slots,
-            self.single_column_value(),
-            pt,
-        );
+        let (base_index, base_region) =
+            self.scrolling
+                .container
+                .hit_test_drag(slots, self.single_column_value(), pt);
         let slot_ptr = match base_index {
             Some(index) => {
                 let slots = self.slots();
@@ -1286,12 +1281,7 @@ impl Container for Collection {
         )
     }
 
-    fn draw_drop_preview(
-        &self,
-        context: &ID2D1DeviceContext,
-        slot: *mut Slot,
-        region: HitRegion,
-    ) {
+    fn draw_drop_preview(&self, context: &ID2D1DeviceContext, slot: *mut Slot, region: HitRegion) {
         self.scrolling.container.draw_drop_preview(
             context,
             if slot.is_null() { None } else { Some(slot) },
@@ -1345,10 +1335,16 @@ mod tests {
     #[test]
     fn inline_capacity_matches_the_legacy_grid_rules() {
         let mut data = widget_data();
-        data.grid_span = crate::types::GridSpan { columns: 1, rows: 1 };
+        data.grid_span = crate::types::GridSpan {
+            columns: 1,
+            rows: 1,
+        };
         assert_eq!(Collection::inline_capacity(&data), 4);
         assert_eq!(Collection::all_button_slot(&data), None);
-        data.grid_span = crate::types::GridSpan { columns: 2, rows: 2 };
+        data.grid_span = crate::types::GridSpan {
+            columns: 2,
+            rows: 2,
+        };
         assert_eq!(Collection::inline_capacity(&data), 3);
         assert_eq!(Collection::all_button_slot(&data), Some(3));
     }
@@ -1358,10 +1354,22 @@ mod tests {
         let mut data = widget_data();
         let collection = make_collection(&mut data);
         let body = make_rect(0, 0, 100, 100);
-        assert_eq!(collection.compact_slot_rect(0, body, 0), make_rect(0, 0, 50, 50));
-        assert_eq!(collection.compact_slot_rect(1, body, 0), make_rect(50, 0, 100, 50));
-        assert_eq!(collection.compact_slot_rect(2, body, 0), make_rect(0, 50, 50, 100));
-        assert_eq!(collection.compact_slot_rect(3, body, 0), make_rect(50, 50, 100, 100));
+        assert_eq!(
+            collection.compact_slot_rect(0, body, 0),
+            make_rect(0, 0, 50, 50)
+        );
+        assert_eq!(
+            collection.compact_slot_rect(1, body, 0),
+            make_rect(50, 0, 100, 50)
+        );
+        assert_eq!(
+            collection.compact_slot_rect(2, body, 0),
+            make_rect(0, 50, 50, 100)
+        );
+        assert_eq!(
+            collection.compact_slot_rect(3, body, 0),
+            make_rect(50, 50, 100, 100)
+        );
         assert_eq!(collection.compact_slot_rect(4, body, 0), RECT::default());
     }
 
@@ -1375,10 +1383,7 @@ mod tests {
         let first = collection.item_rect(0);
         let second = collection.item_rect(1);
         assert_eq!(first.left, content.left + collection.widget().cu(4.0));
-        assert_eq!(
-            second.top - first.top,
-            collection.widget().cu(38.0)
-        );
+        assert_eq!(second.top - first.top, collection.widget().cu(38.0));
         assert_eq!(first.top, content.top + collection.widget().cu(2.0));
     }
 
@@ -1402,7 +1407,10 @@ mod tests {
     #[test]
     fn slot_count_is_clamped_to_inline_capacity() {
         let mut data = widget_data();
-        data.grid_span = crate::types::GridSpan { columns: 2, rows: 2 };
+        data.grid_span = crate::types::GridSpan {
+            columns: 2,
+            rows: 2,
+        };
         let collection = make_collection(&mut data);
         assert_eq!(collection.slot_count(), 3);
         let mut data = widget_data();

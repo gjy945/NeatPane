@@ -143,10 +143,7 @@ impl EyeExpression {
     }
 
     pub const fn is_transient(self) -> bool {
-        !matches!(
-            self,
-            Self::Idle | Self::Focus | Self::Loading | Self::Sleep
-        )
+        !matches!(self, Self::Idle | Self::Focus | Self::Loading | Self::Sleep)
     }
 
     /// Personality easter eggs (`Peek / Dizzy / Smug / Pocket`) are gated by
@@ -370,8 +367,12 @@ impl EyeMorph {
             .clamp(EYE_PUPIL_SCALE_MIN, EYE_PUPIL_SCALE_MAX);
         self.lid_curve_l = self.lid_curve_l.clamp(EYE_LID_CURVE_MIN, EYE_LID_CURVE_MAX);
         self.lid_curve_r = self.lid_curve_r.clamp(EYE_LID_CURVE_MIN, EYE_LID_CURVE_MAX);
-        self.brow_tilt_l = self.brow_tilt_l.clamp(EYE_BROW_TILT_MIN_DEG, EYE_BROW_TILT_MAX_DEG);
-        self.brow_tilt_r = self.brow_tilt_r.clamp(EYE_BROW_TILT_MIN_DEG, EYE_BROW_TILT_MAX_DEG);
+        self.brow_tilt_l = self
+            .brow_tilt_l
+            .clamp(EYE_BROW_TILT_MIN_DEG, EYE_BROW_TILT_MAX_DEG);
+        self.brow_tilt_r = self
+            .brow_tilt_r
+            .clamp(EYE_BROW_TILT_MIN_DEG, EYE_BROW_TILT_MAX_DEG);
         self.squash_y = self.squash_y.clamp(EYE_SQUASH_MIN, EYE_SQUASH_MAX);
         self.glint_mix = self.glint_mix.clamp(EYE_GLINT_MIN, EYE_GLINT_MAX);
         self.width = self.width.clamp(0.6, 4.2);
@@ -915,7 +916,7 @@ pub fn scripted_pose(expression: EyeExpression, elapsed_ms: f32, now_ms: u64) ->
             if ambient.smile > 0.001 {
                 let w = ambient.smile;
                 open = open * (1.0 - w) + 0.20 * w;
-                lid = lid * (1.0 - w) + (-1.0) * w;
+                lid = lid * (1.0 - w) + -w;
                 squash = squash * (1.0 - w) + 1.05 * w;
             }
             if ambient.widen > 0.001 {
@@ -931,9 +932,8 @@ pub fn scripted_pose(expression: EyeExpression, elapsed_ms: f32, now_ms: u64) ->
                 squash *= 1.0 - 0.03 * w;
             }
             let open = open.clamp(0.0, 1.35);
-            let breathe = 1.0
-                + 0.035
-                    * (seconds * 2.0 * PI / (EXPRESSION_BREATH_PERIOD_MS / 1000.0)).sin();
+            let breathe =
+                1.0 + 0.035 * (seconds * 2.0 * PI / (EXPRESSION_BREATH_PERIOD_MS / 1000.0)).sin();
             m.width *= breathe;
             m.height *= breathe;
             m.spacing = spacing;
@@ -950,21 +950,42 @@ pub fn scripted_pose(expression: EyeExpression, elapsed_ms: f32, now_ms: u64) ->
             m.brow_tilt_r = 0.0;
             m.glint_mix = 0.55 + 0.08 * (seconds * 2.0 * PI / 2.6).sin().abs();
             m.gaze_x = ambient.glance * 1.8;
-            m.glow *= 0.92
-                + 0.08 * (seconds * 2.0 * PI / (EXPRESSION_BREATH_PERIOD_MS / 1000.0)).sin();
+            m.glow *=
+                0.92 + 0.08 * (seconds * 2.0 * PI / (EXPRESSION_BREATH_PERIOD_MS / 1000.0)).sin();
         }
         EyeExpression::Loading => {
             // Curious / Scanning (108 frames, loops seamlessly).
             let f = frame % 108.0;
             m.open_l = sample_track(f, &[(0.0, 1.0), (24.0, 0.42), (73.0, 0.42), (108.0, 1.0)]);
             m.open_r = sample_track(f, &[(0.0, 1.0), (24.0, 1.42), (73.0, 1.42), (108.0, 1.0)]);
-            m.pupil_scale_r = sample_track(f, &[(0.0, 1.0), (24.0, 1.32), (73.0, 1.32), (108.0, 1.0)]);
+            m.pupil_scale_r =
+                sample_track(f, &[(0.0, 1.0), (24.0, 1.32), (73.0, 1.32), (108.0, 1.0)]);
             m.pupil_scale_l = sample_track(f, &[(0.0, 1.0), (24.0, 0.86), (108.0, 1.0)]);
-            m.pupil_x = sample_track(f, &[(0.0, 0.0), (25.0, -0.75), (72.0, 0.75), (96.0, 0.0), (108.0, 0.0)]);
+            m.pupil_x = sample_track(
+                f,
+                &[
+                    (0.0, 0.0),
+                    (25.0, -0.75),
+                    (72.0, 0.75),
+                    (96.0, 0.0),
+                    (108.0, 0.0),
+                ],
+            );
             m.pupil_y = sample_track(f, &[(0.0, 0.0), (73.0, 0.0), (96.0, -0.65), (108.0, 0.0)]);
-            m.brow_tilt_l = sample_track(f, &[(0.0, 0.0), (25.0, -14.0), (73.0, -14.0), (108.0, 0.0)]);
-            m.brow_tilt_r = sample_track(f, &[(0.0, 0.0), (25.0, 18.0), (73.0, 18.0), (108.0, 0.0)]);
-            m.squash_y = sample_track(f, &[(0.0, 1.0), (24.0, 1.12), (73.0, 1.0), (95.0, 1.14), (108.0, 1.0)]);
+            m.brow_tilt_l =
+                sample_track(f, &[(0.0, 0.0), (25.0, -14.0), (73.0, -14.0), (108.0, 0.0)]);
+            m.brow_tilt_r =
+                sample_track(f, &[(0.0, 0.0), (25.0, 18.0), (73.0, 18.0), (108.0, 0.0)]);
+            m.squash_y = sample_track(
+                f,
+                &[
+                    (0.0, 1.0),
+                    (24.0, 1.12),
+                    (73.0, 1.0),
+                    (95.0, 1.14),
+                    (108.0, 1.0),
+                ],
+            );
             m.glint_mix = 0.62;
             let seconds = now_ms as f32 / 1000.0;
             m.y_offset += 0.12 * (seconds * 3.0).sin();
@@ -1051,10 +1072,7 @@ pub fn scripted_pose(expression: EyeExpression, elapsed_ms: f32, now_ms: u64) ->
                 frame,
                 &[(0.0, 0.55), (8.0, 0.85), (24.0, 0.85), (40.0, 0.55)],
             );
-            m.squash_y = sample_track(
-                frame,
-                &[(0.0, 1.0), (8.0, 1.08), (24.0, 1.06), (40.0, 1.0)],
-            );
+            m.squash_y = sample_track(frame, &[(0.0, 1.0), (8.0, 1.08), (24.0, 1.06), (40.0, 1.0)]);
         }
         EyeExpression::Listening => {
             // Listening (60-frame opening envelope, then a continuous soft
@@ -1081,7 +1099,14 @@ pub fn scripted_pose(expression: EyeExpression, elapsed_ms: f32, now_ms: u64) ->
             // Surprised / Alert: 1-3 frame wide pop, damped tremble, alert hold.
             m.open_l = sample_track(
                 frame,
-                &[(0.0, 1.0), (1.0, 1.45), (3.0, 1.45), (16.0, 1.30), (22.0, 1.22), (40.0, 1.22)],
+                &[
+                    (0.0, 1.0),
+                    (1.0, 1.45),
+                    (3.0, 1.45),
+                    (16.0, 1.30),
+                    (22.0, 1.22),
+                    (40.0, 1.22),
+                ],
             );
             m.open_r = m.open_l;
             m.pupil_scale_l = sample_track(
@@ -1128,10 +1153,21 @@ pub fn scripted_pose(expression: EyeExpression, elapsed_ms: f32, now_ms: u64) ->
         }
         EyeExpression::Sleep => {
             // Sleepy / LowPower: 40 frames droop, 41-110 slow doze loop.
-            let f = if frame <= 110.0 { frame } else { 40.0 + (frame - 110.0) % 70.0 };
+            let f = if frame <= 110.0 {
+                frame
+            } else {
+                40.0 + (frame - 110.0) % 70.0
+            };
             m.open_l = sample_track(
                 f,
-                &[(0.0, 1.0), (40.0, 0.28), (55.0, 0.08), (67.0, 0.08), (85.0, 0.22), (110.0, 0.28)],
+                &[
+                    (0.0, 1.0),
+                    (40.0, 0.28),
+                    (55.0, 0.08),
+                    (67.0, 0.08),
+                    (85.0, 0.22),
+                    (110.0, 0.28),
+                ],
             );
             m.open_r = m.open_l;
             m.lid_curve_l = sample_track(f, &[(0.0, 0.0), (40.0, 0.45), (110.0, 0.45)]);
@@ -1495,7 +1531,9 @@ impl ExpressionMachine {
         let desired = match active_overlay {
             // An overlay sits above the session base unless the base is a P0
             // Surprised alert and the overlay is lower priority.
-            Some(overlay) if !(base == EyeExpression::Surprised && overlay != EyeExpression::Surprised) => {
+            Some(overlay)
+                if !(base == EyeExpression::Surprised && overlay != EyeExpression::Surprised) =>
+            {
                 overlay
             }
             _ => base,
@@ -1801,16 +1839,26 @@ mod tests {
         let glance_ms = (8.8_f32 * 0.36 * 1000.0) as u64;
         let gaze_side = machine.eye_target(glance_ms);
         assert!(gaze_rest.gaze_x.abs() < 0.01);
-        assert!(gaze_side.gaze_x.abs() > 1.0, "expected single glance, got {}", gaze_side.gaze_x);
+        assert!(
+            gaze_side.gaze_x.abs() > 1.0,
+            "expected single glance, got {}",
+            gaze_side.gaze_x
+        );
         let after_glance = machine.eye_target((8.8_f32 * 0.50 * 1000.0) as u64);
-        assert!(after_glance.gaze_x.abs() < 0.05, "gaze returns to center after glance");
+        assert!(
+            after_glance.gaze_x.abs() < 0.05,
+            "gaze returns to center after glance"
+        );
         // Different cycles vary expression (blink / smile / widen / droop).
         let blink_probe = machine.eye_target((8.8_f32 * 0.105 * 1000.0) as u64);
         assert!(blink_probe.open_l < 0.4, "idle should blink once per cycle");
         let smile_probe = machine.eye_target((8.8_f32 * 0.66 * 1000.0) as u64);
         let widen_probe = machine.eye_target((8.8_f32 * 1.66 * 1000.0) as u64);
         let droop_probe = machine.eye_target((8.8_f32 * 2.66 * 1000.0) as u64);
-        assert!(smile_probe.lid_curve_l < -0.7, "cycle 0 accent should be a soft smile arc");
+        assert!(
+            smile_probe.lid_curve_l < -0.7,
+            "cycle 0 accent should be a soft smile arc"
+        );
         assert!(widen_probe.open_l > smile_probe.open_l && widen_probe.open_l > 1.0);
         assert!(droop_probe.open_l < widen_probe.open_l);
         let start = 1250;
@@ -1859,9 +1907,7 @@ mod tests {
         assert!(done.arch > 1.0 && done.lid_curve_l <= -0.9);
         assert_eq!(done.sparkle, 0.0, "done keeps a clean arc without stickers");
         assert!(
-            warning.open_l < 0.85
-                && warning.pupil_scale_l < 0.8
-                && warning.brow_tilt_l >= 20.0
+            warning.open_l < 0.85 && warning.pupil_scale_l < 0.8 && warning.brow_tilt_l >= 20.0
         );
         assert!(peek.gaze_x > 1.5 && peek.pupil_x > 0.5);
         assert!(dizzy.width < idle.width);
@@ -1945,16 +1991,36 @@ mod tests {
                 let frame_ms = step as f32 * EYE_SCRIPT_FRAME_MS;
                 for now in [0u64, 1000, 2500, 4000, 7777] {
                     let pose = scripted_pose(expression, frame_ms, now);
-                    assert!((EYE_OPEN_MIN..=EYE_OPEN_MAX).contains(&pose.open_l), "{expression:?} open_l");
-                    assert!((EYE_OPEN_MIN..=EYE_OPEN_MAX).contains(&pose.open_r), "{expression:?} open_r");
-                    assert!((EYE_PUPIL_MIN..=EYE_PUPIL_MAX).contains(&pose.pupil_x), "{expression:?} pupil_x");
-                    assert!((EYE_PUPIL_MIN..=EYE_PUPIL_MAX).contains(&pose.pupil_y), "{expression:?} pupil_y");
-                    assert!((EYE_PUPIL_SCALE_MIN..=EYE_PUPIL_SCALE_MAX).contains(&pose.pupil_scale_l));
-                    assert!((EYE_PUPIL_SCALE_MIN..=EYE_PUPIL_SCALE_MAX).contains(&pose.pupil_scale_r));
+                    assert!(
+                        (EYE_OPEN_MIN..=EYE_OPEN_MAX).contains(&pose.open_l),
+                        "{expression:?} open_l"
+                    );
+                    assert!(
+                        (EYE_OPEN_MIN..=EYE_OPEN_MAX).contains(&pose.open_r),
+                        "{expression:?} open_r"
+                    );
+                    assert!(
+                        (EYE_PUPIL_MIN..=EYE_PUPIL_MAX).contains(&pose.pupil_x),
+                        "{expression:?} pupil_x"
+                    );
+                    assert!(
+                        (EYE_PUPIL_MIN..=EYE_PUPIL_MAX).contains(&pose.pupil_y),
+                        "{expression:?} pupil_y"
+                    );
+                    assert!(
+                        (EYE_PUPIL_SCALE_MIN..=EYE_PUPIL_SCALE_MAX).contains(&pose.pupil_scale_l)
+                    );
+                    assert!(
+                        (EYE_PUPIL_SCALE_MIN..=EYE_PUPIL_SCALE_MAX).contains(&pose.pupil_scale_r)
+                    );
                     assert!((EYE_LID_CURVE_MIN..=EYE_LID_CURVE_MAX).contains(&pose.lid_curve_l));
                     assert!((EYE_LID_CURVE_MIN..=EYE_LID_CURVE_MAX).contains(&pose.lid_curve_r));
-                    assert!((EYE_BROW_TILT_MIN_DEG..=EYE_BROW_TILT_MAX_DEG).contains(&pose.brow_tilt_l));
-                    assert!((EYE_BROW_TILT_MIN_DEG..=EYE_BROW_TILT_MAX_DEG).contains(&pose.brow_tilt_r));
+                    assert!(
+                        (EYE_BROW_TILT_MIN_DEG..=EYE_BROW_TILT_MAX_DEG).contains(&pose.brow_tilt_l)
+                    );
+                    assert!(
+                        (EYE_BROW_TILT_MIN_DEG..=EYE_BROW_TILT_MAX_DEG).contains(&pose.brow_tilt_r)
+                    );
                     assert!((EYE_SQUASH_MIN..=EYE_SQUASH_MAX).contains(&pose.squash_y));
                     assert!((EYE_GLINT_MIN..=EYE_GLINT_MAX).contains(&pose.glint_mix));
                     assert_eq!(pose.border_flow, 0.0);
@@ -1983,7 +2049,10 @@ mod tests {
         let w0 = scripted_pose(EyeExpression::Warning, 120.0 * EYE_SCRIPT_FRAME_MS, 0);
         let w1 = scripted_pose(EyeExpression::Warning, 121.0 * EYE_SCRIPT_FRAME_MS, 0);
         assert!(EyeMorph::max_delta(&w0, &w1) < 0.08);
-        assert!(w0.brow_tilt_l > 20.0, "warning brows must not reset at frame 120");
+        assert!(
+            w0.brow_tilt_l > 20.0,
+            "warning brows must not reset at frame 120"
+        );
     }
 
     #[test]
@@ -2023,7 +2092,10 @@ mod tests {
             (early.open_l - happy.open_l).abs() > 0.2,
             "25 ms is still near the previous pose"
         );
-        assert!(mid.lid_curve_l < -0.05, "crossfade should interpolate the smile arc");
+        assert!(
+            mid.lid_curve_l < -0.05,
+            "crossfade should interpolate the smile arc"
+        );
         assert!(end.lid_curve_l < -0.5 || end.open_l < 0.8);
         // Reset back to Idle while the smile is still on screen: the `^^` arc
         // crossfades to zero instead of popping or lingering as a stale frame.
@@ -2032,8 +2104,14 @@ mod tests {
         let a = machine.eye_target(t0 + 303);
         let b = machine.eye_target(t0 + 470);
         let c = machine.eye_target(t0 + 590);
-        assert!(a.lid_curve_l < -0.05, "previous pose is still present at crossfade start");
-        assert!(b.lid_curve_l.abs() < a.lid_curve_l.abs(), "smile arc must be fading out");
+        assert!(
+            a.lid_curve_l < -0.05,
+            "previous pose is still present at crossfade start"
+        );
+        assert!(
+            b.lid_curve_l.abs() < a.lid_curve_l.abs(),
+            "smile arc must be fading out"
+        );
         assert!(c.lid_curve_l.abs() < 0.08, "no stale ^^ arc after 280 ms");
     }
 

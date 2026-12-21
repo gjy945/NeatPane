@@ -75,8 +75,7 @@ fn vtbl_fn(ptr: *mut c_void, index: usize) -> *const c_void {
 
 unsafe fn com_release(ptr: *mut c_void) {
     if !ptr.is_null() {
-        let f: unsafe extern "system" fn(*mut c_void) -> u32 =
-            std::mem::transmute(vtbl_fn(ptr, 2));
+        let f: unsafe extern "system" fn(*mut c_void) -> u32 = std::mem::transmute(vtbl_fn(ptr, 2));
         f(ptr);
     }
 }
@@ -205,10 +204,7 @@ unsafe extern "system" fn handler_get_runtime_class_name(
     S_OK
 }
 
-unsafe extern "system" fn handler_get_trust_level(
-    _this: *mut c_void,
-    level: *mut i32,
-) -> HRESULT {
+unsafe extern "system" fn handler_get_trust_level(_this: *mut c_void, level: *mut i32) -> HRESULT {
     if level.is_null() {
         return E_POINTER;
     }
@@ -298,8 +294,7 @@ impl Impl {
                 context,
             });
             let handler_ptr = Box::into_raw(handler) as *mut c_void;
-            let (add_hr, token) =
-                unsafe { coord_visibility_changed_add(coordinator, handler_ptr) };
+            let (add_hr, token) = unsafe { coord_visibility_changed_add(coordinator, handler_ptr) };
             unsafe {
                 com_release(handler_ptr);
             }

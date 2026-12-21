@@ -5,8 +5,7 @@
 use windows::core::{Interface, PCWSTR};
 use windows::Win32::Foundation::{HWND, MAX_PATH};
 use windows::Win32::Storage::FileSystem::{
-    GetFileAttributesW, FILE_ATTRIBUTE_DIRECTORY, INVALID_FILE_ATTRIBUTES,
-    WIN32_FIND_DATAW,
+    GetFileAttributesW, FILE_ATTRIBUTE_DIRECTORY, INVALID_FILE_ATTRIBUTES, WIN32_FIND_DATAW,
 };
 use windows::Win32::System::Com::{
     CoCreateInstance, CoTaskMemFree, IPersistFile, CLSCTX_INPROC_SERVER, STGM_READ,
@@ -57,7 +56,10 @@ fn wide(value: &str) -> Vec<u16> {
 }
 
 fn from_wide_until_nul(buffer: &[u16]) -> String {
-    let length = buffer.iter().position(|&unit| unit == 0).unwrap_or(buffer.len());
+    let length = buffer
+        .iter()
+        .position(|&unit| unit == 0)
+        .unwrap_or(buffer.len());
     String::from_utf16_lossy(&buffer[..length])
 }
 
@@ -101,12 +103,11 @@ fn expand_environment_path(path: &str) -> String {
 
 fn resolve_shell_link_target(link_path: &str) -> String {
     // SAFETY: standard COM activation of the in-proc ShellLink coclass.
-    let shell_link: IShellLinkW = match unsafe {
-        CoCreateInstance(&CLSID_SHELL_LINK, None, CLSCTX_INPROC_SERVER)
-    } {
-        Ok(link) => link,
-        Err(_) => return String::new(),
-    };
+    let shell_link: IShellLinkW =
+        match unsafe { CoCreateInstance(&CLSID_SHELL_LINK, None, CLSCTX_INPROC_SERVER) } {
+            Ok(link) => link,
+            Err(_) => return String::new(),
+        };
 
     let persist_file: IPersistFile = match shell_link.cast::<IPersistFile>() {
         Ok(file) => file,
@@ -132,10 +133,7 @@ fn resolve_shell_link_target(link_path: &str) -> String {
     let mut target = vec![0u16; 32768];
     let mut find_data = WIN32_FIND_DATAW::default();
     // SAFETY: `target` is a valid mutable buffer and `find_data` is writable.
-    if unsafe {
-        shell_link.GetPath(&mut target, &mut find_data, SLGP_RAWPATH.0 as u32)
-    }
-    .is_ok()
+    if unsafe { shell_link.GetPath(&mut target, &mut find_data, SLGP_RAWPATH.0 as u32) }.is_ok()
         && target[0] != 0
     {
         let target_text = from_wide_until_nul(&target);
@@ -151,8 +149,7 @@ fn resolve_shell_link_target(link_path: &str) -> String {
         if !pidl.is_null() {
             let mut file_system_path = [0u16; MAX_PATH as usize];
             // SAFETY: `pidl` is valid and the buffer is `MAX_PATH` units.
-            let converted =
-                unsafe { SHGetPathFromIDListW(pidl, &mut file_system_path) }.as_bool();
+            let converted = unsafe { SHGetPathFromIDListW(pidl, &mut file_system_path) }.as_bool();
             // SAFETY: the PIDL was allocated by the shell link object.
             unsafe { CoTaskMemFree(Some(pidl as *const core::ffi::c_void)) };
             if converted && file_system_path[0] != 0 {

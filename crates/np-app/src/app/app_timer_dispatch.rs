@@ -110,9 +110,7 @@ impl DesktopApp {
                 || window_state_tick != self.dock_running_windows_state_tick;
             let fallback_refresh_due = self.dock_running_windows_refresh_tick == 0
                 || now.wrapping_sub(self.dock_running_windows_refresh_tick) >= 10000;
-            if self.general_settings.dock_enabled
-                && (dock_state_changed || fallback_refresh_due)
-            {
+            if self.general_settings.dock_enabled && (dock_state_changed || fallback_refresh_due) {
                 self.refresh_dock_running_windows(true, HWND::default());
             }
         } else if timer_id == crate::constants::ISLAND_TIMER_ID {
@@ -125,10 +123,11 @@ impl DesktopApp {
             let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount() };
             let foreground_tick = crate::app::app_taskbar_integration::DOCK_FOREGROUND_CHANGED_TICK
                 .load(std::sync::atomic::Ordering::Relaxed);
-            let window_state_tick = crate::app::app_taskbar_integration::SYSTEM_TASKBAR_WINDOW_STATE_CHANGED_TICK
-                .load(std::sync::atomic::Ordering::Relaxed);
-            let foreground_changed =
-                foreground_tick != 0 && foreground_tick != self.system_taskbar_backdrop_foreground_tick;
+            let window_state_tick =
+                crate::app::app_taskbar_integration::SYSTEM_TASKBAR_WINDOW_STATE_CHANGED_TICK
+                    .load(std::sync::atomic::Ordering::Relaxed);
+            let foreground_changed = foreground_tick != 0
+                && foreground_tick != self.system_taskbar_backdrop_foreground_tick;
             let window_state_changed =
                 window_state_tick != self.system_taskbar_window_state_observed_tick;
             let window_state_refresh_due = window_state_changed
@@ -140,8 +139,7 @@ impl DesktopApp {
             if self.is_system_taskbar_hook_required(&self.dock_settings)
                 && (foreground_changed || window_state_refresh_due || foreground_settling)
             {
-                let taskbar_appearance_applied =
-                    self.refresh_system_taskbar_appearance(true, true);
+                let taskbar_appearance_applied = self.refresh_system_taskbar_appearance(true, true);
                 self.system_taskbar_backdrop_foreground_tick = foreground_tick;
                 if taskbar_appearance_applied
                     && !self.hwnd.0.is_null()
@@ -167,22 +165,27 @@ impl DesktopApp {
                 if !self.hwnd.0.is_null() {
                     // SAFETY: plain invalidation of the overlay window.
                     unsafe {
-                        let _ =
-                            windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);
+                        let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
+                            Some(self.hwnd),
+                            None,
+                            false,
+                        );
                     }
                 }
             }
         } else if timer_id == WIDGET_ADDED_HINT_TIMER_ID && overlay_window {
             // SAFETY: reads the system tick counter.
             let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount() };
-            if now.wrapping_sub(self.widget_added_hint_start_tick) >= WIDGET_ADDED_HINT_VISIBLE_MS
-            {
+            if now.wrapping_sub(self.widget_added_hint_start_tick) >= WIDGET_ADDED_HINT_VISIBLE_MS {
                 self.show_widget_added_hint = false;
                 if !self.hwnd.0.is_null() {
                     // SAFETY: plain invalidation of the overlay window.
                     unsafe {
-                        let _ =
-                            windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);
+                        let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
+                            Some(self.hwnd),
+                            None,
+                            false,
+                        );
                     }
                 }
             }
@@ -225,7 +228,9 @@ impl DesktopApp {
                 self.present_pointer_interaction_frame();
                 self.invalidate_floating_dock_window(true);
             }
-        } else if timer_id == crate::constants::COLLECTION_GROUP_TAB_DWELL_TIMER_ID && overlay_window {
+        } else if timer_id == crate::constants::COLLECTION_GROUP_TAB_DWELL_TIMER_ID
+            && overlay_window
+        {
             if !self.drag_session.is_active()
                 || self.collection_group_tab_dwell_widget_index >= self.widgets.len()
                 || self.collection_group_tab_dwell_id.is_empty()
@@ -268,13 +273,13 @@ impl DesktopApp {
             if !self.drag_drop_controller.is_self_drag_active() {
                 if !self.hwnd.0.is_null()
                     && unsafe {
-                        windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(self.hwnd))
-                            .as_bool()
+                        windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(self.hwnd)).as_bool()
                     }
                 {
                     // SAFETY: kills the pump timer owned by the overlay window.
                     unsafe {
-                        let _ = KillTimer(Some(self.hwnd), crate::constants::OLE_DRAG_UI_PUMP_TIMER_ID);
+                        let _ =
+                            KillTimer(Some(self.hwnd), crate::constants::OLE_DRAG_UI_PUMP_TIMER_ID);
                     }
                 }
                 return;
@@ -286,7 +291,8 @@ impl DesktopApp {
                 self.scheduler.dispatch_due();
             }
             let _ = self.flush_pending_composition_commit();
-        } else if timer_id == crate::constants::DOCK_WINDOW_PREVIEW_HOVER_TIMER_ID && overlay_window {
+        } else if timer_id == crate::constants::DOCK_WINDOW_PREVIEW_HOVER_TIMER_ID && overlay_window
+        {
             self.on_dock_window_preview_hover_timer();
         } else if timer_id == crate::constants::DOCK_HANDOFF_DWELL_TIMER_ID && overlay_window {
             if !self.drag_session.is_active() || self.dock_handoff_dwell_index == usize::MAX {
@@ -297,8 +303,7 @@ impl DesktopApp {
                 self.dock_handoff_dwell_ready = false;
                 return;
             }
-            if self.dock_handoff_dwell_elapsed_ms()
-                >= crate::constants::DOCK_HANDOFF_DWELL_DELAY_MS
+            if self.dock_handoff_dwell_elapsed_ms() >= crate::constants::DOCK_HANDOFF_DWELL_DELAY_MS
             {
                 let dwell_point = self.drag_session.current_point();
                 let folder_entry = self
@@ -321,8 +326,8 @@ impl DesktopApp {
                     self.reset_dock_handoff_dwell();
                     self.open_dock_folder_popup_at(entry_index, dwell_point);
                     if !self.drag_drop_controller.is_external_drag_active() {
-                        let packed =
-                            i64::from(dwell_point.x & 0xFFFF) | (i64::from(dwell_point.y & 0xFFFF) << 16);
+                        let packed = i64::from(dwell_point.x & 0xFFFF)
+                            | (i64::from(dwell_point.y & 0xFFFF) << 16);
                         // SAFETY: refreshes hover/drag state against the open popup.
                         unsafe {
                             self.on_mouse_move(
@@ -352,8 +357,8 @@ impl DesktopApp {
                     let _ = KillTimer(Some(hwnd), crate::constants::DOCK_HANDOFF_DWELL_TIMER_ID);
                 }
                 if !self.drag_drop_controller.is_external_drag_active() {
-                    let packed =
-                        i64::from(dwell_point.x & 0xFFFF) | (i64::from(dwell_point.y & 0xFFFF) << 16);
+                    let packed = i64::from(dwell_point.x & 0xFFFF)
+                        | (i64::from(dwell_point.y & 0xFFFF) << 16);
                     // SAFETY: refreshes hover/drag state after the dwell fired.
                     unsafe {
                         self.on_mouse_move(
@@ -365,11 +370,7 @@ impl DesktopApp {
                 if !self.hwnd.0.is_null() {
                     // SAFETY: plain invalidation of the overlay window.
                     let _ = unsafe {
-                        windows::Win32::Graphics::Gdi::InvalidateRect(
-                            Some(self.hwnd),
-                            None,
-                            false,
-                        )
+                        windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false)
                     };
                 }
                 self.present_pointer_interaction_frame();

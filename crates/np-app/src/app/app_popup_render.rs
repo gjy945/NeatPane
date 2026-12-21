@@ -42,7 +42,11 @@ pub(crate) fn multiply_matrix(a: &Matrix3x2, b: &Matrix3x2) -> Matrix3x2 {
 }
 
 /// Builds `scale about origin * previous` in D2D row-vector order.
-pub(crate) fn scale_about_origin(origin: (f32, f32), scale: f32, previous: &Matrix3x2) -> Matrix3x2 {
+pub(crate) fn scale_about_origin(
+    origin: (f32, f32),
+    scale: f32,
+    previous: &Matrix3x2,
+) -> Matrix3x2 {
     let scale_matrix = Matrix3x2 {
         M11: scale,
         M12: 0.0,
@@ -83,8 +87,7 @@ impl DesktopApp {
         let width = (rect.right - rect.left).max(1) as f32;
         let height = (rect.bottom - rect.top).max(1) as f32;
         // SAFETY: COM creation with a valid factory and format.
-        let Ok(layout) = (unsafe { factory.CreateTextLayout(&wide, format, width, height) })
-        else {
+        let Ok(layout) = (unsafe { factory.CreateTextLayout(&wide, format, width, height) }) else {
             return;
         };
         // SAFETY: COM setters on a live layout.
@@ -237,14 +240,7 @@ impl DesktopApp {
             } else {
                 color(1.0, 1.0, 1.0, 0.20)
             };
-            self.draw_d2d_rounded_rectangle_stroke_impl(
-                context,
-                sort_rect,
-                8.0,
-                fill,
-                stroke,
-                1.0,
-            );
+            self.draw_d2d_rounded_rectangle_stroke_impl(context, sort_rect, 8.0, fill, stroke, 1.0);
             let mode = crate::folder_sort_rules::normalize_mode(
                 self.dock_folder_popup_widget.folder_sort_mode,
             );
@@ -298,13 +294,11 @@ impl DesktopApp {
             }
 
             if widget_type == DesktopWidgetType::FolderMapping {
-                if !dock_popup
-                    || linear_index >= self.dock_folder_popup_widget.folder_entries.len()
+                if !dock_popup || linear_index >= self.dock_folder_popup_widget.folder_entries.len()
                 {
                     continue;
                 }
-                let selected =
-                    self.dock_folder_popup_widget.folder_entries[linear_index].selected;
+                let selected = self.dock_folder_popup_widget.folder_entries[linear_index].selected;
                 let hovered = interactive
                     && !selected
                     && point_in_rect(&item_rect, last_mouse_point.x, last_mouse_point.y);
@@ -378,12 +372,14 @@ impl DesktopApp {
 
         // Scrollbar — same style as widget content areas.
         let cell_h = self.get_collection_popup_cell_height();
-        let columns = self.get_collection_popup_column_count(self.popup_rect).max(1);
+        let columns = self
+            .get_collection_popup_column_count(self.popup_rect)
+            .max(1);
         let rows = (i32::try_from(popup_item_count).unwrap_or(i32::MAX) + columns - 1) / columns;
         let content_height = rows * cell_h + (rows - 1).max(0) * COLLECTION_POPUP_GAP_Y;
         let visible_height = (content.bottom - content.top).max(1);
-        let popup_hovered = interactive
-            && point_in_rect(&self.popup_rect, last_mouse_point.x, last_mouse_point.y);
+        let popup_hovered =
+            interactive && point_in_rect(&self.popup_rect, last_mouse_point.x, last_mouse_point.y);
         draw_scrollbar_at(
             context,
             content,

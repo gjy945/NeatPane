@@ -14,9 +14,7 @@ use windows::Win32::Graphics::Gdi::InvalidateRect;
 use windows::Win32::Storage::FileSystem::{
     GetFileAttributesW, FILE_ATTRIBUTE_DIRECTORY, INVALID_FILE_ATTRIBUTES,
 };
-use windows::Win32::System::Com::{
-    CoCreateInstance, IPersistFile, CLSCTX_INPROC_SERVER,
-};
+use windows::Win32::System::Com::{CoCreateInstance, IPersistFile, CLSCTX_INPROC_SERVER};
 use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::UI::Shell::{
     IShellLinkW, SHGetSpecialFolderPathW, CSIDL_DESKTOPDIRECTORY, FOF_NOCONFIRMATION,
@@ -88,10 +86,7 @@ fn file_name_from_path(path: &str) -> String {
 
 /// Combines a folder and a name like `PathCombineW`.
 fn combine_path(folder: &str, name: &str) -> String {
-    Path::new(folder)
-        .join(name)
-        .to_string_lossy()
-        .into_owned()
+    Path::new(folder).join(name).to_string_lossy().into_owned()
 }
 
 /// Desktop directory through `SHGetSpecialFolderPathW`.
@@ -229,9 +224,7 @@ impl DesktopApp {
         };
 
         let mut reserved_destinations: HashSet<String> = HashSet::new();
-        let make_unique_copy_path = |path: &str,
-                                     reserved: &mut HashSet<String>|
-         -> String {
+        let make_unique_copy_path = |path: &str, reserved: &mut HashSet<String>| -> String {
             let file_name = file_name_from_path(path);
             let is_directory = path_is_directory(path);
             let mut stem = file_name.clone();
@@ -248,14 +241,14 @@ impl DesktopApp {
             }
             for index in 1..1000 {
                 let name = if index <= 1 {
-                    format!("{stem}{}{extension}", crate::l10n::tr("app.grid.copy_suffix"))
+                    format!(
+                        "{stem}{}{extension}",
+                        crate::l10n::tr("app.grid.copy_suffix")
+                    )
                 } else {
                     format!(
                         "{stem}{}{extension}",
-                        crate::l10n::tr_format(
-                            "app.grid.copy_suffix_num",
-                            &[&index.to_string()],
-                        )
+                        crate::l10n::tr_format("app.grid.copy_suffix_num", &[&index.to_string()],)
                     )
                 };
                 let candidate = combine_path(&desktop_path, &name);
@@ -304,9 +297,8 @@ impl DesktopApp {
                 }
                 let destination = make_unique_shortcut_path(path);
                 // SAFETY: standard COM activation of the in-proc ShellLink coclass.
-                let shell_link: windows::core::Result<IShellLinkW> = unsafe {
-                    CoCreateInstance(&CLSID_SHELL_LINK, None, CLSCTX_INPROC_SERVER)
-                };
+                let shell_link: windows::core::Result<IShellLinkW> =
+                    unsafe { CoCreateInstance(&CLSID_SHELL_LINK, None, CLSCTX_INPROC_SERVER) };
                 let Ok(shell_link) = shell_link else {
                     continue;
                 };
@@ -319,10 +311,13 @@ impl DesktopApp {
                         && shell_link
                             .SetWorkingDirectory(PCWSTR(working_wide.as_ptr()))
                             .is_ok()
-                        && windows::core::Interface::cast::<IPersistFile>(&shell_link)
-                            .is_ok_and(|persist| {
-                                persist.Save(PCWSTR(destination_wide.as_ptr()), true).is_ok()
-                            })
+                        && windows::core::Interface::cast::<IPersistFile>(&shell_link).is_ok_and(
+                            |persist| {
+                                persist
+                                    .Save(PCWSTR(destination_wide.as_ptr()), true)
+                                    .is_ok()
+                            },
+                        )
                 };
                 if saved {
                     if let Some(created) = created_paths_by_source.as_deref_mut() {
@@ -340,7 +335,11 @@ impl DesktopApp {
                         function: FO_COPY,
                         sources: vec![path.clone()],
                         destination: make_unique_copy_path(path, &mut reserved_destinations),
-                        flags: (FOF_NOCONFIRMATION | FOF_NOCONFIRMMKDIR | FOF_NOERRORUI | FOF_RENAMEONCOLLISION).0 as u16,
+                        flags: (FOF_NOCONFIRMATION
+                            | FOF_NOCONFIRMMKDIR
+                            | FOF_NOERRORUI
+                            | FOF_RENAMEONCOLLISION)
+                            .0 as u16,
                     });
                 } else {
                     normal_copies.push(path.clone());
@@ -351,7 +350,11 @@ impl DesktopApp {
                     function: FO_COPY,
                     sources: normal_copies,
                     destination: desktop_path.clone(),
-                    flags: (FOF_NOCONFIRMATION | FOF_NOCONFIRMMKDIR | FOF_NOERRORUI | FOF_RENAMEONCOLLISION).0 as u16,
+                    flags: (FOF_NOCONFIRMATION
+                        | FOF_NOCONFIRMMKDIR
+                        | FOF_NOERRORUI
+                        | FOF_RENAMEONCOLLISION)
+                        .0 as u16,
                 });
             }
             operated = self.queue_shell_file_operation(steps, completion);
@@ -360,7 +363,11 @@ impl DesktopApp {
                 function: FO_MOVE,
                 sources: paths,
                 destination: desktop_path.clone(),
-                flags: (FOF_NOCONFIRMATION | FOF_NOCONFIRMMKDIR | FOF_NOERRORUI | FOF_RENAMEONCOLLISION).0 as u16,
+                flags: (FOF_NOCONFIRMATION
+                    | FOF_NOCONFIRMMKDIR
+                    | FOF_NOERRORUI
+                    | FOF_RENAMEONCOLLISION)
+                    .0 as u16,
             }];
             operated = self.queue_shell_file_operation(steps, completion);
         }
@@ -408,9 +415,8 @@ impl DesktopApp {
                 }
 
                 // SAFETY: standard COM activation of the in-proc ShellLink coclass.
-                let shell_link: windows::core::Result<IShellLinkW> = unsafe {
-                    CoCreateInstance(&CLSID_SHELL_LINK, None, CLSCTX_INPROC_SERVER)
-                };
+                let shell_link: windows::core::Result<IShellLinkW> =
+                    unsafe { CoCreateInstance(&CLSID_SHELL_LINK, None, CLSCTX_INPROC_SERVER) };
                 let Ok(shell_link) = shell_link else {
                     continue;
                 };
@@ -423,10 +429,9 @@ impl DesktopApp {
                         && shell_link
                             .SetWorkingDirectory(PCWSTR(folder_wide.as_ptr()))
                             .is_ok()
-                        && windows::core::Interface::cast::<IPersistFile>(&shell_link)
-                            .is_ok_and(|persist| {
-                                persist.Save(PCWSTR(link_wide.as_ptr()), true).is_ok()
-                            })
+                        && windows::core::Interface::cast::<IPersistFile>(&shell_link).is_ok_and(
+                            |persist| persist.Save(PCWSTR(link_wide.as_ptr()), true).is_ok(),
+                        )
                 } {
                     created_any = true;
                 }
@@ -467,7 +472,10 @@ impl DesktopApp {
     }
 
     /// Desktop widget pointer behind a runtime instance.
-    fn widget_instance_data_ptr(&self, instance_index: usize) -> Option<*mut crate::types::DesktopWidget> {
+    fn widget_instance_data_ptr(
+        &self,
+        instance_index: usize,
+    ) -> Option<*mut crate::types::DesktopWidget> {
         crate::core::item::Item::widget_data(&*self.widget_instances[instance_index])
     }
 
@@ -480,9 +488,13 @@ impl DesktopApp {
     ) {
         match &mut *self.widget_instances[instance_index] {
             WidgetInstance::Collection(widget) => widget.reorder_members(indices, insert_before),
-            WidgetInstance::CollectionGroup(widget) => widget.reorder_members(indices, insert_before),
+            WidgetInstance::CollectionGroup(widget) => {
+                widget.reorder_members(indices, insert_before)
+            }
             WidgetInstance::FileGroup(widget) => widget.reorder_members(indices, insert_before),
-            WidgetInstance::FileCategories(widget) => widget.reorder_members(indices, insert_before),
+            WidgetInstance::FileCategories(widget) => {
+                widget.reorder_members(indices, insert_before)
+            }
             WidgetInstance::FolderMapping(widget) => widget.reorder_members(indices, insert_before),
             WidgetInstance::LuaScript(_) | WidgetInstance::Guide(_) => {}
         }
@@ -537,6 +549,7 @@ impl DesktopApp {
     }
 
     /// Legacy `CollectionGroup::OnItemsDropped`.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn execute_collection_group_drop_impl(
         &mut self,
         source_items: &[crate::core::item::ItemPtr],
@@ -621,7 +634,9 @@ impl DesktopApp {
             return;
         };
         let group_ptr = match &*self.widget_instances[instance_index] {
-            WidgetInstance::FileGroup(group) => group as *const crate::widgets::file_group::FileGroup,
+            WidgetInstance::FileGroup(group) => {
+                group as *const crate::widgets::file_group::FileGroup
+            }
             _ => return,
         };
         // SAFETY: the FileGroup lives in the app-owned widget instances.
@@ -676,8 +691,7 @@ impl DesktopApp {
         }
 
         let mut moved_dock_entries: HashSet<String> = HashSet::new();
-        if (preview.action == DropAction::Move || preview.consume_dock_source) && source_from_dock
-        {
+        if (preview.action == DropAction::Move || preview.consume_dock_source) && source_from_dock {
             for entry in &source_list.entries {
                 if entry.from_dock && !entry.dock_reference.is_empty() {
                     moved_dock_entries.insert(format!(
@@ -844,11 +858,8 @@ impl DesktopApp {
                         // SAFETY: widget data lives in the app-owned model.
                         let group_is_collection_group = unsafe { (*group_data).widget_type }
                             == DesktopWidgetType::CollectionGroup;
-                        let contains_target = unsafe {
-                            (*group_data)
-                                .child_widget_ids
-                                .contains(&target_widget_id)
-                        };
+                        let contains_target =
+                            unsafe { (*group_data).child_widget_ids.contains(&target_widget_id) };
                         if group_is_collection_group && contains_target {
                             target_instance = self.widget_instance_index_for_container(container);
                             collection_group_proxy = target_instance.is_some();
@@ -906,11 +917,8 @@ impl DesktopApp {
                     for id in &moving_ids {
                         widget.child_widget_ids.retain(|existing| existing != id);
                         if widget.active_category_id == *id {
-                            widget.active_category_id = widget
-                                .child_widget_ids
-                                .first()
-                                .cloned()
-                                .unwrap_or_default();
+                            widget.active_category_id =
+                                widget.child_widget_ids.first().cloned().unwrap_or_default();
                         }
                     }
                 }
@@ -964,19 +972,17 @@ impl DesktopApp {
                     if moving_keys.is_empty() {
                         return false;
                     }
-                    let Some(target_index) = self.widget_index_for_data_ptr(preview_target)
-                    else {
+                    let Some(target_index) = self.widget_index_for_data_ptr(preview_target) else {
                         return false;
                     };
 
                     let mut moving: Vec<String> = Vec::new();
                     let mut removed_before = 0usize;
-                    let move_between_collections =
-                        source_list.entries.iter().any(|entry| {
-                            entry.kind == DropSourceKind::DesktopIcon
-                                && !entry.widget_id.is_empty()
-                                && entry.widget_id != target_widget_id
-                        });
+                    let move_between_collections = source_list.entries.iter().any(|entry| {
+                        entry.kind == DropSourceKind::DesktopIcon
+                            && !entry.widget_id.is_empty()
+                            && entry.widget_id != target_widget_id
+                    });
 
                     if move_between_collections {
                         for entry in &source_list.entries {
@@ -986,8 +992,7 @@ impl DesktopApp {
                             {
                                 continue;
                             }
-                            let Some(source_index) =
-                                self.find_widget_index_by_id(&entry.widget_id)
+                            let Some(source_index) = self.find_widget_index_by_id(&entry.widget_id)
                             else {
                                 continue;
                             };
@@ -1008,7 +1013,8 @@ impl DesktopApp {
                             moving.push(source_keys.remove(position));
                         }
                     } else {
-                        for (index, key) in self.widgets[target_index].item_keys.iter().enumerate() {
+                        for (index, key) in self.widgets[target_index].item_keys.iter().enumerate()
+                        {
                             if !moving_keys.contains(&to_upper_invariant(key)) {
                                 continue;
                             }
@@ -1022,9 +1028,9 @@ impl DesktopApp {
                         return false;
                     }
 
-                    self.widgets[target_index].item_keys.retain(|key| {
-                        !moving_keys.contains(&to_upper_invariant(key))
-                    });
+                    self.widgets[target_index]
+                        .item_keys
+                        .retain(|key| !moving_keys.contains(&to_upper_invariant(key)));
                     let insert_at = preview
                         .insert_index
                         .saturating_sub(removed_before)
@@ -1092,8 +1098,7 @@ impl DesktopApp {
                     inserted += 1;
                 }
                 if let Some(item_index) = self.find_item_index_by_key(&key) {
-                    self.items[item_index].grid_cell =
-                        self.widgets[target_index].grid_cell.clone();
+                    self.items[item_index].grid_cell = self.widgets[target_index].grid_cell.clone();
                 }
             }
             if origin_data.is_some() {
@@ -1142,8 +1147,7 @@ impl DesktopApp {
                 self.commit_dock_folder_popup_state_to_source();
                 return true;
             }
-            let Some(target_instance) =
-                self.widget_instance_index_for_container(target_container)
+            let Some(target_instance) = self.widget_instance_index_for_container(target_container)
             else {
                 return false;
             };

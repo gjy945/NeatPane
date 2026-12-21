@@ -83,8 +83,7 @@ struct Parser<'a> {
 
 impl<'a> Parser<'a> {
     fn new(text: &'a [u8]) -> Self {
-        let position = if text.len() >= 3 && text[0] == 0xEF && text[1] == 0xBB && text[2] == 0xBF
-        {
+        let position = if text.len() >= 3 && text[0] == 0xEF && text[1] == 0xBB && text[2] == 0xBF {
             3
         } else {
             0
@@ -256,8 +255,7 @@ impl<'a> Parser<'a> {
                         if !(0xDC00..=0xDFFF).contains(&low) {
                             return self.fail("invalid low surrogate");
                         }
-                        code_point =
-                            0x10000 + ((code_point - 0xD800) << 10) + (low - 0xDC00);
+                        code_point = 0x10000 + ((code_point - 0xD800) << 10) + (low - 0xDC00);
                     } else if (0xDC00..=0xDFFF).contains(&code_point) {
                         return self.fail("unexpected low surrogate");
                     }
@@ -428,13 +426,22 @@ mod tests {
             parse_json(r#"{"a":1,"a":2}"#).unwrap_err(),
             "duplicate object key at byte 12"
         );
-        assert_eq!(parse_json("1 2").unwrap_err(), "unexpected trailing characters at byte 2");
+        assert_eq!(
+            parse_json("1 2").unwrap_err(),
+            "unexpected trailing characters at byte 2"
+        );
     }
 
     #[test]
     fn reports_number_errors() {
-        assert!(parse_json("01").unwrap_err().starts_with("unexpected trailing characters"));
-        assert!(parse_json("1e999").unwrap_err().starts_with("number out of range"));
-        assert!(parse_json("-").unwrap_err().starts_with("incomplete number"));
+        assert!(parse_json("01")
+            .unwrap_err()
+            .starts_with("unexpected trailing characters"));
+        assert!(parse_json("1e999")
+            .unwrap_err()
+            .starts_with("number out of range"));
+        assert!(parse_json("-")
+            .unwrap_err()
+            .starts_with("incomplete number"));
     }
 }

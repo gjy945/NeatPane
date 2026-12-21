@@ -30,7 +30,8 @@ impl DesktopApp {
             {
                 self.lua_widget_panel_request = request.clone();
                 if crate::dock_launch_animation::system_animations_enabled() {
-                    self.lua_widget_panel_animation.open(animation_now_milliseconds());
+                    self.lua_widget_panel_animation
+                        .open(animation_now_milliseconds());
                     if !self.start_lua_widget_panel_composition_animation() {
                         let _ = self.update_lua_widget_panel_composition_animation(false);
                         self.ensure_ui_animation_frame();
@@ -74,7 +75,8 @@ impl DesktopApp {
         self.lua_widget_panel_animation.reset_hidden();
         let animate = crate::dock_launch_animation::system_animations_enabled();
         if animate {
-            self.lua_widget_panel_animation.open(animation_now_milliseconds());
+            self.lua_widget_panel_animation
+                .open(animation_now_milliseconds());
         } else {
             self.lua_widget_panel_animation.show_immediately();
         }
@@ -161,7 +163,8 @@ impl DesktopApp {
                 self.lua_widget_panel_animation_cache_rect,
             );
         }
-        self.lua_widget_panel_animation.close(animation_now_milliseconds());
+        self.lua_widget_panel_animation
+            .close(animation_now_milliseconds());
         if self.lua_widget_panel_animation.is_hidden() {
             self.finalize_close_lua_widget_panel();
             return;

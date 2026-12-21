@@ -6,7 +6,6 @@
 
 use std::collections::HashSet;
 
-
 use crate::types::{DesktopWidget, DesktopWidgetType, DockEntryType, GridCell, GridSpan};
 use crate::utils::to_upper_invariant;
 
@@ -103,7 +102,9 @@ impl DropPayload {
                     let path = item.path();
                     if let Some(data) = data {
                         if !data.layout_key.is_empty() {
-                            payload.desktop_keys.push(to_upper_invariant(&data.layout_key));
+                            payload
+                                .desktop_keys
+                                .push(to_upper_invariant(&data.layout_key));
                         }
                         if data.desktop_icon_clsid.is_empty() && !path.is_empty() {
                             payload.file_paths.push(path);
@@ -128,9 +129,7 @@ impl DropPayload {
 ///
 /// # Safety
 /// `item` must have been created as a `DesktopIcon`.
-unsafe fn cast_desktop_icon_data(
-    item: ItemPtr,
-) -> Option<&'static mut crate::types::DesktopItem> {
+unsafe fn cast_desktop_icon_data(item: ItemPtr) -> Option<&'static mut crate::types::DesktopItem> {
     let icon = unsafe { &mut *(item as *mut super::item::DesktopIcon) };
     let data = icon.desktop_item();
     if data.is_null() {
@@ -595,6 +594,4 @@ mod tests {
         assert!(!cache.active);
         assert_eq!(cache.tick, 0);
     }
-
-
 }

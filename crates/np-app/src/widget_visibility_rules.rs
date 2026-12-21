@@ -26,14 +26,24 @@ mod tests {
 
     #[test]
     fn always_visible_widgets_render() {
-        assert!(should_render_widget(false, false, false, false, false, false, false));
+        assert!(should_render_widget(
+            false, false, false, false, false, false, false
+        ));
     }
 
     #[test]
     fn hover_only_widgets_need_a_reason() {
-        assert!(!should_render_widget(true, false, false, false, false, false, false));
-        assert!(should_render_widget(true, true, false, false, false, false, false));
-        assert!(should_render_widget(true, false, false, false, false, false, true));
-        assert!(should_render_widget(true, false, false, false, true, false, false));
+        assert!(!should_render_widget(
+            true, false, false, false, false, false, false
+        ));
+        assert!(should_render_widget(
+            true, true, false, false, false, false, false
+        ));
+        assert!(should_render_widget(
+            true, false, false, false, false, false, true
+        ));
+        assert!(should_render_widget(
+            true, false, false, false, true, false, false
+        ));
     }
 }

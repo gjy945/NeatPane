@@ -9,19 +9,18 @@ use windows::Win32::Foundation::{
     ERROR_INVALID_PARAMETER, ERROR_SUCCESS, HANDLE, HWND, LPARAM, WAIT_OBJECT_0, WPARAM,
 };
 use windows::Win32::Storage::FileSystem::{
-    GetFileVersionInfoSizeW, GetFileVersionInfoW, GetFullPathNameW, VerQueryValueW, VS_FFI_SIGNATURE,
-    VS_FIXEDFILEINFO,
+    GetFileVersionInfoSizeW, GetFileVersionInfoW, GetFullPathNameW, VerQueryValueW,
+    VS_FFI_SIGNATURE, VS_FIXEDFILEINFO,
 };
 use windows::Win32::Storage::Packaging::Appx::GetPackageFamilyName;
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::{
-    CreateMutexW, GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW, WaitForSingleObject,
-    PROCESS_ACCESS_RIGHTS, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    CreateMutexW, GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW,
+    WaitForSingleObject, PROCESS_ACCESS_RIGHTS, PROCESS_NAME_WIN32,
+    PROCESS_QUERY_LIMITED_INFORMATION,
 };
-use windows::Win32::UI::Shell::{
-    SHGetKnownFolderPath, FOLDERID_LocalAppData, KF_FLAG_DEFAULT,
-};
+use windows::Win32::UI::Shell::{FOLDERID_LocalAppData, SHGetKnownFolderPath, KF_FLAG_DEFAULT};
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, FindWindowW, GetWindowThreadProcessId, IsWindow, PostMessageW,
     SendMessageTimeoutW, SMTO_ABORTIFHUNG, SMTO_BLOCK, WM_CLOSE,
@@ -123,7 +122,14 @@ fn query_process_image_path(process: HANDLE) -> String {
     let mut path = vec![0u16; 32768];
     let mut length = path.len() as u32;
     // SAFETY: buffer is writable for `length` units.
-    let ok = unsafe { QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(path.as_mut_ptr()), &mut length) };
+    let ok = unsafe {
+        QueryFullProcessImageNameW(
+            process,
+            PROCESS_NAME_WIN32,
+            PWSTR(path.as_mut_ptr()),
+            &mut length,
+        )
+    };
     if ok.is_err() {
         return String::new();
     }
@@ -205,9 +211,9 @@ fn query_package_family_name(process: HANDLE) -> String {
 fn build_data_directory(executable_path: &str, package_family_name: &str) -> String {
     if !package_family_name.is_empty() {
         // SAFETY: known folder lookup returns an allocated string freed below.
-        if let Ok(local_app_data) = unsafe {
-            SHGetKnownFolderPath(&FOLDERID_LocalAppData, KF_FLAG_DEFAULT, None)
-        } {
+        if let Ok(local_app_data) =
+            unsafe { SHGetKnownFolderPath(&FOLDERID_LocalAppData, KF_FLAG_DEFAULT, None) }
+        {
             // SAFETY: pointer is valid NUL-terminated UTF-16 from the API.
             let base = unsafe { local_app_data.to_string() }.unwrap_or_default();
             // SAFETY: pointer came from SHGetKnownFolderPath.
@@ -238,13 +244,8 @@ pub fn normalize_path(value: &str) -> String {
     let input = wide_z(value);
     let mut result = vec![0u16; 32768];
     // SAFETY: buffers are valid for the requested capacity.
-    let length = unsafe {
-        GetFullPathNameW(
-            PCWSTR(input.as_ptr()),
-            Some(&mut result),
-            None,
-        )
-    } as usize;
+    let length =
+        unsafe { GetFullPathNameW(PCWSTR(input.as_ptr()), Some(&mut result), None) } as usize;
     if length > 0 && length < result.len() {
         result.truncate(length);
     } else {
@@ -316,7 +317,8 @@ fn describe_process(window: HWND, process_id: u32, known_version: &str) -> Insta
     };
 
     // SAFETY: opens the target process with minimal query rights.
-    let Ok(process) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process_id) })
+    let Ok(process) =
+        (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process_id) })
     else {
         return info;
     };
@@ -345,7 +347,8 @@ pub fn parse_restart_predecessor_process_id(command_line: &str) -> u32 {
         if from > text.len() || needle.len() > text.len() - from {
             return None;
         }
-        (from..=text.len() - needle.len()).find(|&index| &text[index..index + needle.len()] == needle)
+        (from..=text.len() - needle.len())
+            .find(|&index| &text[index..index + needle.len()] == needle)
     };
 
     let mut position = find(&units, &prefix, 0);
@@ -406,10 +409,8 @@ pub fn find_existing_instance(timeout_milliseconds: u32) -> Option<InstanceInfo>
     let title = wide_z("NeatPaneControl");
     loop {
         // SAFETY: NUL-terminated strings.
-        let window = unsafe {
-            FindWindowW(PCWSTR(class_name.as_ptr()), PCWSTR(title.as_ptr()))
-        }
-        .unwrap_or_default();
+        let window = unsafe { FindWindowW(PCWSTR(class_name.as_ptr()), PCWSTR(title.as_ptr())) }
+            .unwrap_or_default();
         if !window.0.is_null() {
             let mut process_id = 0u32;
             // SAFETY: out pointer is valid.
@@ -471,7 +472,8 @@ pub fn notify_existing_instance(instance: &InstanceInfo) -> bool {
 }
 
 pub fn notify_existing_instance_with_timeout(timeout_milliseconds: u32) -> bool {
-    find_existing_instance(timeout_milliseconds).is_some_and(|instance| notify_existing_instance(&instance))
+    find_existing_instance(timeout_milliseconds)
+        .is_some_and(|instance| notify_existing_instance(&instance))
 }
 
 pub fn request_existing_instance_exit(instance: &InstanceInfo, timeout_milliseconds: u32) -> bool {
@@ -480,7 +482,13 @@ pub fn request_existing_instance_exit(instance: &InstanceInfo, timeout_milliseco
     }
 
     // SAFETY: opens with synchronization rights.
-    let process = unsafe { OpenProcess(PROCESS_ACCESS_RIGHTS(0x0010_0000), false, instance.process_id) };
+    let process = unsafe {
+        OpenProcess(
+            PROCESS_ACCESS_RIGHTS(0x0010_0000),
+            false,
+            instance.process_id,
+        )
+    };
     let Ok(process) = process else {
         // SAFETY: reads thread-local last error.
         return unsafe { GetLastError() } == ERROR_INVALID_PARAMETER;
@@ -508,8 +516,7 @@ pub fn request_existing_instance_exit(instance: &InstanceInfo, timeout_milliseco
                 Some(&mut ignored),
             )
         }
-        .0
-        != 0;
+        .0 != 0;
     if !delivered {
         // SAFETY: handle is owned here.
         let _ = unsafe { CloseHandle(process) };
@@ -533,13 +540,31 @@ mod tests {
 
     #[test]
     fn restart_predecessor_argument_parsing() {
-        assert_eq!(parse_restart_predecessor_process_id("app.exe --wait-for-pid=1234"), 1234);
-        assert_eq!(parse_restart_predecessor_process_id("--wait-for-pid=42"), 42);
-        assert_eq!(parse_restart_predecessor_process_id("--wait-for-pid=\"42\""), 0);
-        assert_eq!(parse_restart_predecessor_process_id("x--wait-for-pid=42"), 0);
+        assert_eq!(
+            parse_restart_predecessor_process_id("app.exe --wait-for-pid=1234"),
+            1234
+        );
+        assert_eq!(
+            parse_restart_predecessor_process_id("--wait-for-pid=42"),
+            42
+        );
+        assert_eq!(
+            parse_restart_predecessor_process_id("--wait-for-pid=\"42\""),
+            0
+        );
+        assert_eq!(
+            parse_restart_predecessor_process_id("x--wait-for-pid=42"),
+            0
+        );
         assert_eq!(parse_restart_predecessor_process_id("--wait-for-pid=0"), 0);
-        assert_eq!(parse_restart_predecessor_process_id("--wait-for-pid=99999999999"), 0);
-        assert_eq!(parse_restart_predecessor_process_id("--wait-for-pid=abc"), 0);
+        assert_eq!(
+            parse_restart_predecessor_process_id("--wait-for-pid=99999999999"),
+            0
+        );
+        assert_eq!(
+            parse_restart_predecessor_process_id("--wait-for-pid=abc"),
+            0
+        );
         assert_eq!(parse_restart_predecessor_process_id("nothing"), 0);
     }
 

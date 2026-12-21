@@ -22,22 +22,21 @@ use windows::Win32::Graphics::DirectComposition::{
     IDCompositionDesktopDevice, IDCompositionEffectGroup, IDCompositionScaleTransform,
     IDCompositionSurface, IDCompositionTarget, IDCompositionVisual2,
 };
-use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
 use windows::Win32::Graphics::DirectWrite::{
     IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout, DWRITE_TEXT_METRICS,
 };
+use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
 use windows::Win32::UI::Accessibility::HWINEVENTHOOK;
 use windows::Win32::UI::Shell::IAppVisibility;
 use windows::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, GetCursorPos, GetWindowLongPtrW, PostQuitMessage,
-    SetWindowLongPtrW, GWLP_USERDATA, HTCLIENT, WM_CREATE, WM_DESTROY, WM_NCCREATE, WM_PAINT,
-    WM_SIZE, WM_TIMER,
+    DefWindowProcW, GetCursorPos, GetWindowLongPtrW, PostQuitMessage, SetWindowLongPtrW,
+    GWLP_USERDATA, HTCLIENT, WM_CREATE, WM_DESTROY, WM_NCCREATE, WM_PAINT, WM_SIZE, WM_TIMER,
 };
 
 use crate::app::tray_icon_controller::TrayIconController;
 use crate::category_settings::CategorySettings;
-use crate::dock_window_rules::DockClickAction;
 use crate::dock_settings::DockSettings;
+use crate::dock_window_rules::DockClickAction;
 use crate::everything_search::{EverythingSearchClient, EverythingSearchResult};
 use crate::general_settings::GeneralSettings;
 use crate::settings_window::SettingsWindow;
@@ -90,7 +89,6 @@ pub enum DockWindowVisualState {
 /// Deferred action run once the floating Dock finished closing.
 pub type FloatingDockPostCloseAction = Box<dyn FnMut(&mut DesktopApp)>;
 
-
 /// Legacy `FloatingDockCloseFocusPolicy`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FloatingDockCloseFocusPolicy {
@@ -98,7 +96,6 @@ pub enum FloatingDockCloseFocusPolicy {
     RestorePrevious,
     PreserveCurrent,
 }
-
 
 /// Legacy `DockAppIdentityKind`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -241,7 +238,6 @@ pub struct UiCompositionAnimationOverlay {
     pub bounds: RECT,
     pub active: bool,
 }
-
 
 /// Legacy `DockWindowActivationObservation`.
 #[derive(Debug, Clone, Copy, Default)]
@@ -429,13 +425,18 @@ pub struct DesktopApp {
     pub(crate) icon_loader: IconLoaderShared,
     pub(crate) icon_loader_thread: Option<std::thread::JoinHandle<()>>,
     pub(crate) icon_load_serial: u64,
-    pub(crate) d2d_icon_cache: RefCell<HashMap<usize, windows::Win32::Graphics::Direct2D::ID2D1Bitmap1>>,
+    pub(crate) d2d_icon_cache:
+        RefCell<HashMap<usize, windows::Win32::Graphics::Direct2D::ID2D1Bitmap1>>,
     pub(crate) item_text_layout_cache:
         RefCell<HashMap<String, windows::Win32::Graphics::DirectWrite::IDWriteTextLayout>>,
-    pub(crate) placeholder_icon_cache: RefCell<HashMap<u64, windows::Win32::Graphics::Direct2D::ID2D1Bitmap>>,
-    pub(crate) shortcut_arrow_bitmap: RefCell<Option<windows::Win32::Graphics::Direct2D::ID2D1Bitmap>>,
-    pub(crate) privacy_folder_icon_bitmap: RefCell<Option<windows::Win32::Graphics::Direct2D::ID2D1Bitmap1>>,
-    pub(crate) privacy_file_icon_bitmap: RefCell<Option<windows::Win32::Graphics::Direct2D::ID2D1Bitmap1>>,
+    pub(crate) placeholder_icon_cache:
+        RefCell<HashMap<u64, windows::Win32::Graphics::Direct2D::ID2D1Bitmap>>,
+    pub(crate) shortcut_arrow_bitmap:
+        RefCell<Option<windows::Win32::Graphics::Direct2D::ID2D1Bitmap>>,
+    pub(crate) privacy_folder_icon_bitmap:
+        RefCell<Option<windows::Win32::Graphics::Direct2D::ID2D1Bitmap1>>,
+    pub(crate) privacy_file_icon_bitmap:
+        RefCell<Option<windows::Win32::Graphics::Direct2D::ID2D1Bitmap1>>,
     pub(crate) display_topology_signature: String,
     pub(crate) display_topology_window_sync_pending: bool,
     pub(crate) updating_display_topology: bool,
@@ -447,14 +448,12 @@ pub struct DesktopApp {
         RefCell<crate::widgets::widget_drop_feedback::WidgetDropFeedbackState>,
     pub(crate) pending_widget_drop_settle:
         Option<crate::widgets::widget_drop_feedback::WidgetDropSettleSeed>,
-    pub(crate) widget_drop_feedback_frame_token:
-        crate::ui_animation_scheduler::UiScheduleToken,
+    pub(crate) widget_drop_feedback_frame_token: crate::ui_animation_scheduler::UiScheduleToken,
     pub(crate) ole_drop_target: Option<windows::Win32::System::Ole::IDropTarget>,
     pub(crate) drop_target_registered: bool,
     pub(crate) desktop_pointer_present_pending: bool,
     pub(crate) pointer_recovery_frame_token: crate::ui_animation_scheduler::UiScheduleToken,
-    pub(crate) dock_bounce_animation_frame_token:
-        crate::ui_animation_scheduler::UiScheduleToken,
+    pub(crate) dock_bounce_animation_frame_token: crate::ui_animation_scheduler::UiScheduleToken,
     pub(crate) cached_drop_preview: RefCell<crate::app::app_drop_render::DropPreviewCache>,
     pub(crate) drag_render_cache: crate::app::drag_render_cache::DragRenderCache,
     pub(crate) pending_landing_cache: crate::core::drop_model::PendingLandingCache,
@@ -478,22 +477,18 @@ pub struct DesktopApp {
     pub(crate) dock_unpinned_running_apps: Vec<DockRunningAppInfo>,
     pub(crate) dock_folder_icon_index_cache: RefCell<HashMap<String, i32>>,
     pub(crate) dock_pending_close_windows: HashMap<isize, u64>,
-    pub(crate) dock_window_activation_observations:
-        HashMap<isize, DockWindowActivationObservation>,
+    pub(crate) dock_window_activation_observations: HashMap<isize, DockWindowActivationObservation>,
     pub(crate) dock_window_activation_observation_token:
         crate::ui_animation_scheduler::UiScheduleToken,
     pub(crate) dock_launch_bounces: HashMap<String, DockLaunchBounceState>,
-    pub(crate) dock_window_preview:
-        Option<crate::dock_window_preview::DockWindowPreview>,
-    pub(crate) dock_window_preview_hover:
-        crate::dock_window_preview::DockPreviewHoverController,
+    pub(crate) dock_window_preview: Option<crate::dock_window_preview::DockWindowPreview>,
+    pub(crate) dock_window_preview_hover: crate::dock_window_preview::DockPreviewHoverController,
     pub(crate) dock_window_preview_key: String,
     pub(crate) dock_window_preview_anchor_screen: RECT,
     pub(crate) dock_window_transition:
         Option<Box<crate::dock_window_transition::DockWindowTransition>>,
-    pub(crate) desktop_backdrop_compositor: RefCell<
-        crate::app::desktop_backdrop_compositor::DesktopBackdropCompositor,
-    >,
+    pub(crate) desktop_backdrop_compositor:
+        RefCell<crate::app::desktop_backdrop_compositor::DesktopBackdropCompositor>,
     pub(crate) native_glass_panel_ready_logged: bool,
     pub(crate) dock_foreground_event_hook: HWINEVENTHOOK,
     pub(crate) system_taskbar_window_event_hooks: Vec<HWINEVENTHOOK>,
@@ -505,10 +500,8 @@ pub struct DesktopApp {
     pub(crate) desktop_hover_foreground_observed_tick: u32,
     pub(crate) dock_running_windows_state_tick: u32,
     pub(crate) dock_running_windows_refresh_tick: u32,
-    pub(crate) system_taskbar_monitor_window_states: HashMap<
-        isize,
-        crate::app::app_taskbar_integration::SystemTaskbarMonitorWindowState,
-    >,
+    pub(crate) system_taskbar_monitor_window_states:
+        HashMap<isize, crate::app::app_taskbar_integration::SystemTaskbarMonitorWindowState>,
     pub(crate) system_taskbar_windows: Vec<HWND>,
     pub(crate) taskbar_app_visibility: Option<IAppVisibility>,
     pub(crate) taskbar_app_visibility_attempted: bool,
@@ -572,8 +565,7 @@ pub struct DesktopApp {
     pub(crate) dock_pending_double_click_frequent_item: usize,
     pub(crate) dock_pending_double_click_tick: u32,
     pub(crate) pending_guide_action: crate::widgets::widget_base::WidgetHit,
-    pub(crate) pending_ctrl_toggle_widget_item:
-        Option<*mut dyn crate::core::item::Item>,
+    pub(crate) pending_ctrl_toggle_widget_item: Option<*mut dyn crate::core::item::Item>,
     pub(crate) dock_folder_popup_marquee_initial_selection: Vec<bool>,
     pub(crate) floating_dock_container: *mut crate::core::dock::DockContainer,
     pub(crate) floating_dock_desktop_copy_suppressed: bool,
@@ -591,6 +583,7 @@ pub struct DesktopApp {
         Option<Box<crate::widgets::folder_mapping::FolderMapping>>,
     pub(crate) dock_folder_popup_container_ptr: crate::core::container::ContainerPtr,
     #[allow(clippy::box_collection)]
+    #[allow(clippy::vec_box)]
     pub(crate) dock_folder_popup_drag_items: Vec<Box<crate::core::item::FolderEntryIcon>>,
     #[allow(clippy::box_collection)]
     pub(crate) dock_folder_popup_drag_source_widget: Box<crate::types::DesktopWidget>,
@@ -598,6 +591,7 @@ pub struct DesktopApp {
     pub(crate) dock_folder_popup_drag_source_container:
         Option<Box<crate::widgets::folder_mapping::FolderMapping>>,
     #[allow(clippy::box_collection)]
+    #[allow(clippy::vec_box)]
     pub(crate) dock_folder_popup_drag_source_items: Vec<Box<crate::core::item::FolderEntryIcon>>,
     pub(crate) popup_page_id: String,
     pub(crate) popup_category_id: String,
@@ -739,9 +733,7 @@ impl DesktopApp {
         let Some(widget_index) = self.hit_test_standalone_widget_index(point) else {
             return false;
         };
-        if self.widgets[widget_index].widget_type
-            != crate::types::DesktopWidgetType::LuaScript
-        {
+        if self.widgets[widget_index].widget_type != crate::types::DesktopWidgetType::LuaScript {
             return false;
         }
         if self.hit_test_standalone_widget(widget_index, point)
@@ -1084,7 +1076,8 @@ impl DesktopApp {
             floating_dock_keyboard_session_active: false,
             floating_dock_logical_foreground_window: HWND::default(),
             floating_dock_edge_swipe_hwnd: HWND::default(),
-            floating_dock_edge_swipe_detector: crate::floating_dock_rules::EdgeSwipeDetector::default(),
+            floating_dock_edge_swipe_detector:
+                crate::floating_dock_rules::EdgeSwipeDetector::default(),
             floating_dock_pointer_buttons_down: 0,
             floating_dock_close_pending: false,
             floating_dock_close_desktop_rect: RECT::default(),
@@ -1094,7 +1087,8 @@ impl DesktopApp {
             floating_dock_rect: RECT::default(),
             floating_dock_popup_rect: RECT::default(),
             floating_dock_tooltip_rect: RECT::default(),
-            floating_dock_personalization: crate::personalization::PersonalizationSettings::dark_preset(),
+            floating_dock_personalization:
+                crate::personalization::PersonalizationSettings::dark_preset(),
             floating_dock_last_pointer_present_tick: 0,
             floating_dock_frame_ready: false,
             floating_dock_composition_render_recovery_pending: false,
@@ -1236,7 +1230,8 @@ impl DesktopApp {
             page_notify_text_format: None,
             page_notify_text_metrics: DWRITE_TEXT_METRICS::default(),
             page_notify_animation_overlay: UiCompositionAnimationOverlay::default(),
-            page_notify_animation_render_cache: crate::app::drag_render_cache::DragRenderCache::default(),
+            page_notify_animation_render_cache:
+                crate::app::drag_render_cache::DragRenderCache::default(),
             page_notify_animation_cache_rect: RECT::default(),
             page_notify_compositor_driven: false,
             page_notify_fade_out_token: 0,
@@ -1417,7 +1412,8 @@ impl DesktopApp {
                 let mut point = POINT::default();
                 if unsafe { GetCursorPos(&mut point) }.is_ok() {
                     unsafe {
-                        let _ = windows::Win32::Graphics::Gdi::ScreenToClient(self.hwnd, &mut point);
+                        let _ =
+                            windows::Win32::Graphics::Gdi::ScreenToClient(self.hwnd, &mut point);
                     }
                     if let Some(dock) = self.get_dock_container_at_point(point) {
                         if unsafe { (*dock).contains_interactive_point(point) } {
@@ -1496,11 +1492,11 @@ impl DesktopApp {
                 let mut open_collection_index: Option<usize> = None;
                 let mut open_folder_path = String::new();
                 for instance_index in (0..self.widget_instances.len()).rev() {
-                    let body_rect = match self.widget_instances[instance_index].widget_container_ref()
-                    {
-                        Some(container) => container.body_rect(),
-                        None => continue,
-                    };
+                    let body_rect =
+                        match self.widget_instances[instance_index].widget_container_ref() {
+                            Some(container) => container.body_rect(),
+                            None => continue,
+                        };
                     if body_rect.right <= body_rect.left
                         || body_rect.bottom <= body_rect.top
                         || point.x < body_rect.left
@@ -1559,13 +1555,12 @@ impl DesktopApp {
                                     } else {
                                         // SAFETY: the slot item is owned by the desktop model.
                                         let item = unsafe { &*item_ptr };
-                                        let launched =
-                                            crate::shell_launch::launch_shell_item(
-                                                self.shell_dialog_owner_hwnd(),
-                                                &item.parsing_name,
-                                                &item.desktop_icon_clsid,
-                                                item.absolute_pidl.get() as *const std::ffi::c_void,
-                                            );
+                                        let launched = crate::shell_launch::launch_shell_item(
+                                            self.shell_dialog_owner_hwnd(),
+                                            &item.parsing_name,
+                                            &item.desktop_icon_clsid,
+                                            item.absolute_pidl.get() as *const std::ffi::c_void,
+                                        );
                                         write_diagnostic_log_entry(
                                             &format!(
                                                 "Double-click widget item key not found: '{key}' (direct launch={launched})"
@@ -1629,8 +1624,7 @@ impl DesktopApp {
 
                 // Native double-click on empty desktop area (excluding widget
                 // areas): toggle desktop icon visibility when enabled.
-                let mut over_widget_area =
-                    self.hit_test_standalone_widget_index(point).is_some();
+                let mut over_widget_area = self.hit_test_standalone_widget_index(point).is_some();
                 if !over_widget_area {
                     for instance in &self.widget_instances {
                         let Some(container) = instance.widget_container_ref() else {
@@ -1705,7 +1699,8 @@ impl DesktopApp {
                 let mut point = client_point_from_lparam(lparam.0);
                 if self.desktop_icons_hidden {
                     unsafe {
-                        let _ = windows::Win32::Graphics::Gdi::ScreenToClient(self.hwnd, &mut point);
+                        let _ =
+                            windows::Win32::Graphics::Gdi::ScreenToClient(self.hwnd, &mut point);
                     }
                     if !self.is_point_on_retained_element(point) {
                         return LRESULT(0);

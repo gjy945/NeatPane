@@ -45,8 +45,8 @@ use crate::utils::{
 };
 use crate::widget_preview_scene::WidgetPreviewScene;
 use crate::widgets::collection_group_rules::{
-    clip_to_viewport, distribute_widths_to_fill, reorder_items,
-    resolve_categorized_content_top, Rect as RuleRect,
+    clip_to_viewport, distribute_widths_to_fill, reorder_items, resolve_categorized_content_top,
+    Rect as RuleRect,
 };
 use crate::widgets::widget_base::{ScrollingItemWidget, WidgetApp, WidgetHit, WidgetScrollMetrics};
 
@@ -429,9 +429,7 @@ impl FileCategories {
                     .entry(category.clone())
                     .or_default()
                     .push(key.clone());
-                if category != "all"
-                    && !snapshot.visible_category_ids.contains(&category)
-                {
+                if category != "all" && !snapshot.visible_category_ids.contains(&category) {
                     snapshot.visible_category_ids.push(category);
                 }
             }
@@ -492,9 +490,10 @@ impl FileCategories {
                 let (Some(left_index), Some(right_index)) = (left_index, right_index) else {
                     return left.to_lowercase().cmp(&right.to_lowercase());
                 };
-                let (Some(left_item), Some(right_item)) =
-                    (app.desktop_item_ptr(left_index), app.desktop_item_ptr(right_index))
-                else {
+                let (Some(left_item), Some(right_item)) = (
+                    app.desktop_item_ptr(left_index),
+                    app.desktop_item_ptr(right_index),
+                ) else {
                     return left.to_lowercase().cmp(&right.to_lowercase());
                 };
                 // SAFETY: the desktop model owns these items.
@@ -512,7 +511,10 @@ impl FileCategories {
                 if left_rank != right_rank {
                     return left_rank.cmp(&right_rank);
                 }
-                left_item.name.to_lowercase().cmp(&right_item.name.to_lowercase())
+                left_item
+                    .name
+                    .to_lowercase()
+                    .cmp(&right_item.name.to_lowercase())
             };
             for keys in by_category.values_mut() {
                 keys.sort_by(compare);
@@ -758,10 +760,7 @@ impl FileCategories {
                 continue;
             };
             // SAFETY: the desktop model owns the item.
-            if name_matches_query(
-                &unsafe { &*item_ptr }.name,
-                &self.scrolling.search_text(),
-            ) {
+            if name_matches_query(&unsafe { &*item_ptr }.name, &self.scrolling.search_text()) {
                 result.push(key.clone());
             }
         }
@@ -896,9 +895,7 @@ impl FileCategories {
     /// Legacy `FileCategoryTabsRect`.
     #[must_use]
     pub fn tabs_rect(&self) -> RECT {
-        let visible = self
-            .data()
-            .is_some_and(|data| data.show_file_categories);
+        let visible = self.data().is_some_and(|data| data.show_file_categories);
         self.scrolling
             .categorized_tabs_rect(visible, self.search_box_rect())
     }
@@ -913,9 +910,8 @@ impl FileCategories {
         }
         let tabs = self.tabs_rect();
         let search = self.search_box_rect();
-        let searching = self
-            .data()
-            .is_some_and(|data| data.show_search_box) && self.scrolling.is_search_active();
+        let searching = self.data().is_some_and(|data| data.show_search_box)
+            && self.scrolling.is_search_active();
         body.top = resolve_categorized_content_top(
             body.top,
             body.bottom,
@@ -1235,11 +1231,7 @@ impl FileCategories {
         let app = self.app()?;
         let item_index = app.find_item_index_by_key(&keys[index])?;
         let item_ptr = app.desktop_item_ptr(item_index)?;
-        let icon = Box::new(DesktopIcon::new(
-            item_ptr,
-            Some(self.self_ptr()),
-            app_host,
-        ));
+        let icon = Box::new(DesktopIcon::new(item_ptr, Some(self.self_ptr()), app_host));
         let mut cache = self.slot_item_cache.borrow_mut();
         cache.push(icon);
         let icon = cache.last_mut().expect("just pushed");
@@ -1468,16 +1460,15 @@ impl FileCategories {
                         + (0.max(visible_top - segment_top) / item_height) as usize;
                     last_in_segment = segment.first_item_index
                         + segment.item_count.min(
-                            (1.max(
-                                (visible_bottom - segment_top + item_height - 1) / item_height,
-                            )) as usize,
+                            (1.max((visible_bottom - segment_top + item_height - 1) / item_height))
+                                as usize,
                         );
                 } else {
                     let cell_height = self.cell_height().max(1);
                     let first_row = (0.max(visible_top - segment_top) / cell_height) as usize;
-                    let last_row = ((segment.item_count.div_ceil(columns as usize)) as i32).min(
-                        1.max((visible_bottom - segment_top + cell_height - 1) / cell_height),
-                    ) as usize;
+                    let last_row = ((segment.item_count.div_ceil(columns as usize)) as i32)
+                        .min(1.max((visible_bottom - segment_top + cell_height - 1) / cell_height))
+                        as usize;
                     first_in_segment = segment.first_item_index
                         + segment
                             .item_count
@@ -1492,8 +1483,8 @@ impl FileCategories {
                     last_in_segment += 1;
                 }
                 first_in_segment = first_in_segment.max(segment.first_item_index);
-                last_in_segment = last_in_segment
-                    .min(segment.first_item_index + segment.item_count);
+                last_in_segment =
+                    last_in_segment.min(segment.first_item_index + segment.item_count);
                 for index in first_in_segment..last_in_segment {
                     let cell = self.item_rect(index);
                     if is_rect_empty_rect(&cell) {
@@ -1602,11 +1593,7 @@ impl FileCategories {
             }
             if keys.is_empty() {
                 let mut empty = self.scrolling.container.body_rect();
-                inflate(
-                    &mut empty,
-                    -self.widget().cu(12.0),
-                    -self.widget().cu(12.0),
-                );
+                inflate(&mut empty, -self.widget().cu(12.0), -self.widget().cu(12.0));
                 empty_body_text(empty, "widget.categories.no_results");
                 return;
             }
@@ -1683,11 +1670,7 @@ impl FileCategories {
         let category_ids = self.cached_visible_category_ids();
         if category_ids.is_empty() {
             let mut empty = self.scrolling.container.body_rect();
-            inflate(
-                &mut empty,
-                -self.widget().cu(12.0),
-                -self.widget().cu(12.0),
-            );
+            inflate(&mut empty, -self.widget().cu(12.0), -self.widget().cu(12.0));
             empty_body_text(empty, "widget.categories.no_scattered_files");
             return;
         }
@@ -1742,7 +1725,9 @@ impl FileCategories {
                     content.left,
                     content.top.max(content.top + segment.y - scroll),
                     content.right,
-                    content.bottom.min(content.top + segment.y + segment.height - scroll),
+                    content
+                        .bottom
+                        .min(content.top + segment.y + segment.height - scroll),
                 );
                 if header_rect.top >= header_rect.bottom {
                     continue;
@@ -1839,12 +1824,7 @@ impl FileCategories {
     }
 
     /// Legacy `DrawButtons`.
-    pub fn draw_buttons(
-        &self,
-        context: &ID2D1DeviceContext,
-        handle_rect: RECT,
-        _hovered: bool,
-    ) {
+    pub fn draw_buttons(&self, context: &ID2D1DeviceContext, handle_rect: RECT, _hovered: bool) {
         let Some(data) = self.data() else {
             return;
         };
@@ -1928,7 +1908,11 @@ impl FileCategories {
         };
         app.draw_d2d_text(
             &target,
-            if data.list_mode { "\u{F462}" } else { "\u{F4ED}" },
+            if data.list_mode {
+                "\u{F462}"
+            } else {
+                "\u{F4ED}"
+            },
             toggle,
             fluent_format.as_ref(),
             toggle_color,
@@ -2044,11 +2028,7 @@ impl FileCategories {
                 continue;
             }
             let app_host = self.app().map(|app| app.item_render_host_ptr());
-            let icon = Box::new(DesktopIcon::new(
-                item_ptr,
-                Some(self.self_ptr()),
-                app_host,
-            ));
+            let icon = Box::new(DesktopIcon::new(item_ptr, Some(self.self_ptr()), app_host));
             let mut icon = icon;
             Item::set_bounds(&mut *icon, self.item_rect(index));
             result.push(&mut *icon as *mut DesktopIcon as *mut dyn Item);
@@ -2188,7 +2168,9 @@ impl Container for FileCategories {
         // SAFETY: the slot list is built and not mutated during this call.
         let slots = unsafe { std::slice::from_raw_parts(base_ptr, base_len) };
         let (base_index, base_region) =
-            self.scrolling.container.hit_test_drag(slots, self.scrolling.single_column(), pt);
+            self.scrolling
+                .container
+                .hit_test_drag(slots, self.scrolling.single_column(), pt);
         let slot_ptr = match base_index {
             Some(index) => {
                 let slots = self.slots();
@@ -2218,12 +2200,7 @@ impl Container for FileCategories {
         )
     }
 
-    fn draw_drop_preview(
-        &self,
-        context: &ID2D1DeviceContext,
-        slot: *mut Slot,
-        region: HitRegion,
-    ) {
+    fn draw_drop_preview(&self, context: &ID2D1DeviceContext, slot: *mut Slot, region: HitRegion) {
         self.scrolling.container.draw_drop_preview(
             context,
             if slot.is_null() { None } else { Some(slot) },
@@ -2320,14 +2297,20 @@ mod tests {
         data.list_mode = true;
         assert_eq!(panel.content_height(3), 114);
         data.list_mode = false;
-        data.grid_span = crate::types::GridSpan { columns: 2, rows: 2 };
+        data.grid_span = crate::types::GridSpan {
+            columns: 2,
+            rows: 2,
+        };
         assert_eq!(panel.content_height(3), 232);
     }
 
     #[test]
     fn grid_item_rects_use_the_cell_height() {
         let mut data = widget_data();
-        data.grid_span = crate::types::GridSpan { columns: 2, rows: 2 };
+        data.grid_span = crate::types::GridSpan {
+            columns: 2,
+            rows: 2,
+        };
         let panel = make_panel(&mut data);
         assert_eq!(panel.item_rect(0), make_rect(108, 112, 200, 228));
         assert_eq!(panel.item_rect(1), make_rect(200, 112, 292, 228));

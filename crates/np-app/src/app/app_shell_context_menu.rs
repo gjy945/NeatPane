@@ -2,12 +2,12 @@
 
 use windows::core::{Interface, PCSTR, PCWSTR, PSTR};
 use windows::Win32::Foundation::{LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::UI::WindowsAndMessaging::{CreatePopupMenu, DestroyMenu};
 use windows::Win32::UI::Shell::{
-    IContextMenu, IContextMenu2, IContextMenu3, CMF_CANRENAME,
-    CMF_NORMAL, CMF_SYNCCASCADEMENU, CMINVOKECOMMANDINFOEX, FOF_ALLOWUNDO, FOF_NOCONFIRMATION,
-    FO_DELETE, SHGetPathFromIDListW, SHEmptyRecycleBinW,
+    IContextMenu, IContextMenu2, IContextMenu3, SHEmptyRecycleBinW, SHGetPathFromIDListW,
+    CMF_CANRENAME, CMF_NORMAL, CMF_SYNCCASCADEMENU, CMINVOKECOMMANDINFOEX, FOF_ALLOWUNDO,
+    FOF_NOCONFIRMATION, FO_DELETE,
 };
+use windows::Win32::UI::WindowsAndMessaging::{CreatePopupMenu, DestroyMenu};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetMenuStringW, SetForegroundWindow, TrackPopupMenuEx, MF_BYCOMMAND, SW_SHOWNORMAL,
     TPM_RETURNCMD, TPM_RIGHTBUTTON,
@@ -122,7 +122,10 @@ fn desktop_item_path(item: &crate::types::DesktopItem) -> Option<String> {
     if !unsafe { SHGetPathFromIDListW(pidl.cast_const(), &mut buffer) }.as_bool() {
         return None;
     }
-    let length = buffer.iter().position(|unit| *unit == 0).unwrap_or(buffer.len());
+    let length = buffer
+        .iter()
+        .position(|unit| *unit == 0)
+        .unwrap_or(buffer.len());
     Some(String::from_utf16_lossy(&buffer[..length]))
 }
 
@@ -209,7 +212,11 @@ impl DesktopApp {
     }
 
     /// Legacy `IsShellDeleteCommand`.
-    pub(crate) fn is_shell_delete_command(&self, context_menu: &IContextMenu, command_offset: u32) -> bool {
+    pub(crate) fn is_shell_delete_command(
+        &self,
+        context_menu: &IContextMenu,
+        command_offset: u32,
+    ) -> bool {
         let mut verb_wide = [0u16; 128];
         // SAFETY: the buffer matches the legacy command-string size.
         if unsafe {
@@ -511,9 +518,9 @@ impl DesktopApp {
             menu_site.host_window()
         };
         // SAFETY: the child PIDLs belong to the shell desktop folder.
-        let Ok(context_menu) = (unsafe {
-            desktop_folder.GetUIObjectOf::<IContextMenu>(shell_owner, &pidls, None)
-        }) else {
+        let Ok(context_menu) =
+            (unsafe { desktop_folder.GetUIObjectOf::<IContextMenu>(shell_owner, &pidls, None) })
+        else {
             return;
         };
         menu_site.attach(Some(&context_menu));
@@ -573,9 +580,7 @@ impl DesktopApp {
             if !rename_command || !empty_recycle_bin_command {
                 let mut menu_text = [0u16; 128];
                 // SAFETY: the menu is live and the buffer is writable.
-                if unsafe {
-                    GetMenuStringW(menu, command, Some(&mut menu_text), MF_BYCOMMAND)
-                } > 0
+                if unsafe { GetMenuStringW(menu, command, Some(&mut menu_text), MF_BYCOMMAND) } > 0
                 {
                     let text = String::from_utf16_lossy(
                         &menu_text[..menu_text.iter().position(|unit| *unit == 0).unwrap_or(0)],
@@ -601,9 +606,7 @@ impl DesktopApp {
                 // through our hidden context-menu site; use the dedicated
                 // Shell API so the standard confirmation/progress UI runs.
                 // SAFETY: flags 0 request the normal confirmation dialog.
-                if let Err(error) =
-                    unsafe { SHEmptyRecycleBinW(Some(owner), PCWSTR::null(), 0) }
-                {
+                if let Err(error) = unsafe { SHEmptyRecycleBinW(Some(owner), PCWSTR::null(), 0) } {
                     crate::utils::write_diagnostic_log_entry(
                         &format!("SHEmptyRecycleBinW failed: {error}"),
                         crate::utils::DiagnosticLogLevel::Warning,

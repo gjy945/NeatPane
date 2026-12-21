@@ -5,14 +5,16 @@
 use windows::Win32::Foundation::{POINT, RECT};
 use windows::Win32::Graphics::DirectComposition::IDCompositionSurface;
 use windows::Win32::Graphics::Dwm::DwmFlush;
-use windows::Win32::Graphics::Dxgi::Common::{DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM};
+use windows::Win32::Graphics::Dxgi::Common::{
+    DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM,
+};
 use windows::Win32::Graphics::Gdi::{
     InvalidateRect, MapWindowPoints, MonitorFromPoint, ValidateRect, MONITOR_DEFAULTTONEAREST,
 };
 use windows::Win32::System::Diagnostics::Debug::MessageBeep;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetClientRect, IsWindow, IsWindowVisible, MB_ICONWARNING, SetWindowPos, ShowWindow,
-    WindowFromPoint, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOMOVE, SWP_NOSIZE, SWP_NOACTIVATE,
+    GetClientRect, IsWindow, IsWindowVisible, SetWindowPos, ShowWindow, WindowFromPoint,
+    HWND_NOTOPMOST, HWND_TOPMOST, MB_ICONWARNING, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
     SWP_SHOWWINDOW, SW_HIDE,
 };
 
@@ -73,7 +75,8 @@ impl DesktopApp {
         }
         // A completion notification from the previous close must not retire the
         // targets being reused by this reveal.
-        self.floating_dock_backdrop_commit_token = self.floating_dock_backdrop_commit_token.wrapping_add(1);
+        self.floating_dock_backdrop_commit_token =
+            self.floating_dock_backdrop_commit_token.wrapping_add(1);
         self.floating_dock_backdrop_cleanup_pending = false;
         self.floating_dock_reveal_commit_pending = false;
         self.floating_dock_desktop_commit_pending = false;
@@ -92,11 +95,11 @@ impl DesktopApp {
             unsafe { MonitorFromPoint(selected_dock_center_screen, MONITOR_DEFAULTTONEAREST) }.0
                 as isize;
         // SAFETY: the floating container points into the runtime tree.
-        let desktop_dock_rect =
-            unsafe { (*self.floating_dock_container).get_interactive_bounds() };
+        let desktop_dock_rect = unsafe { (*self.floating_dock_container).get_interactive_bounds() };
         // SAFETY: the floating container points into the runtime tree.
-        let desktop_dock_panel_rect =
-            unsafe { (*self.floating_dock_container).get_visual_panel_bounds(self.last_mouse_point) };
+        let desktop_dock_panel_rect = unsafe {
+            (*self.floating_dock_container).get_visual_panel_bounds(self.last_mouse_point)
+        };
         self.floating_dock_personalization =
             crate::personalization::PersonalizationSettings::dark_preset();
         if let Some(window) = self.settings_window.as_ref() {
@@ -172,10 +175,14 @@ impl DesktopApp {
             }
         }
         if stage_error.is_none() && self.floating_dock_backdrop_compositor.is_available() {
-            if !self.floating_dock_backdrop_compositor.set_visual_opacity(0.0) {
+            if !self
+                .floating_dock_backdrop_compositor
+                .set_visual_opacity(0.0)
+            {
                 stage_error = Some(windows::Win32::Foundation::E_FAIL);
             } else {
-                self.floating_dock_backdrop_compositor.commit_visual_changes();
+                self.floating_dock_backdrop_compositor
+                    .commit_visual_changes();
             }
         }
         if let Some(hr) = stage_error {
@@ -191,7 +198,8 @@ impl DesktopApp {
             let _ = unsafe { MessageBeep(MB_ICONWARNING) };
             return;
         }
-        let layer_topmost = should_floating_dock_be_topmost(true, self.shell_popup_menu_layer_depth);
+        let layer_topmost =
+            should_floating_dock_be_topmost(true, self.shell_popup_menu_layer_depth);
         // SAFETY: shows the staged floating host without activating it.
         let _ = unsafe {
             SetWindowPos(
@@ -267,11 +275,7 @@ impl DesktopApp {
             // SAFETY: invalidates and presents the desktop Dock region.
             unsafe {
                 let rect_ptr = (&raw const desktop_dock_rect).cast();
-                let _ = InvalidateRect(
-                    Some(self.hwnd),
-                    Some(rect_ptr),
-                    true,
-                );
+                let _ = InvalidateRect(Some(self.hwnd), Some(rect_ptr), true);
                 let _ = windows::Win32::Graphics::Gdi::UpdateWindow(self.hwnd);
             }
         }
@@ -317,7 +321,10 @@ impl DesktopApp {
         }
         if let Some(hr) = reveal_error {
             crate::utils::write_diagnostic_log_entry(
-                &format!("Floating Dock atomic reveal FAILED hr=0x{:08X}", hr.0 as u32),
+                &format!(
+                    "Floating Dock atomic reveal FAILED hr=0x{:08X}",
+                    hr.0 as u32
+                ),
                 crate::utils::DiagnosticLogLevel::Error,
             );
             self.floating_dock_desktop_copy_suppressed = false;
@@ -332,7 +339,9 @@ impl DesktopApp {
         // completion; the retained desktop panel remains the compatibility source
         // until both composition queues settle.
         let floating_glass_ready = !self.floating_dock_backdrop_compositor.is_available()
-            || self.floating_dock_backdrop_compositor.set_visual_opacity(1.0);
+            || self
+                .floating_dock_backdrop_compositor
+                .set_visual_opacity(1.0);
         if floating_glass_ready {
             self.desktop_backdrop_compositor
                 .borrow_mut()
@@ -358,7 +367,8 @@ impl DesktopApp {
                 // Older Windows Composition implementations do not expose a
                 // completion callback. Preserve one compatibility barrier only
                 // on that path.
-                self.floating_dock_backdrop_compositor.commit_visual_changes();
+                self.floating_dock_backdrop_compositor
+                    .commit_visual_changes();
                 // SAFETY: DWM presentation barrier.
                 unsafe {
                     let _ = DwmFlush();
@@ -398,7 +408,8 @@ impl DesktopApp {
             return;
         }
         if self.floating_dock_reveal_commit_pending {
-            self.floating_dock_backdrop_commit_token = self.floating_dock_backdrop_commit_token.wrapping_add(1);
+            self.floating_dock_backdrop_commit_token =
+                self.floating_dock_backdrop_commit_token.wrapping_add(1);
             self.floating_dock_reveal_commit_pending = false;
         }
         // A preview that has already completed its hover dwell must not be armed
@@ -425,16 +436,18 @@ impl DesktopApp {
         };
         let desktop_dock_panel_rect = if !self.floating_dock_container.is_null() {
             // SAFETY: the floating container points into the runtime tree.
-            unsafe { (*self.floating_dock_container).get_visual_panel_bounds(self.last_mouse_point) }
+            unsafe {
+                (*self.floating_dock_container).get_visual_panel_bounds(self.last_mouse_point)
+            }
         } else {
             self.floating_dock_rect
         };
         self.floating_dock_close_desktop_rect = desktop_dock_rect;
 
         let mut handoff_pointer = POINT::default();
-        self.floating_dock_hover_handoff_pending =
-            self.try_get_desktop_hover_point_from_cursor(&mut handoff_pointer)
-                && point_in_rect(&desktop_dock_rect, handoff_pointer);
+        self.floating_dock_hover_handoff_pending = self
+            .try_get_desktop_hover_point_from_cursor(&mut handoff_pointer)
+            && point_in_rect(&desktop_dock_rect, handoff_pointer);
         self.floating_dock_hover_handoff_rect = if self.floating_dock_hover_handoff_pending {
             desktop_dock_rect
         } else {
@@ -480,23 +493,23 @@ impl DesktopApp {
             && self.floating_dock_backdrop_compositor.is_available();
         let mut defer_backdrop_handoff = false;
         if can_transfer_glass {
-            self.desktop_backdrop_compositor.borrow_mut().begin_frame(false);
-            let staged_desktop_glass = self
+            self.desktop_backdrop_compositor
+                .borrow_mut()
+                .begin_frame(false);
+            let staged_desktop_glass = self.desktop_backdrop_compositor.borrow_mut().add_panel(
+                desktop_dock_panel_rect,
+                desktop_panel_radius,
+                glass_settings.glass_blur_radius,
+            ) && self
                 .desktop_backdrop_compositor
                 .borrow_mut()
-                .add_panel(
-                    desktop_dock_panel_rect,
-                    desktop_panel_radius,
-                    glass_settings.glass_blur_radius,
-                )
-                && self
-                    .desktop_backdrop_compositor
-                    .borrow_mut()
-                    .set_panel_opacity(desktop_dock_panel_rect, 0.0);
+                .set_panel_opacity(desktop_dock_panel_rect, 0.0);
             // This is only the invisible target staging step. Do not submit its
             // zero opacity on its own; the desktop/floating opacity exchange below
             // is the single shared-compositor commit for this hand-off.
-            self.desktop_backdrop_compositor.borrow_mut().end_frame(false);
+            self.desktop_backdrop_compositor
+                .borrow_mut()
+                .end_frame(false);
             if staged_desktop_glass {
                 // Do not present the zero-opacity staging panel on its own. Queue
                 // the glass ownership exchange now, then let the desktop D2D
@@ -506,7 +519,8 @@ impl DesktopApp {
                 self.desktop_backdrop_compositor
                     .borrow_mut()
                     .set_panel_opacity(desktop_dock_panel_rect, 1.0);
-                self.floating_dock_backdrop_compositor.set_visual_opacity(0.0);
+                self.floating_dock_backdrop_compositor
+                    .set_visual_opacity(0.0);
                 let notify_window = if !self.control_hwnd.0.is_null()
                     && unsafe { IsWindow(Some(self.control_hwnd)) }.as_bool()
                 {
@@ -530,7 +544,8 @@ impl DesktopApp {
                     // the DWM barrier before beginning the DComp content hand-off
                     // so this compatibility path still cannot skip the glass
                     // ownership frame.
-                    self.floating_dock_backdrop_compositor.commit_visual_changes();
+                    self.floating_dock_backdrop_compositor
+                        .commit_visual_changes();
                     // SAFETY: DWM presentation barrier.
                     unsafe {
                         let _ = DwmFlush();
@@ -592,7 +607,10 @@ impl DesktopApp {
         }
         if let Some(hr) = conceal_error {
             crate::utils::write_diagnostic_log_entry(
-                &format!("Floating Dock cached conceal FAILED hr=0x{:08X}", hr.0 as u32),
+                &format!(
+                    "Floating Dock cached conceal FAILED hr=0x{:08X}",
+                    hr.0 as u32
+                ),
                 crate::utils::DiagnosticLogLevel::Error,
             );
         }
@@ -711,7 +729,8 @@ impl DesktopApp {
         self.floating_dock_tooltip_rect = RECT::default();
         self.floating_dock_desktop_backdrop_handoff_rect = RECT::default();
         self.floating_dock_close_desktop_rect = RECT::default();
-        let action: Option<FloatingDockPostCloseAction> = self.floating_dock_post_close_action.take();
+        let action: Option<FloatingDockPostCloseAction> =
+            self.floating_dock_post_close_action.take();
         if let Some(mut action) = action {
             action(self);
         }
@@ -739,11 +758,7 @@ impl DesktopApp {
         {
             // SAFETY: plain invalidation of the floating host.
             unsafe {
-                let _ = InvalidateRect(
-                    Some(self.floating_dock_hwnd),
-                    None,
-                    false,
-                );
+                let _ = InvalidateRect(Some(self.floating_dock_hwnd), None, false);
             }
             // WM_MOUSEMOVE 和 OLE DragOver 会持续占满输入队列，只 InvalidateRect
             // 会让放大/插入预览等队列空闲才绘制，快速扫过时明显落后指针。
@@ -754,7 +769,8 @@ impl DesktopApp {
                 if !self.floating_dock_composition_paint_in_progress {
                     // SAFETY: synchronous presentation of the floating host.
                     unsafe {
-                        let _ = windows::Win32::Graphics::Gdi::UpdateWindow(self.floating_dock_hwnd);
+                        let _ =
+                            windows::Win32::Graphics::Gdi::UpdateWindow(self.floating_dock_hwnd);
                     }
                 } else {
                     self.floating_dock_pointer_present_pending = true;
@@ -815,18 +831,20 @@ impl DesktopApp {
         if self.floating_dock_dcomp_visual.is_none() {
             // SAFETY: creates the root visual.
             let visual = unsafe { device.CreateVisual() }?;
-            let target = self.floating_dock_dcomp_target.as_ref().ok_or_else(|| {
-                windows::core::Error::from(windows::Win32::Foundation::E_FAIL)
-            })?;
+            let target = self
+                .floating_dock_dcomp_target
+                .as_ref()
+                .ok_or_else(|| windows::core::Error::from(windows::Win32::Foundation::E_FAIL))?;
             unsafe { target.SetRoot(&visual) }?;
             self.floating_dock_dcomp_visual = Some(visual);
         }
         if self.floating_dock_dcomp_effect.is_none() {
             // SAFETY: creates the root opacity effect.
             let effect = unsafe { device.CreateEffectGroup() }?;
-            let visual = self.floating_dock_dcomp_visual.as_ref().ok_or_else(|| {
-                windows::core::Error::from(windows::Win32::Foundation::E_FAIL)
-            })?;
+            let visual = self
+                .floating_dock_dcomp_visual
+                .as_ref()
+                .ok_or_else(|| windows::core::Error::from(windows::Win32::Foundation::E_FAIL))?;
             if let Err(error) = unsafe { visual.SetEffect(&effect) } {
                 self.floating_dock_dcomp_effect = None;
                 return Err(error);
@@ -850,13 +868,15 @@ impl DesktopApp {
                 DXGI_ALPHA_MODE_PREMULTIPLIED,
             )
         }?;
-        let visual = self.floating_dock_dcomp_visual.as_ref().ok_or_else(|| {
-            windows::core::Error::from(windows::Win32::Foundation::E_FAIL)
-        })?;
+        let visual = self
+            .floating_dock_dcomp_visual
+            .as_ref()
+            .ok_or_else(|| windows::core::Error::from(windows::Win32::Foundation::E_FAIL))?;
         unsafe { visual.SetContent(&surface) }?;
-        let cache_visual = self.floating_dock_desktop_cache_visual.as_ref().ok_or_else(|| {
-            windows::core::Error::from(windows::Win32::Foundation::E_FAIL)
-        })?;
+        let cache_visual = self
+            .floating_dock_desktop_cache_visual
+            .as_ref()
+            .ok_or_else(|| windows::core::Error::from(windows::Win32::Foundation::E_FAIL))?;
         unsafe { cache_visual.SetContent(&surface) }?;
         let _ = unsafe { self.commit_composition_frame() };
         if !self.flush_pending_composition_commit() {
@@ -891,11 +911,7 @@ impl DesktopApp {
             self.floating_dock_composition_render_recovery_pending = true;
             // SAFETY: plain invalidation of the floating host.
             unsafe {
-                let _ = InvalidateRect(
-                    Some(self.floating_dock_hwnd),
-                    None,
-                    false,
-                );
+                let _ = InvalidateRect(Some(self.floating_dock_hwnd), None, false);
             }
         }
     }
@@ -943,7 +959,8 @@ impl DesktopApp {
             return false;
         }
         if collection_entry {
-            let Some(collection_widget_index) = self.find_widget_index_by_id(&entry.reference) else {
+            let Some(collection_widget_index) = self.find_widget_index_by_id(&entry.reference)
+            else {
                 return false;
             };
             if collection_widget_index >= self.widgets.len() {
@@ -982,5 +999,4 @@ impl DesktopApp {
         }
         true
     }
-
 }

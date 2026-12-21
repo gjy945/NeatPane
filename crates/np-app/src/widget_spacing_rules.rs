@@ -16,7 +16,9 @@ pub fn maximum_component_scale_for_frame(
     cell_scale: f32,
 ) -> f32 {
     let scale = positive_cell_scale(cell_scale);
-    let max_inset = ((frame_width.max(1) - 1) / 4).min((frame_height.max(1) - 1) / 4).max(1);
+    let max_inset = ((frame_width.max(1) - 1) / 4)
+        .min((frame_height.max(1) - 1) / 4)
+        .max(1);
     (max_inset as f32 / (4.0 * scale)).clamp(MINIMUM_SCALE, MAXIMUM_COMPONENT_SCALE)
 }
 
@@ -93,7 +95,9 @@ pub fn maximum_component_scale_for_collection_rows(
     let gap_count = (row_count - 1).max(0);
     let baseline_inset = scaled_component_inset(scale, 1.0);
     let max_inset = baseline_inset + grid_gap_y.max(0) * gap_count / 2;
-    (max_inset as f32 / (4.0 * scale)).max(1.0).clamp(MINIMUM_SCALE, MAXIMUM_COMPONENT_SCALE)
+    (max_inset as f32 / (4.0 * scale))
+        .max(1.0)
+        .clamp(MINIMUM_SCALE, MAXIMUM_COMPONENT_SCALE)
 }
 
 /// Returns the effective component edge gap for a page margin.
@@ -115,7 +119,8 @@ mod tests {
     use super::{
         clamp_component_scale, collection_row_offset_for_component_spacing,
         effective_component_edge_gap, maximum_component_scale_for_collection_rows,
-        maximum_component_scale_for_frame, maximum_component_scale_for_page, scaled_component_inset,
+        maximum_component_scale_for_frame, maximum_component_scale_for_page,
+        scaled_component_inset,
     };
 
     #[test]
@@ -144,11 +149,23 @@ mod tests {
 
     #[test]
     fn collection_row_offsets_spread_symmetrically() {
-        assert_eq!(collection_row_offset_for_component_spacing(0, 4, 8, 1.0, 2.0), 0);
+        assert_eq!(
+            collection_row_offset_for_component_spacing(0, 4, 8, 1.0, 2.0),
+            0
+        );
         // baseline 4, current 8 -> total -8 -> rows 1,2,3 -> -3, -5, -8
-        assert_eq!(collection_row_offset_for_component_spacing(3, 4, 8, 1.0, 2.0), -8);
-        assert_eq!(collection_row_offset_for_component_spacing(1, 4, 8, 1.0, 2.0), -3);
-        assert_eq!(collection_row_offset_for_component_spacing(2, 1, 8, 1.0, 2.0), 0);
+        assert_eq!(
+            collection_row_offset_for_component_spacing(3, 4, 8, 1.0, 2.0),
+            -8
+        );
+        assert_eq!(
+            collection_row_offset_for_component_spacing(1, 4, 8, 1.0, 2.0),
+            -3
+        );
+        assert_eq!(
+            collection_row_offset_for_component_spacing(2, 1, 8, 1.0, 2.0),
+            0
+        );
     }
 
     #[test]
@@ -157,10 +174,7 @@ mod tests {
             maximum_component_scale_for_collection_rows(4, 8, 1.0),
             16.0f32 / 4.0
         );
-        assert_eq!(
-            maximum_component_scale_for_collection_rows(1, 8, 1.0),
-            1.0
-        );
+        assert_eq!(maximum_component_scale_for_collection_rows(1, 8, 1.0), 1.0);
         assert_eq!(effective_component_edge_gap(20, 10, 1.0, 1.0), 19);
         assert_eq!(effective_component_edge_gap(0, 10, 1.0, 1.0), 0);
     }

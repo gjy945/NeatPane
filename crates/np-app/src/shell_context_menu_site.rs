@@ -10,12 +10,14 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use windows::core::{Interface, BOOL, GUID, HRESULT, PCWSTR};
-use windows::Win32::Foundation::{E_FAIL, E_NOINTERFACE, E_NOTIMPL, E_POINTER, HWND, RECT, S_FALSE, S_OK};
+use windows::Win32::Foundation::{
+    E_FAIL, E_NOINTERFACE, E_NOTIMPL, E_POINTER, HWND, RECT, S_FALSE, S_OK,
+};
 use windows::Win32::System::Com::IServiceProvider;
 use windows::Win32::System::Ole::{IObjectWithSite, IOleWindow};
 use windows::Win32::UI::Shell::{
-    IContextMenu, IFolderView, IShellBrowser, IShellFolder, IShellView, FOLDERSETTINGS,
-    FOLDERFLAGS, FOLDERVIEWMODE, FVM_DETAILS, FWF_NOBROWSERVIEWSTATE, FWF_NOCLIENTEDGE,
+    IContextMenu, IFolderView, IShellBrowser, IShellFolder, IShellView, FOLDERFLAGS,
+    FOLDERSETTINGS, FOLDERVIEWMODE, FVM_DETAILS, FWF_NOBROWSERVIEWSTATE, FWF_NOCLIENTEDGE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, IsWindow, ShowWindow, SW_HIDE, WS_EX_NOACTIVATE,
@@ -23,10 +25,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 const IID_UNKNOWN: GUID = GUID::from_u128(0x00000000_0000_0000_c000_000000000046);
-const SID_STOP_LEVEL_BROWSER: GUID =
-    GUID::from_u128(0x4c96be40_915c_11cf_99d3_00aa004ae837);
-const SID_IN_PLACE_BROWSER: GUID =
-    GUID::from_u128(0x1d2ae02b_3655_46cc_b63a_285988153bca);
+const SID_STOP_LEVEL_BROWSER: GUID = GUID::from_u128(0x4c96be40_915c_11cf_99d3_00aa004ae837);
+const SID_IN_PLACE_BROWSER: GUID = GUID::from_u128(0x1d2ae02b_3655_46cc_b63a_285988153bca);
 
 #[repr(C)]
 struct ServicePart {
@@ -51,29 +51,19 @@ struct BrowserVtbl {
     get_window: unsafe extern "system" fn(*mut c_void, *mut HWND) -> HRESULT,
     context_sensitive_help: unsafe extern "system" fn(*mut c_void, BOOL) -> HRESULT,
     insert_menus_sb: unsafe extern "system" fn(*mut c_void, *mut c_void, *mut c_void) -> HRESULT,
-    set_menu_sb:
-        unsafe extern "system" fn(*mut c_void, *mut c_void, *mut c_void, HWND) -> HRESULT,
+    set_menu_sb: unsafe extern "system" fn(*mut c_void, *mut c_void, *mut c_void, HWND) -> HRESULT,
     remove_menus_sb: unsafe extern "system" fn(*mut c_void, *mut c_void) -> HRESULT,
     set_status_text_sb: unsafe extern "system" fn(*mut c_void, PCWSTR) -> HRESULT,
     enable_modeless_sb: unsafe extern "system" fn(*mut c_void, BOOL) -> HRESULT,
-    translate_accelerator_sb:
-        unsafe extern "system" fn(*mut c_void, *const c_void, u16) -> HRESULT,
+    translate_accelerator_sb: unsafe extern "system" fn(*mut c_void, *const c_void, u16) -> HRESULT,
     browse_object: unsafe extern "system" fn(*mut c_void, *const c_void, u32) -> HRESULT,
-    get_view_state_stream:
-        unsafe extern "system" fn(*mut c_void, u32, *mut *mut c_void) -> HRESULT,
+    get_view_state_stream: unsafe extern "system" fn(*mut c_void, u32, *mut *mut c_void) -> HRESULT,
     get_control_window: unsafe extern "system" fn(*mut c_void, u32, *mut HWND) -> HRESULT,
-    send_control_msg: unsafe extern "system" fn(
-        *mut c_void,
-        u32,
-        u32,
-        usize,
-        isize,
-        *mut isize,
-    ) -> HRESULT,
+    send_control_msg:
+        unsafe extern "system" fn(*mut c_void, u32, u32, usize, isize, *mut isize) -> HRESULT,
     query_active_shell_view: unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> HRESULT,
     on_view_window_active: unsafe extern "system" fn(*mut c_void, *mut c_void) -> HRESULT,
-    set_toolbar_items:
-        unsafe extern "system" fn(*mut c_void, *const c_void, u32, u32) -> HRESULT,
+    set_toolbar_items: unsafe extern "system" fn(*mut c_void, *const c_void, u32, u32) -> HRESULT,
 }
 
 #[repr(C)]
@@ -137,11 +127,7 @@ unsafe fn raw_release(ptr: *mut c_void) -> u32 {
     unsafe { func(ptr) }
 }
 
-unsafe fn raw_query_interface(
-    ptr: *mut c_void,
-    iid: &GUID,
-    object: *mut *mut c_void,
-) -> HRESULT {
+unsafe fn raw_query_interface(ptr: *mut c_void, iid: &GUID, object: *mut *mut c_void) -> HRESULT {
     let vtbl = unsafe { vtable_ptr(ptr) };
     let func: unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HRESULT =
         unsafe { std::mem::transmute(*vtbl) };
@@ -206,10 +192,7 @@ unsafe extern "system" fn browser_query_interface(
     }
     let iid = unsafe { *riid };
     let site = this as *mut BrowserSite;
-    if iid == IID_UNKNOWN
-        || iid == IShellBrowser::IID
-        || iid == IOleWindow::IID
-    {
+    if iid == IID_UNKNOWN || iid == IShellBrowser::IID || iid == IOleWindow::IID {
         unsafe {
             add_browser_ref(site);
             *object = site as *mut c_void;
@@ -280,17 +263,11 @@ unsafe extern "system" fn browser_remove_menus_sb(
     S_OK
 }
 
-unsafe extern "system" fn browser_set_status_text_sb(
-    _this: *mut c_void,
-    _text: PCWSTR,
-) -> HRESULT {
+unsafe extern "system" fn browser_set_status_text_sb(_this: *mut c_void, _text: PCWSTR) -> HRESULT {
     S_OK
 }
 
-unsafe extern "system" fn browser_enable_modeless_sb(
-    _this: *mut c_void,
-    _enable: BOOL,
-) -> HRESULT {
+unsafe extern "system" fn browser_enable_modeless_sb(_this: *mut c_void, _enable: BOOL) -> HRESULT {
     S_OK
 }
 
@@ -615,9 +592,7 @@ impl ShellContextMenuSite {
             raw_add_ref(browser as *mut c_void);
             IShellBrowser::from_raw(browser as *mut c_void)
         };
-        let result = unsafe {
-            view_ref.CreateViewWindow(None, &settings, &browser_iface, &bounds)
-        };
+        let result = unsafe { view_ref.CreateViewWindow(None, &settings, &browser_iface, &bounds) };
         drop(browser_iface);
         let view_window = match result {
             Ok(window) if !window.0.is_null() => window,
@@ -652,9 +627,7 @@ impl ShellContextMenuSite {
             return false;
         }
         let mut attached: *mut c_void = std::ptr::null_mut();
-        let hr = unsafe {
-            raw_query_interface(raw_menu, &IObjectWithSite::IID, &mut attached)
-        };
+        let hr = unsafe { raw_query_interface(raw_menu, &IObjectWithSite::IID, &mut attached) };
         if hr.is_err() || attached.is_null() {
             return false;
         }

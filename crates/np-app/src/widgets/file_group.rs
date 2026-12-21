@@ -23,16 +23,12 @@ use windows::Win32::System::Com::IDataObject;
 use crate::constants::MIN_CELL_HEIGHT;
 use crate::core::container::{BarStyle, Container, ContainerPtr, SlotCache};
 use crate::core::dock::DockEntryItem;
-use crate::core::item::{
-    DesktopIcon, FolderEntryIcon, Item, ItemKind, ItemPtr, ItemRenderHost,
-};
+use crate::core::item::{DesktopIcon, FolderEntryIcon, Item, ItemKind, ItemPtr, ItemRenderHost};
 use crate::core::slot::{HitRegion, Slot};
 use crate::core::slot_contract::{self, SlotSurfaceKind};
 use crate::l10n;
 use crate::menu_fluent_glyphs::K_DATE_HEADER;
-use crate::types::{
-    DesktopWidget, DesktopWidgetType, DockEntryType, GridPage, GridSpan,
-};
+use crate::types::{DesktopWidget, DesktopWidgetType, DockEntryType, GridPage, GridSpan};
 use crate::utils::{is_rect_empty_rect, make_rect, to_upper_invariant};
 use crate::widget_preview_scene::{WidgetPreviewScene, WidgetRenderOptions};
 use crate::widgets::collection_group_rules::{
@@ -229,7 +225,10 @@ impl HostedSource {
     }
 
     fn set_render_options(&mut self, options: Option<*const WidgetRenderOptions>) {
-        self.scrolling_mut().container.widget.set_render_options(options);
+        self.scrolling_mut()
+            .container
+            .widget
+            .set_render_options(options);
     }
 
     pub fn container_ptr(&mut self) -> ContainerPtr {
@@ -352,21 +351,16 @@ impl HostedSource {
         mods: i32,
     ) -> String {
         match self {
-            Self::Categories(widget) => Container::drag_hint(
-                widget, slot, region, source_items, origin, mods,
-            ),
-            Self::Mapping(widget) => Container::drag_hint(
-                widget, slot, region, source_items, origin, mods,
-            ),
+            Self::Categories(widget) => {
+                Container::drag_hint(widget, slot, region, source_items, origin, mods)
+            }
+            Self::Mapping(widget) => {
+                Container::drag_hint(widget, slot, region, source_items, origin, mods)
+            }
         }
     }
 
-    fn draw_drop_preview(
-        &self,
-        context: &ID2D1DeviceContext,
-        slot: *mut Slot,
-        region: HitRegion,
-    ) {
+    fn draw_drop_preview(&self, context: &ID2D1DeviceContext, slot: *mut Slot, region: HitRegion) {
         match self {
             Self::Categories(widget) => Container::draw_drop_preview(widget, context, slot, region),
             Self::Mapping(widget) => Container::draw_drop_preview(widget, context, slot, region),
@@ -375,14 +369,12 @@ impl HostedSource {
 
     fn drop_insert_index(&self, slot: *mut Slot, region: HitRegion) -> usize {
         match self {
-            Self::Categories(widget) => widget.drop_insert_index(
-                if slot.is_null() { None } else { Some(slot) },
-                region,
-            ),
-            Self::Mapping(widget) => widget.drop_insert_index(
-                if slot.is_null() { None } else { Some(slot) },
-                region,
-            ),
+            Self::Categories(widget) => {
+                widget.drop_insert_index(if slot.is_null() { None } else { Some(slot) }, region)
+            }
+            Self::Mapping(widget) => {
+                widget.drop_insert_index(if slot.is_null() { None } else { Some(slot) }, region)
+            }
         }
     }
 
@@ -604,9 +596,11 @@ impl FileGroup {
     fn find_source_widget(&self, id: &str) -> Option<*mut DesktopWidget> {
         if let Some(scene) = self.preview_scene() {
             // SAFETY: the preview scene outlives the render call.
-            return unsafe { (*scene)
-                .find_widget(id)
-                .map(|widget| widget as *mut DesktopWidget) };
+            return unsafe {
+                (*scene)
+                    .find_widget(id)
+                    .map(|widget| widget as *mut DesktopWidget)
+            };
         }
         self.app()?.widget_ptr_by_id(id)
     }
@@ -663,7 +657,10 @@ impl FileGroup {
         self.widget().data()
     }
 
-    fn create_hosted_scope(&self, source: *mut ScrollingItemWidget) -> Option<HostedFileSourceScope> {
+    fn create_hosted_scope(
+        &self,
+        source: *mut ScrollingItemWidget,
+    ) -> Option<HostedFileSourceScope> {
         let group_data = self.widget().data()?;
         // SAFETY: the source belongs to the app-owned hosted widget.
         let source_data = unsafe { (*source).container.widget.data() }?;
@@ -812,8 +809,7 @@ impl FileGroup {
     /// Legacy `IsGroupSearchActive`.
     #[must_use]
     pub fn is_group_search_active(&self) -> bool {
-        self.data()
-            .is_some_and(|data| data.show_search_box)
+        self.data().is_some_and(|data| data.show_search_box)
             && !self.scrolling.search_text().is_empty()
     }
 
@@ -910,7 +906,10 @@ impl FileGroup {
             }
             // SAFETY: the index is within the folder entry vector above.
             let entry_ptr = unsafe {
-                child.folder_entries.as_mut_ptr().add(result.folder_entry_index)
+                child
+                    .folder_entries
+                    .as_mut_ptr()
+                    .add(result.folder_entry_index)
             };
             Box::new(FolderEntryIcon::new(
                 entry_ptr,
@@ -954,9 +953,7 @@ impl FileGroup {
             // SAFETY: the desktop model owns the item.
             let key = to_upper_invariant(unsafe { &*desktop_item }.layout_key.as_str());
             for result in &results {
-                if !result.folder_mapping
-                    && to_upper_invariant(&result.desktop_key) == key
-                {
+                if !result.folder_mapping && to_upper_invariant(&result.desktop_key) == key {
                     return self.get_source_container_by_id(&result.source_id);
                 }
             }
@@ -979,9 +976,8 @@ impl FileGroup {
                 if result.folder_entry_index >= child.folder_entries.len() {
                     continue;
                 }
-                let candidate = unsafe {
-                    child.folder_entries.as_ptr().add(result.folder_entry_index)
-                };
+                let candidate =
+                    unsafe { child.folder_entries.as_ptr().add(result.folder_entry_index) };
                 if candidate == entry {
                     return self.get_source_container_by_id(&result.source_id);
                 }
@@ -1073,19 +1069,15 @@ impl FileGroup {
         for width in widths.iter().take(tab_index) {
             raw_left += *width;
         }
-        let raw_right = raw_left
-            + widths.get(tab_index).copied().unwrap_or(0);
+        let raw_right = raw_left + widths.get(tab_index).copied().unwrap_or(0);
         let viewport = tabs.right - tabs.left;
         if raw_left - data.tab_scroll_offset < tabs.left {
             data.tab_scroll_offset = (raw_left - tabs.left).max(0);
         } else if raw_right - data.tab_scroll_offset > tabs.right {
             data.tab_scroll_offset = (raw_right - tabs.right).max(0);
         }
-        data.tab_scroll_offset = clamp_independent_tab_scroll(
-            data.tab_scroll_offset,
-            widths.iter().sum(),
-            viewport,
-        );
+        data.tab_scroll_offset =
+            clamp_independent_tab_scroll(data.tab_scroll_offset, widths.iter().sum(), viewport);
     }
 
     /// Legacy `GetSourceTabItemAtPoint`.
@@ -1482,11 +1474,7 @@ impl FileGroup {
         if let Some(index) = self.source_tab_index_at_point(pt) {
             let tab = self.source_tab_rect(index);
             let mut cached = self.source_tab_drop_slot.borrow_mut();
-            *cached = Some(Box::new(Slot::new(
-                Some(self.self_ptr()),
-                tab,
-                index,
-            )));
+            *cached = Some(Box::new(Slot::new(Some(self.self_ptr()), tab, index)));
             let slot = cached.as_mut().expect("just stored");
             self.drop_preview_bounds.set(tab);
             self.drop_preview_index.set(index);
@@ -1512,11 +1500,10 @@ impl FileGroup {
             };
             // SAFETY: the slot list is built and not mutated during this call.
             let slots = unsafe { std::slice::from_raw_parts(base_ptr, base_len) };
-            let (base_index, base_region) = self.scrolling.container.hit_test_drag(
-                slots,
-                self.scrolling.single_column(),
-                pt,
-            );
+            let (base_index, base_region) =
+                self.scrolling
+                    .container
+                    .hit_test_drag(slots, self.scrolling.single_column(), pt);
             let Some(base_index) = base_index else {
                 return (std::ptr::null_mut(), base_region);
             };
@@ -1532,9 +1519,8 @@ impl FileGroup {
                 unsafe { (&*slots.as_ptr().add(base_index)).item() }
             };
             let app_host = self.app().map(|app| app.item_render_host_ptr());
-            let drop_item = item.and_then(|item| {
-                clone_hosted_item(item, self.self_ptr(), app_host)
-            });
+            let drop_item =
+                item.and_then(|item| clone_hosted_item(item, self.self_ptr(), app_host));
             self.drop_preview_bounds.set(bounds);
             self.drop_preview_index.set(index);
             self.drop_preview_valid.set(true);
@@ -1561,9 +1547,7 @@ impl FileGroup {
         let (bounds, index) = unsafe { ((*source_slot).bounds(), (*source_slot).index()) };
         let item = unsafe { (*source_slot).item() };
         let app_host = self.app().map(|app| app.item_render_host_ptr());
-        let drop_item = item.and_then(|item| {
-            clone_hosted_item(item, self.self_ptr(), app_host)
-        });
+        let drop_item = item.and_then(|item| clone_hosted_item(item, self.self_ptr(), app_host));
         self.drop_preview_bounds.set(bounds);
         self.drop_preview_index.set(index);
         self.drop_preview_valid.set(true);
@@ -1736,13 +1720,20 @@ impl FileGroup {
                 return;
             };
             let mut insert_index = self.drop_insert_index(
-                if target_slot.is_null() { None } else { Some(target_slot) },
+                if target_slot.is_null() {
+                    None
+                } else {
+                    Some(target_slot)
+                },
                 region,
             );
             let Some(app) = self.app() else {
                 return;
             };
-            if self.source_id_at_point(app.drag_session_current_point()).is_empty() {
+            if self
+                .source_id_at_point(app.drag_session_current_point())
+                .is_empty()
+            {
                 insert_index = data.child_widget_ids.len();
             }
             let group_index = app.widget_index_by_id(&data.id).unwrap_or(0);
@@ -1755,7 +1746,8 @@ impl FileGroup {
         if all_sources {
             let app = self.app();
             let force_append = app.is_some_and(|app| {
-                self.source_id_at_point(app.drag_session_current_point()).is_empty()
+                self.source_id_at_point(app.drag_session_current_point())
+                    .is_empty()
             });
             if let Some(app) = app {
                 app.execute_file_group_drop(
@@ -2111,7 +2103,9 @@ impl FileGroup {
                     return 0;
                 };
                 // SAFETY: the hosted source is still alive.
-                return unsafe { (*source).drop_insert_index(std::ptr::null_mut(), HitRegion::SortAfter) };
+                return unsafe {
+                    (*source).drop_insert_index(std::ptr::null_mut(), HitRegion::SortAfter)
+                };
             }
         }
         if self.is_group_search_active() {
@@ -2341,13 +2335,24 @@ impl FileGroup {
                 // SAFETY: the slot item lives while the cache does.
                 let selected = unsafe { (*item).is_selected() };
                 if privacy_active {
-                    self.scrolling
-                        .draw_privacy_placeholder(context, cell, &title, is_directory, true);
+                    self.scrolling.draw_privacy_placeholder(
+                        context,
+                        cell,
+                        &title,
+                        is_directory,
+                        true,
+                    );
                 } else if data.list_mode {
                     // SAFETY: the slot item lives while the cache does.
                     let bitmap = bitmap_handle(unsafe { (*item).icon_bitmap() });
-                    self.scrolling
-                        .draw_list_item(context, cell, bitmap, sys_icon_index, &title, selected);
+                    self.scrolling.draw_list_item(
+                        context,
+                        cell,
+                        bitmap,
+                        sys_icon_index,
+                        &title,
+                        selected,
+                    );
                 } else {
                     let hovered = !selected && pt_in_rect(&cell, app.last_mouse_point());
                     let state = if selected {
@@ -2416,20 +2421,20 @@ impl FileGroup {
             let label = self.source_tab_text(index);
             let hovered =
                 !self.widget().is_preview_rendering() && pt_in_rect(&tab, app.last_mouse_point());
-            self.scrolling
-                .draw_categorized_tab(context, tab, &label, *source_id == active, hovered);
+            self.scrolling.draw_categorized_tab(
+                context,
+                tab,
+                &label,
+                *source_id == active,
+                hovered,
+            );
         }
         // SAFETY: paired with PushAxisAlignedClip above.
         unsafe { context.PopAxisAlignedClip() };
     }
 
     /// Legacy `DrawButtons`.
-    pub fn draw_buttons(
-        &self,
-        context: &ID2D1DeviceContext,
-        _handle_rect: RECT,
-        _hovered: bool,
-    ) {
+    pub fn draw_buttons(&self, context: &ID2D1DeviceContext, _handle_rect: RECT, _hovered: bool) {
         let Some(data) = self.data() else {
             return;
         };
@@ -2440,12 +2445,10 @@ impl FileGroup {
             return;
         };
         let active_id = self.active_source_id();
-        let include_open = self
-            .find_source_widget(&active_id)
-            .is_some_and(|source| {
-                // SAFETY: the desktop model owns the widget data.
-                (unsafe { (*source).widget_type }) == DesktopWidgetType::FolderMapping
-            });
+        let include_open = self.find_source_widget(&active_id).is_some_and(|source| {
+            // SAFETY: the desktop model owns the widget data.
+            (unsafe { (*source).widget_type }) == DesktopWidgetType::FolderMapping
+        });
         let buttons = self.button_rects(include_open);
         let light = app.is_light_content_theme();
         let scale = self.widget().bar_scale();
@@ -2458,8 +2461,8 @@ impl FileGroup {
             if is_rect_empty_rect(&rect) {
                 return;
             }
-            let hot = !self.widget().is_preview_rendering()
-                && pt_in_rect(&rect, app.last_mouse_point());
+            let hot =
+                !self.widget().is_preview_rendering() && pt_in_rect(&rect, app.last_mouse_point());
             let text_color = if light {
                 if active {
                     color(0.10, 0.12, 0.16, if hot { 0.85 } else { 0.50 })
@@ -2487,7 +2490,11 @@ impl FileGroup {
         draw(buttons.date, K_DATE_HEADER, data.date_headers);
         draw(
             buttons.list,
-            if data.list_mode { "\u{F462}" } else { "\u{F4ED}" },
+            if data.list_mode {
+                "\u{F462}"
+            } else {
+                "\u{F4ED}"
+            },
             true,
         );
         if include_open {
@@ -2656,12 +2663,7 @@ impl Container for FileGroup {
         self.group_drag_hint(slot, region, source_items, origin, mods)
     }
 
-    fn draw_drop_preview(
-        &self,
-        context: &ID2D1DeviceContext,
-        slot: *mut Slot,
-        region: HitRegion,
-    ) {
+    fn draw_drop_preview(&self, context: &ID2D1DeviceContext, slot: *mut Slot, region: HitRegion) {
         self.draw_group_drop_preview(context, slot, region);
     }
 
@@ -2711,7 +2713,10 @@ mod tests {
     fn group_search_grid_items_use_search_cell_height() {
         let mut data = widget_data();
         data.show_search_box = true;
-        data.grid_span = crate::types::GridSpan { columns: 2, rows: 2 };
+        data.grid_span = crate::types::GridSpan {
+            columns: 2,
+            rows: 2,
+        };
         let mut group = make_group(&mut data);
         group.scrolling.set_search_text("report");
         assert_eq!(group.search_item_rect(0), make_rect(108, 150, 200, 266));
@@ -2726,7 +2731,10 @@ mod tests {
         data.list_mode = true;
         assert_eq!(group.search_content_height(3), 114);
         data.list_mode = false;
-        data.grid_span = crate::types::GridSpan { columns: 2, rows: 2 };
+        data.grid_span = crate::types::GridSpan {
+            columns: 2,
+            rows: 2,
+        };
         assert_eq!(group.search_content_height(3), 232);
     }
 
@@ -2750,8 +2758,7 @@ mod tests {
         data.id = "folder-mapping-1".to_owned();
         data.title = "Downloads".to_owned();
         data.source_folder_path = "C:\\Downloads".to_owned();
-        let mut item =
-            FileGroupEntryItem::new(&mut data as *mut DesktopWidget, None, None);
+        let mut item = FileGroupEntryItem::new(&mut data as *mut DesktopWidget, None, None);
         assert_eq!(item.kind(), ItemKind::FileGroupEntry);
         assert_eq!(item.title(), "Downloads");
         assert_eq!(item.path(), "C:\\Downloads");

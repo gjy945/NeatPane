@@ -93,8 +93,14 @@ mod tests {
     #[test]
     fn topology_change_wins_over_resync() {
         assert_eq!(resolve_action(true, true, true), Action::ApplyTopology);
-        assert_eq!(resolve_action(false, true, false), Action::ResynchronizeWindow);
-        assert_eq!(resolve_action(false, false, true), Action::ResynchronizeWindow);
+        assert_eq!(
+            resolve_action(false, true, false),
+            Action::ResynchronizeWindow
+        );
+        assert_eq!(
+            resolve_action(false, false, true),
+            Action::ResynchronizeWindow
+        );
         assert_eq!(resolve_action(false, false, false), Action::None);
     }
 }

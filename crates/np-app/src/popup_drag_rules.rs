@@ -84,10 +84,7 @@ mod tests {
 
     #[test]
     fn preview_layer_follows_the_target() {
-        assert_eq!(
-            resolve_drop_preview_layer(true),
-            DropPreviewLayer::Popup
-        );
+        assert_eq!(resolve_drop_preview_layer(true), DropPreviewLayer::Popup);
         assert_eq!(
             resolve_drop_preview_layer(false),
             DropPreviewLayer::Background

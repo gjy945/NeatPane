@@ -149,13 +149,12 @@ impl DesktopApp {
         ];
         for (command, clsid, label, default_visible) in icon_rows {
             let mut value = 0u32;
-            let visible = if crate::utils::try_read_desktop_icon_registry_value_any_root(
-                clsid, &mut value,
-            ) {
-                value == 0
-            } else {
-                default_visible
-            };
+            let visible =
+                if crate::utils::try_read_desktop_icon_registry_value_any_root(clsid, &mut value) {
+                    value == 0
+                } else {
+                    default_visible
+                };
             icon_items.push(menu_row(
                 command,
                 &status_label(&label, if visible { &shown } else { &hidden }),
@@ -209,8 +208,9 @@ impl DesktopApp {
             "\u{f3c1}",
         ));
 
-        let wallpaper_playing = crate::wallpaper::video_wallpaper_player::DynamicWallpaperManager::is_playing()
-            || crate::wallpaper::web_wallpaper_host::is_web_wallpaper_playing();
+        let wallpaper_playing =
+            crate::wallpaper::video_wallpaper_player::DynamicWallpaperManager::is_playing()
+                || crate::wallpaper::web_wallpaper_host::is_web_wallpaper_playing();
         items.push(menu_row(
             crate::constants::TRAY_TOGGLE_WALLPAPER_COMMAND,
             &status_label(
@@ -291,8 +291,9 @@ impl DesktopApp {
             crate::constants::TRAY_TOGGLE_ISLAND_COMMAND => self.island_toggle(),
             crate::constants::TRAY_RESET_ISLAND_POSITION_COMMAND => self.island_reset_position(),
             crate::constants::TRAY_TOGGLE_WALLPAPER_COMMAND => {
-                let playing = crate::wallpaper::video_wallpaper_player::DynamicWallpaperManager::is_playing()
-                    || crate::wallpaper::web_wallpaper_host::is_web_wallpaper_playing();
+                let playing =
+                    crate::wallpaper::video_wallpaper_player::DynamicWallpaperManager::is_playing()
+                        || crate::wallpaper::web_wallpaper_host::is_web_wallpaper_playing();
                 if playing {
                     crate::wallpaper::video_wallpaper_player::DynamicWallpaperManager::stop();
                     crate::wallpaper::web_wallpaper_host::stop_web_wallpaper();
@@ -358,9 +359,7 @@ impl DesktopApp {
             {
                 let clsid = match command {
                     crate::constants::TRAY_DESKTOP_ICON_THIS_PC => DESKTOP_ICON_CLSID_THIS_PC,
-                    crate::constants::TRAY_DESKTOP_ICON_USER_FILES => {
-                        DESKTOP_ICON_CLSID_USER_FILES
-                    }
+                    crate::constants::TRAY_DESKTOP_ICON_USER_FILES => DESKTOP_ICON_CLSID_USER_FILES,
                     crate::constants::TRAY_DESKTOP_ICON_NETWORK => DESKTOP_ICON_CLSID_NETWORK,
                     crate::constants::TRAY_DESKTOP_ICON_CONTROL_PANEL => {
                         DESKTOP_ICON_CLSID_CONTROL_PANEL

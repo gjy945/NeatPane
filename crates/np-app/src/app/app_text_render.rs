@@ -26,7 +26,12 @@ impl LineMetric for DWRITE_LINE_METRICS {
     }
 }
 
-fn color(r: f32, g: f32, b: f32, a: f32) -> windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F {
+fn color(
+    r: f32,
+    g: f32,
+    b: f32,
+    a: f32,
+) -> windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F {
     windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F { r, g, b, a }
 }
 
@@ -58,9 +63,9 @@ impl DesktopApp {
             let factory = self.dwrite_factory.as_ref();
             if let Some(factory) = factory {
                 // SAFETY: COM call with valid buffers.
-                if let Ok(layout) = unsafe {
-                    factory.CreateTextLayout(&wide, format, width, height)
-                } {
+                if let Ok(layout) =
+                    unsafe { factory.CreateTextLayout(&wide, format, width, height) }
+                {
                     // SAFETY: COM setter on a live layout.
                     let _ = unsafe { layout.SetWordWrapping(wrapping) };
                     // SAFETY: drawing on the render target that owns the brush.
@@ -178,17 +183,20 @@ impl DesktopApp {
             i32::from(selected)
         );
 
-        let cached = self.item_text_layout_cache.borrow().get(&layout_key).cloned();
+        let cached = self
+            .item_text_layout_cache
+            .borrow()
+            .get(&layout_key)
+            .cloned();
         let layout = if let Some(layout) = cached {
             layout
         } else {
             let create_configured = |layout_text: &str, max_width: f32, max_height: f32| {
                 let wide: Vec<u16> = layout_text.encode_utf16().collect();
                 // SAFETY: COM call with valid buffers.
-                let layout = unsafe {
-                    factory.CreateTextLayout(&wide, item_format, max_width, max_height)
-                }
-                .ok()?;
+                let layout =
+                    unsafe { factory.CreateTextLayout(&wide, item_format, max_width, max_height) }
+                        .ok()?;
                 let range = DWRITE_TEXT_RANGE {
                     startPosition: 0,
                     length: wide.len() as u32,
@@ -240,17 +248,18 @@ impl DesktopApp {
                             loop {
                                 let mut candidate = prefix.clone();
                                 candidate.push('\u{2026}');
-                                let fits = create_configured(&candidate, tw, 10000.0)
-                                    .is_some_and(|candidate_layout| {
+                                let fits = create_configured(&candidate, tw, 10000.0).is_some_and(
+                                    |candidate_layout| {
                                         let mut count = 0u32;
                                         // SAFETY: COM measure call with a writable count.
                                         // HRESULT 同样不可靠，直接使用写回的 count。
                                         unsafe {
-                                            let _ = candidate_layout
-                                                .GetLineMetrics(None, &mut count);
+                                            let _ =
+                                                candidate_layout.GetLineMetrics(None, &mut count);
                                         }
                                         count <= 2
-                                    });
+                                    },
+                                );
                                 if fits || prefix.is_empty() {
                                     visible_text = candidate;
                                     break;
@@ -272,9 +281,9 @@ impl DesktopApp {
             if !single_line {
                 let wide: Vec<u16> = text.encode_utf16().collect();
                 // SAFETY: COM measure call.
-                if let Ok(measure) = unsafe {
-                    factory.CreateTextLayout(&wide, item_format, 10000.0, 10000.0)
-                } {
+                if let Ok(measure) =
+                    unsafe { factory.CreateTextLayout(&wide, item_format, 10000.0, 10000.0) }
+                {
                     let range = DWRITE_TEXT_RANGE {
                         startPosition: 0,
                         length: wide.len() as u32,
@@ -285,8 +294,7 @@ impl DesktopApp {
                     }
                     let mut measure_metrics = DWRITE_TEXT_METRICS::default();
                     let _ = unsafe { measure.GetMetrics(&mut measure_metrics) };
-                    single_line =
-                        measure_metrics.widthIncludingTrailingWhitespace <= tw + 2.0;
+                    single_line = measure_metrics.widthIncludingTrailingWhitespace <= tw + 2.0;
                 }
             }
             if single_line {
@@ -306,9 +314,9 @@ impl DesktopApp {
         if !single_line {
             let wide: Vec<u16> = text.encode_utf16().collect();
             // SAFETY: COM measure call.
-            if let Ok(measure) = unsafe {
-                factory.CreateTextLayout(&wide, item_format, 10000.0, 10000.0)
-            } {
+            if let Ok(measure) =
+                unsafe { factory.CreateTextLayout(&wide, item_format, 10000.0, 10000.0) }
+            {
                 let range = DWRITE_TEXT_RANGE {
                     startPosition: 0,
                     length: wide.len() as u32,

@@ -12,21 +12,17 @@ use std::sync::OnceLock;
 use windows::core::w;
 use windows::core::Interface;
 use windows::Win32::Foundation::{HWND, POINT, RECT, SIZE};
-use windows::Win32::Graphics::Direct2D::Common::{
-    D2D1_COLOR_F, D2D1_GRADIENT_STOP, D2D_RECT_F,
-};
+use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D1_GRADIENT_STOP, D2D_RECT_F};
 use windows::Win32::Graphics::Direct2D::{
-    ID2D1Brush, ID2D1DeviceContext, ID2D1Layer, ID2D1RenderTarget,
-    ID2D1SolidColorBrush, ID2D1StrokeStyle, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-    D2D1_EXTEND_MODE_CLAMP,
-    D2D1_GAMMA_2_2, D2D1_LAYER_PARAMETERS1, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES,
-    D2D1_ROUNDED_RECT,
+    ID2D1Brush, ID2D1DeviceContext, ID2D1Layer, ID2D1RenderTarget, ID2D1SolidColorBrush,
+    ID2D1StrokeStyle, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_EXTEND_MODE_CLAMP, D2D1_GAMMA_2_2,
+    D2D1_LAYER_PARAMETERS1, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_ROUNDED_RECT,
 };
 use windows::Win32::Graphics::DirectWrite::{
-    IDWriteFactory, IDWriteTextFormat, DWRITE_FONT_STRETCH_NORMAL,
-    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_LIGHT, DWRITE_FONT_WEIGHT_NORMAL,
-    DWRITE_PARAGRAPH_ALIGNMENT, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT,
-    DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_METRICS,
+    IDWriteFactory, IDWriteTextFormat, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+    DWRITE_FONT_WEIGHT_LIGHT, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT,
+    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT, DWRITE_TEXT_ALIGNMENT_CENTER,
+    DWRITE_TEXT_METRICS,
 };
 use windows::Win32::Graphics::Gdi::HBITMAP;
 use windows::Win32::System::Com::IDataObject;
@@ -48,17 +44,15 @@ use crate::dock_folder_rules::{
 use crate::dock_magnification::{
     anchor_tooltip_bounds, axis_shift_for_distance, expand_focus_retention_bounds,
     expand_interaction_bounds, expand_perpendicular_bounds, extend_panel_along_dock_axis,
-    fit_overflow_viewport_to_fixed_visuals, has_crossed_focus_switch_boundary, magnify_rect,
-    move_overflow_viewport_with_scrollable_visuals, growth_for_scale,
-    resolve_focus_interaction_bounds, scale_for_axis_distance,
+    fit_overflow_viewport_to_fixed_visuals, growth_for_scale, has_crossed_focus_switch_boundary,
+    magnify_rect, move_overflow_viewport_with_scrollable_visuals, resolve_focus_interaction_bounds,
+    scale_for_axis_distance,
 };
 use crate::dock_settings::{clamp_dock_scale, DockPosition, DockSettings};
 use crate::item_location::FolderTarget;
 use crate::l10n;
 use crate::personalization::PersonalizationSettings;
-use crate::types::{
-    DesktopWidgetType, DockEntry, DockEntryType, GridPage,
-};
+use crate::types::{DesktopWidgetType, DockEntry, DockEntryType, GridPage};
 use crate::utils::{is_rect_empty_rect, make_rect, to_upper_invariant};
 use crate::widget_spacing_rules::effective_component_edge_gap;
 
@@ -346,7 +340,11 @@ pub trait DockHost {
     /// Dock edge margin for the grid page under `pt`, without cloning the page.
     fn dock_edge_margin_at(&self, _pt: POINT, vertical: bool) -> i32 {
         effective_component_edge_gap(
-            if vertical { GRID_MARGIN_X } else { GRID_MARGIN_Y },
+            if vertical {
+                GRID_MARGIN_X
+            } else {
+                GRID_MARGIN_Y
+            },
             0,
             1.0,
             self.component_spacing_scale(),
@@ -362,7 +360,11 @@ pub trait DockHost {
     /// Component edge margin of a grid page.
     fn component_edge_margin(&self, _page: &GridPage, vertical: bool) -> i32 {
         effective_component_edge_gap(
-            if vertical { GRID_MARGIN_X } else { GRID_MARGIN_Y },
+            if vertical {
+                GRID_MARGIN_X
+            } else {
+                GRID_MARGIN_Y
+            },
             0,
             1.0,
             self.component_spacing_scale(),
@@ -568,17 +570,15 @@ impl Item for DockRunningItem {
     }
 
     fn title(&self) -> String {
-        self.host_ref()
-            .map_or_else(String::new, |host| {
-                host.dock_running_app_title(self.running_index)
-            })
+        self.host_ref().map_or_else(String::new, |host| {
+            host.dock_running_app_title(self.running_index)
+        })
     }
 
     fn path(&self) -> String {
-        self.host_ref()
-            .map_or_else(String::new, |host| {
-                host.dock_running_app_path(self.running_index)
-            })
+        self.host_ref().map_or_else(String::new, |host| {
+            host.dock_running_app_path(self.running_index)
+        })
     }
 
     fn icon_bitmap(&self) -> Option<HBITMAP> {
@@ -627,10 +627,9 @@ impl DockRunningItem {
     /// Legacy `GetIdentityKey`.
     #[must_use]
     pub fn identity_key(&self) -> String {
-        self.host_ref()
-            .map_or_else(String::new, |host| {
-                host.dock_running_app_identity_key(self.running_index)
-            })
+        self.host_ref().map_or_else(String::new, |host| {
+            host.dock_running_app_identity_key(self.running_index)
+        })
     }
 }
 
@@ -645,7 +644,11 @@ pub struct DockFrequentItem {
 impl DockFrequentItem {
     /// Creates the adapter over one frequent desktop item.
     #[must_use]
-    pub fn new(host: Option<DockHostPtr>, container: Option<ContainerPtr>, item_index: usize) -> Self {
+    pub fn new(
+        host: Option<DockHostPtr>,
+        container: Option<ContainerPtr>,
+        item_index: usize,
+    ) -> Self {
         Self {
             host,
             container,
@@ -750,7 +753,11 @@ pub struct DockEntryItem {
 impl DockEntryItem {
     /// Creates the adapter over one shared Dock entry.
     #[must_use]
-    pub fn new(host: Option<DockHostPtr>, container: Option<ContainerPtr>, entry_index: usize) -> Self {
+    pub fn new(
+        host: Option<DockHostPtr>,
+        container: Option<ContainerPtr>,
+        entry_index: usize,
+    ) -> Self {
         Self {
             host,
             container,
@@ -817,8 +824,8 @@ impl Item for DockEntryItem {
         let Some(entry) = self.entry() else {
             return String::new();
         };
-        if host.is_folder_dock_entry(&entry) {
-            let target = host.resolve_dock_folder_target(&entry);
+        if host.is_folder_dock_entry(entry) {
+            let target = host.resolve_dock_folder_target(entry);
             return if target.available {
                 target.path
             } else {
@@ -967,7 +974,11 @@ struct MagnificationFocusCache {
 impl DockContainer {
     /// Creates the container over the shared entry list and the monitor area.
     #[must_use]
-    pub fn new(host: Option<DockHostPtr>, entries: Option<*mut Vec<DockEntry>>, area: RECT) -> Self {
+    pub fn new(
+        host: Option<DockHostPtr>,
+        entries: Option<*mut Vec<DockEntry>>,
+        area: RECT,
+    ) -> Self {
         Self {
             host,
             entries,
@@ -1010,8 +1021,10 @@ impl DockContainer {
     fn settings(&self) -> &crate::dock_settings::DockSettings {
         static DEFAULT: std::sync::OnceLock<crate::dock_settings::DockSettings> =
             std::sync::OnceLock::new();
-        self.host_ref()
-            .map_or_else(|| DEFAULT.get_or_init(crate::dock_settings::DockSettings::default), |host| host.dock_settings())
+        self.host_ref().map_or_else(
+            || DEFAULT.get_or_init(crate::dock_settings::DockSettings::default),
+            |host| host.dock_settings(),
+        )
     }
 
     fn slot_len(&self) -> usize {
@@ -1169,9 +1182,11 @@ impl DockContainer {
                     let group_entry = source as *mut crate::widgets::file_group::FileGroupEntryItem;
                     // SAFETY: kind checked above.
                     let widget_id = unsafe { (*group_entry).child_widget_id() };
-                    host.find_widget_index_by_id(&widget_id).is_some_and(|index| {
-                        host.widget_type(index) == Some(crate::types::DesktopWidgetType::FolderMapping)
-                    })
+                    host.find_widget_index_by_id(&widget_id)
+                        .is_some_and(|index| {
+                            host.widget_type(index)
+                                == Some(crate::types::DesktopWidgetType::FolderMapping)
+                        })
                 }
                 crate::core::item::ItemKind::DesktopIcon => {
                     let icon = source as *mut crate::core::item::DesktopIcon;
@@ -1279,27 +1294,26 @@ impl DockContainer {
     #[must_use]
     pub fn get_bounds(&self) -> RECT {
         let count = self.entries_ref().len();
-        let running_count = self
-            .host_ref()
-            .map_or(0, DockHost::dock_running_app_count);
+        let running_count = self.host_ref().map_or(0, DockHost::dock_running_app_count);
         let frequent_count = self
             .host_ref()
             .map_or(0, |host| host.frequent_dock_item_indices().len());
         let fixed_count = self.sortable_entry_count();
         let show_windows_button = self.settings().show_windows_button;
-        let non_empty_group_count =
-            i32::from(fixed_count > 0) + i32::from(running_count > 0) + i32::from(frequent_count > 0);
+        let non_empty_group_count = i32::from(fixed_count > 0)
+            + i32::from(running_count > 0)
+            + i32::from(frequent_count > 0);
         let separator_count = non_empty_group_count + i32::from(show_windows_button);
         let vertical = self.is_vertical();
         let icon_size = self.item_icon_size();
         let slot_length = self.item_pitch();
         let spacing = self.scaled_spacing();
         let separator_gap = self.scaled_separator_gap();
-        let desired_length = (count + running_count + frequent_count
-            + usize::from(show_windows_button)) as i32
-            * slot_length
-            + spacing
-            + separator_count * separator_gap;
+        let desired_length =
+            (count + running_count + frequent_count + usize::from(show_windows_button)) as i32
+                * slot_length
+                + spacing
+                + separator_count * separator_gap;
         let area_width = (self.area.right - self.area.left).max(1);
         let area_height = (self.area.bottom - self.area.top).max(1);
         let max_length = (if vertical { area_height } else { area_width } - spacing * 2).max(1);
@@ -1537,8 +1551,7 @@ impl DockContainer {
                         nearest_axis_distance = axis_distance;
                     }
                 }
-                let separator_reach =
-                    this.item_pitch() / 2 + this.scaled_separator_gap();
+                let separator_reach = this.item_pitch() / 2 + this.scaled_separator_gap();
                 if !is_rect_empty_rect(&nearest)
                     && (!this.is_edge_attached() || nearest_axis_distance <= separator_reach)
                 {
@@ -1638,12 +1651,7 @@ impl DockContainer {
         next_focus
     }
 
-    fn get_magnification_scale(
-        &self,
-        base_rect: RECT,
-        focus_rect: RECT,
-        pointer: POINT,
-    ) -> f32 {
+    fn get_magnification_scale(&self, base_rect: RECT, focus_rect: RECT, pointer: POINT) -> f32 {
         if self.host_ref().is_none() || is_rect_empty_rect(&focus_rect) {
             return 1.0;
         }
@@ -1684,7 +1692,11 @@ impl DockContainer {
             if base_zone == MagnificationZone::None || base_zone != focus_zone {
                 return 0;
             }
-            let pointer_axis = if self.is_vertical() { pointer.y } else { pointer.x };
+            let pointer_axis = if self.is_vertical() {
+                pointer.y
+            } else {
+                pointer.x
+            };
             let pitch = self.item_pitch();
             let base_icon_size = self.item_icon_size();
             let vertical = self.is_vertical();
@@ -1852,23 +1864,21 @@ impl DockContainer {
         let format = if let Some(format) = measurement_format {
             format
         } else {
-            fallback_format = match self.tooltip_text_format(&factory, host.is_light_content_theme())
-            {
-                Some(format) => format,
-                None => return RECT::default(),
-            };
+            fallback_format =
+                match self.tooltip_text_format(&factory, host.is_light_content_theme()) {
+                    Some(format) => format,
+                    None => return RECT::default(),
+                };
             &fallback_format
         };
         let title_wide = wide(title);
         let mut metrics = DWRITE_TEXT_METRICS::default();
         // SAFETY: plain DWrite layout creation and metrics.
-        if let Ok(layout) = unsafe {
-            factory.CreateTextLayout(&title_wide, format, 240.0, 28.0)
-        } {
+        if let Ok(layout) = unsafe { factory.CreateTextLayout(&title_wide, format, 240.0, 28.0) } {
             unsafe { layout.GetMetrics(&mut metrics) }.ok();
         }
-        let tooltip_width = ((metrics.widthIncludingTrailingWhitespace.ceil() as i32) + 20)
-            .clamp(48, 260);
+        let tooltip_width =
+            ((metrics.widthIncludingTrailingWhitespace.ceil() as i32) + 20).clamp(48, 260);
         const TOOLTIP_HEIGHT: i32 = 30;
         self.position_title_tooltip_bounds(hovered_bounds, tooltip_width, TOOLTIP_HEIGHT)
     }
@@ -1903,8 +1913,7 @@ impl DockContainer {
         };
         if let Some(page_bounds) = host.dock_grid_page_bounds_containing(dock_center) {
             let min_left = page_bounds.left + 6;
-            let max_left = (page_bounds.right - tooltip_width - 6)
-                .max(page_bounds.left + 6);
+            let max_left = (page_bounds.right - tooltip_width - 6).max(page_bounds.left + 6);
             let min_top = page_bounds.top + 6;
             let max_top = (page_bounds.bottom - tooltip_height - 6).max(page_bounds.top + 6);
             tooltip.left = tooltip.left.clamp(min_left, max_left);
@@ -1971,11 +1980,8 @@ impl DockContainer {
         self.hovered_title_bounds_cache_anchor = visual_bounds;
         self.hovered_title_bounds_cache_position = position;
         self.hovered_title_bounds_cache_light_theme = light_theme;
-        self.hovered_title_bounds_cache = self.calculate_title_tooltip_bounds(
-            &title,
-            visual_bounds,
-            None,
-        );
+        self.hovered_title_bounds_cache =
+            self.calculate_title_tooltip_bounds(&title, visual_bounds, None);
         self.hovered_title_bounds_cache
     }
 
@@ -2026,9 +2032,7 @@ impl DockContainer {
                     .last()
                     .is_some_and(|entry| host.is_recycle_bin_dock_entry(entry))
             });
-        let running_count = self
-            .host_ref()
-            .map_or(0, DockHost::dock_running_app_count);
+        let running_count = self.host_ref().map_or(0, DockHost::dock_running_app_count);
         let frequent_count = self
             .host_ref()
             .map_or(0, |host| host.frequent_dock_item_indices().len());
@@ -2072,9 +2076,7 @@ impl DockContainer {
     fn get_max_scroll_offset(&self, bounds: RECT) -> i32 {
         let fixed_count = self.sortable_entry_count();
         let folder_count = self.folder_entry_count();
-        let running_count = self
-            .host_ref()
-            .map_or(0, DockHost::dock_running_app_count);
+        let running_count = self.host_ref().map_or(0, DockHost::dock_running_app_count);
         let frequent_count = self
             .host_ref()
             .map_or(0, |host| host.frequent_dock_item_indices().len());
@@ -2166,7 +2168,11 @@ impl Container for DockContainer {
         self.handle_items_dropped(source_items, origin, target_slot, region, mods);
     }
 
-    fn draw_chrome(&mut self, context: &windows::Win32::Graphics::Direct2D::ID2D1DeviceContext, mouse_pt: POINT) {
+    fn draw_chrome(
+        &mut self,
+        context: &windows::Win32::Graphics::Direct2D::ID2D1DeviceContext,
+        mouse_pt: POINT,
+    ) {
         // Legacy `GetSlots()` rebuilt the slot cache lazily on every read; the
         // renderer reads `slot_bounds`/`slot_item` directly, so rebuild here
         // after running apps or entries invalidated the cache.
@@ -2274,9 +2280,7 @@ impl DockContainer {
                     .last()
                     .is_some_and(|entry| host.is_recycle_bin_dock_entry(entry))
             });
-        let running_count = self
-            .host_ref()
-            .map_or(0, DockHost::dock_running_app_count);
+        let running_count = self.host_ref().map_or(0, DockHost::dock_running_app_count);
         let frequent_indices = self
             .host_ref()
             .map_or_else(Vec::new, DockHost::frequent_dock_item_indices);
@@ -2313,18 +2317,17 @@ impl DockContainer {
             };
         let trailing_control_slots = usize::from(has_recycle_bin);
 
-        let cell_for =
-            |visual_index: usize, axis_offset: i32| {
-                make_cell(
-                    vertical,
-                    bounds,
-                    visual_index,
-                    axis_offset,
-                    slot_length,
-                    half_gap,
-                    scroll_offset,
-                )
-            };
+        let cell_for = |visual_index: usize, axis_offset: i32| {
+            make_cell(
+                vertical,
+                bounds,
+                visual_index,
+                axis_offset,
+                slot_length,
+                half_gap,
+                scroll_offset,
+            )
+        };
         let trailing_for = |index: usize| {
             make_trailing_cell(
                 vertical,
@@ -2673,13 +2676,12 @@ impl DockContainer {
                 }
             })
             .unwrap_or_else(|| host.default_personalization());
-        let panel_radius = if self.is_edge_attached() { 0.0 } else { p.corner_radius };
-        let fill = color(
-            p.widget_bg_r,
-            p.widget_bg_g,
-            p.widget_bg_b,
-            p.widget_alpha,
-        );
+        let panel_radius = if self.is_edge_attached() {
+            0.0
+        } else {
+            p.corner_radius
+        };
+        let fill = color(p.widget_bg_r, p.widget_bg_g, p.widget_bg_b, p.widget_alpha);
         let border = color(
             p.widget_border_r,
             p.widget_border_g,
@@ -2851,8 +2853,14 @@ impl DockContainer {
             // SAFETY: plain D2D line call.
             unsafe {
                 context.DrawLine(
-                    Vector2 { X: x, Y: center_y - 14.0 },
-                    Vector2 { X: x, Y: center_y + 14.0 },
+                    Vector2 {
+                        X: x,
+                        Y: center_y - 14.0,
+                    },
+                    Vector2 {
+                        X: x,
+                        Y: center_y + 14.0,
+                    },
                     &brush,
                     1.0,
                     None::<&ID2D1StrokeStyle>,
@@ -2896,9 +2904,8 @@ impl DockContainer {
         let is_focused = |rect: &RECT| {
             !is_rect_empty_rect(&magnification_focus) && equal_rect(rect, &magnification_focus)
         };
-        let visual_rect_for = |this: &Self, rect: RECT| {
-            this.element_visual_rect(rect, magnification_focus, pointer)
-        };
+        let visual_rect_for =
+            |this: &Self, rect: RECT| this.element_visual_rect(rect, magnification_focus, pointer);
 
         let windows_button = self.get_windows_button_rect();
         if !is_rect_empty_rect(&windows_button) {
@@ -2906,8 +2913,8 @@ impl DockContainer {
             let windows_visual = visual_rect_for(self, windows_button);
             let background_size = ((self.item_icon_size() as f32)
                 * self.get_magnification_scale(windows_button, magnification_focus, pointer))
-                .round()
-                .max(1.0) as i32;
+            .round()
+            .max(1.0) as i32;
             let background = make_rect(
                 windows_visual.left
                     + (windows_visual.right - windows_visual.left - background_size) / 2,
@@ -2926,9 +2933,9 @@ impl DockContainer {
             let logo_left = (background.left + background.right) as f32 * 0.5 - logo_size * 0.5;
             let logo_top = (background.top + background.bottom) as f32 * 0.5 - logo_size * 0.5;
             // SAFETY: plain D2D brush creation.
-            if let Ok(windows_brush) = unsafe {
-                context.CreateSolidColorBrush(&color(0.0, 0.47, 0.84, 0.94), None)
-            } {
+            if let Ok(windows_brush) =
+                unsafe { context.CreateSolidColorBrush(&color(0.0, 0.47, 0.84, 0.94), None) }
+            {
                 // SAFETY: plain D2D fill calls.
                 unsafe {
                     context.FillRectangle(
@@ -3075,19 +3082,16 @@ impl DockContainer {
             } else {
                 (scroll_viewport.right - scroll_viewport.left).max(0)
             };
-            let fade_length = (self.item_icon_size() / 3).clamp(12, 28).min(viewport_extent / 2);
+            let fade_length = (self.item_icon_size() / 3)
+                .clamp(12, 28)
+                .min(viewport_extent / 2);
             if fade_length > 0 && viewport_extent > 0 {
                 let fade_fraction = fade_length as f32 / viewport_extent as f32;
                 let mut stops = [D2D1_GRADIENT_STOP::default(); 4];
                 let mut stop_count = 0usize;
                 stops[stop_count] = D2D1_GRADIENT_STOP {
                     position: 0.0,
-                    color: color(
-                        1.0,
-                        1.0,
-                        1.0,
-                        if has_leading_overflow { 0.0 } else { 1.0 },
-                    ),
+                    color: color(1.0, 1.0, 1.0, if has_leading_overflow { 0.0 } else { 1.0 }),
                 };
                 stop_count += 1;
                 if has_leading_overflow {
@@ -3106,12 +3110,7 @@ impl DockContainer {
                 }
                 stops[stop_count] = D2D1_GRADIENT_STOP {
                     position: 1.0,
-                    color: color(
-                        1.0,
-                        1.0,
-                        1.0,
-                        if has_trailing_overflow { 0.0 } else { 1.0 },
-                    ),
+                    color: color(1.0, 1.0, 1.0, if has_trailing_overflow { 0.0 } else { 1.0 }),
                 };
                 stop_count += 1;
 
@@ -3141,8 +3140,10 @@ impl DockContainer {
                             Y: scroll_viewport.top as f32,
                         }
                     };
-                    let properties =
-                        D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: start, endPoint: end };
+                    let properties = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                        startPoint: start,
+                        endPoint: end,
+                    };
                     // SAFETY: plain D2D gradient brush creation.
                     if let Ok(overflow_mask) = unsafe {
                         target.CreateLinearGradientBrush(&properties, None, &stop_collection)
@@ -3242,9 +3243,10 @@ impl DockContainer {
         let has_scrollable_items =
             fixed_count > 0 || !self.running_items.is_empty() || !self.frequent_items.is_empty();
         if fixed_count > 0 && !self.running_items.is_empty() {
-            if let (Some(preceding), Some(following)) =
-                (self.slot_bounds(fixed_count - 1), self.running_items.first())
-            {
+            if let (Some(preceding), Some(following)) = (
+                self.slot_bounds(fixed_count - 1),
+                self.running_items.first(),
+            ) {
                 self.draw_separator_between(
                     context,
                     light_theme,
@@ -3255,8 +3257,7 @@ impl DockContainer {
                 );
             }
         }
-        if (fixed_count > 0 || !self.running_items.is_empty()) && !self.frequent_items.is_empty()
-        {
+        if (fixed_count > 0 || !self.running_items.is_empty()) && !self.frequent_items.is_empty() {
             let preceding = if let Some(running) = self.running_items.last() {
                 Some(running.bounds())
             } else if fixed_count > 0 {
@@ -3264,9 +3265,7 @@ impl DockContainer {
             } else {
                 None
             };
-            if let (Some(preceding), Some(following)) =
-                (preceding, self.frequent_items.first())
-            {
+            if let (Some(preceding), Some(following)) = (preceding, self.frequent_items.first()) {
                 self.draw_separator_between(
                     context,
                     light_theme,
@@ -3277,10 +3276,7 @@ impl DockContainer {
                 );
             }
         }
-        if !self.is_edge_attached()
-            && has_scrollable_items
-            && folder_count > 0
-        {
+        if !self.is_edge_attached() && has_scrollable_items && folder_count > 0 {
             if let Some(folder_bounds) = self.slot_bounds(folder_begin) {
                 let preceding = if let Some(frequent) = self.frequent_items.last() {
                     Some(frequent.bounds())
@@ -3318,9 +3314,8 @@ impl DockContainer {
                     if let (Some(item), Some(bounds)) =
                         (self.slot_item(index), self.slot_bounds(index))
                     {
-                        let focused =
-                            !is_rect_empty_rect(&magnification_focus)
-                                && equal_rect(&bounds, &magnification_focus);
+                        let focused = !is_rect_empty_rect(&magnification_focus)
+                            && equal_rect(&bounds, &magnification_focus);
                         if focused != focused_pass {
                             continue;
                         }
@@ -3388,7 +3383,8 @@ impl DockContainer {
                 color(1.0, 1.0, 1.0, 0.28)
             };
             // SAFETY: plain D2D brush creation.
-            if let Ok(separator_brush) = unsafe { context.CreateSolidColorBrush(&separator_color, None) }
+            if let Ok(separator_brush) =
+                unsafe { context.CreateSolidColorBrush(&separator_color, None) }
             {
                 let half_separator_gap = self.scaled_separator_gap() as f32 * 0.5;
                 // SAFETY: plain D2D line calls.
@@ -3397,8 +3393,14 @@ impl DockContainer {
                         let y = following_visual.top as f32 - half_separator_gap;
                         let center_x = (following.left + following.right) as f32 / 2.0;
                         context.DrawLine(
-                            Vector2 { X: center_x - 14.0, Y: y },
-                            Vector2 { X: center_x + 14.0, Y: y },
+                            Vector2 {
+                                X: center_x - 14.0,
+                                Y: y,
+                            },
+                            Vector2 {
+                                X: center_x + 14.0,
+                                Y: y,
+                            },
                             &separator_brush,
                             1.0,
                             None::<&ID2D1StrokeStyle>,
@@ -3407,8 +3409,14 @@ impl DockContainer {
                         let x = following_visual.left as f32 - half_separator_gap;
                         let center_y = (following.top + following.bottom) as f32 / 2.0;
                         context.DrawLine(
-                            Vector2 { X: x, Y: center_y - 14.0 },
-                            Vector2 { X: x, Y: center_y + 14.0 },
+                            Vector2 {
+                                X: x,
+                                Y: center_y - 14.0,
+                            },
+                            Vector2 {
+                                X: x,
+                                Y: center_y + 14.0,
+                            },
                             &separator_brush,
                             1.0,
                             None::<&ID2D1StrokeStyle>,
@@ -3447,8 +3455,10 @@ impl DockContainer {
                 if is_rect_empty_rect(&tooltip) {
                     return;
                 }
-                let title_alpha =
-                    host.resolved_personalization().dock_title_opacity.clamp(0.0, 1.0);
+                let title_alpha = host
+                    .resolved_personalization()
+                    .dock_title_opacity
+                    .clamp(0.0, 1.0);
                 host.draw_d2d_rounded_rectangle(
                     context,
                     tooltip,
@@ -3488,7 +3498,9 @@ impl DockContainer {
         let mut selected = Vec::new();
         for item in &self.entry_items {
             if item.is_selected() {
-                selected.push(item.as_ref() as *const DockEntryItem as *mut DockEntryItem as *mut dyn Item);
+                selected
+                    .push(item.as_ref() as *const DockEntryItem as *mut DockEntryItem
+                        as *mut dyn Item);
             }
         }
         selected
@@ -3541,7 +3553,9 @@ impl DockContainer {
                             .slot_item(index)
                             .filter(|item| {
                                 // SAFETY: kind probes are legal for every item.
-                                unsafe { (*(*item)).kind() == crate::core::item::ItemKind::DockEntry }
+                                unsafe {
+                                    (*(*item)).kind() == crate::core::item::ItemKind::DockEntry
+                                }
                             })
                             .map(|item| item as *mut DockEntryItem);
                     }
@@ -3557,7 +3571,9 @@ impl DockContainer {
                             .slot_item(index)
                             .filter(|item| {
                                 // SAFETY: kind probes are legal for every item.
-                                unsafe { (*(*item)).kind() == crate::core::item::ItemKind::DockEntry }
+                                unsafe {
+                                    (*(*item)).kind() == crate::core::item::ItemKind::DockEntry
+                                }
                             })
                             .map(|item| item as *mut DockEntryItem);
                     }
@@ -3669,8 +3685,7 @@ impl DockContainer {
                         .is_some_and(|entry| host.is_folder_dock_entry(&entry))
                 })
             });
-            let fixed_trailing_slot =
-                recycle_bin_slot || (folder_slot && self.is_edge_attached());
+            let fixed_trailing_slot = recycle_bin_slot || (folder_slot && self.is_edge_attached());
             if !point_in_scroll_viewport && !fixed_trailing_slot {
                 continue;
             }
@@ -3690,11 +3705,11 @@ impl DockContainer {
             inflate_rect(&mut handoff_rect, -16, -10);
             if recycle_bin_slot {
                 reset_dwell();
-                let is_drag_source = self
-                    .host_ref()
-                    .is_some_and(|host| host.drag_session_items().iter().any(|&item| {
-                        std::ptr::eq(item, target_item)
-                    }));
+                let is_drag_source = self.host_ref().is_some_and(|host| {
+                    host.drag_session_items()
+                        .iter()
+                        .any(|&item| std::ptr::eq(item, target_item))
+                });
                 return (
                     out_slot,
                     if is_drag_source {
@@ -3808,10 +3823,7 @@ impl DockContainer {
         if origin == Some(this) {
             return l10n::tr("core.drag.release_adjust_order");
         }
-        if self
-            .host_ref()
-            .is_some_and(DockHost::external_drag_active)
-        {
+        if self.host_ref().is_some_and(DockHost::external_drag_active) {
             return l10n::tr("core.dock.release_dock_map_full");
         }
         if mods & crate::core::drop_model::MK_CONTROL != 0 {
@@ -3916,7 +3928,10 @@ mod tests {
         Container::slots(&mut dock);
         assert_eq!(dock.get_max_scroll_offset(dock.get_bounds()), 0);
         assert!(!dock.scroll_by_wheel_delta(POINT { x: 400, y: 40 }, 120));
-        assert_eq!(dock.get_scroll_viewport(dock.get_bounds()), make_rect(356, 0, 736, 88));
+        assert_eq!(
+            dock.get_scroll_viewport(dock.get_bounds()),
+            make_rect(356, 0, 736, 88)
+        );
     }
 
     #[test]
@@ -3924,7 +3939,10 @@ mod tests {
         let mut list = entries(5);
         let dock = DockContainer::new(None, Some(&mut list), make_rect(0, 0, 1000, 100));
         assert_eq!(dock.get_insert_index_at_point(POINT { x: 400, y: 40 }), 0);
-        assert_eq!(dock.get_drop_insert_index(std::ptr::null_mut(), HitRegion::SortAfter), 0);
+        assert_eq!(
+            dock.get_drop_insert_index(std::ptr::null_mut(), HitRegion::SortAfter),
+            0
+        );
     }
 
     #[test]

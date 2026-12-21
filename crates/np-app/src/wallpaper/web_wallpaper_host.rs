@@ -18,22 +18,22 @@ use std::time::{Duration, Instant};
 
 use windows::core::{BOOL, GUID, HRESULT, PCWSTR};
 use windows::Win32::Foundation::{
-    E_NOINTERFACE, E_OUTOFMEMORY, E_POINTER, HWND, LPARAM, LRESULT, RECT, RPC_E_CHANGED_MODE,
-    S_OK, WPARAM,
+    E_NOINTERFACE, E_OUTOFMEMORY, E_POINTER, HWND, LPARAM, LRESULT, RECT, RPC_E_CHANGED_MODE, S_OK,
+    WPARAM,
 };
 use windows::Win32::System::Com::{
-    CoInitializeEx, CoTaskMemAlloc, CoTaskMemFree, CoUninitialize, COINIT, COINIT_APARTMENTTHREADED,
-    COINIT_DISABLE_OLE1DDE,
+    CoInitializeEx, CoTaskMemAlloc, CoTaskMemFree, CoUninitialize, COINIT,
+    COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, FindWindowExW,
-    GetMessageW, GetSystemMetrics, IsWindow, PostMessageW, RegisterClassExW, SetWindowPos,
-    TranslateMessage, HWND_BOTTOM, HWND_MESSAGE, SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WNDCLASSEXW, WS_CHILD,
-    WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_VISIBLE,
-};
 use windows::Win32::UI::WindowsAndMessaging::MSG;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, FindWindowExW, GetMessageW,
+    GetSystemMetrics, IsWindow, PostMessageW, RegisterClassExW, SetWindowPos, TranslateMessage,
+    HWND_BOTTOM, HWND_MESSAGE, SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WNDCLASSEXW, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
+    WS_VISIBLE,
+};
 
 use super::dynamic_wallpaper_host::DynamicWallpaperHost;
 use super::video_wallpaper_player::{evaluate_rule_state, RuleAction};
@@ -96,14 +96,12 @@ unsafe fn vtbl_fn(ptr: *mut c_void, index: usize) -> *const c_void {
 }
 
 unsafe fn com_add_ref(ptr: *mut c_void) -> u32 {
-    let f: unsafe extern "system" fn(*mut c_void) -> u32 =
-        std::mem::transmute(vtbl_fn(ptr, 1));
+    let f: unsafe extern "system" fn(*mut c_void) -> u32 = std::mem::transmute(vtbl_fn(ptr, 1));
     f(ptr)
 }
 
 unsafe fn com_release(ptr: *mut c_void) -> u32 {
-    let f: unsafe extern "system" fn(*mut c_void) -> u32 =
-        std::mem::transmute(vtbl_fn(ptr, 2));
+    let f: unsafe extern "system" fn(*mut c_void) -> u32 = std::mem::transmute(vtbl_fn(ptr, 2));
     f(ptr)
 }
 
@@ -265,10 +263,7 @@ struct EventRegistrationToken {
     value: i64,
 }
 
-unsafe fn core_add_web_message_received(
-    core: *mut c_void,
-    handler: *mut c_void,
-) -> HRESULT {
+unsafe fn core_add_web_message_received(core: *mut c_void, handler: *mut c_void) -> HRESULT {
     let mut token = EventRegistrationToken { value: 0 };
     let f: unsafe extern "system" fn(
         *mut c_void,
@@ -342,7 +337,8 @@ struct OptionsVtbl {
         unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HRESULT,
     add_ref: unsafe extern "system" fn(*mut c_void) -> u32,
     release: unsafe extern "system" fn(*mut c_void) -> u32,
-    get_additional_browser_arguments: unsafe extern "system" fn(*mut c_void, *mut *mut u16) -> HRESULT,
+    get_additional_browser_arguments:
+        unsafe extern "system" fn(*mut c_void, *mut *mut u16) -> HRESULT,
     put_additional_browser_arguments: unsafe extern "system" fn(*mut c_void, *const u16) -> HRESULT,
     get_language: unsafe extern "system" fn(*mut c_void, *mut *mut u16) -> HRESULT,
     put_language: unsafe extern "system" fn(*mut c_void, *const u16) -> HRESULT,
@@ -362,11 +358,7 @@ struct OptionsObj {
     allow_sso: bool,
 }
 
-unsafe fn options_qi(
-    this: *mut c_void,
-    riid: *const GUID,
-    out: *mut *mut c_void,
-) -> HRESULT {
+unsafe fn options_qi(this: *mut c_void, riid: *const GUID, out: *mut *mut c_void) -> HRESULT {
     if out.is_null() {
         return E_POINTER;
     }
@@ -430,10 +422,7 @@ fn com_alloc_string(value: &[u16]) -> *mut u16 {
     }
 }
 
-unsafe fn options_string_get(
-    out: *mut *mut u16,
-    value: &[u16],
-) -> HRESULT {
+unsafe fn options_string_get(out: *mut *mut u16, value: &[u16]) -> HRESULT {
     if out.is_null() {
         return E_POINTER;
     }
@@ -585,8 +574,7 @@ struct MessageHandlerVtbl {
         unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HRESULT,
     add_ref: unsafe extern "system" fn(*mut c_void) -> u32,
     release: unsafe extern "system" fn(*mut c_void) -> u32,
-    invoke:
-        unsafe extern "system" fn(*mut c_void, *mut c_void, *mut c_void) -> HRESULT,
+    invoke: unsafe extern "system" fn(*mut c_void, *mut c_void, *mut c_void) -> HRESULT,
 }
 
 #[repr(C)]
@@ -868,10 +856,7 @@ fn ensure_host_window() -> HWND {
     }
     let worker_w = DynamicWallpaperHost::find_worker_behind_icons_public();
     if worker_w.0.is_null() {
-        write_diagnostic_log_entry(
-            "[webwp] WorkerW not found",
-            DiagnosticLogLevel::Error,
-        );
+        write_diagnostic_log_entry("[webwp] WorkerW not found", DiagnosticLogLevel::Error);
         return HWND::default();
     }
     let width = unsafe { GetSystemMetrics(SM_CXSCREEN) };
@@ -1030,10 +1015,7 @@ unsafe extern "system" fn env_invoke(
 ) -> HRESULT {
     let handler = unsafe { &*(this as *const EnvHandler) };
     if result.0 < 0 || created.is_null() {
-        write_diagnostic_log_entry(
-            "[webwp] env create FAILED",
-            DiagnosticLogLevel::Error,
-        );
+        write_diagnostic_log_entry("[webwp] env create FAILED", DiagnosticLogLevel::Error);
         return S_OK;
     }
     unsafe {
@@ -1135,10 +1117,7 @@ unsafe extern "system" fn ctrl_invoke(
         // temporary reference is released when the call expression ends.
         com_release(script_handler_ptr);
     }
-    write_diagnostic_log_entry(
-        "[webwp] sucrose bridge installed",
-        DiagnosticLogLevel::Info,
-    );
+    write_diagnostic_log_entry("[webwp] sucrose bridge installed", DiagnosticLogLevel::Info);
     // Fill the screen.
     unsafe {
         let _ = controller_put_bounds(
@@ -1168,10 +1147,7 @@ unsafe extern "system" fn script_invoke(
 ) -> HRESULT {
     let handler = unsafe { &*(this as *const AddScriptHandler) };
     if add_result.0 < 0 {
-        write_diagnostic_log_entry(
-            "[webwp] bridge add FAILED",
-            DiagnosticLogLevel::Error,
-        );
+        write_diagnostic_log_entry("[webwp] bridge add FAILED", DiagnosticLogLevel::Error);
     }
     // The script is installed -> navigating is now safe.
     let core = host_core_ptr();
@@ -1242,9 +1218,10 @@ fn create_webview_for(target: &str) {
     let options = Box::new(OptionsObj {
         vtbl: &OPTIONS_VTABLE,
         refcount: AtomicU32::new(1),
-        additional_browser_arguments: "--disable-web-security --allow-running-insecure-content --allow-file-access-from-files"
-            .encode_utf16()
-            .collect(),
+        additional_browser_arguments:
+            "--disable-web-security --allow-running-insecure-content --allow-file-access-from-files"
+                .encode_utf16()
+                .collect(),
         language: Vec::new(),
         target_compatible_browser_version: "135.0.3179.45".encode_utf16().collect(),
         allow_sso: false,
@@ -1319,18 +1296,13 @@ unsafe extern "system" fn rule_wnd_proc(
                     }
                     RULE_HIDDEN.store(false, Ordering::SeqCst);
                     RULE_STOPPED.store(false, Ordering::SeqCst);
-                    write_diagnostic_log_entry(
-                        "[webwp] rule: RESUMED",
-                        DiagnosticLogLevel::Info,
-                    );
+                    write_diagnostic_log_entry("[webwp] rule: RESUMED", DiagnosticLogLevel::Info);
                 }
             }
             1 => {
                 // Pause: hide and freeze (keep WebView session). When already
                 // stopped by rule, stay stopped.
-                if !RULE_STOPPED.load(Ordering::SeqCst)
-                    && !RULE_HIDDEN.load(Ordering::SeqCst)
-                {
+                if !RULE_STOPPED.load(Ordering::SeqCst) && !RULE_HIDDEN.load(Ordering::SeqCst) {
                     let ctrl = host_ctrl_ptr();
                     if !ctrl.is_null() {
                         unsafe {
@@ -1460,9 +1432,7 @@ fn host_thread_main() {
                     RuleAction::Resume => 0,
                 };
                 let rule_wnd = HWND(rule_wnd_raw as *mut c_void);
-                let _ = unsafe {
-                    PostMessageW(Some(rule_wnd), RULE_WP, WPARAM(wp), LPARAM(0))
-                };
+                let _ = unsafe { PostMessageW(Some(rule_wnd), RULE_WP, WPARAM(wp), LPARAM(0)) };
             }
         }
     });
@@ -1525,9 +1495,7 @@ fn ensure_host_thread() {
 
 /// Legacy CEF subprocess dispatch shim: WebView2 is hosted by the system
 /// runtime, so there is no subprocess dispatch; always returns -1.
-pub fn cef_subprocess_dispatch(
-    _instance: Option<windows::Win32::Foundation::HINSTANCE>,
-) -> i32 {
+pub fn cef_subprocess_dispatch(_instance: Option<windows::Win32::Foundation::HINSTANCE>) -> i32 {
     -1
 }
 

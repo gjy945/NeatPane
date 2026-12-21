@@ -349,10 +349,8 @@ impl DesktopApp {
 
         let widget_title_schema_version = document.widget_title_schema_version.unwrap_or(0);
         let has_trusted_title_mode = widget_title_schema_version >= 1;
-        let has_trusted_content_options = document
-            .widget_content_options_schema_version
-            .unwrap_or(0)
-            >= 1;
+        let has_trusted_content_options =
+            document.widget_content_options_schema_version.unwrap_or(0) >= 1;
 
         if let Some(monitor) = document.first_page_monitor {
             self.first_page_monitor_id = monitor;
@@ -378,8 +376,10 @@ impl DesktopApp {
                 self.icon_spacing_scale = spacing;
             }
         }
-        self.component_spacing_scale =
-            clamp_component_scale(document.component_spacing.unwrap_or(1.0), MAXIMUM_COMPONENT_SCALE);
+        self.component_spacing_scale = clamp_component_scale(
+            document.component_spacing.unwrap_or(1.0),
+            MAXIMUM_COMPONENT_SCALE,
+        );
         if let Some(mode) = document.shortcut_arrow_mode {
             self.shortcut_arrow_mode = mode.clamp(0, 2);
         }
@@ -436,9 +436,7 @@ impl DesktopApp {
 
         for item in &document.items {
             let mut record = LayoutRecord::default();
-            if let (Some(page), Some(column), Some(row)) =
-                (&item.page, item.column, item.row)
-            {
+            if let (Some(page), Some(column), Some(row)) = (&item.page, item.column, item.row) {
                 record.cell = GridCell {
                     page_id: page.clone(),
                     column,
@@ -504,12 +502,8 @@ impl DesktopApp {
                         crate::l10n::tr("widget.collection_group")
                     }
                     DesktopWidgetType::FileGroup => crate::l10n::tr("widget.file_group"),
-                    DesktopWidgetType::FileCategories => {
-                        crate::l10n::tr("widget.desktop_files")
-                    }
-                    DesktopWidgetType::FolderMapping => {
-                        crate::l10n::tr("widget.folder_mapping")
-                    }
+                    DesktopWidgetType::FileCategories => crate::l10n::tr("widget.desktop_files"),
+                    DesktopWidgetType::FolderMapping => crate::l10n::tr("widget.folder_mapping"),
                     DesktopWidgetType::Collection | DesktopWidgetType::Count => {
                         crate::l10n::tr("widget.collection")
                     }
@@ -611,7 +605,8 @@ impl DesktopApp {
             }
             widget.scroll_offset = saved.scroll_offset.max(0);
             widget.tab_scroll_offset = saved.tab_scroll_offset.max(0);
-            widget.folder_sort_mode = crate::folder_sort_rules::normalize_mode(saved.folder_sort_mode);
+            widget.folder_sort_mode =
+                crate::folder_sort_rules::normalize_mode(saved.folder_sort_mode);
             widget.folder_sort_ascending = saved.folder_sort_ascending;
             widget.active_category_id = saved.active_category.clone();
             widget.item_keys = saved
@@ -747,9 +742,7 @@ impl DesktopApp {
                 reference,
                 keep_on_desktop: saved.keep_on_desktop,
                 selected: false,
-                folder_sort_mode: crate::folder_sort_rules::normalize_mode(
-                    saved.folder_sort_mode,
-                ),
+                folder_sort_mode: crate::folder_sort_rules::normalize_mode(saved.folder_sort_mode),
                 folder_sort_ascending: saved.folder_sort_ascending,
                 folder_item_keys: saved.folder_items.clone(),
             });
@@ -816,9 +809,7 @@ impl DesktopApp {
                 let keys = self.widgets[widget_index].item_keys.clone();
                 for key in keys {
                     if let Some(record) = self.layout_records.get_mut(&to_upper_invariant(&key)) {
-                        if !record.cell.page_id.is_empty()
-                            && record.cell.page_id != DOCK_PAGE_ID
-                        {
+                        if !record.cell.page_id.is_empty() && record.cell.page_id != DOCK_PAGE_ID {
                             legacy_dock_page_candidates.insert(record.cell.page_id.clone());
                         }
                         record.cell = GridCell {
@@ -916,7 +907,8 @@ impl DesktopApp {
         self.layout_records.extend(fresh_records);
 
         for page in &self.grid_pages {
-            self.saved_page_columns.insert(page.id.clone(), page.columns);
+            self.saved_page_columns
+                .insert(page.id.clone(), page.columns);
             self.saved_page_rows.insert(page.id.clone(), page.rows);
         }
 
@@ -997,7 +989,8 @@ impl DesktopApp {
                 columns = *self.saved_page_columns.get(page_id).unwrap_or(&columns);
                 rows = *self.saved_page_rows.get(page_id).unwrap_or(&rows);
             }
-            let _ = write!(
+            let _ =
+                write!(
                 file,
                 "    {{ \"id\": \"{}\", \"monitor\": \"{}\", \"columns\": {}, \"rows\": {} }}{}",
                 json_escape_utf8(page_id),

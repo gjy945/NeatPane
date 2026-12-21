@@ -20,9 +20,7 @@ use std::time::Duration;
 
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Dwm::DwmFlush;
-use windows::Win32::Graphics::Dxgi::{
-    CreateDXGIFactory1, IDXGIFactory1, IDXGIOutput,
-};
+use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1, IDXGIOutput};
 use windows::Win32::Graphics::Gdi::{MonitorFromWindow, HMONITOR, MONITOR_DEFAULTTONEAREST};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
@@ -71,22 +69,12 @@ pub enum FramePacingMode {
 }
 
 /// Owns the background VBlank thread. Dropping it stops and joins the thread.
+#[derive(Default)]
 pub struct FrameClock {
     shared: Option<Arc<Shared>>,
     thread: Option<JoinHandle<()>>,
     target_hwnd: isize,
     message: u32,
-}
-
-impl Default for FrameClock {
-    fn default() -> Self {
-        Self {
-            shared: None,
-            thread: None,
-            target_hwnd: 0,
-            message: 0,
-        }
-    }
 }
 
 impl FrameClock {

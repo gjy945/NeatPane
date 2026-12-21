@@ -12,8 +12,10 @@ pub(crate) use extras::*;
 pub(crate) use library::*;
 pub(crate) use settings_ui::*;
 pub(crate) use widget_editor::{
-    handle_back as handle_widget_editor_back, handle_reset_defaults as handle_widget_editor_reset_defaults,
-    handle_row_action as handle_widget_editor_row_action, handle_select as handle_widget_editor_select,
+    handle_back as handle_widget_editor_back,
+    handle_reset_defaults as handle_widget_editor_reset_defaults,
+    handle_row_action as handle_widget_editor_row_action,
+    handle_select as handle_widget_editor_select,
 };
 
 use std::cell::RefCell;
@@ -230,9 +232,7 @@ where
     let _ = ui;
     let id = super::next_request_id();
     PENDING.with(|pending| {
-        pending
-            .borrow_mut()
-            .insert(id, Box::new(callback));
+        pending.borrow_mut().insert(id, Box::new(callback));
     });
     let frame = format!(
         "{{\"id\":{id},\"cmd\":\"{}\",\"args\":{}}}",
@@ -354,7 +354,6 @@ pub(super) fn boot(ui: &MainWindow, ctx: &Rc<UiContext>) {
     load_initial_library(ui, ctx);
 }
 
-
 pub(super) fn on_image_ready(_ui: &MainWindow, ctx: &Rc<UiContext>, key: &str, path: &str) {
     // Skip decoding when the thumbnail belongs to a page that is no longer
     // displayed; otherwise stale downloads would block the UI thread.
@@ -424,8 +423,8 @@ pub(super) fn on_event(ui: &MainWindow, ctx: &Rc<UiContext>, name: &str, data: &
             }));
             let changed = {
                 let mut ui_state = ctx.state.borrow_mut();
-                let changed = ui_state.status_playing != playing
-                    || ui_state.status_paused != paused;
+                let changed =
+                    ui_state.status_playing != playing || ui_state.status_paused != paused;
                 ui_state.status_playing = playing;
                 ui_state.status_paused = paused;
                 changed
@@ -579,12 +578,7 @@ pub(super) fn bool_str(value: bool) -> &'static str {
 }
 
 /// 更新某个设置项在模型中的显示文本 / 数值（滑块拖动时避免整页重建）。
-pub(super) fn update_item_view(
-    ctx: &Rc<UiContext>,
-    id: &str,
-    num: Option<f32>,
-    text: &str,
-) {
+pub(super) fn update_item_view(ctx: &Rc<UiContext>, id: &str, num: Option<f32>, text: &str) {
     let loc = {
         let state = ctx.state.borrow();
         state
@@ -631,13 +625,10 @@ pub(super) fn push_setting_card(
 /// 将扩展名字符串拆成展示标签（去重、统一小写、最多 8 个）。
 pub(crate) fn category_tags(extensions: &str) -> ModelRc<SharedString> {
     let mut tags: Vec<SharedString> = Vec::new();
-    for raw in extensions.split(|c: char| {
-        c.is_whitespace() || matches!(c, ',' | ';' | '，' | '；' | '、' | '/')
-    }) {
-        let token = raw
-            .trim()
-            .trim_start_matches('*')
-            .trim_start_matches('.');
+    for raw in extensions
+        .split(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '，' | '；' | '、' | '/'))
+    {
+        let token = raw.trim().trim_start_matches('*').trim_start_matches('.');
         if token.is_empty() {
             continue;
         }

@@ -28,7 +28,9 @@ use crate::widgets::collection_group_rules::{
     clip_to_viewport, marquee_selects_viewport_item, reorder_items, resolve_active_item,
     Rect as RuleRect,
 };
-use crate::widgets::widget_base::{ScrollingItemWidget, WidgetApp, WidgetAppPtr, WidgetHit, WidgetScrollMetrics};
+use crate::widgets::widget_base::{
+    ScrollingItemWidget, WidgetApp, WidgetAppPtr, WidgetHit, WidgetScrollMetrics,
+};
 
 fn color(r: f32, g: f32, b: f32, a: f32) -> D2D1_COLOR_F {
     D2D1_COLOR_F { r, g, b, a }
@@ -198,10 +200,7 @@ pub struct CollectionGroup {
 impl CollectionGroup {
     /// Creates a collection group over the legacy data and app pointers.
     #[must_use]
-    pub fn new(
-        data: Option<*mut DesktopWidget>,
-        app: Option<WidgetAppPtr>,
-    ) -> Self {
+    pub fn new(data: Option<*mut DesktopWidget>, app: Option<WidgetAppPtr>) -> Self {
         Self {
             scrolling: ScrollingItemWidget::new(data, app),
             slot_item_cache: RefCell::new(Vec::new()),
@@ -256,9 +255,11 @@ impl CollectionGroup {
     fn find_collection_widget(&self, id: &str) -> Option<*mut DesktopWidget> {
         if let Some(scene) = self.preview_scene() {
             // SAFETY: the preview scene outlives the render call.
-            return unsafe { (*scene)
-                .find_widget(id)
-                .map(|widget| widget as *mut DesktopWidget) };
+            return unsafe {
+                (*scene)
+                    .find_widget(id)
+                    .map(|widget| widget as *mut DesktopWidget)
+            };
         }
         self.app()?.widget_ptr_by_id(id)
     }
@@ -378,10 +379,7 @@ impl CollectionGroup {
         let Some(data) = self.data() else {
             return String::new();
         };
-        resolve_active_item(
-            &self.visible_collection_ids(),
-            &data.active_category_id,
-        )
+        resolve_active_item(&self.visible_collection_ids(), &data.active_category_id)
     }
 
     /// Legacy `GetActiveCollectionId` alias used by the app.
@@ -551,9 +549,7 @@ impl CollectionGroup {
             return RECT::default();
         };
         let content = self.content_rect();
-        let scroll = self
-            .scrolling
-            .scroll_offset(self.max_scroll_offset());
+        let scroll = self.scrolling.scroll_offset(self.max_scroll_offset());
         if data.list_mode {
             let item_height = self.widget().cu(38.0);
             let mut rect = make_rect(
@@ -728,11 +724,7 @@ impl CollectionGroup {
         let app = self.app()?;
         let item_index = app.find_item_index_by_key(&keys[index])?;
         let item_ptr = app.desktop_item_ptr(item_index)?;
-        let icon = Box::new(DesktopIcon::new(
-            item_ptr,
-            Some(self.self_ptr()),
-            app_host,
-        ));
+        let icon = Box::new(DesktopIcon::new(item_ptr, Some(self.self_ptr()), app_host));
         let mut cache = self.slot_item_cache.borrow_mut();
         cache.push(icon);
         let icon = cache.last_mut().expect("just pushed");
@@ -1000,9 +992,7 @@ impl CollectionGroup {
             }
         }
         let keys = self.visible_item_keys();
-        let scroll = self
-            .scrolling
-            .scroll_offset(self.max_scroll_offset());
+        let scroll = self.scrolling.scroll_offset(self.max_scroll_offset());
         let Some(app) = self.app() else {
             return;
         };
@@ -1015,7 +1005,12 @@ impl CollectionGroup {
             };
             let item_rect = self.item_rect(index);
             let selected = marquee_selects_viewport_item(
-                RuleRect::new(item_rect.left, item_rect.top, item_rect.right, item_rect.bottom),
+                RuleRect::new(
+                    item_rect.left,
+                    item_rect.top,
+                    item_rect.right,
+                    item_rect.bottom,
+                ),
                 scroll,
                 &RuleRect::new(
                     content_rect.left,
@@ -1113,9 +1108,8 @@ impl CollectionGroup {
                     continue;
                 }
                 let selected = *id == active;
-                let hovered =
-                    !self.widget().is_preview_rendering()
-                        && pt_in_rect(&tab, app.last_mouse_point());
+                let hovered = !self.widget().is_preview_rendering()
+                    && pt_in_rect(&tab, app.last_mouse_point());
                 let label = self.tab_display_text(index);
                 self.scrolling
                     .draw_categorized_tab(context, tab, &label, selected, hovered);
@@ -1179,8 +1173,13 @@ impl CollectionGroup {
             let item_ref = unsafe { &*item_ptr };
             if data.list_mode {
                 if privacy_active {
-                    self.scrolling
-                        .draw_privacy_placeholder(context, row, &item_ref.name, false, true);
+                    self.scrolling.draw_privacy_placeholder(
+                        context,
+                        row,
+                        &item_ref.name,
+                        false,
+                        true,
+                    );
                 } else {
                     self.scrolling.draw_list_item(
                         context,
@@ -1227,12 +1226,7 @@ impl CollectionGroup {
     }
 
     /// Legacy `DrawButtons`.
-    pub fn draw_buttons(
-        &self,
-        context: &ID2D1DeviceContext,
-        _handle_rect: RECT,
-        _hovered: bool,
-    ) {
+    pub fn draw_buttons(&self, context: &ID2D1DeviceContext, _handle_rect: RECT, _hovered: bool) {
         let Some(data) = self.data() else {
             return;
         };
@@ -1254,7 +1248,11 @@ impl CollectionGroup {
             && pt_in_rect(&list_toggle, app.last_mouse_point());
         app.draw_d2d_text(
             &target,
-            if data.list_mode { "\u{F462}" } else { "\u{F4ED}" },
+            if data.list_mode {
+                "\u{F462}"
+            } else {
+                "\u{F4ED}"
+            },
             list_toggle,
             format.as_ref(),
             if light {
@@ -1389,7 +1387,10 @@ impl Container for CollectionGroup {
         let all_collections = source_items
             .iter()
             .all(|item| unsafe { (*(*item)).kind() } == ItemKind::CollectionGroupEntry);
-        let force_append = all_collections && self.category_id_at_point(app.drag_session_current_point()).is_empty();
+        let force_append = all_collections
+            && self
+                .category_id_at_point(app.drag_session_current_point())
+                .is_empty();
         app.execute_collection_group_drop(
             source_items,
             origin,
@@ -1437,11 +1438,7 @@ impl Container for CollectionGroup {
         if let Some(tab_index) = self.tab_index_at_point(pt) {
             let tab = self.tab_rect(tab_index);
             let mut cached = self.tab_drop_slot.borrow_mut();
-            *cached = Some(Box::new(Slot::new(
-                Some(self.self_ptr()),
-                tab,
-                tab_index,
-            )));
+            *cached = Some(Box::new(Slot::new(Some(self.self_ptr()), tab, tab_index)));
             let slot = cached.as_mut().expect("just stored");
             let region = if pt.x < tab.left + (tab.right - tab.left) / 2 {
                 HitRegion::SortBefore
@@ -1461,11 +1458,10 @@ impl Container for CollectionGroup {
         };
         // SAFETY: the slot list is built and not mutated during this call.
         let slots = unsafe { std::slice::from_raw_parts(base_ptr, base_len) };
-        let (base_index, base_region) = self.scrolling.container.hit_test_drag(
-            slots,
-            self.scrolling.single_column(),
-            pt,
-        );
+        let (base_index, base_region) =
+            self.scrolling
+                .container
+                .hit_test_drag(slots, self.scrolling.single_column(), pt);
         let slot_ptr = match base_index {
             Some(index) => {
                 let slots = self.slots();
@@ -1508,12 +1504,7 @@ impl Container for CollectionGroup {
         )
     }
 
-    fn draw_drop_preview(
-        &self,
-        context: &ID2D1DeviceContext,
-        slot: *mut Slot,
-        region: HitRegion,
-    ) {
+    fn draw_drop_preview(&self, context: &ID2D1DeviceContext, slot: *mut Slot, region: HitRegion) {
         self.draw_group_drop_preview(context, slot, region);
     }
 
@@ -1550,7 +1541,10 @@ mod tests {
     #[test]
     fn grid_item_rects_follow_the_cell_height() {
         let mut data = widget_data();
-        data.grid_span = crate::types::GridSpan { columns: 2, rows: 2 };
+        data.grid_span = crate::types::GridSpan {
+            columns: 2,
+            rows: 2,
+        };
         let group = make_group(&mut data);
         assert_eq!(group.item_rect(0), make_rect(108, 112, 200, 228));
         assert_eq!(group.item_rect(1), make_rect(200, 112, 292, 228));
@@ -1572,7 +1566,10 @@ mod tests {
         let group = make_group(&mut data);
         assert_eq!(group.item_height(), 116);
         assert_eq!(group.item_width(), 184);
-        data.grid_span = crate::types::GridSpan { columns: 2, rows: 2 };
+        data.grid_span = crate::types::GridSpan {
+            columns: 2,
+            rows: 2,
+        };
         assert_eq!(group.item_width(), 92);
         data.list_mode = true;
         assert_eq!(group.item_height(), 38);
@@ -1591,11 +1588,7 @@ mod tests {
         let mut data = widget_data();
         data.id = "collection-1".to_owned();
         data.title = "Inbox".to_owned();
-        let mut item = CollectionGroupEntryItem::new(
-            &mut data as *mut DesktopWidget,
-            None,
-            None,
-        );
+        let mut item = CollectionGroupEntryItem::new(&mut data as *mut DesktopWidget, None, None);
         assert_eq!(item.kind(), ItemKind::CollectionGroupEntry);
         assert_eq!(item.title(), "Inbox");
         assert_eq!(item.collection_id(), "collection-1");

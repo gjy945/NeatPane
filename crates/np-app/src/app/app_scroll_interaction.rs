@@ -1,10 +1,10 @@
 //! Port of the legacy `src/app/app_scroll_interaction.cpp`.
 
 use windows::Win32::Foundation::POINT;
+use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, VK_CONTROL, VK_MENU, VK_SHIFT,
 };
-use windows::Win32::Graphics::Gdi::ScreenToClient;
 
 use crate::app::desktop_app::DesktopApp;
 use crate::core::drop_model::DropAction;
@@ -72,7 +72,9 @@ impl DesktopApp {
         };
         match &mut *self.widget_instances[instance_index] {
             WidgetInstance::FileGroup(widget) => widget.invalidate_hosted_view(),
-            WidgetInstance::CollectionGroup(widget) => widget.scrolling.container.invalidate_slots(),
+            WidgetInstance::CollectionGroup(widget) => {
+                widget.scrolling.container.invalidate_slots()
+            }
             WidgetInstance::FileCategories(widget) => widget.scrolling.container.invalidate_slots(),
             WidgetInstance::FolderMapping(widget) => widget.scrolling.container.invalidate_slots(),
             WidgetInstance::Collection(widget) => widget.scrolling.container.invalidate_slots(),
@@ -182,14 +184,7 @@ impl DesktopApp {
                     // SAFETY: parks the IME at the host input position.
                     unsafe { self.update_host_input_ime_position() };
                 } else if let Some(engine) = self.widget_engine.as_mut() {
-                    engine.invoke_mouse_event(
-                        &widget.id,
-                        "onWheel",
-                        local_x,
-                        local_y,
-                        0,
-                        delta,
-                    );
+                    engine.invoke_mouse_event(&widget.id, "onWheel", local_x, local_y, 0, delta);
                 }
                 if !self.hwnd.0.is_null() {
                     // SAFETY: plain invalidation of the overlay window.
@@ -279,7 +274,10 @@ impl DesktopApp {
             };
             let frame = self.widget_instances[instance_index]
                 .widget_container_ref()
-                .map_or(windows::Win32::Foundation::RECT::default(), crate::widgets::widget_base::WidgetContainer::frame_rect);
+                .map_or(
+                    windows::Win32::Foundation::RECT::default(),
+                    crate::widgets::widget_base::WidgetContainer::frame_rect,
+                );
             if is_rect_empty_rect(&frame) || !point_inside_rect(&frame, point) {
                 continue;
             }

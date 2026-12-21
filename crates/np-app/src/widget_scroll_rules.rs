@@ -11,7 +11,11 @@ pub struct WheelResult {
 pub fn apply_wheel_delta(offset: i32, maximum: i32, delta: i32, step: i32) -> WheelResult {
     const WHEEL_DELTA: i32 = 120;
     let maximum = maximum.max(0);
-    let mut normalized_step = if delta == 0 { 0 } else { delta * step / WHEEL_DELTA };
+    let mut normalized_step = if delta == 0 {
+        0
+    } else {
+        delta * step / WHEEL_DELTA
+    };
     if delta != 0 && normalized_step == 0 {
         normalized_step = if delta > 0 { 1 } else { -1 };
     }

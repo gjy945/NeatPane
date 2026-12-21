@@ -1,7 +1,10 @@
 //! Port of the legacy `src/dock_settings_rules.h`.
 
 /// Running applications and hover previews are unconditional Dock features.
-pub fn normalize_always_enabled_features(show_running_apps: &mut bool, show_window_previews: &mut bool) {
+pub fn normalize_always_enabled_features(
+    show_running_apps: &mut bool,
+    show_window_previews: &mut bool,
+) {
     *show_running_apps = true;
     *show_window_previews = true;
 }

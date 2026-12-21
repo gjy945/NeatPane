@@ -9,8 +9,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use crate::app::desktop_app::{DesktopApp, WidgetAction};
 use crate::core::desktop::DesktopHost;
 use crate::core::item::Item;
-use crate::widgets::widget_base::WidgetHit;
 use crate::shell_file_operation_worker::ShellFileOperationStep;
+use crate::widgets::widget_base::WidgetHit;
 
 fn point_from_lparam(lp: LPARAM) -> POINT {
     POINT {
@@ -25,7 +25,11 @@ fn pt_in_rect(rect: &RECT, pt: POINT) -> bool {
 
 impl DesktopApp {
     /// Legacy `OnMouseMove`.
-    pub(crate) unsafe fn on_mouse_move(&mut self, _wp: windows::Win32::Foundation::WPARAM, lp: LPARAM) {
+    pub(crate) unsafe fn on_mouse_move(
+        &mut self,
+        _wp: windows::Win32::Foundation::WPARAM,
+        lp: LPARAM,
+    ) {
         let _ = VK_LBUTTON;
         if !self.hwnd.0.is_null() {
             let mut track = TRACKMOUSEEVENT {
@@ -48,16 +52,13 @@ impl DesktopApp {
         self.update_collection_popup_dwell(current);
         self.update_collection_group_tab_dwell(current);
 
-        if self.lua_widget_panel_mouse_down
-            && !self.lua_widget_panel_request.widget_id.is_empty()
-        {
+        if self.lua_widget_panel_mouse_down && !self.lua_widget_panel_request.widget_id.is_empty() {
             let widget_id = self.lua_widget_panel_request.widget_id.clone();
             let content = self.get_lua_widget_panel_content_rect();
             let local_x = current.x - content.left;
             let local_y = current.y - content.top;
             if let Some(engine) = self.widget_engine.as_mut() {
-                let handled =
-                    engine.handle_host_input_pointer_move(&widget_id, local_x, local_y);
+                let handled = engine.handle_host_input_pointer_move(&widget_id, local_x, local_y);
                 if !handled && pt_in_rect(&content, current) {
                     engine.invoke_mouse_event(
                         &widget_id,
@@ -74,11 +75,8 @@ impl DesktopApp {
             if !self.hwnd.0.is_null() {
                 // SAFETY: plain invalidation of the overlay window.
                 unsafe {
-                    let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
-                        Some(self.hwnd),
-                        None,
-                        false,
-                    );
+                    let _ =
+                        windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);
                 }
             }
             return;
@@ -102,11 +100,8 @@ impl DesktopApp {
             if !self.hwnd.0.is_null() {
                 // SAFETY: plain invalidation of the overlay window.
                 unsafe {
-                    let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
-                        Some(self.hwnd),
-                        None,
-                        false,
-                    );
+                    let _ =
+                        windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);
                 }
             }
             self.present_desktop_pointer_update();
@@ -140,14 +135,12 @@ impl DesktopApp {
             if !handled && hit == WidgetHit::Content {
                 if let Some(engine) = self.widget_engine.as_mut() {
                     // SAFETY: plain key-state query.
-                    let button = if unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } as u16
-                        & 0x8000
-                        != 0
-                    {
-                        1
-                    } else {
-                        0
-                    };
+                    let button =
+                        if unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } as u16 & 0x8000 != 0 {
+                            1
+                        } else {
+                            0
+                        };
                     engine.invoke_mouse_event(
                         &widget.id,
                         "onMouseMove",
@@ -162,11 +155,8 @@ impl DesktopApp {
             if !self.hwnd.0.is_null() {
                 // SAFETY: plain invalidation of the overlay window.
                 unsafe {
-                    let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
-                        Some(self.hwnd),
-                        None,
-                        false,
-                    );
+                    let _ =
+                        windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);
                 }
             }
             return;
@@ -196,13 +186,13 @@ impl DesktopApp {
                             // SAFETY: the source container lives in the runtime tree;
                             // every item outlives the drag session.
                             unsafe { (*source).selected_items() }
-                                .into_iter()
-                                .map(|item| unsafe {
-                                    std::mem::transmute::<*mut dyn Item, crate::core::item::ItemPtr>(
-                                        item,
-                                    )
-                                })
-                                .collect()
+                            .into_iter()
+                            .map(|item| unsafe {
+                                std::mem::transmute::<*mut dyn Item, crate::core::item::ItemPtr>(
+                                    item,
+                                )
+                            })
+                            .collect()
                         };
                     if source_items.is_empty() && pressed_dock_without_selection {
                         source_items.push(unsafe {
@@ -245,9 +235,7 @@ impl DesktopApp {
                     self.marquee_active = false;
                     self.marquee_widget_index = usize::MAX;
                     self.marquee_dock_folder_popup = false;
-                    if !source.is_null()
-                        && std::ptr::addr_eq(source, self.desktop_grid_ptr)
-                    {
+                    if !source.is_null() && std::ptr::addr_eq(source, self.desktop_grid_ptr) {
                         self.update_drag_group_origin();
                     } else {
                         let mut group_bounds = RECT::default();
@@ -301,11 +289,8 @@ impl DesktopApp {
             if !self.hwnd.0.is_null() {
                 // SAFETY: plain invalidation of the overlay window.
                 unsafe {
-                    let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
-                        Some(self.hwnd),
-                        None,
-                        false,
-                    );
+                    let _ =
+                        windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);
                 }
             }
         }
@@ -321,10 +306,10 @@ impl DesktopApp {
             {
                 let step_x = (page.cell_width + page.gap_x).max(1);
                 let step_y = (page.cell_height + page.gap_y).max(1);
-                let delta_columns = ((current.x - self.mouse_down_point.x) as f64 / step_x as f64)
-                    .round() as i32;
-                let delta_rows = ((current.y - self.mouse_down_point.y) as f64 / step_y as f64)
-                    .round() as i32;
+                let delta_columns =
+                    ((current.x - self.mouse_down_point.x) as f64 / step_x as f64).round() as i32;
+                let delta_rows =
+                    ((current.y - self.mouse_down_point.y) as f64 / step_y as f64).round() as i32;
                 let cell = self.widget_drag_original_cell.clone();
                 let mut span = self.widget_drag_original_span;
                 span.columns += delta_columns;
@@ -445,10 +430,7 @@ impl DesktopApp {
                 self.widget_dock_target_container = dock_container
                     .and_then(|dock| {
                         self.dock_container_ptrs.iter().position(|&container| {
-                            std::ptr::addr_eq(
-                                container as *const (),
-                                dock as *const (),
-                            )
+                            std::ptr::addr_eq(container as *const (), dock as *const ())
                         })
                     })
                     .unwrap_or(0);
@@ -457,7 +439,10 @@ impl DesktopApp {
                     self.widget_dock_insert_index =
                         unsafe { (*dock).get_insert_index_at_point(current) };
                 }
-                self.show_drag_hint_window(current, &crate::l10n::tr("core.drag.move_collection_dock"));
+                self.show_drag_hint_window(
+                    current,
+                    &crate::l10n::tr("core.drag.move_collection_dock"),
+                );
                 if !self.hwnd.0.is_null() {
                     // SAFETY: plain invalidation of the overlay window.
                     unsafe {
@@ -542,14 +527,12 @@ impl DesktopApp {
                     crate::app::grid_geometry::find_grid_page(&self.grid_pages, &cell.page_id)
                         .cloned()
                 {
-                    cell.column = cell.column.clamp(
-                        0,
-                        page.columns - self.widget_drag_original_span.columns,
-                    );
-                    cell.row = cell.row.clamp(
-                        0,
-                        page.rows - self.widget_drag_original_span.rows,
-                    );
+                    cell.column = cell
+                        .column
+                        .clamp(0, page.columns - self.widget_drag_original_span.columns);
+                    cell.row = cell
+                        .row
+                        .clamp(0, page.rows - self.widget_drag_original_span.rows);
                 }
                 self.widget_preview_cell = cell;
             }
@@ -568,7 +551,8 @@ impl DesktopApp {
         if self.drag_session.is_active() && !self.drag_session.items().is_empty() {
             self.drag_session.update_point(current);
             let mods = crate::app::app_drag_target_update::current_drag_mods();
-            self.drag_session.update_action_from_mods(mods, crate::core::drop_model::DropAction::Move);
+            self.drag_session
+                .update_action_from_mods(mods, crate::core::drop_model::DropAction::Move);
 
             // Hand the drag to the system once the pointer leaves the desktop.
             if self.is_external_drop_window_at(current) {
@@ -584,9 +568,8 @@ impl DesktopApp {
                         .and_then(|source| self.widget_data_for_container(source));
                     self.hide_drag_hint_window();
                     // SAFETY: releases the capture held by the drag.
-                    let _ = unsafe {
-                        windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture()
-                    };
+                    let _ =
+                        unsafe { windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture() };
                     self.mouse_down = false;
                     self.mouse_down_hit = None;
                     self.nav_hover_side = 0;
@@ -597,9 +580,7 @@ impl DesktopApp {
                     self.invalidate_after_drop(false);
                     if !self.hwnd.0.is_null() {
                         // SAFETY: synchronous repaint of the overlay window.
-                        let _ = unsafe {
-                            windows::Win32::Graphics::Gdi::UpdateWindow(self.hwnd)
-                        };
+                        let _ = unsafe { windows::Win32::Graphics::Gdi::UpdateWindow(self.hwnd) };
                     }
                     let _ = self.flush_pending_composition_commit();
                     let ui_pump_started = !self.hwnd.0.is_null()
@@ -616,10 +597,9 @@ impl DesktopApp {
                             )
                         } != 0;
 
-                    let mut ole_effect =
-                        windows::Win32::System::Ole::DROPEFFECT_COPY
-                            | windows::Win32::System::Ole::DROPEFFECT_MOVE
-                            | windows::Win32::System::Ole::DROPEFFECT_LINK;
+                    let mut ole_effect = windows::Win32::System::Ole::DROPEFFECT_COPY
+                        | windows::Win32::System::Ole::DROPEFFECT_MOVE
+                        | windows::Win32::System::Ole::DROPEFFECT_LINK;
                     let drop_source = self.ole_drop_source();
                     let result = drop_source.map_or_else(
                         || windows::Win32::Foundation::E_OUTOFMEMORY,
@@ -682,8 +662,10 @@ impl DesktopApp {
                             if !copied.as_bool() {
                                 continue;
                             }
-                            let length =
-                                path.iter().position(|unit| *unit == 0).unwrap_or(path.len());
+                            let length = path
+                                .iter()
+                                .position(|unit| *unit == 0)
+                                .unwrap_or(path.len());
                             let source_path = String::from_utf16_lossy(&path[..length]);
                             let steps = vec![ShellFileOperationStep {
                                 function: windows::Win32::UI::Shell::FO_DELETE,
@@ -779,13 +761,14 @@ impl DesktopApp {
             let (prev_rect, next_rect) = self.get_nav_button_rects();
             if self.page_offset > 0 && pt_in_rect(&prev_rect, current) {
                 self.nav_hover_side = -1;
-            } else if self.page_offset < self.max_page_offset() && pt_in_rect(&next_rect, current)
-            {
+            } else if self.page_offset < self.max_page_offset() && pt_in_rect(&next_rect, current) {
                 self.nav_hover_side = 1;
             }
         }
 
-        if (old_mouse.x != current.x || old_mouse.y != current.y || old_hover != self.nav_hover_side)
+        if (old_mouse.x != current.x
+            || old_mouse.y != current.y
+            || old_hover != self.nav_hover_side)
             && !self.hwnd.0.is_null()
         {
             // SAFETY: plain invalidation of the overlay window.
@@ -794,5 +777,4 @@ impl DesktopApp {
             }
         }
     }
-
 }

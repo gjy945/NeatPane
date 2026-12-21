@@ -3,12 +3,15 @@
 //! Floating-Dock edge-swipe and outside-click lifecycle.
 
 use windows::Win32::Foundation::{HWND, POINT, RECT};
-use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MapWindowPoints, MonitorFromPoint, ScreenToClient, MONITORINFO, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL};
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MapWindowPoints, MonitorFromPoint, ScreenToClient, MONITORINFO,
+    MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL,
+};
+use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON,
 };
-use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetWindowRect, IsWindow, IsWindowVisible, KillTimer, SetTimer,
 };
@@ -45,9 +48,7 @@ impl DesktopApp {
     /// Re-arms the floating Dock summon triggers (edge swipe only).
     pub(crate) unsafe fn apply_floating_dock_summon(&mut self) {
         unsafe { self.stop_floating_dock_summon() };
-        if !self.general_settings.dock_enabled
-            || !self.dock_settings.floating_edge_swipe_enabled
-        {
+        if !self.general_settings.dock_enabled || !self.dock_settings.floating_edge_swipe_enabled {
             unsafe { self.close_floating_dock(true, FloatingDockCloseFocusPolicy::default()) };
             return;
         }
@@ -268,7 +269,8 @@ impl DesktopApp {
         let mut dpi_x = 96u32;
         let mut dpi_y = 96u32;
         // SAFETY: the DPI outputs are writable.
-        if unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) }.is_err() {
+        if unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) }.is_err()
+        {
             dpi_x = 96;
         }
         let edge_band = scale_edge_swipe_dip(EDGE_SWIPE_BAND_DIP, dpi_x);

@@ -45,7 +45,8 @@ impl DesktopApp {
                     // 命中区域，例如集合右下角的“展开”按钮）。直接用基础
                     // WidgetContainer::HitTestWidget 只会得到 Content，
                     // 展开按钮的分支永远不会触发。
-                    let hit = crate::app::app_pointer_context::widget_instance_hit_test(instance, pt);
+                    let hit =
+                        crate::app::app_pointer_context::widget_instance_hit_test(instance, pt);
                     if hit != WidgetHit::None {
                         return Some((index, hit));
                     }
@@ -127,9 +128,8 @@ impl DesktopApp {
                     let _ = SetCapture(self.hwnd);
                 }
                 if let Some(engine) = self.widget_engine.as_mut() {
-                    let handled = engine.handle_host_ui_pointer(
-                        &widget_id, local_x, local_y, 0, false,
-                    );
+                    let handled =
+                        engine.handle_host_ui_pointer(&widget_id, local_x, local_y, 0, false);
                     if !handled {
                         engine.invoke_mouse_event(
                             &widget_id,
@@ -174,9 +174,9 @@ impl DesktopApp {
                     && self.dock_entries[entry_index].entry_type
                         == crate::types::DockEntryType::Collection
                 {
-                    pressed_dock_collection_widget_index =
-                        self.find_widget_index_by_id(&self.dock_entries[entry_index].reference)
-                            .unwrap_or(usize::MAX);
+                    pressed_dock_collection_widget_index = self
+                        .find_widget_index_by_id(&self.dock_entries[entry_index].reference)
+                        .unwrap_or(usize::MAX);
                 }
                 if entry_index < self.dock_entries.len()
                     && self.is_folder_dock_entry(&self.dock_entries[entry_index])
@@ -201,8 +201,10 @@ impl DesktopApp {
         let mut collection_popup_closed_by_pointer_down = false;
         let interaction_capture_hwnd = if self.handling_floating_dock_input
             && !self.floating_dock_hwnd.0.is_null()
-            && unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(self.floating_dock_hwnd)) }
-                .as_bool()
+            && unsafe {
+                windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(self.floating_dock_hwnd))
+            }
+            .as_bool()
         {
             self.floating_dock_hwnd
         } else {
@@ -307,7 +309,8 @@ impl DesktopApp {
                         self.dock_folder_popup_widget.folder_entries[index].selected = true;
                     }
                     let container_ptr = self.dock_folder_popup_container_ptr;
-                    let app_host = self.self_ptr.get() as *mut dyn crate::core::item::ItemRenderHost;
+                    let app_host =
+                        self.self_ptr.get() as *mut dyn crate::core::item::ItemRenderHost;
                     let entry_ptr = &mut self.dock_folder_popup_widget.folder_entries[index]
                         as *mut crate::types::FolderEntry;
                     let mut icon = Box::new(crate::core::item::FolderEntryIcon::new(
@@ -324,8 +327,10 @@ impl DesktopApp {
                         },
                     ));
                     icon.set_bounds(item_rect);
-                    self.mouse_down_hit = Some(&mut *icon as *mut crate::core::item::FolderEntryIcon
-                        as *mut dyn crate::core::item::Item);
+                    self.mouse_down_hit = Some(
+                        &mut *icon as *mut crate::core::item::FolderEntryIcon
+                            as *mut dyn crate::core::item::Item,
+                    );
                     self.mouse_down_hit_container = if container_ptr.is_null() {
                         None
                     } else {
@@ -347,7 +352,8 @@ impl DesktopApp {
                 }
                 self.dock_folder_popup_marquee_initial_selection.clear();
                 if start_popup_marquee {
-                    self.dock_folder_popup_marquee_initial_selection.reserve(entry_count);
+                    self.dock_folder_popup_marquee_initial_selection
+                        .reserve(entry_count);
                     for entry in &self.dock_folder_popup_widget.folder_entries {
                         self.dock_folder_popup_marquee_initial_selection
                             .push(entry.selected);
@@ -439,11 +445,8 @@ impl DesktopApp {
             if !self.hwnd.0.is_null() {
                 // SAFETY: plain invalidation of the overlay window.
                 unsafe {
-                    let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
-                        Some(self.hwnd),
-                        None,
-                        false,
-                    );
+                    let _ =
+                        windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);
                 }
             }
             self.sync_keyboard_nav_from_selection();
@@ -494,9 +497,9 @@ impl DesktopApp {
                         && self.dock_entries[self.dock_pressed_entry].entry_type
                             == crate::types::DockEntryType::DesktopItem
                     {
-                        if let Some(item_index) = self
-                            .find_item_index_by_key(&self.dock_entries[self.dock_pressed_entry].reference)
-                        {
+                        if let Some(item_index) = self.find_item_index_by_key(
+                            &self.dock_entries[self.dock_pressed_entry].reference,
+                        ) {
                             if item_index < self.items.len() {
                                 let state = self.get_dock_window_visual_state(item_index);
                                 self.dock_pressed_window_action = resolve_dock_click_action(
@@ -504,16 +507,15 @@ impl DesktopApp {
                                     state == DockWindowVisualState::Minimized,
                                     state == DockWindowVisualState::Foreground,
                                 );
-                                let key =
-                                    crate::app::app_dock_window_control::dock_item_window_key(
-                                        &self.items[item_index],
-                                    );
+                                let key = crate::app::app_dock_window_control::dock_item_window_key(
+                                    &self.items[item_index],
+                                );
                                 if let Some(running) = self.dock_running_windows.get(&key) {
                                     if !running.window.0.is_null()
                                         && unsafe {
-                                            windows::Win32::UI::WindowsAndMessaging::IsWindow(
-                                                Some(running.window),
-                                            )
+                                            windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(
+                                                running.window,
+                                            ))
                                         }
                                         .as_bool()
                                     {
@@ -558,20 +560,21 @@ impl DesktopApp {
                     {
                         let has_live_window = !running.window.0.is_null()
                             && unsafe {
-                                windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(running.window))
+                                windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(
+                                    running.window,
+                                ))
                             }
                             .as_bool();
                         let minimized = if has_live_window {
-                            unsafe { windows::Win32::UI::WindowsAndMessaging::IsIconic(running.window) }
-                                .as_bool()
+                            unsafe {
+                                windows::Win32::UI::WindowsAndMessaging::IsIconic(running.window)
+                            }
+                            .as_bool()
                         } else {
                             running.minimized
                         };
-                        self.dock_pressed_window_action = resolve_dock_click_action(
-                            true,
-                            minimized,
-                            running.foreground,
-                        );
+                        self.dock_pressed_window_action =
+                            resolve_dock_click_action(true, minimized, running.foreground);
                         if has_live_window {
                             self.dock_pressed_target_window = running.window;
                         }
@@ -655,8 +658,11 @@ impl DesktopApp {
                 if !self.hwnd.0.is_null() {
                     // SAFETY: plain invalidation of the overlay window.
                     unsafe {
-                        let _ =
-                            windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);
+                        let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
+                            Some(self.hwnd),
+                            None,
+                            false,
+                        );
                     }
                 }
                 return;
@@ -689,11 +695,8 @@ impl DesktopApp {
             if search_defocused && !self.hwnd.0.is_null() {
                 // SAFETY: plain invalidation of the overlay window.
                 unsafe {
-                    let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
-                        Some(self.hwnd),
-                        None,
-                        false,
-                    );
+                    let _ =
+                        windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);
                 }
             }
         }
@@ -1117,8 +1120,11 @@ impl DesktopApp {
                 if !self.hwnd.0.is_null() {
                     // SAFETY: plain invalidation of the overlay window.
                     unsafe {
-                        let _ =
-                            windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);
+                        let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
+                            Some(self.hwnd),
+                            None,
+                            false,
+                        );
                     }
                 }
                 return;
@@ -1157,14 +1163,7 @@ impl DesktopApp {
                     // SAFETY: parks the IME at the host input position.
                     unsafe { self.update_host_input_ime_position() };
                 } else if let Some(engine) = self.widget_engine.as_mut() {
-                    engine.invoke_mouse_event(
-                        &widget.id,
-                        "onMouseDown",
-                        local_x,
-                        local_y,
-                        1,
-                        0,
-                    );
+                    engine.invoke_mouse_event(&widget.id, "onMouseDown", local_x, local_y, 1, 0);
                 }
             }
             if !self.hwnd.0.is_null() {
@@ -1191,11 +1190,7 @@ impl DesktopApp {
         if search_defocused && !self.hwnd.0.is_null() {
             // SAFETY: plain invalidation of the overlay window.
             unsafe {
-                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
-                    Some(self.hwnd),
-                    None,
-                    false,
-                );
+                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);
             }
         }
 
@@ -1244,7 +1239,8 @@ impl DesktopApp {
             return;
         }
         if !self.hwnd.0.is_null()
-            && unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(self.hwnd)) }.as_bool()
+            && unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(self.hwnd)) }
+                .as_bool()
         {
             // SAFETY: paints the pressed state before the snapshot capture.
             let _ = unsafe { windows::Win32::Graphics::Gdi::UpdateWindow(self.hwnd) };
@@ -1309,11 +1305,7 @@ impl DesktopApp {
         if !self.hwnd.0.is_null() {
             // SAFETY: plain invalidation of the overlay window.
             unsafe {
-                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
-                    Some(self.hwnd),
-                    None,
-                    false,
-                );
+                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);
             }
         }
     }
@@ -1336,9 +1328,7 @@ mod tests {
     }
 
     fn lparam_for_point(point: POINT) -> LPARAM {
-        LPARAM(
-            (((point.y as u32 & 0xFFFF) << 16) | (point.x as u32 & 0xFFFF)) as isize,
-        )
+        LPARAM((((point.y as u32 & 0xFFFF) << 16) | (point.x as u32 & 0xFFFF)) as isize)
     }
 
     #[test]
@@ -1371,11 +1361,12 @@ mod tests {
         app.popup_page_id = "page-1".to_owned();
         app.popup_animation.show_immediately();
 
-        let mut item = DesktopItem::default();
-        item.name = "A".to_owned();
-        item.parsing_name = "C:\\A.lnk".to_owned();
-        item.layout_key = "ITEM_A".to_owned();
-        app.items.push(item);
+        app.items.push(DesktopItem {
+            name: "A".to_owned(),
+            parsing_name: "C:\\A.lnk".to_owned(),
+            layout_key: "ITEM_A".to_owned(),
+            ..Default::default()
+        });
 
         let data_ptr = &mut app.widgets[0] as *mut DesktopWidget;
         let widget_app_ptr: Option<WidgetAppPtr> = Some(app_ptr as *mut dyn WidgetApp);
@@ -1405,7 +1396,11 @@ mod tests {
         let hit = app.mouse_down_hit.expect("popup item hit");
         assert_eq!(unsafe { (*hit).container() }, Some(container));
         let selected = unsafe { (*container).selected_items() };
-        assert_eq!(selected.len(), 1, "selected popup item is drag source material");
+        assert_eq!(
+            selected.len(),
+            1,
+            "selected popup item is drag source material"
+        );
         assert!(!selected[0].is_null());
 
         let moved = POINT {

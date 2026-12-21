@@ -19,16 +19,14 @@ use windows::Win32::System::Threading::{
     GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
     PROCESS_QUERY_LIMITED_INFORMATION,
 };
-use windows::Win32::UI::Accessibility::{
-    SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK,
-};
+use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP,
     VK_LWIN,
 };
 use windows::Win32::UI::Shell::{
-    AppVisibility, IVirtualDesktopManager, SHAppBarMessage, VirtualDesktopManager,
-    ABE_BOTTOM, ABM_GETTASKBARPOS, APPBARDATA,
+    AppVisibility, IVirtualDesktopManager, SHAppBarMessage, VirtualDesktopManager, ABE_BOTTOM,
+    ABM_GETTASKBARPOS, APPBARDATA,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, FindWindowW, GetAncestor, GetClassNameW, GetCursorPos, GetForegroundWindow,
@@ -75,8 +73,9 @@ pub(crate) static DOCK_FOREGROUND_NOTIFICATION_WINDOW: AtomicIsize = AtomicIsize
 pub(crate) static SYSTEM_TASKBAR_WINDOW_STATE_CHANGED_TICK: AtomicU32 = AtomicU32::new(0);
 pub(crate) static DOCK_WINDOW_LIST_CHANGED_TICK: AtomicU32 = AtomicU32::new(0);
 
-static SYSTEM_TASKBAR_WINDOW_OBSERVATIONS: Mutex<Option<HashMap<isize, SystemTaskbarWindowObservation>>> =
-    Mutex::new(None);
+static SYSTEM_TASKBAR_WINDOW_OBSERVATIONS: Mutex<
+    Option<HashMap<isize, SystemTaskbarWindowObservation>>,
+> = Mutex::new(None);
 
 fn tick() -> u32 {
     // SAFETY: the tick counter has no preconditions.
@@ -112,9 +111,14 @@ pub(crate) fn is_system_taskbar_candidate_window(
     }
 
     let class_name = window_class_name(window);
-    if ["Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"]
-        .iter()
-        .any(|name| class_name.eq_ignore_ascii_case(name))
+    if [
+        "Progman",
+        "WorkerW",
+        "Shell_TrayWnd",
+        "Shell_SecondaryTrayWnd",
+    ]
+    .iter()
+    .any(|name| class_name.eq_ignore_ascii_case(name))
     {
         return false;
     }
@@ -344,11 +348,10 @@ impl DesktopApp {
     pub(crate) fn restart_system_taskbar_shell_visibility_detectors(&mut self) {
         self.taskbar_app_visibility = None;
         self.taskbar_app_visibility_attempted = false;
-        self.taskbar_search_visibility = Some(SearchVisibilityDetector::new(Some(Box::new(
-            || {
+        self.taskbar_search_visibility =
+            Some(SearchVisibilityDetector::new(Some(Box::new(|| {
                 SYSTEM_TASKBAR_WINDOW_STATE_CHANGED_TICK.fetch_add(1, Ordering::Relaxed);
-            },
-        ))));
+            }))));
     }
 
     /// Legacy `StopDockForegroundMonitor`.
@@ -427,10 +430,9 @@ impl DesktopApp {
             && settings.system_taskbar_appearance.background_preset
                 != crate::personalization::APPEARANCE_PRESET_CUSTOM
         {
-            result.content_theme = make_appearance_preset(
-                settings.system_taskbar_appearance.background_preset,
-            )
-            .content_theme;
+            result.content_theme =
+                make_appearance_preset(settings.system_taskbar_appearance.background_preset)
+                    .content_theme;
         }
         result
     }
@@ -452,7 +454,9 @@ impl DesktopApp {
             },
             SystemTaskbarThemeMode::Dark => make_appearance_preset(APPEARANCE_PRESET_DARK),
             SystemTaskbarThemeMode::Light => make_appearance_preset(APPEARANCE_PRESET_LIGHT),
-            SystemTaskbarThemeMode::GlassDark => make_appearance_preset(APPEARANCE_PRESET_GLASS_DARK),
+            SystemTaskbarThemeMode::GlassDark => {
+                make_appearance_preset(APPEARANCE_PRESET_GLASS_DARK)
+            }
             SystemTaskbarThemeMode::GlassLight => {
                 make_appearance_preset(APPEARANCE_PRESET_GLASS_LIGHT)
             }
@@ -487,7 +491,9 @@ impl DesktopApp {
         let mut context = WindowStateEnumerationContext {
             virtual_desktop_manager: virtual_desktop_manager
                 .as_ref()
-                .map_or(std::ptr::null(), |manager| manager as *const IVirtualDesktopManager),
+                .map_or(std::ptr::null(), |manager| {
+                    manager as *const IVirtualDesktopManager
+                }),
             states: &mut self.system_taskbar_monitor_window_states,
             observations: &mut observations,
         };
@@ -614,8 +620,7 @@ impl DesktopApp {
                         && monitor == self.system_taskbar_shell_ui_monitor))
             {
                 Some(&self.dock_settings.system_taskbar_shell_ui)
-            } else if self.dock_settings.system_taskbar_maximized_window.enabled
-                && state.maximized
+            } else if self.dock_settings.system_taskbar_maximized_window.enabled && state.maximized
             {
                 Some(&self.dock_settings.system_taskbar_maximized_window)
             } else if self.dock_settings.system_taskbar_visible_window.enabled && state.visible {
@@ -814,8 +819,7 @@ impl DesktopApp {
         _time: u32,
     ) {
         if event == EVENT_SYSTEM_FOREGROUND && !window.0.is_null() {
-            let previous =
-                DOCK_FOREGROUND_WINDOW.swap(window.0 as isize, Ordering::Relaxed);
+            let previous = DOCK_FOREGROUND_WINDOW.swap(window.0 as isize, Ordering::Relaxed);
             if previous != window.0 as isize {
                 DOCK_PREVIOUS_FOREGROUND_WINDOW.store(previous, Ordering::Relaxed);
                 DOCK_FOREGROUND_CHANGED_TICK.store(tick(), Ordering::Relaxed);
@@ -851,9 +855,14 @@ impl DesktopApp {
                 return;
             }
             let class_name = window_class_name(window);
-            if ["Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"]
-                .iter()
-                .any(|name| class_name.eq_ignore_ascii_case(name))
+            if [
+                "Progman",
+                "WorkerW",
+                "Shell_TrayWnd",
+                "Shell_SecondaryTrayWnd",
+            ]
+            .iter()
+            .any(|name| class_name.eq_ignore_ascii_case(name))
             {
                 return;
             }

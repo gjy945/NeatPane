@@ -356,7 +356,7 @@ pub fn apply_weather_mood(morph: &mut EyeMorph, icon: WeatherIcon, now_ms: u64) 
     if ambient.smile > 0.001 {
         let w = ambient.smile;
         open = open * (1.0 - w) + 0.20 * w;
-        lid = lid * (1.0 - w) + (-1.0) * w;
+        lid = lid * (1.0 - w) + -w;
         squash = squash * (1.0 - w) + 1.05 * w;
     }
     if ambient.widen > 0.001 {
@@ -483,7 +483,7 @@ fn weather_feed_candidates(packages: &Path) -> Vec<PathBuf> {
             }
         }
     }
-    candidates.sort_by(|a, b| b.0.cmp(&a.0));
+    candidates.sort_by_key(|a| std::cmp::Reverse(a.0));
     candidates.into_iter().map(|(_, path)| path).collect()
 }
 
@@ -576,9 +576,7 @@ fn collect_strings_for_key(value: &serde_json::Value, key: &str, out: &mut Vec<S
 
 fn card_text_blocks(root: &serde_json::Value, card: &str) -> Vec<String> {
     let mut out = Vec::new();
-    if let Some(value) = root.pointer(&format!(
-        "/previews/defaultPreview/adaptiveCards/{card}"
-    )) {
+    if let Some(value) = root.pointer(&format!("/previews/defaultPreview/adaptiveCards/{card}")) {
         collect_text_blocks(value, &mut out);
     }
     out
@@ -612,7 +610,8 @@ fn city_from_feed(root: &serde_json::Value) -> String {
             return city;
         }
     }
-    if let Some(header) = root.pointer("/locationContextDictionary/autoDetectedLocationHeaderKey/item1")
+    if let Some(header) = root
+        .pointer("/locationContextDictionary/autoDetectedLocationHeaderKey/item1")
         .and_then(serde_json::Value::as_str)
     {
         let parts: Vec<&str> = header.split('|').collect();
@@ -653,7 +652,16 @@ pub fn weather_icon_for(
     if has(&["wind", "breeze", "gust", "风"]) {
         return WeatherIcon::Wind;
     }
-    if has(&["partly", "mostly", "few cloud", "scattered", "多云", "局部", "晴间", "少云"]) {
+    if has(&[
+        "partly",
+        "mostly",
+        "few cloud",
+        "scattered",
+        "多云",
+        "局部",
+        "晴间",
+        "少云",
+    ]) {
         return if night {
             WeatherIcon::PartlyCloudyNight
         } else {
@@ -751,10 +759,7 @@ pub fn parse_taskbar_feed(json: &str) -> Option<IslandWeather> {
         None
     };
 
-    let card_temperature = small_texts
-        .iter()
-        .find(|text| text.contains('°'))
-        .cloned();
+    let card_temperature = small_texts.iter().find(|text| text.contains('°')).cloned();
     let speak_temperature = small_speak
         .split_whitespace()
         .find(|token| token.contains('°'))
@@ -893,12 +898,18 @@ mod tests {
 
     #[test]
     fn decodes_utf16le_with_and_without_bom() {
-        let mut raw: Vec<u8> = "{\"a\":1}".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let mut raw: Vec<u8> = "{\"a\":1}"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
         assert_eq!(decode_feed_bytes(&raw).as_deref(), Some("{\"a\":1}"));
         let mut bom = vec![0xFF, 0xFE];
         bom.append(&mut raw);
         assert_eq!(decode_feed_bytes(&bom).as_deref(), Some("{\"a\":1}"));
-        assert_eq!(decode_feed_bytes(b"{\"a\":1}").as_deref(), Some("{\"a\":1}"));
+        assert_eq!(
+            decode_feed_bytes(b"{\"a\":1}").as_deref(),
+            Some("{\"a\":1}")
+        );
         assert!(decode_feed_bytes(&[]).is_none());
     }
 
@@ -932,10 +943,7 @@ mod tests {
             weather_icon_for("", "", "", "阴", None),
             WeatherIcon::Cloudy
         );
-        assert_eq!(
-            weather_icon_for("", "", "", "有雾", None),
-            WeatherIcon::Fog
-        );
+        assert_eq!(weather_icon_for("", "", "", "有雾", None), WeatherIcon::Fog);
     }
 
     #[test]
@@ -949,9 +957,12 @@ mod tests {
         let short = idle_weather_width_dip("-3°C", "晴朗");
         let four_cjk = idle_weather_width_dip("-3°C", "大部晴朗");
         let no_condition = idle_weather_width_dip("-3°C", "");
-        assert!(short >= 126.0 && short <= 138.0, "short width {short}");
+        assert!((126.0..=138.0).contains(&short), "short width {short}");
         assert!(four_cjk > short + 15.0, "condition grows the pill");
-        assert!(no_condition < short - 15.0, "no condition leaves no dead tail");
+        assert!(
+            no_condition < short - 15.0,
+            "no condition leaves no dead tail"
+        );
         let long = idle_weather_width_dip("-3°C", "这是一个非常非常长的天气状况描述");
         let max_width = WEATHER_TEMP_LEFT_DIP
             + idle_weather_temp_width_dip("-3°C")
@@ -1006,23 +1017,39 @@ mod tests {
         assert!(sun.arch > idle.arch + 0.2 && sun.sparkle > 0.1);
         let mut wind = idle;
         // Glance peak within one calm ambient cycle (one brief look, then rest).
-        let wind_cycle_ms =
-            (((weather_mood(WeatherIcon::Wind).gaze_period_s * 1.6).clamp(8.4, 14.0)) * 0.36
-                * 1000.0) as u64;
+        let wind_cycle_ms = (((weather_mood(WeatherIcon::Wind).gaze_period_s * 1.6)
+            .clamp(8.4, 14.0))
+            * 0.36
+            * 1000.0) as u64;
         apply_weather_mood(&mut wind, WeatherIcon::Wind, wind_cycle_ms);
-        assert!(wind.gaze_x.abs() > 1.5, "wind eyes look around, got {}", wind.gaze_x);
+        assert!(
+            wind.gaze_x.abs() > 1.5,
+            "wind eyes look around, got {}",
+            wind.gaze_x
+        );
         // And it rests centered most of the cycle instead of perpetual sway.
         let mut wind_rest = idle_eye_morph();
         apply_weather_mood(&mut wind_rest, WeatherIcon::Wind, 0);
-        assert!(wind_rest.gaze_x.abs() < 1e-4, "ambient rest keeps gaze centered");
+        assert!(
+            wind_rest.gaze_x.abs() < 1e-4,
+            "ambient rest keeps gaze centered"
+        );
         // The cycle has varied beats: blink closes, later accent changes shape.
         let mut blink_probe = idle_eye_morph();
         apply_weather_mood(&mut blink_probe, WeatherIcon::Wind, 924);
-        assert!(blink_probe.open_l < 0.5, "ambient blink should close eyes briefly");
+        assert!(
+            blink_probe.open_l < 0.5,
+            "ambient blink should close eyes briefly"
+        );
         let mut accent_variants = std::collections::HashSet::new();
         for cycle in 0..3u64 {
-            let base = cycle * ((weather_mood(WeatherIcon::Wind).gaze_period_s * 1.6).clamp(8.4, 14.0) * 1000.0) as u64;
-            let peak = base + (((weather_mood(WeatherIcon::Wind).gaze_period_s * 1.6).clamp(8.4, 14.0)) * 0.66 * 1000.0) as u64;
+            let base = cycle
+                * ((weather_mood(WeatherIcon::Wind).gaze_period_s * 1.6).clamp(8.4, 14.0) * 1000.0)
+                    as u64;
+            let peak = base
+                + (((weather_mood(WeatherIcon::Wind).gaze_period_s * 1.6).clamp(8.4, 14.0))
+                    * 0.66
+                    * 1000.0) as u64;
             let mut m = idle_eye_morph();
             apply_weather_mood(&mut m, WeatherIcon::Wind, peak);
             accent_variants.insert((
@@ -1031,7 +1058,13 @@ mod tests {
                 (m.squash_y * 100.0).round() as i32,
             ));
         }
-        assert!(accent_variants.len() >= 2, "ambient accent should vary between cycles");
-        assert_ne!(weather_mood(WeatherIcon::Fog).height, weather_mood(WeatherIcon::Thunder).height);
+        assert!(
+            accent_variants.len() >= 2,
+            "ambient accent should vary between cycles"
+        );
+        assert_ne!(
+            weather_mood(WeatherIcon::Fog).height,
+            weather_mood(WeatherIcon::Thunder).height
+        );
     }
 }

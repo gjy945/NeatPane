@@ -121,9 +121,7 @@ pub fn fft_in_place(re: &mut [f32], im: &mut [f32]) {
 pub fn band_edges() -> [f32; BAND_COUNT + 1] {
     const MIN_HZ: f32 = 60.0;
     const MAX_HZ: f32 = 12_000.0;
-    std::array::from_fn(|index| {
-        MIN_HZ * (MAX_HZ / MIN_HZ).powf(index as f32 / BAND_COUNT as f32)
-    })
+    std::array::from_fn(|index| MIN_HZ * (MAX_HZ / MIN_HZ).powf(index as f32 / BAND_COUNT as f32))
 }
 
 /// Analyzes one frame of mono samples into 7 normalized band energies
@@ -139,7 +137,7 @@ pub fn analyze_samples(samples: &[f32; FFT_SIZE], sample_rate: f32) -> [f32; BAN
         re[index] = samples[index] * window;
     }
     fft_in_place(&mut re, &mut im);
-    let norm = (2.0 / window_sum.max(1e-6)) as f32;
+    let norm = 2.0 / window_sum.max(1e-6);
     let edges = band_edges();
     let bin_hz = sample_rate.max(8000.0) / FFT_SIZE as f32;
     let mut bands = [0.0_f32; BAND_COUNT];
@@ -196,10 +194,7 @@ fn capture_thread(shared: Arc<SpectrumShared>, stop: Arc<AtomicBool>) {
 }
 
 #[cfg(windows)]
-fn run_capture_session(
-    shared: &Arc<SpectrumShared>,
-    stop: &Arc<AtomicBool>,
-) -> Result<(), ()> {
+fn run_capture_session(shared: &Arc<SpectrumShared>, stop: &Arc<AtomicBool>) -> Result<(), ()> {
     use windows::Win32::Media::Audio::{
         eConsole, eRender, IAudioCaptureClient, IAudioClient, IMMDeviceEnumerator,
         MMDeviceEnumerator, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK,

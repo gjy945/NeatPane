@@ -37,7 +37,10 @@ impl DesktopApp {
             return;
         };
         let widget_type = self.widgets[found_idx].widget_type;
-        if matches!(widget_type, DesktopWidgetType::LuaScript | DesktopWidgetType::Guide) {
+        if matches!(
+            widget_type,
+            DesktopWidgetType::LuaScript | DesktopWidgetType::Guide
+        ) {
             return;
         }
 
@@ -49,19 +52,20 @@ impl DesktopApp {
         self.keyboard_nav_file_group_category_tabs = false;
 
         if widget_type == DesktopWidgetType::FolderMapping {
-            let first_entry = self
-                .widget_instance_index_for_data(found_idx)
-                .and_then(|instance_index| match &*self.widget_instances[instance_index] {
-                    WidgetInstance::FolderMapping(mapping) => {
-                        mapping.visible_entry_indices().first().copied()
-                    }
-                    _ => None,
-                });
+            let first_entry =
+                self.widget_instance_index_for_data(found_idx)
+                    .and_then(
+                        |instance_index| match &*self.widget_instances[instance_index] {
+                            WidgetInstance::FolderMapping(mapping) => {
+                                mapping.visible_entry_indices().first().copied()
+                            }
+                            _ => None,
+                        },
+                    );
             if let Some(entry_index) = first_entry {
                 if entry_index < self.widgets[found_idx].folder_entries.len() {
                     self.widgets[found_idx].folder_entries[entry_index].selected = true;
-                    self.keyboard_nav_member_index =
-                        i32::try_from(entry_index).unwrap_or(i32::MAX);
+                    self.keyboard_nav_member_index = i32::try_from(entry_index).unwrap_or(i32::MAX);
                 } else {
                     self.fall_back_to_widget_selection(found_idx);
                     return;
@@ -71,18 +75,20 @@ impl DesktopApp {
                 return;
             }
         } else if widget_type == DesktopWidgetType::FileGroup {
-            let group_state = self
-                .widget_instance_index_for_data(found_idx)
-                .and_then(|instance_index| match &mut *self.widget_instances[instance_index] {
-                    WidgetInstance::FileGroup(group) => Some((
-                        group.visible_source_ids(),
-                        group.active_source_id(),
-                        group.is_group_search_active(),
-                        group.slot_count(),
-                        group.member_item(0),
-                    )),
-                    _ => None,
-                });
+            let group_state =
+                self.widget_instance_index_for_data(found_idx)
+                    .and_then(
+                        |instance_index| match &mut *self.widget_instances[instance_index] {
+                            WidgetInstance::FileGroup(group) => Some((
+                                group.visible_source_ids(),
+                                group.active_source_id(),
+                                group.is_group_search_active(),
+                                group.slot_count(),
+                                group.member_item(0),
+                            )),
+                            _ => None,
+                        },
+                    );
             let Some((source_ids, active_id, searching, slot_count, first_member)) = group_state
             else {
                 self.fall_back_to_widget_selection(found_idx);
@@ -126,15 +132,17 @@ impl DesktopApp {
                 }
             }
         } else if widget_type == DesktopWidgetType::CollectionGroup {
-            let child_ids = self
-                .widget_instance_index_for_data(found_idx)
-                .and_then(|instance_index| match &*self.widget_instances[instance_index] {
-                    WidgetInstance::CollectionGroup(group) => Some((
-                        group.visible_collection_ids(),
-                        group.get_active_collection_id(),
-                    )),
-                    _ => None,
-                });
+            let child_ids =
+                self.widget_instance_index_for_data(found_idx)
+                    .and_then(
+                        |instance_index| match &*self.widget_instances[instance_index] {
+                            WidgetInstance::CollectionGroup(group) => Some((
+                                group.visible_collection_ids(),
+                                group.get_active_collection_id(),
+                            )),
+                            _ => None,
+                        },
+                    );
             let Some((child_ids, active_id)) = child_ids else {
                 self.fall_back_to_widget_selection(found_idx);
                 return;
@@ -285,10 +293,12 @@ impl DesktopApp {
         if widget_type == DesktopWidgetType::CollectionGroup {
             let keys = self
                 .widget_instance_index_for_data(widget_index)
-                .and_then(|instance_index| match &*self.widget_instances[instance_index] {
-                    WidgetInstance::CollectionGroup(group) => Some(group.visible_item_keys()),
-                    _ => None,
-                })
+                .and_then(
+                    |instance_index| match &*self.widget_instances[instance_index] {
+                        WidgetInstance::CollectionGroup(group) => Some(group.visible_item_keys()),
+                        _ => None,
+                    },
+                )
                 .unwrap_or_default();
             if member_index < keys.len() {
                 if let Some(item_index) = self.find_item_index_by_key(&keys[member_index]) {
@@ -303,50 +313,56 @@ impl DesktopApp {
                 Path(String),
                 SearchItem(*mut dyn Item),
             }
-            let target = self
-                .widget_instance_index_for_data(widget_index)
-                .and_then(|instance_index| match &mut *self.widget_instances[instance_index] {
-                    WidgetInstance::FileGroup(group) => {
-                        if group.is_group_search_active() {
-                            let item = group.member_item(member_index)?;
-                            return Some(FileGroupTarget::SearchItem(item));
-                        }
-                        let keys = group.hosted_visible_item_keys();
-                        if member_index < keys.len() {
-                            return Some(FileGroupTarget::Key(keys[member_index].clone()));
-                        }
-                        let entries = group.hosted_visible_folder_indices();
-                        let active_data = group.get_active_source_container().and_then(|source| {
-                            if source.is_null() {
-                                return None;
-                            }
-                            // SAFETY: the hosted source lives in the group's cache.
-                            let source = unsafe { &*source };
-                            match source {
-                                HostedSource::Categories(categories) => {
-                                    categories.scrolling.container.widget.data()
+            let target =
+                self.widget_instance_index_for_data(widget_index)
+                    .and_then(
+                        |instance_index| match &mut *self.widget_instances[instance_index] {
+                            WidgetInstance::FileGroup(group) => {
+                                if group.is_group_search_active() {
+                                    let item = group.member_item(member_index)?;
+                                    return Some(FileGroupTarget::SearchItem(item));
                                 }
-                                HostedSource::Mapping(mapping) => {
-                                    mapping.scrolling.container.widget.data()
+                                let keys = group.hosted_visible_item_keys();
+                                if member_index < keys.len() {
+                                    return Some(FileGroupTarget::Key(keys[member_index].clone()));
                                 }
-                            }
-                        });
-                        if let Some(active_data) = active_data {
-                            if member_index < entries.len() {
-                                let entry_index = entries[member_index];
-                                // SAFETY: the active source data outlives the call.
-                                let folder_entries = unsafe { &(*active_data).folder_entries };
-                                if let Some(entry) = folder_entries.get(entry_index) {
-                                    if !entry.full_path.is_empty() {
-                                        return Some(FileGroupTarget::Path(entry.full_path.clone()));
+                                let entries = group.hosted_visible_folder_indices();
+                                let active_data =
+                                    group.get_active_source_container().and_then(|source| {
+                                        if source.is_null() {
+                                            return None;
+                                        }
+                                        // SAFETY: the hosted source lives in the group's cache.
+                                        let source = unsafe { &*source };
+                                        match source {
+                                            HostedSource::Categories(categories) => {
+                                                categories.scrolling.container.widget.data()
+                                            }
+                                            HostedSource::Mapping(mapping) => {
+                                                mapping.scrolling.container.widget.data()
+                                            }
+                                        }
+                                    });
+                                if let Some(active_data) = active_data {
+                                    if member_index < entries.len() {
+                                        let entry_index = entries[member_index];
+                                        // SAFETY: the active source data outlives the call.
+                                        let folder_entries =
+                                            unsafe { &(*active_data).folder_entries };
+                                        if let Some(entry) = folder_entries.get(entry_index) {
+                                            if !entry.full_path.is_empty() {
+                                                return Some(FileGroupTarget::Path(
+                                                    entry.full_path.clone(),
+                                                ));
+                                            }
+                                        }
                                     }
                                 }
+                                None
                             }
-                        }
-                        None
-                    }
-                    _ => None,
-                });
+                            _ => None,
+                        },
+                    );
             match target {
                 Some(FileGroupTarget::Key(key)) => {
                     if let Some(item_index) = self.find_item_index_by_key(&key) {
@@ -395,7 +411,8 @@ impl DesktopApp {
             let keys = self.widgets[widget_index].item_keys.clone();
             if let Some(key) = keys.get(member_index) {
                 if let Some(item_index) = self.find_item_index_by_key(key) {
-                    if item_index < self.items.len() && !self.items[item_index].parsing_name.is_empty()
+                    if item_index < self.items.len()
+                        && !self.items[item_index].parsing_name.is_empty()
                     {
                         self.launch_desktop_item(item_index, false);
                     }

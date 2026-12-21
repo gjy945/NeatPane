@@ -53,7 +53,8 @@ impl crate::app::desktop_app::DesktopApp {
         for (page_id, columns, rows) in pages {
             let mut order: Vec<usize> = Vec::new();
             for index in 0..self.items.len() {
-                if self.items[index].name.is_empty() || self.is_item_in_any_widget(&self.items[index])
+                if self.items[index].name.is_empty()
+                    || self.is_item_in_any_widget(&self.items[index])
                 {
                     continue;
                 }
@@ -158,11 +159,7 @@ impl crate::app::desktop_app::DesktopApp {
         if widget.widget_type == DesktopWidgetType::CollectionGroup {
             let mut active = widget.active_category_id.clone();
             if !widget.child_widget_ids.contains(&active) {
-                active = widget
-                    .child_widget_ids
-                    .first()
-                    .cloned()
-                    .unwrap_or_default();
+                active = widget.child_widget_ids.first().cloned().unwrap_or_default();
             }
             if let Some(active_index) = self.find_widget_index_by_id(&active) {
                 if self.widgets[active_index].widget_type == DesktopWidgetType::Collection {
@@ -247,8 +244,7 @@ impl crate::app::desktop_app::DesktopApp {
                 }
             });
 
-            self.widgets[widget_index].item_keys =
-                rows.into_iter().map(|row| row.raw).collect();
+            self.widgets[widget_index].item_keys = rows.into_iter().map(|row| row.raw).collect();
             self.layout_items();
             self.rebuild_containers_and_items();
             self.save_layout_slots();
@@ -387,7 +383,10 @@ fn compare_widget_rows(a: &WidgetSortRow, b: &WidgetSortRow, mode: i32) -> Order
         return Ordering::Equal;
     }
     match mode {
-        1 => a.type_name.cmp(&b.type_name).then_with(|| a.name.cmp(&b.name)),
+        1 => a
+            .type_name
+            .cmp(&b.type_name)
+            .then_with(|| a.name.cmp(&b.name)),
         2 => {
             if let (Some(ta), Some(tb)) = (a.modified, b.modified) {
                 // SAFETY: plain value comparison of two file times.

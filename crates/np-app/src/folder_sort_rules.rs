@@ -1,9 +1,7 @@
 //! Port of the legacy `src/folder_sort_rules.h`.
 
 use windows::Win32::Foundation::FILETIME;
-use windows::Win32::Globalization::{
-    CompareStringOrdinal, CSTR_GREATER_THAN, CSTR_LESS_THAN,
-};
+use windows::Win32::Globalization::{CompareStringOrdinal, CSTR_GREATER_THAN, CSTR_LESS_THAN};
 
 /// Manual order, preserved as authored.
 pub const MANUAL: i32 = -1;
@@ -92,9 +90,7 @@ pub fn stable_sort<T: SortEntry>(entries: &mut [T], mode: i32, ascending: bool) 
         let mut comparison = if mode == TYPE {
             compare_insensitive(extension_of(a.name()), extension_of(b.name()))
         } else if mode == MODIFIED {
-            match file_time_value(a.last_write_time())
-                .cmp(&file_time_value(b.last_write_time()))
-            {
+            match file_time_value(a.last_write_time()).cmp(&file_time_value(b.last_write_time())) {
                 std::cmp::Ordering::Less => -1,
                 std::cmp::Ordering::Greater => 1,
                 std::cmp::Ordering::Equal => 0,

@@ -17,7 +17,7 @@ use crate::core::container::ContainerPtr;
 use crate::core::desktop::{DesktopHost, DockEntryDragInfo};
 use crate::core::dock::{DockHost, DockWindowVisualState};
 use crate::core::drag_session::DragSession;
-use crate::core::drop_model::{DropAction, DropPreviewList, DragSourceList};
+use crate::core::drop_model::{DragSourceList, DropAction, DropPreviewList};
 use crate::core::item::{Item, ItemRenderHost};
 use crate::core::slot::{HitRegion, Slot};
 use crate::personalization::PersonalizationSettings;
@@ -256,8 +256,7 @@ impl WidgetApp for DesktopApp {
         // raw-pointer architecture hands the renderer a mutable view and all
         // calls happen on the UI thread.
         Some(engine.as_ref() as *const crate::widget_engine::WidgetEngine
-            as *mut crate::widget_engine::WidgetEngine
-            as *mut dyn LuaWidgetEngine)
+            as *mut crate::widget_engine::WidgetEngine as *mut dyn LuaWidgetEngine)
     }
 
     fn item_render_host_ptr(&self) -> *mut dyn ItemRenderHost {
@@ -508,9 +507,7 @@ impl WidgetApp for DesktopApp {
     }
 
     fn drag_session_source_has_collection_entries(&self) -> bool {
-        self.drag_session
-            .source_list()
-            .has_collection_group_entries
+        self.drag_session.source_list().has_collection_group_entries
     }
 
     fn drag_session_current_point(&self) -> POINT {
@@ -585,8 +582,7 @@ impl DesktopHost for DesktopApp {
         };
         // SAFETY: identical slice layout; only the trait-object lifetime is
         // extended, matching the other drag-path call sites.
-        let items: &[crate::core::item::ItemPtr] =
-            unsafe { std::mem::transmute(items) };
+        let items: &[crate::core::item::ItemPtr] = unsafe { std::mem::transmute(items) };
         app.move_dock_items_to_desktop(items, target);
     }
 
@@ -825,9 +821,7 @@ impl DesktopHost for DesktopApp {
         page_id: &str,
         start_slot: i32,
     ) -> bool {
-        if let Some(cell) =
-            DesktopApp::try_find_free_cell(self, span, used, page_id, start_slot)
-        {
+        if let Some(cell) = DesktopApp::try_find_free_cell(self, span, used, page_id, start_slot) {
             *landing = cell;
             true
         } else {
@@ -856,15 +850,18 @@ impl DesktopHost for DesktopApp {
         point: POINT,
     ) -> DropPreviewList {
         DesktopApp::get_cached_desktop_drop_preview(
-            self, has_item_drag, source, target, slot, region, mods, point,
+            self,
+            has_item_drag,
+            source,
+            target,
+            slot,
+            region,
+            mods,
+            point,
         )
     }
 
-    fn draw_desktop_drop_preview_list(
-        &self,
-        ctx: &ID2D1DeviceContext,
-        preview: &DropPreviewList,
-    ) {
+    fn draw_desktop_drop_preview_list(&self, ctx: &ID2D1DeviceContext, preview: &DropPreviewList) {
         DesktopApp::draw_desktop_drop_preview_impl(self, ctx, preview);
     }
 
@@ -905,15 +902,9 @@ impl DockHost for DesktopApp {
         state: i32,
         force_white_style: bool,
     ) {
-        let _ = DesktopApp::draw_dock_control_background(
-            self,
-            context,
-            rect,
-            state,
-            force_white_style,
-        );
+        let _ =
+            DesktopApp::draw_dock_control_background(self, context, rect, state, force_white_style);
     }
-
 
     fn commit_dock_drop(
         &self,
@@ -927,8 +918,7 @@ impl DockHost for DesktopApp {
             // SAFETY: the dock host is only called while the app owns the
             // drag session, so the borrowing rules match the legacy raw
             // pointer list.
-            let items: &[crate::core::item::ItemPtr] =
-                unsafe { std::mem::transmute(source_items) };
+            let items: &[crate::core::item::ItemPtr] = unsafe { std::mem::transmute(source_items) };
             DesktopApp::commit_dock_drop(
                 app,
                 items,
@@ -993,10 +983,7 @@ impl DockHost for DesktopApp {
         DesktopApp::draw_dock_running_app(self, context, running, rect, state);
     }
 
-    fn dock_window_visual_state(
-        &self,
-        item_index: usize,
-    ) -> DockWindowVisualState {
+    fn dock_window_visual_state(&self, item_index: usize) -> DockWindowVisualState {
         match DesktopApp::get_dock_window_visual_state(self, item_index) {
             AppDockWindowVisualState::Closed => DockWindowVisualState::Closed,
             AppDockWindowVisualState::Running => DockWindowVisualState::Running,
@@ -1042,10 +1029,7 @@ impl DockHost for DesktopApp {
         DesktopApp::is_folder_dock_entry(self, entry)
     }
 
-    fn resolve_dock_folder_target(
-        &self,
-        entry: &DockEntry,
-    ) -> crate::item_location::FolderTarget {
+    fn resolve_dock_folder_target(&self, entry: &DockEntry) -> crate::item_location::FolderTarget {
         DesktopApp::resolve_dock_folder_target(self, entry)
     }
 
@@ -1058,7 +1042,9 @@ impl DockHost for DesktopApp {
     }
 
     fn desktop_item_name(&self, index: usize) -> String {
-        self.items.get(index).map_or_else(String::new, |item| item.name.clone())
+        self.items
+            .get(index)
+            .map_or_else(String::new, |item| item.name.clone())
     }
 
     fn desktop_item_path(&self, index: usize) -> String {
@@ -1067,10 +1053,7 @@ impl DockHost for DesktopApp {
             .map_or_else(String::new, |item| item.parsing_name.clone())
     }
 
-    fn desktop_item_icon(
-        &self,
-        index: usize,
-    ) -> Option<windows::Win32::Graphics::Gdi::HBITMAP> {
+    fn desktop_item_icon(&self, index: usize) -> Option<windows::Win32::Graphics::Gdi::HBITMAP> {
         self.items
             .get(index)
             .and_then(|item| item.icon_bitmap.as_ref())
@@ -1132,8 +1115,7 @@ impl DockHost for DesktopApp {
     }
 
     fn mouse_down_widget_index(&self) -> Option<usize> {
-        (self.mouse_down_widget_index < self.widgets.len())
-            .then_some(self.mouse_down_widget_index)
+        (self.mouse_down_widget_index < self.widgets.len()).then_some(self.mouse_down_widget_index)
     }
 
     fn dock_folder_popup_source_id(&self) -> Option<String> {
@@ -1179,10 +1161,9 @@ impl DockHost for DesktopApp {
     }
 
     fn dock_item_icon_size_at(&self, pt: POINT) -> i32 {
-        DesktopApp::grid_page_from_point(self, pt)
-            .map_or(crate::constants::ICON_SIZE, |page| {
-                DesktopApp::get_grid_page_item_icon_size(self, page)
-            })
+        DesktopApp::grid_page_from_point(self, pt).map_or(crate::constants::ICON_SIZE, |page| {
+            DesktopApp::get_grid_page_item_icon_size(self, page)
+        })
     }
 
     fn dock_edge_margin_at(&self, pt: POINT, vertical: bool) -> i32 {

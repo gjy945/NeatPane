@@ -29,10 +29,7 @@ fn is_shortcut_path(path: &str) -> bool {
     if path.is_empty() {
         return false;
     }
-    let extension = path
-        .rfind('.')
-        .map(|dot| &path[dot..])
-        .unwrap_or_default();
+    let extension = path.rfind('.').map(|dot| &path[dot..]).unwrap_or_default();
     extension.eq_ignore_ascii_case(".lnk")
 }
 
@@ -64,7 +61,9 @@ impl DesktopApp {
         if let Some(group_index) = file_group_index {
             if !file_group_label_drag {
                 if let Some(instance_index) = self.widget_instance_index_for_data(group_index) {
-                    if let WidgetInstance::FileGroup(group) = &*self.widget_instances[instance_index] {
+                    if let WidgetInstance::FileGroup(group) =
+                        &*self.widget_instances[instance_index]
+                    {
                         let logical_source = source_items
                             .first()
                             .copied()
@@ -236,8 +235,7 @@ impl DesktopApp {
                             .unwrap_or(usize::MAX);
                         entry.original_cell = desktop_item.grid_cell.clone();
                         entry.original_span = desktop_item.grid_span;
-                        entry.protected_desktop_icon =
-                            self.is_protected_desktop_icon(desktop_item);
+                        entry.protected_desktop_icon = self.is_protected_desktop_icon(desktop_item);
                         if entry.file_path.is_empty() && !entry.protected_desktop_icon {
                             entry.file_path = item.path();
                         }
@@ -265,7 +263,10 @@ impl DesktopApp {
                 let data = unsafe { &*data };
                 if data.widget_type == DesktopWidgetType::FolderMapping {
                     if let Some(index) = data.folder_entries.iter().position(|folder_entry| {
-                        crate::utils::paths_equal_insensitive(&folder_entry.full_path, &entry.file_path)
+                        crate::utils::paths_equal_insensitive(
+                            &folder_entry.full_path,
+                            &entry.file_path,
+                        )
                     }) {
                         entry.member_index = index;
                     }
@@ -310,9 +311,11 @@ impl DesktopApp {
                     }
                 } else if !entry.desktop_key.is_empty() {
                     let normalized_key = crate::utils::to_upper_invariant(&entry.desktop_key);
-                    if let Some(index) = data.item_keys.iter().position(|key| {
-                        crate::utils::to_upper_invariant(key) == normalized_key
-                    }) {
+                    if let Some(index) = data
+                        .item_keys
+                        .iter()
+                        .position(|key| crate::utils::to_upper_invariant(key) == normalized_key)
+                    {
                         entry.member_index = index;
                     }
                 }
@@ -396,8 +399,8 @@ impl DesktopApp {
             return match slot {
                 Some(slot) => {
                     // SAFETY: the slot pointer is owned by the popup slot cache.
-                    let index = unsafe { (*slot).index() }
-                        + usize::from(region == HitRegion::SortAfter);
+                    let index =
+                        unsafe { (*slot).index() } + usize::from(region == HitRegion::SortAfter);
                     index.min(entry_count)
                 }
                 None => entry_count,
@@ -458,7 +461,10 @@ impl DesktopApp {
         preview.action = drop_action_from_mods(mods, default_action);
 
         let is_desktop_target = self.containers.first().is_some_and(|container| {
-            std::ptr::addr_eq(&**container as *const dyn Container, target as *const dyn Container)
+            std::ptr::addr_eq(
+                &**container as *const dyn Container,
+                target as *const dyn Container,
+            )
         });
         if is_desktop_target {
             preview.target_kind = DropTargetKind::Desktop;
@@ -467,10 +473,11 @@ impl DesktopApp {
                 preview.file_backed = false;
                 let target_cell = self.cell_from_point_for_drag(drop_point);
                 preview.anchor_cell = target_cell.clone();
-                let Some(page) =
-                    crate::app::grid_geometry::find_grid_page(&self.grid_pages, &target_cell.page_id)
-                        .cloned()
-                else {
+                let Some(page) = crate::app::grid_geometry::find_grid_page(
+                    &self.grid_pages,
+                    &target_cell.page_id,
+                )
+                .cloned() else {
                     return preview;
                 };
 
@@ -515,42 +522,41 @@ impl DesktopApp {
                         rows: entry.original_span.rows,
                     });
                 }
-                let placements =
-                    crate::widgets::collection_group_rules::plan_exact_placements(
-                        page.columns,
-                        page.rows,
-                        target_cell.column,
-                        target_cell.row,
-                        &requested_spans,
-                        |placement| {
-                            crate::app::app_desktop_reload::are_grid_slots_marked(
-                                &used_slots.borrow(),
-                                &GridCell {
-                                    page_id: target_cell.page_id.clone(),
-                                    column: placement.column,
-                                    row: placement.row,
-                                },
-                                GridSpan {
-                                    columns: placement.span.columns,
-                                    rows: placement.span.rows,
-                                },
-                            )
-                        },
-                        |placement| {
-                            crate::app::app_desktop_reload::mark_grid_area(
-                                &mut used_slots.borrow_mut(),
-                                &GridCell {
-                                    page_id: target_cell.page_id.clone(),
-                                    column: placement.column,
-                                    row: placement.row,
-                                },
-                                GridSpan {
-                                    columns: placement.span.columns,
-                                    rows: placement.span.rows,
-                                },
-                            );
-                        },
-                    );
+                let placements = crate::widgets::collection_group_rules::plan_exact_placements(
+                    page.columns,
+                    page.rows,
+                    target_cell.column,
+                    target_cell.row,
+                    &requested_spans,
+                    |placement| {
+                        crate::app::app_desktop_reload::are_grid_slots_marked(
+                            &used_slots.borrow(),
+                            &GridCell {
+                                page_id: target_cell.page_id.clone(),
+                                column: placement.column,
+                                row: placement.row,
+                            },
+                            GridSpan {
+                                columns: placement.span.columns,
+                                rows: placement.span.rows,
+                            },
+                        )
+                    },
+                    |placement| {
+                        crate::app::app_desktop_reload::mark_grid_area(
+                            &mut used_slots.borrow_mut(),
+                            &GridCell {
+                                page_id: target_cell.page_id.clone(),
+                                column: placement.column,
+                                row: placement.row,
+                            },
+                            GridSpan {
+                                columns: placement.span.columns,
+                                rows: placement.span.rows,
+                            },
+                        );
+                    },
+                );
                 let Some(placements) = placements else {
                     return preview;
                 };
@@ -619,15 +625,14 @@ impl DesktopApp {
             preview.file_backed = false;
             preview.insert_index =
                 self.drop_insert_index_for_container(target, target_slot, region);
-            let empty_group_tab_point = if unsafe { (*target_widget).widget_type }
-                == DesktopWidgetType::CollectionGroup
-            {
-                self.collection_group_for_container(target)
-                    .is_some_and(|group| group.category_id_at_point(drop_point).is_empty())
-            } else {
-                self.file_group_for_container(target)
-                    .is_some_and(|group| group.source_id_at_point(drop_point).is_empty())
-            };
+            let empty_group_tab_point =
+                if unsafe { (*target_widget).widget_type } == DesktopWidgetType::CollectionGroup {
+                    self.collection_group_for_container(target)
+                        .is_some_and(|group| group.category_id_at_point(drop_point).is_empty())
+                } else {
+                    self.file_group_for_container(target)
+                        .is_some_and(|group| group.source_id_at_point(drop_point).is_empty())
+                };
             if empty_group_tab_point {
                 // SAFETY: widget data lives in the app-owned model.
                 preview.insert_index = unsafe { (*target_widget).child_widget_ids.len() };
@@ -679,7 +684,8 @@ impl DesktopApp {
             }
             // The collection group is only a visual proxy for the active
             // collection; plain icon drops still land in that collection.
-            target_widget = &self.widgets[active_index] as *const DesktopWidget as *mut DesktopWidget;
+            target_widget =
+                &self.widgets[active_index] as *const DesktopWidget as *mut DesktopWidget;
             preview.target_widget = Some(target_widget);
         }
         if unsafe { (*target_widget).widget_type } == DesktopWidgetType::FileGroup {
@@ -702,7 +708,8 @@ impl DesktopApp {
             {
                 return preview;
             }
-            target_widget = &self.widgets[active_index] as *const DesktopWidget as *mut DesktopWidget;
+            target_widget =
+                &self.widgets[active_index] as *const DesktopWidget as *mut DesktopWidget;
             preview.target_widget = Some(target_widget);
         }
         if unsafe { (*target_widget).widget_type } == DesktopWidgetType::FileCategories {
@@ -714,20 +721,18 @@ impl DesktopApp {
                 return preview;
             }
         }
-        preview.target_kind = if unsafe { (*target_widget).widget_type }
-            == DesktopWidgetType::FolderMapping
-        {
-            DropTargetKind::FolderMapping
-        } else {
-            DropTargetKind::KeyedWidget
-        };
+        preview.target_kind =
+            if unsafe { (*target_widget).widget_type } == DesktopWidgetType::FolderMapping {
+                DropTargetKind::FolderMapping
+            } else {
+                DropTargetKind::KeyedWidget
+            };
         // Dropping a folder into itself (or a subfolder) produces no landing
         // plan; execution also refuses it.
         if preview.target_kind == DropTargetKind::FolderMapping
-            && self.is_self_contained_folder_drop(
-                &source_list.file_paths(),
-                unsafe { &(*target_widget).source_folder_path },
-            )
+            && self.is_self_contained_folder_drop(&source_list.file_paths(), unsafe {
+                &(*target_widget).source_folder_path
+            })
         {
             return preview;
         }

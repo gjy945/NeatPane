@@ -12,7 +12,7 @@ use windows::core::PCWSTR;
 use windows::Win32::Foundation::GetLastError;
 use windows::Win32::Storage::FileSystem::{
     GetFileAttributesW, MoveFileExW, FILE_ATTRIBUTE_REPARSE_POINT, INVALID_FILE_ATTRIBUTES,
-    MOVEFILE_REPLACE_EXISTING, MOVE_FILE_FLAGS, MOVEFILE_WRITE_THROUGH,
+    MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MOVE_FILE_FLAGS,
 };
 
 const PENDING_MARKER: &str = "pending.txt";
@@ -106,7 +106,9 @@ fn set_copy_error(
     result.error = operation.to_owned();
     if let Some(path) = path {
         if !path.as_os_str().is_empty() {
-            result.error.push_str(&format!(" [{}]", path_for_error(path)));
+            result
+                .error
+                .push_str(&format!(" [{}]", path_for_error(path)));
         }
     }
     if let Some(error) = error {
@@ -148,21 +150,20 @@ fn migration_root(state_root: &Path) -> PathBuf {
 fn is_safe_token(token: &str) -> bool {
     !token.is_empty()
         && token.encode_utf16().count() <= 96
-        && token
-            .chars()
-            .all(|ch| ch.is_ascii_digit() || ch == '-')
+        && token.chars().all(|ch| ch.is_ascii_digit() || ch == '-')
 }
 
 fn looks_like_data_directory(path: &Path) -> bool {
-    if !fs::metadata(path).map(|metadata| metadata.is_dir()).unwrap_or(false) {
+    if !fs::metadata(path)
+        .map(|metadata| metadata.is_dir())
+        .unwrap_or(false)
+    {
         return false;
     }
     let wide = wide(path);
     // SAFETY: `wide` is NUL-terminated.
     let attributes = unsafe { GetFileAttributesW(PCWSTR(wide.as_ptr())) };
-    if attributes == INVALID_FILE_ATTRIBUTES
-        || (attributes & FILE_ATTRIBUTE_REPARSE_POINT.0) != 0
-    {
+    if attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_REPARSE_POINT.0) != 0 {
         return false;
     }
     is_regular_file(&path.join("NeatPane.layout.json"))
@@ -183,12 +184,7 @@ fn is_directory(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-fn finalize_marker(
-    marker: &Path,
-    migration_root: &Path,
-    token: &str,
-    error: &mut String,
-) -> bool {
+fn finalize_marker(marker: &Path, migration_root: &Path, token: &str, error: &mut String) -> bool {
     let completed = migration_root.join(format!("completed-{token}.txt"));
     if move_file_ex(
         marker,
@@ -482,16 +478,15 @@ pub fn queue(state_root: &Path, token: &str) -> Result<(), String> {
     }
 
     if let Err(error) = fs::create_dir_all(&root) {
-        return Err(format!(
-            "cannot create migration state directory: {error}"
-        ));
+        return Err(format!("cannot create migration state directory: {error}"));
     }
     let temporary = root.join("pending.tmp");
     {
         let Ok(mut output) = fs::File::create(&temporary) else {
             return Err("cannot create pending migration marker".to_owned());
         };
-        let mut wrote = output.write_all(token.as_bytes()).is_ok() && output.write_all(b"\n").is_ok();
+        let mut wrote =
+            output.write_all(token.as_bytes()).is_ok() && output.write_all(b"\n").is_ok();
         wrote = wrote && output.flush().is_ok();
         if !wrote {
             let _ = fs::remove_file(&temporary);
@@ -618,7 +613,8 @@ pub fn apply_pending(state_root: &Path) -> ApplyResult {
         result.error = format!("cannot activate staged portable data: {error}");
         if moved_current {
             if let Err(rollback_error) = fs::rename(&backup, &data) {
-                result.error
+                result
+                    .error
                     .push_str(&format!("; rollback failed: {rollback_error}"));
             }
         }
@@ -635,9 +631,7 @@ pub fn apply_pending(state_root: &Path) -> ApplyResult {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        apply_pending, copy_data_tree, extended_length_path, is_safe_token, queue,
-    };
+    use super::{apply_pending, copy_data_tree, extended_length_path, is_safe_token, queue};
     use std::path::{Path, PathBuf};
 
     fn temporary_root(name: &str) -> PathBuf {
@@ -711,10 +705,7 @@ mod tests {
     #[test]
     fn queue_rejects_invalid_tokens_and_staging() {
         let root = temporary_root("queue");
-        assert_eq!(
-            queue(&root, "abc").unwrap_err(),
-            "invalid migration token"
-        );
+        assert_eq!(queue(&root, "abc").unwrap_err(), "invalid migration token");
         assert_eq!(
             queue(&root, "123").unwrap_err(),
             "staged portable data is missing or invalid"

@@ -26,9 +26,7 @@ impl DesktopApp {
             };
             if candidate.column + span.columns <= columns
                 && candidate.row + span.rows <= rows
-                && !crate::app::app_desktop_reload::are_grid_slots_marked(
-                    used, &candidate, span,
-                )
+                && !crate::app::app_desktop_reload::are_grid_slots_marked(used, &candidate, span)
             {
                 *next_slot = slot + 1;
                 return Some(candidate);
@@ -49,8 +47,7 @@ impl DesktopApp {
             return Some(cell);
         }
 
-        let visible: HashSet<String> =
-            self.grid_pages.iter().map(|page| page.id.clone()).collect();
+        let visible: HashSet<String> = self.grid_pages.iter().map(|page| page.id.clone()).collect();
         for page_id in self.saved_page_ids.clone() {
             if visible.contains(&page_id) {
                 continue;
@@ -87,7 +84,8 @@ impl DesktopApp {
         self.remember_saved_page_id(&new_page_id);
         self.saved_page_columns
             .insert(new_page_id.clone(), last_page.columns);
-        self.saved_page_rows.insert(new_page_id.clone(), last_page.rows);
+        self.saved_page_rows
+            .insert(new_page_id.clone(), last_page.rows);
         new_page_slots.insert(new_page_id.clone(), 1);
         Some(GridCell {
             page_id: new_page_id,
@@ -117,8 +115,8 @@ impl DesktopApp {
                 continue;
             }
             let page_id = self.widgets[index].grid_cell.page_id.clone();
-            if let Some(page) = crate::app::grid_geometry::find_grid_page(&self.grid_pages, &page_id)
-                .cloned()
+            if let Some(page) =
+                crate::app::grid_geometry::find_grid_page(&self.grid_pages, &page_id).cloned()
             {
                 let span = Self::clamp_widget_grid_span(
                     &self.widgets[index],
@@ -160,11 +158,7 @@ impl DesktopApp {
                 && cell.row >= 0
                 && cell.column + span.columns <= columns
                 && cell.row + span.rows <= rows
-                && !crate::app::app_desktop_reload::are_grid_slots_marked(
-                    &used_slots,
-                    &cell,
-                    span,
-                )
+                && !crate::app::app_desktop_reload::are_grid_slots_marked(&used_slots, &cell, span)
             {
                 crate::app::app_desktop_reload::mark_grid_area(&mut used_slots, &cell, span);
                 continue;
@@ -174,12 +168,9 @@ impl DesktopApp {
         for widget_index in displaced_widgets {
             let span = self.widgets[widget_index].grid_span;
             let preferred = self.widgets[widget_index].grid_cell.page_id.clone();
-            if let Some(cell) = self.find_free_cell_or_grow(
-                span,
-                &used_slots,
-                &preferred,
-                &mut new_page_slots,
-            ) {
+            if let Some(cell) =
+                self.find_free_cell_or_grow(span, &used_slots, &preferred, &mut new_page_slots)
+            {
                 self.widgets[widget_index].grid_cell = cell.clone();
                 crate::app::app_desktop_reload::mark_grid_area(&mut used_slots, &cell, span);
             }

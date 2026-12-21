@@ -32,15 +32,17 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 
 use crate::widget_package::{
-    InstalledPackage, LegacyMigrationResult, LegacyPackage, ManifestSetting,
-    ManifestSettingPreset, PackageManifest, PackagePaths, PackageSourceRef,
-    WidgetPackageManager,
+    InstalledPackage, LegacyMigrationResult, LegacyPackage, ManifestSetting, ManifestSettingPreset,
+    PackageManifest, PackagePaths, PackageSourceRef, WidgetPackageManager,
 };
 use crate::widgets::lua_script::{LuaCustomColors, LuaScrollControl, LuaWidgetEngine};
 
 use runtime::{EngineShared, FocusedHostInput, HostControlKind, TextShared, WidgetRuntime};
 
-pub(crate) use runtime::{DesktopHost, LuaEditorControl, LuaEditorControlKind, LuaEditorInteraction, LuaEditorInteractionKind};
+pub(crate) use runtime::{
+    DesktopHost, LuaEditorControl, LuaEditorControlKind, LuaEditorInteraction,
+    LuaEditorInteractionKind,
+};
 
 /// Runtime metadata consumed by the settings widget editor.
 #[derive(Clone, Debug, Default)]
@@ -264,12 +266,11 @@ impl WidgetEngine {
             }
         };
         shared.borrow_mut().http_host = http_host;
-        let calendar_service = Rc::new(RefCell::new(
-            crate::calendar_service::CalendarService::new(
+        let calendar_service =
+            Rc::new(RefCell::new(crate::calendar_service::CalendarService::new(
                 crate::data_paths::get_data_file_path("NeatPane.calendar.json"),
                 None,
-            ),
-        ));
+            )));
         let calendar_events_changed = Rc::new(std::cell::Cell::new(false));
         let calendar_selection_changed = Rc::new(std::cell::Cell::new(false));
         {
@@ -382,8 +383,13 @@ impl WidgetEngine {
         let Some(index) = self.find_widget_index(widget_id) else {
             return;
         };
-        let is_refresh =
-            self.shared.borrow().refresh_timer_ids.get(widget_id).copied() == Some(timer_id);
+        let is_refresh = self
+            .shared
+            .borrow()
+            .refresh_timer_ids
+            .get(widget_id)
+            .copied()
+            == Some(timer_id);
         if is_refresh {
             let outcome = self.widgets[index]
                 .runtime
@@ -1191,10 +1197,7 @@ impl WidgetEngine {
 
     /// Installs the host keyboard-focus bridge (legacy
     /// `SetHostInputFocusCallback`).
-    pub fn set_host_input_focus_callback(
-        &mut self,
-        callback: runtime::HostInputFocusCallback,
-    ) {
+    pub fn set_host_input_focus_callback(&mut self, callback: runtime::HostInputFocusCallback) {
         self.shared.borrow_mut().host_input_focus = Some(callback);
     }
 

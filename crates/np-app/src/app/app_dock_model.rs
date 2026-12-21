@@ -3,7 +3,7 @@
 use crate::app::desktop_app::DesktopApp;
 use crate::dock_settings::DockSettings;
 use crate::item_location::{resolve_folder_target, FolderTarget, FolderTargetKind};
-use crate::types::{DockEntry, DockEntryType, DesktopItem, DesktopWidgetType};
+use crate::types::{DesktopItem, DesktopWidgetType, DockEntry, DockEntryType};
 use crate::utils::to_upper_invariant;
 
 impl DesktopApp {
@@ -55,9 +55,7 @@ impl DesktopApp {
                 .insert(cache_key, target.clone());
             return target;
         }
-        if entry.entry_type != DockEntryType::DesktopItem
-            || self.is_recycle_bin_dock_entry(entry)
-        {
+        if entry.entry_type != DockEntryType::DesktopItem || self.is_recycle_bin_dock_entry(entry) {
             return FolderTarget::default();
         }
 
@@ -240,7 +238,8 @@ impl DesktopApp {
             if !self.hwnd.0.is_null() {
                 // SAFETY: plain invalidation of the app-owned overlay window.
                 unsafe {
-                    let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, true);
+                    let _ =
+                        windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, true);
                 }
             }
         }
@@ -291,9 +290,7 @@ impl DesktopApp {
                     // SAFETY: kind checked above.
                     let dock_item = unsafe { &*(source as *const DockEntryItem) };
                     let index = dock_item.entry_index();
-                    if index < self.dock_entries.len()
-                        && self.dock_entries[index].keep_on_desktop
-                    {
+                    if index < self.dock_entries.len() && self.dock_entries[index].keep_on_desktop {
                         mapped_entry_indices.push(index);
                     }
                 }
@@ -341,11 +338,7 @@ impl DesktopApp {
         if !self.hwnd.0.is_null() {
             // SAFETY: plain invalidation of the app-owned overlay window.
             unsafe {
-                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
-                    Some(self.hwnd),
-                    None,
-                    true,
-                );
+                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, true);
             }
         }
         true
@@ -353,16 +346,15 @@ impl DesktopApp {
 
     /// Legacy `GetFrequentDockItemIndices`.
     pub(crate) fn get_frequent_dock_item_indices(&mut self) -> Vec<usize> {
-        use crate::app::dock_platform_helpers::is_dock_path_inside_directory;
         use crate::app::desktop_app::DockAppIdentityKind;
+        use crate::app::dock_platform_helpers::is_dock_path_inside_directory;
 
         let mut result = Vec::new();
         if !self.dock_settings.show_frequent_items || self.dock_settings.frequent_item_count <= 0 {
             return result;
         }
 
-        let mut fixed_keys: std::collections::HashSet<String> =
-            std::collections::HashSet::new();
+        let mut fixed_keys: std::collections::HashSet<String> = std::collections::HashSet::new();
         for entry in &self.dock_entries {
             if entry.entry_type == DockEntryType::DesktopItem {
                 fixed_keys.insert(to_upper_invariant(&entry.reference));

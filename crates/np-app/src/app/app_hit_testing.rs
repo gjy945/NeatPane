@@ -89,13 +89,9 @@ impl DesktopApp {
             }
             invalidated = true;
         }
-        if let Some(widget) = self
-            .widgets
-            .iter()
-            .find(|widget| {
-                widget.id == widget_id && widget.widget_type == DesktopWidgetType::LuaScript
-            })
-        {
+        if let Some(widget) = self.widgets.iter().find(|widget| {
+            widget.id == widget_id && widget.widget_type == DesktopWidgetType::LuaScript
+        }) {
             if self.custom_desktop_visible
                 && (!self.desktop_icons_hidden || widget.keep_when_desktop_hidden)
             {
@@ -199,11 +195,7 @@ impl DesktopApp {
 
     /// Legacy `HitTestStandaloneWidget`.
     #[must_use]
-    pub(crate) fn hit_test_standalone_widget(
-        &self,
-        widget_index: usize,
-        pt: POINT,
-    ) -> WidgetHit {
+    pub(crate) fn hit_test_standalone_widget(&self, widget_index: usize, pt: POINT) -> WidgetHit {
         let Some(widget) = self.widgets.get(widget_index) else {
             return WidgetHit::None;
         };

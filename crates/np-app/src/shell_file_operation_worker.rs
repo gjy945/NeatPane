@@ -7,11 +7,11 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 
 use windows::core::PCWSTR;
+use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Com::{
     CoInitializeEx, CoUninitialize, COINIT, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
 };
 use windows::Win32::UI::Shell::{SHFileOperationW, SHFILEOPSTRUCTW};
-use windows::Win32::Foundation::HWND;
 
 /// One path-based Shell operation executed by the worker.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -206,10 +206,8 @@ impl ShellFileOperationWorker {
             let Some(task) = task else {
                 break;
             };
-            let succeeded = Self::execute_with_owner(
-                &task.request,
-                HWND(task.owner as *mut core::ffi::c_void),
-            );
+            let succeeded =
+                Self::execute_with_owner(&task.request, HWND(task.owner as *mut core::ffi::c_void));
             if let Some(completion) = task.completion {
                 completion(succeeded);
             }
@@ -292,10 +290,7 @@ mod tests {
         let list = build_path_list(&["a".to_owned(), String::new(), "bc".to_owned()]);
         assert_eq!(list, vec![b'a' as u16, 0, b'b' as u16, b'c' as u16, 0, 0]);
         assert_eq!(build_destination(""), None);
-        assert_eq!(
-            build_destination("x"),
-            Some(vec![b'x' as u16, 0, 0])
-        );
+        assert_eq!(build_destination("x"), Some(vec![b'x' as u16, 0, 0]));
     }
 
     #[test]

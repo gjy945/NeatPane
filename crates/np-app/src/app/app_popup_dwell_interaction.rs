@@ -14,7 +14,7 @@ use crate::constants::{
     COLLECTION_GROUP_TAB_DWELL_TIMER_ID, COLLECTION_POPUP_DWELL_DELAY_MS,
     COLLECTION_POPUP_DWELL_INTERVAL_MS, COLLECTION_POPUP_DWELL_TIMER_ID,
 };
-use crate::types::{DockEntryType, DesktopWidgetType};
+use crate::types::{DesktopWidgetType, DockEntryType};
 use crate::utils::is_rect_empty_rect;
 use crate::widgets::widget_base::WidgetInstance;
 
@@ -71,8 +71,7 @@ impl DesktopApp {
 
         if hovered_collection == usize::MAX {
             for widget_index in 0..self.widgets.len() {
-                if self.desktop_icons_hidden
-                    && !self.widgets[widget_index].keep_when_desktop_hidden
+                if self.desktop_icons_hidden && !self.widgets[widget_index].keep_when_desktop_hidden
                 {
                     continue;
                 }
@@ -281,10 +280,12 @@ impl DesktopApp {
         let last_mouse_point = self.last_mouse_point;
         let mut activated = false;
         if collection_group {
-            let matches = self.collection_group_mut(widget_index).is_some_and(|group| {
-                group.category_id_at_point(last_mouse_point) == dwell_id
-                    && child_ids.contains(&dwell_id)
-            });
+            let matches = self
+                .collection_group_mut(widget_index)
+                .is_some_and(|group| {
+                    group.category_id_at_point(last_mouse_point) == dwell_id
+                        && child_ids.contains(&dwell_id)
+                });
             if matches {
                 self.widgets[widget_index].active_category_id = dwell_id.clone();
                 self.widgets[widget_index].scroll_offset = 0;
@@ -338,8 +339,7 @@ impl DesktopApp {
         if !self.hwnd.0.is_null() {
             // SAFETY: plain invalidation of the overlay window.
             unsafe {
-                let _ =
-                    windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);
+                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);
             }
         }
 

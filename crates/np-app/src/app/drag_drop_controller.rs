@@ -137,7 +137,8 @@ impl DragDropController {
         filter: CandidateFilter<'_>,
         session: &mut DragSession,
     ) -> DragTargetResolution {
-        let resolution = DragTargetResolver::resolve_internal(containers, point, source, Some(filter));
+        let resolution =
+            DragTargetResolver::resolve_internal(containers, point, source, Some(filter));
         session.update_target(resolution.container, resolution.slot, resolution.region);
         resolution
     }

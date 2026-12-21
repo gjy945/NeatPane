@@ -13,10 +13,10 @@ use windows::Win32::Foundation::{FILETIME, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    ChangeWindowMessageFilterEx, CreateWindowExW, DefWindowProcW, DestroyWindow,
-    DispatchMessageW, FindWindowW, GetClassInfoExW, GetMessageW, PeekMessageW, PostQuitMessage,
-    RegisterClassExW, SendMessageW, TranslateMessage, WaitMessage, MSG, MSGFLT_ALLOW,
-    PM_NOREMOVE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_COPYDATA, WNDCLASSEXW,
+    ChangeWindowMessageFilterEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
+    FindWindowW, GetClassInfoExW, GetMessageW, PeekMessageW, PostQuitMessage, RegisterClassExW,
+    SendMessageW, TranslateMessage, WaitMessage, MSG, MSGFLT_ALLOW, PM_NOREMOVE, WINDOW_EX_STYLE,
+    WINDOW_STYLE, WM_COPYDATA, WNDCLASSEXW,
 };
 
 /// Everything SDK error codes.
@@ -101,10 +101,7 @@ unsafe extern "system" fn everything_window_proc(
                     let mut data = Vec::new();
                     if !cds.lpData.is_null() && cds.cbData > 0 {
                         let slice = unsafe {
-                            std::slice::from_raw_parts(
-                                cds.lpData as *const u8,
-                                cds.cbData as usize,
-                            )
+                            std::slice::from_raw_parts(cds.lpData as *const u8, cds.cbData as usize)
                         };
                         data.extend_from_slice(slice);
                     }
@@ -160,8 +157,7 @@ fn is_scheme_name(value: &str) -> bool {
     while index < units.len() {
         if units[index] == b':' as u16 {
             let slash = b'/' as u16;
-            return units.get(index + 1) == Some(&slash)
-                && units.get(index + 2) == Some(&slash);
+            return units.get(index + 1) == Some(&slash) && units.get(index + 2) == Some(&slash);
         }
         index += 1;
     }
@@ -270,7 +266,9 @@ fn list1_full_path_and_name(bytes: &[u8], index: usize) -> String {
 }
 
 fn list2_full_path_and_name(bytes: &[u8], index: usize) -> String {
-    if let Some(offset) = list2_request_data(bytes, index, EVERYTHING_REQUEST_FULL_PATH_AND_FILE_NAME) {
+    if let Some(offset) =
+        list2_request_data(bytes, index, EVERYTHING_REQUEST_FULL_PATH_AND_FILE_NAME)
+    {
         return wide_string_from_len_dword(bytes, offset).unwrap_or_default();
     }
     let Some(path_offset) = list2_request_data(bytes, index, EVERYTHING_REQUEST_PATH) else {
@@ -329,7 +327,12 @@ struct QuerySpec<'a> {
     sort: u32,
 }
 
-fn send_query_message(everything_hwnd: HWND, reply_hwnd: HWND, bytes: &mut [u8], data_id: usize) -> bool {
+fn send_query_message(
+    everything_hwnd: HWND,
+    reply_hwnd: HWND,
+    bytes: &mut [u8],
+    data_id: usize,
+) -> bool {
     let mut cds = COPYDATASTRUCT {
         dwData: data_id,
         cbData: bytes.len() as u32,
@@ -347,7 +350,13 @@ fn send_query_message(everything_hwnd: HWND, reply_hwnd: HWND, bytes: &mut [u8],
     result.0 != 0
 }
 
-fn build_query2(query: &str, max_results: u32, request_flags: u32, sort: u32, reply_hwnd: HWND) -> Vec<u8> {
+fn build_query2(
+    query: &str,
+    max_results: u32,
+    request_flags: u32,
+    sort: u32,
+    reply_hwnd: HWND,
+) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(28 + (query.len() + 1) * 2);
     bytes.extend_from_slice(&(reply_hwnd.0 as usize as u32).to_le_bytes());
     bytes.extend_from_slice(&(COPYDATA_QUERYREPLY as u32).to_le_bytes());
@@ -444,11 +453,21 @@ fn run_query(spec: QuerySpec<'_>) -> Result<Reply, u32> {
         spec.sort,
         hwnd,
     );
-    let mut sent = send_query_message(everything_hwnd, hwnd, &mut query2, EVERYTHING_IPC_COPYDATA_QUERY2W);
+    let mut sent = send_query_message(
+        everything_hwnd,
+        hwnd,
+        &mut query2,
+        EVERYTHING_IPC_COPYDATA_QUERY2W,
+    );
     if !sent {
         QUERY_IS_UNICODE_VERSION.with(|cell| *cell.borrow_mut() = 1);
         let mut query1 = build_query1(spec.query, spec.max_results, hwnd);
-        sent = send_query_message(everything_hwnd, hwnd, &mut query1, EVERYTHING_IPC_COPYDATAQUERYW);
+        sent = send_query_message(
+            everything_hwnd,
+            hwnd,
+            &mut query1,
+            EVERYTHING_IPC_COPYDATAQUERYW,
+        );
     }
 
     let result = if sent {
@@ -541,7 +560,9 @@ impl EverythingSearchClient {
             return results;
         }
 
-        let _guard = QUERY_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _guard = QUERY_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
 
         let request_flags = EVERYTHING_REQUEST_FILE_NAME
             | EVERYTHING_REQUEST_FULL_PATH_AND_FILE_NAME
@@ -590,7 +611,9 @@ impl EverythingSearchClient {
                     continue;
                 }
                 let name = list1_item(bytes, index)
-                    .and_then(|(_, filename_offset, _)| wide_string_at_offset(bytes, filename_offset))
+                    .and_then(|(_, filename_offset, _)| {
+                        wide_string_at_offset(bytes, filename_offset)
+                    })
                     .unwrap_or_default();
                 let is_directory = list1_item(bytes, index)
                     .map(|(flags, _, _)| flags & EVERYTHING_IPC_FOLDER != 0)
@@ -664,7 +687,7 @@ mod tests {
         bytes.extend_from_slice(&0u32.to_le_bytes()); // offset
         bytes.extend_from_slice(&request_flags.to_le_bytes());
         bytes.extend_from_slice(&14u32.to_le_bytes()); // sort_type
-        // item 0: flags (folder), data_offset
+                                                       // item 0: flags (folder), data_offset
         let data_offset = 20 + 8;
         bytes.extend_from_slice(&1u32.to_le_bytes());
         bytes.extend_from_slice(&(data_offset as u32).to_le_bytes());

@@ -29,10 +29,7 @@ impl DesktopApp {
         snapshot.widget_type = DesktopWidgetType::FolderMapping;
         snapshot.title = self.dock_folder_popup_widget.title.clone();
         snapshot.custom_title = self.dock_folder_popup_widget.custom_title.clone();
-        snapshot.source_folder_path = self
-            .dock_folder_popup_widget
-            .source_folder_path
-            .clone();
+        snapshot.source_folder_path = self.dock_folder_popup_widget.source_folder_path.clone();
         snapshot.grid_cell = self.dock_folder_popup_widget.grid_cell.clone();
         snapshot.grid_span = self.dock_folder_popup_widget.grid_span;
         snapshot.bounds = self.dock_folder_popup_widget.bounds;
@@ -92,7 +89,10 @@ impl DesktopApp {
         self.dock_folder_popup_drag_source_container = Some(container);
 
         let mut rebound_items: Vec<ItemPtr> = Vec::new();
-        let entry_count = self.dock_folder_popup_drag_source_widget.folder_entries.len();
+        let entry_count = self
+            .dock_folder_popup_drag_source_widget
+            .folder_entries
+            .len();
         for index in 0..entry_count {
             let entry_ptr = &mut self.dock_folder_popup_drag_source_widget.folder_entries[index]
                 as *mut crate::types::FolderEntry;
@@ -106,9 +106,7 @@ impl DesktopApp {
             if let Some(icon) = self.dock_folder_popup_drag_source_items.last_mut() {
                 let item = &mut **icon as *mut FolderEntryIcon as *mut dyn Item;
                 // SAFETY: the boxed adapter lives in the drag source item list.
-                rebound_items.push(unsafe {
-                    std::mem::transmute::<*mut dyn Item, ItemPtr>(item)
-                });
+                rebound_items.push(unsafe { std::mem::transmute::<*mut dyn Item, ItemPtr>(item) });
             }
         }
         let source_list = self.build_drag_source_list_full(&rebound_items, container_ptr);
@@ -175,7 +173,9 @@ impl DesktopApp {
         self.popup_anchor_point = anchor_point;
         self.popup_category_id = category_id.to_string();
         self.popup_page_id = self.widgets[widget_index].grid_cell.page_id.clone();
-        if let Some(group_index) = self.find_collection_group_index_for_child(&self.widgets[widget_index].id) {
+        if let Some(group_index) =
+            self.find_collection_group_index_for_child(&self.widgets[widget_index].id)
+        {
             self.popup_page_id = self.widgets[group_index].grid_cell.page_id.clone();
         }
         if let Some(dock_ptr) = self.get_dock_container_at_point(anchor_point) {
@@ -208,8 +208,8 @@ impl DesktopApp {
                 if let Some(dock_item) = dock.entry_at_point(anchor_point) {
                     // SAFETY: the entry item belongs to the dock container.
                     let dock_item_ref = unsafe { &mut *dock_item };
-                    let is_collection = dock_item_ref.entry_type()
-                        == crate::types::DockEntryType::Collection;
+                    let is_collection =
+                        dock_item_ref.entry_type() == crate::types::DockEntryType::Collection;
                     let matches = is_collection && dock_item_ref.reference() == widget_id;
                     if matches {
                         let bounds = Item::bounds(dock_item_ref);

@@ -5,18 +5,18 @@
 
 use windows::core::{Interface, PCWSTR};
 use windows::Win32::Foundation::HWND;
-use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
 use windows::Win32::Storage::EnhancedStorage::{PKEY_AppUserModel_ID, PKEY_Link_TargetParsingPath};
+use windows::Win32::System::Com::IPersistFile;
+use windows::Win32::System::Com::STGM_READ;
+use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
 use windows::Win32::UI::Shell::{
     ILFree, IShellItem2, IShellLinkW, SHCreateItemFromParsingName, SHGetFileInfoW,
-    SHGetNameFromIDList, SHFILEINFOW, SHGFI_PIDL, SHGFI_TYPENAME,
-    SIGDN_DESKTOPABSOLUTEPARSING, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING,
+    SHGetNameFromIDList, SHFILEINFOW, SHGFI_PIDL, SHGFI_TYPENAME, SIGDN_DESKTOPABSOLUTEPARSING,
+    SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetAncestor, GetForegroundWindow, IsWindow, GA_ROOT,
 };
-use windows::Win32::System::Com::IPersistFile;
-use windows::Win32::System::Com::STGM_READ;
 
 use crate::app::app_dock_window_control::dock_item_window_key;
 use crate::app::desktop_app::{
@@ -62,8 +62,9 @@ fn path_extension(name: &str) -> &str {
 
 /// Legacy `DesktopApp::IsApplicationsShellLinkTarget`.
 fn is_applications_shell_link_target_full(shell_link: &IShellLinkW, shortcut_path: &str) -> bool {
-    let property_store: windows::core::Result<windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore> =
-        windows::core::Interface::cast(shell_link);
+    let property_store: windows::core::Result<
+        windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore,
+    > = windows::core::Interface::cast(shell_link);
     let mut app_user_model_id = String::new();
     let mut target_parsing_path = String::new();
     if let Ok(property_store) = &property_store {
@@ -72,25 +73,21 @@ fn is_applications_shell_link_target_full(shell_link: &IShellLinkW, shortcut_pat
             read_dock_string_property(Some(property_store), &PKEY_Link_TargetParsingPath);
     }
 
-    if !shortcut_path.is_empty()
-        && (app_user_model_id.is_empty() || target_parsing_path.is_empty())
+    if !shortcut_path.is_empty() && (app_user_model_id.is_empty() || target_parsing_path.is_empty())
     {
         let shortcut = wide_z(shortcut_path);
         // SAFETY: the parsing name is NUL-terminated.
-        let shortcut_item: windows::core::Result<IShellItem2> = unsafe {
-            SHCreateItemFromParsingName(PCWSTR(shortcut.as_ptr()), None)
-        };
+        let shortcut_item: windows::core::Result<IShellItem2> =
+            unsafe { SHCreateItemFromParsingName(PCWSTR(shortcut.as_ptr()), None) };
         if let Ok(shortcut_item) = shortcut_item {
             let mut value = windows::core::PWSTR::null();
             if app_user_model_id.is_empty() {
-                value = unsafe {
-                    shortcut_item.GetString(std::ptr::from_ref(&PKEY_AppUserModel_ID))
-                }
-                .unwrap_or_default();
+                value =
+                    unsafe { shortcut_item.GetString(std::ptr::from_ref(&PKEY_AppUserModel_ID)) }
+                        .unwrap_or_default();
                 if !value.is_null() {
                     // SAFETY: the value is a COM-allocated NUL-terminated string.
-                    app_user_model_id =
-                        String::from_utf16_lossy(unsafe { value.as_wide() });
+                    app_user_model_id = String::from_utf16_lossy(unsafe { value.as_wide() });
                 }
             }
             if !value.is_null() {
@@ -105,8 +102,7 @@ fn is_applications_shell_link_target_full(shell_link: &IShellLinkW, shortcut_pat
                 .unwrap_or_default();
                 if !value.is_null() {
                     // SAFETY: the value is a COM-allocated NUL-terminated string.
-                    target_parsing_path =
-                        String::from_utf16_lossy(unsafe { value.as_wide() });
+                    target_parsing_path = String::from_utf16_lossy(unsafe { value.as_wide() });
                 }
             }
             if !value.is_null() {
@@ -141,8 +137,7 @@ fn is_applications_shell_link_target_full(shell_link: &IShellLinkW, shortcut_pat
                         let parsing_name_text =
                             String::from_utf16_lossy(unsafe { parsing_name.as_wide() });
                         let wide: Vec<u16> = parsing_name_text.encode_utf16().collect();
-                        applications_pidl_target =
-                            looks_like_applications_parsing_name(&wide);
+                        applications_pidl_target = looks_like_applications_parsing_name(&wide);
                     }
                     // SAFETY: the name is owned here.
                     unsafe { CoTaskMemFree(Some(parsing_name.0.cast())) };
@@ -170,12 +165,9 @@ fn is_applications_shell_link_target_full(shell_link: &IShellLinkW, shortcut_pat
                     ));
                     applications_pidl_target = type_name == "APPLICATION"
                         || type_name == "APPLICATIONS"
-                        || type_name == to_upper_invariant(&crate::l10n::tr(
-                            "app.nav.app_label",
-                        ))
-                        || type_name == to_upper_invariant(&crate::l10n::tr(
-                            "app.interact.app_title",
-                        ));
+                        || type_name == to_upper_invariant(&crate::l10n::tr("app.nav.app_label"))
+                        || type_name
+                            == to_upper_invariant(&crate::l10n::tr("app.interact.app_title"));
                 }
             }
             // SAFETY: the PIDL is owned here.
@@ -221,9 +213,7 @@ impl DesktopApp {
         });
         let mut frequent = false;
         if !fixed {
-            frequent = self
-                .get_frequent_dock_item_indices()
-                .contains(&item_index);
+            frequent = self.get_frequent_dock_item_indices().contains(&item_index);
         }
         if !fixed && !frequent {
             return false;
@@ -244,18 +234,11 @@ impl DesktopApp {
 
     /// Legacy `GetDockLaunchBounceOffset`.
     #[must_use]
-    pub(crate) fn get_dock_launch_bounce_offset(
-        &self,
-        item_index: usize,
-        icon_size: i32,
-    ) -> f32 {
+    pub(crate) fn get_dock_launch_bounce_offset(&self, item_index: usize, icon_size: i32) -> f32 {
         let Some(item) = self.items.get(item_index) else {
             return 0.0;
         };
-        let Some(found) = self
-            .dock_launch_bounces
-            .get(&Self::launch_bounce_key(item))
-        else {
+        let Some(found) = self.dock_launch_bounces.get(&Self::launch_bounce_key(item)) else {
             return 0.0;
         };
         offset_pixels(
@@ -341,13 +324,11 @@ impl DesktopApp {
                     continue;
                 }
                 // SAFETY: dock containers live in the app-owned runtime tree.
-                let dock = unsafe { &mut **container }
-                    as *mut dyn crate::core::container::Container
+                let dock = unsafe { &mut **container } as *mut dyn crate::core::container::Container
                     as *mut crate::core::dock::DockContainer;
                 // SAFETY: `dock` points at the same live container.
                 let dock = unsafe { &mut *dock };
-                let dirty = dock
-                    .get_desktop_item_visual_rect(item_index, self.last_mouse_point);
+                let dirty = dock.get_desktop_item_visual_rect(item_index, self.last_mouse_point);
                 if crate::utils::is_rect_empty_rect(&dirty) {
                     continue;
                 }
@@ -364,9 +345,7 @@ impl DesktopApp {
                     )
                 {
                     invalidate_floating_dock = true;
-                } else if !self.hwnd.0.is_null()
-                    && unsafe { IsWindow(Some(self.hwnd)) }.as_bool()
-                {
+                } else if !self.hwnd.0.is_null() && unsafe { IsWindow(Some(self.hwnd)) }.as_bool() {
                     // SAFETY: plain invalidation of the app-owned overlay window.
                     unsafe {
                         let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
@@ -400,9 +379,7 @@ impl DesktopApp {
         }
         if animate_dock_launch {
             let identity = self.resolve_dock_app_identity(item_index);
-            if should_suppress_dock_window_command(
-                self.is_dock_app_close_pending(&identity),
-            ) {
+            if should_suppress_dock_window_command(self.is_dock_app_close_pending(&identity)) {
                 return false;
             }
         }
@@ -417,12 +394,8 @@ impl DesktopApp {
         let was_closed =
             self.get_dock_window_visual_state(item_index) == DockWindowVisualState::Closed;
         let owner = self.shell_dialog_owner_hwnd();
-        if !crate::shell_launch::launch_shell_item(
-            owner,
-            &parsing_name,
-            &desktop_icon_clsid,
-            pidl,
-        ) {
+        if !crate::shell_launch::launch_shell_item(owner, &parsing_name, &desktop_icon_clsid, pidl)
+        {
             return false;
         }
         self.record_dock_item_usage(item_index);
@@ -483,9 +456,8 @@ impl DesktopApp {
         parsing_name: &str,
         identity: &mut DockAppIdentity,
     ) {
-        let shortcut: windows::core::Result<IShellLinkW> = unsafe {
-            CoCreateInstance(&CLSID_SHELL_LINK, None, CLSCTX_INPROC_SERVER)
-        };
+        let shortcut: windows::core::Result<IShellLinkW> =
+            unsafe { CoCreateInstance(&CLSID_SHELL_LINK, None, CLSCTX_INPROC_SERVER) };
         let Ok(shell_link) = shortcut else {
             return;
         };
@@ -501,8 +473,7 @@ impl DesktopApp {
 
         let mut target = vec![0u16; 32768];
         // SAFETY: COM call with a writable buffer.
-        let target_ok =
-            unsafe { shell_link.GetPath(&mut target, std::ptr::null_mut(), 0) }.is_ok();
+        let target_ok = unsafe { shell_link.GetPath(&mut target, std::ptr::null_mut(), 0) }.is_ok();
         let target_length = z_len(&target);
         if target_ok && target_length > 0 {
             let target_text = String::from_utf16_lossy(&target[..target_length]);
@@ -525,10 +496,9 @@ impl DesktopApp {
                     read_dock_string_property(Some(property_store), &PKEY_Link_TargetParsingPath);
             }
             if identity.app_user_model_id.is_empty() {
-                identity.app_user_model_id = to_upper_invariant(&read_dock_shell_item_string_property(
-                    parsing_name,
-                    &PKEY_AppUserModel_ID,
-                ));
+                identity.app_user_model_id = to_upper_invariant(
+                    &read_dock_shell_item_string_property(parsing_name, &PKEY_AppUserModel_ID),
+                );
             }
             if target_parsing_path.is_empty() {
                 target_parsing_path = read_dock_shell_item_string_property(
@@ -557,14 +527,14 @@ impl DesktopApp {
                     {
                         if !parsing_name_ptr.is_null() {
                             // SAFETY: the name is a COM-allocated string.
-                            let target_name = String::from_utf16_lossy(unsafe {
-                                parsing_name_ptr.as_wide()
-                            });
+                            let target_name =
+                                String::from_utf16_lossy(unsafe { parsing_name_ptr.as_wide() });
                             let upper = to_upper_invariant(&target_name);
                             if let Some(apps_folder) = upper.find("APPSFOLDER\\") {
                                 identity.kind = DockAppIdentityKind::Applications;
-                                identity.app_user_model_id =
-                                    to_upper_invariant(&target_name[apps_folder + "APPSFOLDER\\".len()..]);
+                                identity.app_user_model_id = to_upper_invariant(
+                                    &target_name[apps_folder + "APPSFOLDER\\".len()..],
+                                );
                             } else if is_applications_shell_link_target_full(
                                 &shell_link,
                                 parsing_name,

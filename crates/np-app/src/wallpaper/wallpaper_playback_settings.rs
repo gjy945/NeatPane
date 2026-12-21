@@ -199,10 +199,7 @@ pub fn wallpaper_playback_settings_load(
 }
 
 /// Saves playback settings as JSON.
-pub fn wallpaper_playback_settings_save(
-    path: &str,
-    settings: &WallpaperPlaybackSettings,
-) -> bool {
+pub fn wallpaper_playback_settings_save(path: &str, settings: &WallpaperPlaybackSettings) -> bool {
     if let Some(parent) = Path::new(path).parent() {
         if !parent.as_os_str().is_empty() {
             let _ = std::fs::create_dir_all(parent);
@@ -220,7 +217,10 @@ pub fn wallpaper_playback_settings_save(
     json.push_str(",\n  \"sourceId\": ");
     append_json_string(&mut json, &settings.source_id);
     // Matches C++ std::to_string(float), which uses six decimal places.
-    json.push_str(&format!(",\n  \"volume\": {:.6}", clamp_volume(settings.volume)));
+    json.push_str(&format!(
+        ",\n  \"volume\": {:.6}",
+        clamp_volume(settings.volume)
+    ));
     json.push_str(if settings.muted {
         ",\n  \"muted\": true"
     } else {
@@ -244,7 +244,10 @@ pub fn wallpaper_playback_settings_save(
         ",\n  \"pauseOnBattery\": false"
     });
     json.push_str(&format!(",\n  \"ruleFocus\": {}", settings.rule_focus));
-    json.push_str(&format!(",\n  \"ruleMaximize\": {}", settings.rule_maximize));
+    json.push_str(&format!(
+        ",\n  \"ruleMaximize\": {}",
+        settings.rule_maximize
+    ));
     json.push_str(&format!(
         ",\n  \"ruleFullscreen\": {}",
         settings.rule_fullscreen

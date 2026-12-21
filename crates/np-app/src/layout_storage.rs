@@ -406,10 +406,7 @@ fn read_string_array(
     output.reserve(value.array.len());
     for (index, item) in value.array.iter().enumerate() {
         if !item.is_string() {
-            return Err(fail(
-                &format!("{path}[{index}]"),
-                "must be a string",
-            ));
+            return Err(fail(&format!("{path}[{index}]"), "must be a string"));
         }
         output.push(item.string.clone());
     }
@@ -428,10 +425,7 @@ fn read_object_array<'a>(
     }
     for (index, item) in value.array.iter().enumerate() {
         if !item.is_object() {
-            return Err(fail(
-                &format!("{name}[{index}]"),
-                "must be an object",
-            ));
+            return Err(fail(&format!("{name}[{index}]"), "must be an object"));
         }
     }
     Ok(Some(&value.array))
@@ -637,12 +631,7 @@ fn decode_widgets(root: &JsonValue, document: &mut Document) -> Result<(), Strin
             &format!("{path}.userRenamed"),
             &mut record.user_renamed,
         )?;
-        read_string_array(
-            object,
-            "items",
-            &format!("{path}.items"),
-            &mut record.items,
-        )?;
+        read_string_array(object, "items", &format!("{path}.items"), &mut record.items)?;
         read_string_array(
             object,
             "childWidgets",
@@ -663,12 +652,7 @@ fn decode_dock_entries(root: &JsonValue, document: &mut Document) -> Result<(), 
         let path = format!("dockEntries[{index}]");
         let mut record = DockRecord::default();
         read_required_string(object, "type", &format!("{path}.type"), &mut record.kind)?;
-        read_required_string(
-            object,
-            "ref",
-            &format!("{path}.ref"),
-            &mut record.reference,
-        )?;
+        read_required_string(object, "ref", &format!("{path}.ref"), &mut record.reference)?;
         read_boolean(
             object,
             "keepOnDesktop",
@@ -712,8 +696,7 @@ fn decode_document(root: &JsonValue) -> Result<Document, String> {
         &mut source_schema_version,
     )?;
     decoded.source_schema_version = source_schema_version.unwrap_or(0);
-    if decoded.source_schema_version != 0
-        && decoded.source_schema_version != CURRENT_SCHEMA_VERSION
+    if decoded.source_schema_version != 0 && decoded.source_schema_version != CURRENT_SCHEMA_VERSION
     {
         return Err(fail("layoutSchemaVersion", "is unsupported"));
     }
@@ -743,14 +726,24 @@ fn decode_document(root: &JsonValue) -> Result<Document, String> {
         &mut decoded.last_page_monitor,
     )?;
     read_optional_root_boolean(root, "dockEnabled", &mut decoded.dock_enabled)?;
-    read_optional_float(root, "itemFontSize", "itemFontSize", &mut decoded.item_font_size)?;
+    read_optional_float(
+        root,
+        "itemFontSize",
+        "itemFontSize",
+        &mut decoded.item_font_size,
+    )?;
     read_optional_float(
         root,
         "itemFontWeight",
         "itemFontWeight",
         &mut decoded.item_font_weight,
     )?;
-    read_optional_float(root, "iconSpacing", "iconSpacing", &mut decoded.icon_spacing)?;
+    read_optional_float(
+        root,
+        "iconSpacing",
+        "iconSpacing",
+        &mut decoded.icon_spacing,
+    )?;
     read_optional_float(
         root,
         "componentSpacing",
@@ -831,7 +824,12 @@ fn decode_document(root: &JsonValue) -> Result<Document, String> {
     decode_items(root, &mut decoded)?;
     decode_widgets(root, &mut decoded)?;
     decode_dock_entries(root, &mut decoded)?;
-    read_string_array(root, "navTabOrder", "navTabOrder", &mut decoded.nav_tab_order)?;
+    read_string_array(
+        root,
+        "navTabOrder",
+        "navTabOrder",
+        &mut decoded.nav_tab_order,
+    )?;
 
     // Schema 0 used the same structural fields but had no explicit version.
     // Decoding it into the current in-memory model is its v0 -> v1 migration.
@@ -939,9 +937,8 @@ pub fn save_document(layout_path: &Path, contents: &str) -> Result<(), String> {
 
     let mut previous = String::new();
     let mut previous_error = None;
-    let has_valid_previous =
-        atomic_file::read_all(layout_path, &mut previous, &mut previous_error)
-            && parse_document(&previous).is_ok();
+    let has_valid_previous = atomic_file::read_all(layout_path, &mut previous, &mut previous_error)
+        && parse_document(&previous).is_ok();
     let backup = has_valid_previous.then(|| backup_path(layout_path));
     let mut error = None;
     if atomic_file::write_all(
@@ -958,9 +955,7 @@ pub fn save_document(layout_path: &Path, contents: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        backup_path, load_document, parse_document, save_document, LoadStatus,
-    };
+    use super::{backup_path, load_document, parse_document, save_document, LoadStatus};
 
     fn temporary_root(name: &str) -> std::path::PathBuf {
         let path = std::env::temp_dir().join(format!(
@@ -1000,8 +995,7 @@ mod tests {
 
     #[test]
     fn rejects_partial_item_grid_coordinates() {
-        let error = parse_document(r#"{"items": [{"key": "k", "page": "p"}]}"#)
-            .unwrap_err();
+        let error = parse_document(r#"{"items": [{"key": "k", "page": "p"}]}"#).unwrap_err();
         assert_eq!(error, "items[0] must provide page, x, and y together");
     }
 
@@ -1028,10 +1022,7 @@ mod tests {
         save_document(&path, VALID).expect("first save");
         let second = VALID.replace("\"Games\"", "\"Apps\"");
         save_document(&path, &second).expect("second save");
-        assert_eq!(
-            std::fs::read_to_string(backup_path(&path)).unwrap(),
-            VALID
-        );
+        assert_eq!(std::fs::read_to_string(backup_path(&path)).unwrap(), VALID);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), second);
         let _ = std::fs::remove_dir_all(&root);
     }

@@ -22,7 +22,7 @@ use windows::Win32::System::Registry::{
     RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE,
     REG_DWORD, REG_VALUE_TYPE,
 };
-use windows::Win32::UI::Shell::{SHGetKnownFolderPath, FOLDERID_LocalAppData, KF_FLAG_CREATE};
+use windows::Win32::UI::Shell::{FOLDERID_LocalAppData, SHGetKnownFolderPath, KF_FLAG_CREATE};
 
 use crate::data_paths::get_executable_directory_path;
 
@@ -90,9 +90,9 @@ pub fn get_package_local_state_path() -> PathBuf {
     };
 
     // SAFETY: the known-folder query is read-only and returns an owned pointer.
-    let Ok(local_app_data) = (unsafe {
-        SHGetKnownFolderPath(&FOLDERID_LocalAppData, KF_FLAG_CREATE, None)
-    }) else {
+    let Ok(local_app_data) =
+        (unsafe { SHGetKnownFolderPath(&FOLDERID_LocalAppData, KF_FLAG_CREATE, None) })
+    else {
         return PathBuf::new();
     };
     // SAFETY: `local_app_data` is the NUL-terminated string just returned.
@@ -179,10 +179,7 @@ fn convert_raw_startup_task_state(state: u32) -> PackagedAutoStartState {
 }
 
 fn is_store_package_registered_for_current_user() -> bool {
-    let family_name: Vec<u16> = PACKAGE_FAMILY_NAME
-        .encode_utf16()
-        .chain([0])
-        .collect();
+    let family_name: Vec<u16> = PACKAGE_FAMILY_NAME.encode_utf16().chain([0]).collect();
     let mut package_count = 0u32;
     let mut buffer_length = 0u32;
     // SAFETY: all out-parameters are writable and the null buffers request

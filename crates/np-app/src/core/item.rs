@@ -44,12 +44,7 @@ pub trait ItemRenderHost {
         bitmap: HBITMAP,
     ) -> Option<ID2D1Bitmap>;
     fn should_draw_shortcut_arrow(&self, is_shortcut: bool, is_application_shortcut: bool) -> bool;
-    fn draw_shortcut_arrow_overlay(
-        &self,
-        context: &ID2D1RenderTarget,
-        icon_rect: RECT,
-        alpha: f32,
-    );
+    fn draw_shortcut_arrow_overlay(&self, context: &ID2D1RenderTarget, icon_rect: RECT, alpha: f32);
     fn draw_item_text(
         &self,
         context: &ID2D1RenderTarget,
@@ -266,7 +261,14 @@ impl DesktopIcon {
         }
 
         if !dragged && draw_text {
-            app.draw_item_text(context, rect, &item.name, selected, title_alpha, light_theme);
+            app.draw_item_text(
+                context,
+                rect,
+                &item.name,
+                selected,
+                title_alpha,
+                light_theme,
+            );
         }
     }
 }
@@ -297,12 +299,7 @@ impl Item for DesktopIcon {
             return None;
         }
         // SAFETY: non-owning pointer, valid for the item's lifetime.
-        unsafe {
-            (*self.item)
-                .icon_bitmap
-                .as_ref()
-                .map(OwnedBitmap::handle)
-        }
+        unsafe { (*self.item).icon_bitmap.as_ref().map(OwnedBitmap::handle) }
     }
 
     fn bounds(&self) -> RECT {
@@ -520,12 +517,7 @@ impl Item for FolderEntryIcon {
             return None;
         }
         // SAFETY: non-owning pointer, valid for the entry's lifetime.
-        unsafe {
-            (*self.entry)
-                .icon_bitmap
-                .as_ref()
-                .map(OwnedBitmap::handle)
-        }
+        unsafe { (*self.entry).icon_bitmap.as_ref().map(OwnedBitmap::handle) }
     }
 
     fn bounds(&self) -> RECT {

@@ -8,9 +8,7 @@
 use windows::Win32::Foundation::{POINT, RECT};
 use windows::Win32::Graphics::Gdi::HBITMAP;
 
-use crate::island::motion::{
-    drag_companion_offsets, SpringVec2, SETTLE_OMEGA, SETTLE_ZETA,
-};
+use crate::island::motion::{drag_companion_offsets, SpringVec2, SETTLE_OMEGA, SETTLE_ZETA};
 
 /// Candidate widget border width in device-independent pixels.
 pub const CANDIDATE_STROKE_WIDTH: f32 = 1.5;
@@ -311,7 +309,11 @@ impl WidgetDropFeedbackState {
     #[must_use]
     pub fn target_amount(&self, widget_id: &str, now: u64) -> f32 {
         if self.reduced_motion {
-            return if self.target_id == widget_id { 1.0 } else { 0.0 };
+            return if self.target_id == widget_id {
+                1.0
+            } else {
+                0.0
+            };
         }
         self.tracks
             .iter()

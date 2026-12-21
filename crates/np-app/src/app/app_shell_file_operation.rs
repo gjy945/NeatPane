@@ -19,7 +19,8 @@ struct ShellFileOperationUiCompletion {
 impl DesktopApp {
     /// Window that receives the completion message.
     fn shell_file_completion_window(&self) -> windows::Win32::Foundation::HWND {
-        if !self.control_hwnd.0.is_null() && unsafe { IsWindow(Some(self.control_hwnd)).as_bool() } {
+        if !self.control_hwnd.0.is_null() && unsafe { IsWindow(Some(self.control_hwnd)).as_bool() }
+        {
             self.control_hwnd
         } else {
             self.hwnd
@@ -146,8 +147,7 @@ impl DesktopApp {
         self.shell_file_operation_in_flight = 0;
 
         let completion_window = self.shell_file_completion_window();
-        if completion_window.0.is_null()
-            || !unsafe { IsWindow(Some(completion_window)).as_bool() }
+        if completion_window.0.is_null() || !unsafe { IsWindow(Some(completion_window)).as_bool() }
         {
             return;
         }

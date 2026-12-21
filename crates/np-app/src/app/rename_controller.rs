@@ -45,7 +45,11 @@ impl RenameController {
     }
 
     pub fn begin_desktop_item(&mut self, item_index: usize) {
-        self.begin(RenameTargetKind::DesktopItem, item_index, Self::INVALID_INDEX);
+        self.begin(
+            RenameTargetKind::DesktopItem,
+            item_index,
+            Self::INVALID_INDEX,
+        );
     }
 
     pub fn begin_widget(&mut self, widget_index: usize) {
@@ -57,7 +61,11 @@ impl RenameController {
     }
 
     pub fn begin_dock_folder_entry(&mut self, entry_index: usize) {
-        self.begin(RenameTargetKind::DockFolderEntry, entry_index, Self::INVALID_INDEX);
+        self.begin(
+            RenameTargetKind::DockFolderEntry,
+            entry_index,
+            Self::INVALID_INDEX,
+        );
     }
 
     pub fn reset(&mut self) {

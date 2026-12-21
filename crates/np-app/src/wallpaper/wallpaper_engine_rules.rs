@@ -223,9 +223,14 @@ mod tests {
         // The legacy pair-wise scanner pairs consecutive quoted strings
         // across braces, so nested folder blocks only expose one path here.
         let libraries = parse_steam_library_folders(vdf);
-        assert_eq!(libraries, vec!["C:\\Program Files (x86)\\Steam".to_string()]);
         assert_eq!(
-            parse_steam_library_folders(r#""path" "D:\\SteamLibrary" "path" "D:\\SteamLibrary" "path" "E:\\Games""#),
+            libraries,
+            vec!["C:\\Program Files (x86)\\Steam".to_string()]
+        );
+        assert_eq!(
+            parse_steam_library_folders(
+                r#""path" "D:\\SteamLibrary" "path" "D:\\SteamLibrary" "path" "E:\\Games""#
+            ),
             vec!["D:\\SteamLibrary".to_string(), "E:\\Games".to_string()]
         );
     }
@@ -233,7 +238,11 @@ mod tests {
     #[test]
     fn parses_project_json_and_falls_back_to_folder_name() {
         let dir = temp_dir("proj");
-        std::fs::write(dir.join("project.json"), br#"{"type":"video","file":"a.mp4"}"#).unwrap();
+        std::fs::write(
+            dir.join("project.json"),
+            br#"{"type":"video","file":"a.mp4"}"#,
+        )
+        .unwrap();
         let parsed = parse_wallpaper_engine_project(&dir.to_string_lossy());
         assert!(parsed.ok);
         let folder = legacy_filename(&dir.to_string_lossy());

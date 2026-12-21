@@ -25,7 +25,7 @@ use windows::Win32::UI::Shell::{SHGetSpecialFolderPathW, CSIDL_DESKTOPDIRECTORY}
 use crate::app::app_context_commands::*;
 use crate::app::desktop_app::DesktopApp;
 use crate::component_preview::{
-    ApplyKind, ApplySettings, ApplyHandler, Bitmap as PreviewBitmap, Card as PreviewCard,
+    ApplyHandler, ApplyKind, ApplySettings, Bitmap as PreviewBitmap, Card as PreviewCard,
     CardRender, Model as PreviewModel, OptionSetting, PreviewOption, Window as PreviewWindow,
 };
 use crate::constants::{CELL_WIDTH, MIN_CELL_HEIGHT};
@@ -33,9 +33,7 @@ use crate::core::item::ItemRenderHost;
 use crate::menu_fluent_glyphs as glyphs;
 use crate::modern_menu::{self, Appearance, HoverInfo, MenuItem, MenuOptions};
 use crate::search_match::{name_matches_query, name_search_match_rank};
-use crate::types::{
-    DesktopWidget, DesktopWidgetType, FolderEntry, GridCell, GridPage, GridSpan,
-};
+use crate::types::{DesktopWidget, DesktopWidgetType, FolderEntry, GridCell, GridPage, GridSpan};
 use crate::utils::{calculate_widget_cell_scale, is_rect_empty_rect, make_rect};
 use crate::widget_preview_scene::{WidgetPreviewItem, WidgetPreviewScene, WidgetRenderOptions};
 
@@ -262,17 +260,18 @@ fn build_add_widget_menu_items(
     let filter = state.filter();
     let filter_group = inline_group;
     inline_group += 1;
-    let mut append_filter = |command: u32, label: &str, count: i32, item_filter: LuaWidgetMenuFilter| {
-        items.push(MenuItem {
-            command,
-            label: format!("{label} {count}"),
-            checked: filter == item_filter,
-            inline_action: true,
-            inline_group: filter_group,
-            horizontal_scroll_action: true,
-            ..Default::default()
-        });
-    };
+    let mut append_filter =
+        |command: u32, label: &str, count: i32, item_filter: LuaWidgetMenuFilter| {
+            items.push(MenuItem {
+                command,
+                label: format!("{label} {count}"),
+                checked: filter == item_filter,
+                inline_action: true,
+                inline_group: filter_group,
+                horizontal_scroll_action: true,
+                ..Default::default()
+            });
+        };
     append_filter(
         CONTEXT_ADD_LUA_WIDGET_FILTER_ALL,
         &crate::l10n::tr("app.settings.widgets_filter_all"),
@@ -362,10 +361,7 @@ fn build_add_widget_menu_items(
             label: {
                 let current_page = (page + 1).to_string();
                 let total_pages = page_count.to_string();
-                crate::l10n::tr_format(
-                    "app.menu.lua_widgets_page",
-                    &[&current_page, &total_pages],
-                )
+                crate::l10n::tr_format("app.menu.lua_widgets_page", &[&current_page, &total_pages])
             },
             enabled: false,
             inline_action: true,
@@ -429,9 +425,7 @@ fn build_menu_options(app: &DesktopApp, screen_point: POINT) -> MenuOptions {
         anchor: screen_point,
         dpi: app.menu_dpi,
         light_theme: app.menu_light_theme,
-        appearance: Appearance::from_index(
-            usize::try_from(app.menu_appearance_style).unwrap_or(0),
-        ),
+        appearance: Appearance::from_index(usize::try_from(app.menu_appearance_style).unwrap_or(0)),
         ..Default::default()
     };
     app.configure_modern_menu_event_pump(&mut options);
@@ -595,8 +589,11 @@ impl PreviewBuilder<'_> {
                 .row
                 .clamp(0, (page.rows - root.grid_span.rows).max(0));
             root.cell_scale = calculate_widget_cell_scale(page.cell_width, page.cell_height);
-            root.bounds =
-                crate::app::grid_geometry::get_grid_rect(&self.app.grid_pages, &root.grid_cell, root.grid_span);
+            root.bounds = crate::app::grid_geometry::get_grid_rect(
+                &self.app.grid_pages,
+                &root.grid_cell,
+                root.grid_span,
+            );
         } else {
             root.grid_cell = GridCell::default();
             root.cell_scale = 1.0;
@@ -609,8 +606,18 @@ impl PreviewBuilder<'_> {
         }
         let desktop_frame = self.app.get_standalone_widget_frame_rect(&root);
         let root_id = root.id.clone();
-        let (columns, rows, cell_scale, widget_type, package_id, list_mode, scroll_container_mode,
-            date_headers, show_file_categories, show_search_box) = {
+        let (
+            columns,
+            rows,
+            cell_scale,
+            widget_type,
+            package_id,
+            list_mode,
+            scroll_container_mode,
+            date_headers,
+            show_file_categories,
+            show_search_box,
+        ) = {
             let mut scene_ref = scene.borrow_mut();
             let added = scene_ref.add_widget(root);
             (
@@ -643,7 +650,10 @@ impl PreviewBuilder<'_> {
                   settings: &ApplySettings,
                   hovered: bool|
                   -> PreviewBitmap {
-                if let Some(preview) = scene_for_render.borrow_mut().find_widget(&root_id_for_render) {
+                if let Some(preview) = scene_for_render
+                    .borrow_mut()
+                    .find_widget(&root_id_for_render)
+                {
                     preview.list_mode = settings.list_mode;
                     preview.scroll_container_mode = settings.scroll_container_mode;
                     preview.date_headers = settings.date_headers;
@@ -744,9 +754,8 @@ fn show_widget_preview_for_command(
             shared.cache = PreviewModel::default();
         } else {
             // SAFETY: the app outlives the modal menu loop.
-            shared.cache = unsafe {
-                (*app_ptr).build_add_widget_menu_preview(add_command, &package_id)
-            };
+            shared.cache =
+                unsafe { (*app_ptr).build_add_widget_menu_preview(add_command, &package_id) };
         }
     }
     if !shared.cache.is_empty() && !app_ptr.is_null() {
@@ -761,8 +770,7 @@ fn show_widget_preview_for_command(
                 (*app_ptr).menu_appearance_style,
             )
         };
-        let appearance =
-            Appearance::from_index(usize::try_from(appearance_style).unwrap_or(0));
+        let appearance = Appearance::from_index(usize::try_from(appearance_style).unwrap_or(0));
         let on_apply = preview_apply_handler(shared_rc.clone());
         shared.window.show(
             model,
@@ -871,22 +879,20 @@ impl DesktopApp {
         unsafe {
             let _ = ScreenToClient(self.hwnd, &mut client_point);
         }
-        let clicked_page = self
-            .grid_page_from_point(client_point)
-            .map_or_else(
-                || ClickedPageInfo {
-                    id: String::new(),
-                    monitor_id: String::new(),
-                    columns: 0,
-                    rows: 0,
-                },
-                |page| ClickedPageInfo {
-                    id: page.id.clone(),
-                    monitor_id: page.monitor_id.clone(),
-                    columns: page.columns,
-                    rows: page.rows,
-                },
-            );
+        let clicked_page = self.grid_page_from_point(client_point).map_or_else(
+            || ClickedPageInfo {
+                id: String::new(),
+                monitor_id: String::new(),
+                columns: 0,
+                rows: 0,
+            },
+            |page| ClickedPageInfo {
+                id: page.id.clone(),
+                monitor_id: page.monitor_id.clone(),
+                columns: page.columns,
+                rows: page.rows,
+            },
+        );
         BackgroundMenuSnapshot {
             clicked_page,
             monitor_count: self.grid_pages.len(),
@@ -1286,11 +1292,10 @@ impl DesktopApp {
         if self.dwrite_factory.is_none() || width <= 0 || height <= 0 {
             return PreviewBitmap::default();
         }
-        let data_ptr: *mut DesktopWidget =
-            match scene.borrow_mut().find_widget(root_widget_id) {
-                Some(widget) => widget as *mut DesktopWidget,
-                None => return PreviewBitmap::default(),
-            };
+        let data_ptr: *mut DesktopWidget = match scene.borrow_mut().find_widget(root_widget_id) {
+            Some(widget) => widget as *mut DesktopWidget,
+            None => return PreviewBitmap::default(),
+        };
         let lua_engine = self.widget_engine.as_ref().map(|engine| {
             engine.as_ref() as *const crate::widget_engine::WidgetEngine
                 as *mut crate::widget_engine::WidgetEngine
@@ -1319,8 +1324,7 @@ impl DesktopApp {
             width: width as u32,
             height: height as u32,
         };
-        let Ok(target) =
-            (unsafe { context.CreateBitmap(size, None, 0, &target_properties) })
+        let Ok(target) = (unsafe { context.CreateBitmap(size, None, 0, &target_properties) })
         else {
             return PreviewBitmap::default();
         };
@@ -1439,8 +1443,7 @@ impl DesktopApp {
             bitmapOptions: D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
             colorContext: std::mem::ManuallyDrop::new(None),
         };
-        let Ok(readback) =
-            (unsafe { context.CreateBitmap(size, None, 0, &read_properties) })
+        let Ok(readback) = (unsafe { context.CreateBitmap(size, None, 0, &read_properties) })
         else {
             return PreviewBitmap::default();
         };
@@ -1452,9 +1455,7 @@ impl DesktopApp {
         let Ok(mapped) = (unsafe { readback.Map(D2D1_MAP_OPTIONS_READ) }) else {
             return PreviewBitmap::default();
         };
-        result
-            .pixels
-            .resize(width as usize * height as usize, 0);
+        result.pixels.resize(width as usize * height as usize, 0);
         let row_bytes = width as usize * std::mem::size_of::<u32>();
         // SAFETY: the mapped buffer holds `height` rows of `mapped.pitch` bytes.
         unsafe {
@@ -1562,8 +1563,7 @@ impl DesktopApp {
         match command {
             CONTEXT_ADD_COLLECTION_WIDGET => {
                 builder.model.title = crate::l10n::tr("app.menu.collection");
-                builder.model.introduction =
-                    crate::l10n::tr("app.widget_preview.collection_intro");
+                builder.model.introduction = crate::l10n::tr("app.widget_preview.collection_intro");
                 let compact_scene = builder.make_scene(true);
                 let mut compact = DesktopWidget {
                     widget_type: DesktopWidgetType::Collection,
@@ -1661,11 +1661,7 @@ impl DesktopApp {
                             name: item.title.clone(),
                             full_path: item.key.clone(),
                             is_directory: item.directory,
-                            last_write_time: if index < 3 {
-                                now
-                            } else {
-                                FILETIME::default()
-                            },
+                            last_write_time: if index < 3 { now } else { FILETIME::default() },
                             ..Default::default()
                         })
                         .collect()
@@ -1716,7 +1712,12 @@ impl DesktopApp {
                     title: crate::l10n::tr("app.widget_preview.collection_b"),
                     item_keys: {
                         let scene_ref = scene.borrow();
-                        scene_ref.items().iter().skip(3).map(|item| item.key.clone()).collect()
+                        scene_ref
+                            .items()
+                            .iter()
+                            .skip(3)
+                            .map(|item| item.key.clone())
+                            .collect()
                     },
                     ..Default::default()
                 };
@@ -1754,8 +1755,7 @@ impl DesktopApp {
             }
             CONTEXT_ADD_FILE_GROUP_WIDGET => {
                 builder.model.title = crate::l10n::tr("app.menu.file_group");
-                builder.model.introduction =
-                    crate::l10n::tr("app.widget_preview.file_group_intro");
+                builder.model.introduction = crate::l10n::tr("app.widget_preview.file_group_intro");
                 let scene = builder.make_scene(false);
                 let mut categories = DesktopWidget {
                     id: "__preview_file_categories".to_owned(),
@@ -2100,11 +2100,8 @@ impl DesktopApp {
             |items: &mut Vec<MenuItem>, aspect_height: i32, first_command: u32, label: &str| {
                 let mut children = Vec::new();
                 for (index, (size_key, inches)) in MONITOR_RANGES.iter().enumerate() {
-                    let recommended = Self::calculate_recommended_grid_dimensions(
-                        16,
-                        aspect_height,
-                        *inches,
-                    );
+                    let recommended =
+                        Self::calculate_recommended_grid_dimensions(16, aspect_height, *inches);
                     children.push(MenuItem {
                         command: first_command + index as u32,
                         label: format!(
@@ -2114,10 +2111,9 @@ impl DesktopApp {
                             recommended.rows,
                         ),
                         glyph: "\u{F462}".to_owned(),
-                        checked: page
-                            .is_some_and(|(columns, rows)| {
-                                columns == recommended.columns && rows == recommended.rows
-                            }),
+                        checked: page.is_some_and(|(columns, rows)| {
+                            columns == recommended.columns && rows == recommended.rows
+                        }),
                         ..Default::default()
                     });
                 }
@@ -2188,11 +2184,7 @@ impl DesktopApp {
         let all = Rc::new(build_lua_widget_menu_entries());
         let state = Rc::new(RefCell::new(LuaMenuState::default()));
         let snapshot = self.capture_background_menu_snapshot(screen_point);
-        let items = self.build_background_menu_items(
-            &all,
-            &state.borrow(),
-            &snapshot,
-        );
+        let items = self.build_background_menu_items(&all, &state.borrow(), &snapshot);
 
         let shared = Rc::new(RefCell::new(PreviewMenuShared::default()));
         let app_ptr = self.self_ptr.get();
@@ -2301,7 +2293,8 @@ impl DesktopApp {
         if (CONTEXT_PAGE_JUMP_FIRST..=CONTEXT_PAGE_JUMP_LAST).contains(&command) {
             let page_index = i32::try_from(command - CONTEXT_PAGE_JUMP_FIRST).unwrap_or(0);
             if page_index >= 0 && (page_index as usize) < self.saved_page_ids.len() {
-                let visible_page_count = self.saved_page_ids.len().min(self.grid_pages.len()) as i32;
+                let visible_page_count =
+                    self.saved_page_ids.len().min(self.grid_pages.len()) as i32;
                 self.jump_to_page_offset(page_index - (visible_page_count - 1));
             }
             return;

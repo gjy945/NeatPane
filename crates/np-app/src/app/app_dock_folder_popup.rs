@@ -11,21 +11,20 @@ use crate::app::app_context_commands::{
     run_path_as_administrator, show_path_properties, with_quick_action, CONTEXT_COPY_COMMAND,
     CONTEXT_COPY_PATH_COMMAND, CONTEXT_CUT_COMMAND, CONTEXT_DELETE_COMMAND, CONTEXT_MORE_COMMAND,
     CONTEXT_NEW_MENU, CONTEXT_OPEN_COMMAND, CONTEXT_PASTE_COMMAND, CONTEXT_PROPERTIES_COMMAND,
-    CONTEXT_RENAME_COMMAND, CONTEXT_REVEAL_LOCATION_COMMAND,
-    CONTEXT_RUN_AS_ADMINISTRATOR_COMMAND, CONTEXT_WIDGET_SORT_BY_DATE,
-    CONTEXT_WIDGET_SORT_BY_DATE_DESC, CONTEXT_WIDGET_SORT_BY_NAME,
+    CONTEXT_RENAME_COMMAND, CONTEXT_REVEAL_LOCATION_COMMAND, CONTEXT_RUN_AS_ADMINISTRATOR_COMMAND,
+    CONTEXT_WIDGET_SORT_BY_DATE, CONTEXT_WIDGET_SORT_BY_DATE_DESC, CONTEXT_WIDGET_SORT_BY_NAME,
     CONTEXT_WIDGET_SORT_BY_NAME_DESC, CONTEXT_WIDGET_SORT_BY_TYPE,
     CONTEXT_WIDGET_SORT_BY_TYPE_DESC,
 };
 use crate::app::desktop_app::DesktopApp;
 use crate::constants::DOCK_FOLDER_POPUP_WIDGET_ID;
 use crate::core::container::ContainerPtr;
-use crate::core::item::{FolderEntryIcon, Item, ItemRenderHost, ItemPtr};
+use crate::core::item::{FolderEntryIcon, Item, ItemPtr, ItemRenderHost};
 use crate::folder_sort_rules;
 use crate::menu_fluent_glyphs;
 use crate::menu_quick_icon::MenuQuickIcon;
 use crate::modern_menu::IconFont;
-use crate::types::{DockEntryType, DesktopWidget, DesktopWidgetType};
+use crate::types::{DesktopWidget, DesktopWidgetType, DockEntryType};
 use crate::utils::to_upper_invariant;
 use crate::widgets::folder_mapping::FolderMapping;
 use crate::widgets::widget_base::WidgetApp;
@@ -226,9 +225,7 @@ impl DesktopApp {
             }
         }
         if dock_page_id.is_none() {
-            dock_page_id = self
-                .get_first_page_grid_page()
-                .map(|page| page.id.clone());
+            dock_page_id = self.get_first_page_grid_page().map(|page| page.id.clone());
         }
         if let Some(page_id) = dock_page_id {
             self.popup_page_id = page_id;
@@ -237,9 +234,11 @@ impl DesktopApp {
         self.refresh_dock_folder_popup();
         self.start_collection_popup_animation(reverse_closing_animation);
         if self.floating_dock_visible {
-            let dock = self.get_dock_container_at_point(anchor_point).unwrap_or_else(|| {
-                self.select_floating_dock_container_for_monitor(self.floating_dock_monitor)
-            });
+            let dock = self
+                .get_dock_container_at_point(anchor_point)
+                .unwrap_or_else(|| {
+                    self.select_floating_dock_container_for_monitor(self.floating_dock_monitor)
+                });
             self.floating_dock_container = dock;
             // SAFETY: the floating host and container are live.
             unsafe { self.update_floating_dock_window_bounds(false) };
@@ -435,8 +434,11 @@ impl DesktopApp {
 
     fn dock_folder_popup_sort_submenus(
         &self,
-    ) -> (crate::modern_menu::MenuItem, crate::modern_menu::MenuItem, crate::modern_menu::MenuItem)
-    {
+    ) -> (
+        crate::modern_menu::MenuItem,
+        crate::modern_menu::MenuItem,
+        crate::modern_menu::MenuItem,
+    ) {
         let direction_item = |command: u32, label: &str, glyph: &str| {
             menu_row(command, label, true, glyph, IconFont::FluentRegular)
         };

@@ -5,18 +5,15 @@
 use std::path::Path;
 
 use windows::core::{Interface, BSTR};
-use windows::Win32::Foundation::{
-    RPC_E_CHANGED_MODE, VARIANT_FALSE, VARIANT_TRUE,
-};
+use windows::Win32::Foundation::{RPC_E_CHANGED_MODE, VARIANT_FALSE, VARIANT_TRUE};
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT,
     COINIT_DISABLE_OLE1DDE, COINIT_MULTITHREADED,
 };
 use windows::Win32::System::TaskScheduler::{
-    IExecAction, ILogonTrigger, ITaskService, TASK_ACTION_EXEC,
-    TASK_CREATE_OR_UPDATE, TASK_INSTANCES_IGNORE_NEW, TASK_LOGON_INTERACTIVE_TOKEN,
-    TASK_RUNLEVEL_LUA, TASK_STATE_QUEUED, TASK_STATE_READY, TASK_STATE_RUNNING,
-    TASK_TRIGGER_LOGON,
+    IExecAction, ILogonTrigger, ITaskService, TASK_ACTION_EXEC, TASK_CREATE_OR_UPDATE,
+    TASK_INSTANCES_IGNORE_NEW, TASK_LOGON_INTERACTIVE_TOKEN, TASK_RUNLEVEL_LUA, TASK_STATE_QUEUED,
+    TASK_STATE_READY, TASK_STATE_RUNNING, TASK_TRIGGER_LOGON,
 };
 use windows::Win32::System::Variant::VARIANT;
 

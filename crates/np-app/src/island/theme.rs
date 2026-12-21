@@ -86,7 +86,7 @@ impl ThemeTokens {
             badge_rgba: [1.0, 1.0, 1.0, 0.46],
             badge_border_rgba: [15.0 / 255.0, 23.0 / 255.0, 42.0 / 255.0, 0.08],
             scrim_rgba: [1.0, 1.0, 1.0, 0.10],
-            island_surface_rgba: [255.0 / 255.0, 255.0 / 255.0, 255.0 / 255.0, 0.44],
+            island_surface_rgba: [1.0, 1.0, 1.0, 0.44],
             fallback_surface_rgba: [244.0 / 255.0, 247.0 / 255.0, 251.0 / 255.0, 0.90],
             // rgba(244, 247, 251, 0.90): same cool-white hue as the bar, opaque enough to prevent ghosting.
             popup_surface_rgba: [244.0 / 255.0, 247.0 / 255.0, 251.0 / 255.0, 0.90],

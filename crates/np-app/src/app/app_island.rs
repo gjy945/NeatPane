@@ -14,8 +14,8 @@ use windows::Win32::Foundation::{
     GlobalFree, HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
 };
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D1_BEZIER_SEGMENT, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN,
-    D2D1_GRADIENT_STOP, D2D_RECT_F,
+    D2D1_BEZIER_SEGMENT, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED,
+    D2D1_FIGURE_END_OPEN, D2D1_GRADIENT_STOP, D2D_RECT_F,
 };
 use windows::Win32::Graphics::Direct2D::{
     ID2D1Brush, ID2D1Geometry, ID2D1LinearGradientBrush, ID2D1PathGeometry, ID2D1RenderTarget,
@@ -27,19 +27,19 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FONT_FEATURE, DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, DWRITE_PARAGRAPH_ALIGNMENT,
     DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT, DWRITE_TEXT_ALIGNMENT_CENTER,
     DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TEXT_RANGE,
-    DWRITE_TRIMMING,
-    DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+    DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM,
 };
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, ClientToScreen, CreateRectRgn, CreateRoundRectRgn, DeleteObject, EndPaint, GetMonitorInfoW,
-    InvalidateRect, MonitorFromWindow, ScreenToClient, SetWindowRgn, MONITORINFO,
+    BeginPaint, ClientToScreen, CreateRectRgn, CreateRoundRectRgn, DeleteObject, EndPaint,
+    GetMonitorInfoW, InvalidateRect, MonitorFromWindow, ScreenToClient, SetWindowRgn, MONITORINFO,
     MONITOR_DEFAULTTONEAREST, PAINTSTRUCT,
 };
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Media::Audio::{eRender, IMMDeviceEnumerator, MMDeviceEnumerator};
+use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber, OpenClipboard,
@@ -47,7 +47,6 @@ use windows::Win32::System::DataExchange::{
 };
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::Ole::CF_UNICODETEXT;
-use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
@@ -81,24 +80,22 @@ use crate::island::expression::{
 use crate::island::face;
 use crate::island::game_mode;
 use crate::island::geometry::{
-    dip_to_px, dip_to_px_f32, expanded_dual_slots,
-    island_flush_edges, island_shell_geometry, island_visual_radius_px, next_applied_region,
-    point_in_rect, query_monitor_at_point, query_monitor_by_key, query_target_monitor,
-    rect_height, rect_width, region_corner_diameter_px, unified_island_body,
-    IslandFlushEdges, MonitorRect, EXPANDED_EYE_SLOT_DIP, ISLAND_REGION_PAD_DIP,
-    ISLAND_SIDE_DOCK_EXPAND_INSET_DIP,
-};
-use crate::island::model::{
-    event_actions, ActionButton, EventKind, IslandAction, IslandEvent, IslandPhase, IslandSprings, CollapseReason,
-    COMPACT_HEIGHT_DIP, DODGE_SHIFT_DIP, EXPANDED_EYE_SCALE_DIP, EXPANDED_AWAY_COLLAPSE_MS,
-    RESIDENT_EYE_SLOT_DIP, RESIDENT_GLYPH_SLOT_DIP, RESIDENT_MEDIA_SLOT_DIP,
-    RESIDENT_PROGRESS_SLOT_DIP, DODGE_TRIGGER_DISTANCE_DIP, EXPANDED_HEIGHT_DIP,
-    IDLE_HOVER_TOLERANCE_DIP, IDLE_WIDTH_DIP,
-    MEDIA_PLAYING_KEEPALIVE_MS, resident_has_indicator,
-    RESIDENT_VERTICAL_CROSS_PAD_DIP, RESIDENT_VERTICAL_END_PAD_DIP,
+    dip_to_px, dip_to_px_f32, expanded_dual_slots, island_flush_edges, island_shell_geometry,
+    island_visual_radius_px, next_applied_region, point_in_rect, query_monitor_at_point,
+    query_monitor_by_key, query_target_monitor, rect_height, rect_width, region_corner_diameter_px,
+    unified_island_body, IslandFlushEdges, MonitorRect, EXPANDED_EYE_SLOT_DIP,
+    ISLAND_REGION_PAD_DIP, ISLAND_SIDE_DOCK_EXPAND_INSET_DIP,
 };
 use crate::island::material::{
     material_sheen_scale, material_uses_blur, IslandGlassPalette, IslandMaterialPalette,
+};
+use crate::island::model::{
+    event_actions, resident_has_indicator, ActionButton, CollapseReason, EventKind, IslandAction,
+    IslandEvent, IslandPhase, IslandSprings, COMPACT_HEIGHT_DIP, DODGE_SHIFT_DIP,
+    DODGE_TRIGGER_DISTANCE_DIP, EXPANDED_AWAY_COLLAPSE_MS, EXPANDED_EYE_SCALE_DIP,
+    EXPANDED_HEIGHT_DIP, IDLE_HOVER_TOLERANCE_DIP, IDLE_WIDTH_DIP, MEDIA_PLAYING_KEEPALIVE_MS,
+    RESIDENT_EYE_SLOT_DIP, RESIDENT_GLYPH_SLOT_DIP, RESIDENT_MEDIA_SLOT_DIP,
+    RESIDENT_PROGRESS_SLOT_DIP, RESIDENT_VERTICAL_CROSS_PAD_DIP, RESIDENT_VERTICAL_END_PAD_DIP,
 };
 use crate::island::settings::IslandSettings;
 use crate::island::slots::slot_plan;
@@ -109,9 +106,7 @@ use crate::island::weather::{self, IslandWeather, WeatherIcon};
 use crate::island::widgets::{
     self as compact_widgets, CompactWidgetInputs, CompactWidgetKind, CompactWidgetView,
 };
-use crate::island::{
-    color, notify_callback, IslandFrameMetrics, IslandHost, IslandTextFormats,
-};
+use crate::island::{color, notify_callback, IslandFrameMetrics, IslandHost, IslandTextFormats};
 use crate::telemetry::hub::{TelemetryConfig, TelemetryHub};
 use crate::utils::{write_diagnostic_log_entry, DiagnosticLogLevel};
 
@@ -278,9 +273,11 @@ impl MinimalEyeProjection {
 ///   - left/right eyes are always exactly the same size (no 大小眼), and
 ///   - gaze/breath/squash motion stays sub-pixel smooth at 60 FPS instead of
 ///     stair-stepping 1 physical pixel at a time (一帧一帧).
+///
 /// Dimensions/spacing shrink uniformly if a pose would exceed the safe box,
 /// then the whole-pair gaze/y offset is hard-clamped inside the safe box on
 /// 96/120/144/192 DPI.
+#[allow(clippy::too_many_arguments)]
 fn project_minimal_eyes(
     center_x: f32,
     center_y: f32,
@@ -316,8 +313,7 @@ fn project_minimal_eyes(
         .max(0.5);
 
     let hw_raw = pose.half_width * scale;
-    let hh_raw = (pose.base_half_height * scale * open * pose.squash_y)
-        .max(0.08 * scale);
+    let hh_raw = (pose.base_half_height * scale * open * pose.squash_y).max(0.08 * scale);
     let stroke_raw = (1.35 * scale).max(1.0);
     let arc_bow_raw = pose.lid_curve.abs() * 1.45 * scale + stroke_raw * 0.5;
     let dx_raw = spacing_eff * scale * (1.0 - v);
@@ -642,12 +638,7 @@ struct IslandShellShape {
 }
 
 impl IslandShellShape {
-    fn new(
-        target: &ID2D1RenderTarget,
-        rect: RECT,
-        radius: f32,
-        flush: IslandFlushEdges,
-    ) -> Self {
+    fn new(target: &ID2D1RenderTarget, rect: RECT, radius: f32, flush: IslandFlushEdges) -> Self {
         let path = if flush.any() {
             build_flush_shell_path(target, rect, radius, flush)
         } else {
@@ -701,7 +692,7 @@ fn build_flush_shell_path(
     let tr = if flush.top || flush.right { 0.0 } else { r };
     let bl = if flush.bottom || flush.left { 0.0 } else { r };
     let br = if flush.bottom || flush.right { 0.0 } else { r };
-    let k = 0.552_284_75;
+    let k = 0.552_284_8;
     let left = rect.left as f32;
     let top = rect.top as f32;
     let right = rect.right as f32;
@@ -1325,7 +1316,10 @@ fn island_target_interval_ms(
 }
 
 fn island_host_size_dip(max_width_dip: f32) -> (f32, f32) {
-    ((max_width_dip + 120.0).clamp(300.0, 520.0), ISLAND_WINDOW_HEIGHT_DIP)
+    (
+        (max_width_dip + 120.0).clamp(300.0, 520.0),
+        ISLAND_WINDOW_HEIGHT_DIP,
+    )
 }
 
 fn island_window_rect(monitor: &MonitorRect, max_width_dip: f32) -> RECT {
@@ -1402,9 +1396,7 @@ pub fn client_island_rects_docked(
     // end (and its spectrum column / rounded corner) never sits flush against
     // the screen edge; resident vertical pills keep hugging the edge (mix=0).
     let side_expand_inset = if edge.is_vertical() {
-        ISLAND_SIDE_DOCK_EXPAND_INSET_DIP
-            * springs.expanded_mix.value.clamp(0.0, 1.0)
-            * scale
+        ISLAND_SIDE_DOCK_EXPAND_INSET_DIP * springs.expanded_mix.value.clamp(0.0, 1.0) * scale
     } else {
         0.0
     };
@@ -1565,13 +1557,8 @@ pub fn island_visible_detail(detail: &str) -> &str {
     if trimmed.is_empty() {
         return "";
     }
-    const SELF_DESCRIPTIVE: [&str; 5] = [
-        "青蓝发光胶囊",
-        "眼部表情",
-        "眼部精修",
-        "动态岛",
-        "发光胶囊",
-    ];
+    const SELF_DESCRIPTIVE: [&str; 5] =
+        ["青蓝发光胶囊", "眼部表情", "眼部精修", "动态岛", "发光胶囊"];
     if SELF_DESCRIPTIVE
         .iter()
         .any(|needle| trimmed.contains(needle))
@@ -1668,8 +1655,8 @@ impl DesktopApp {
         let widgets_changed = next.left_compact_widget != previous.left_compact_widget
             || next.right_compact_widget != previous.right_compact_widget
             || next.show_weather != previous.show_weather;
-        let weather_widget_changed = next.weather_widget_active() != previous.weather_widget_active()
-            || widgets_changed;
+        let weather_widget_changed =
+            next.weather_widget_active() != previous.weather_widget_active() || widgets_changed;
         let reduced_changed = next.reduced_motion != previous.reduced_motion;
         let game_mode_changed = next.game_mode != previous.game_mode;
         self.island.settings = next;
@@ -1707,7 +1694,8 @@ impl DesktopApp {
         if theme_changed {
             let _ = self.island_refresh_theme(true);
         }
-        let dock_edge = DockEdge::from_str(&self.island.settings.dock_edge).unwrap_or(DockEdge::Top);
+        let dock_edge =
+            DockEdge::from_str(&self.island.settings.dock_edge).unwrap_or(DockEdge::Top);
         self.island.model.set_dock_vertical(dock_edge.is_vertical());
         if monitor_changed || width_changed || auto_hide_changed {
             let _ = self.island_reposition();
@@ -1908,8 +1896,7 @@ impl DesktopApp {
         self.island.last_frame_message_ms = 0;
         if self.island.model.history_revision != self.island.history_revision_saved {
             self.island.history_revision_saved = self.island.model.history_revision;
-            if let Err(error) =
-                crate::island::model::save_history_file(self.island.model.history())
+            if let Err(error) = crate::island::model::save_history_file(self.island.model.history())
             {
                 write_diagnostic_log_entry(
                     &format!("Island history save failed: {error}"),
@@ -2221,14 +2208,7 @@ impl DesktopApp {
             if flush.any() {
                 CreateRectRgn(body.left, body.top, body.right, body.bottom)
             } else {
-                CreateRoundRectRgn(
-                    body.left,
-                    body.top,
-                    body.right,
-                    body.bottom,
-                    corner,
-                    corner,
-                )
+                CreateRoundRectRgn(body.left, body.top, body.right, body.bottom, corner, corner)
             }
         };
         if region.0.is_null() {
@@ -2251,13 +2231,7 @@ impl DesktopApp {
 
     fn island_content_rects(&self) -> (RECT, RECT) {
         let edge = DockEdge::from_str(&self.island.settings.dock_edge).unwrap_or(DockEdge::Top);
-        let hidden_mix = self
-            .island
-            .model
-            .springs
-            .hidden_mix
-            .value
-            .clamp(0.0, 1.0);
+        let hidden_mix = self.island.model.springs.hidden_mix.value.clamp(0.0, 1.0);
         client_island_rects_docked(
             self.island.surface_width,
             self.island.surface_height,
@@ -2377,7 +2351,7 @@ impl DesktopApp {
                     .as_ref()
                     .and_then(|formats| formats.rendering_params.as_ref())
                 {
-                    let _ = context.SetTextRenderingParams(params);
+                    context.SetTextRenderingParams(params);
                 }
                 context.Clear(Some(&D2D1_COLOR_F {
                     r: 0.0,
@@ -2432,8 +2406,7 @@ impl DesktopApp {
             .expand_requested_at
             .take()
             .map(|started| started.elapsed().as_secs_f32() * 1000.0);
-        self.island.frame_metrics.backdrop_placement_syncs =
-            self.island.backdrop.placement_syncs;
+        self.island.frame_metrics.backdrop_placement_syncs = self.island.backdrop.placement_syncs;
         self.island.frame_metrics.backdrop_panel_reuses = self.island.backdrop.panel_reuses;
         let completed_expand = record_frame_metrics(
             &mut self.island.frame_metrics,
@@ -2444,9 +2417,8 @@ impl DesktopApp {
             self.island.timer_interval_ms,
         );
         let metrics = &self.island.frame_metrics;
-        if completed_expand {
-            if island_diag_log_enabled() {
-                write_diagnostic_log_entry(
+        if completed_expand && island_diag_log_enabled() {
+            write_diagnostic_log_entry(
                     &format!(
                         "Island perf expand_first_frame_ms={:.2} draw_ms={:.2} present_ms={:.2} gap_ms={} sig_rebuilds={} region_rebuilds={} backdrop_reuse={} interval_ms={} hover_enter_delay_ms={} press_scale={:.2} focus_clears={} spring_settled_frames={} expr_transitions={} crossfade_max_delta={:.3} compositor_fallback={}",
                         metrics.expand_first_frame_ms,
@@ -2467,20 +2439,13 @@ impl DesktopApp {
                     ),
                     DiagnosticLogLevel::Info,
                 );
-            }
         }
         true
     }
 
     /// Keeps the native blur helper in lock-step with the drawn DComp shell.
     /// Called after the surface has been drawn and before the DComp commit.
-    fn island_sync_backdrop_panel(
-        &mut self,
-        main: RECT,
-        second: RECT,
-        radius: f32,
-        scale: f32,
-    ) {
+    fn island_sync_backdrop_panel(&mut self, main: RECT, second: RECT, radius: f32, scale: f32) {
         if !self.island.backdrop.is_available() {
             return;
         }
@@ -2637,8 +2602,14 @@ impl DesktopApp {
         ];
         if let Some(brush) = island_linear_gradient_brush(
             target,
-            Vector2 { X: cx, Y: rect.top as f32 },
-            Vector2 { X: cx, Y: rect.bottom as f32 },
+            Vector2 {
+                X: cx,
+                Y: rect.top as f32,
+            },
+            Vector2 {
+                X: cx,
+                Y: rect.bottom as f32,
+            },
             &base_stops,
         ) {
             if let Ok(brush) = brush.cast::<ID2D1Brush>() {
@@ -2680,8 +2651,14 @@ impl DesktopApp {
         ];
         if let Some(brush) = island_linear_gradient_brush(
             target,
-            Vector2 { X: cx, Y: rect.top as f32 },
-            Vector2 { X: cx, Y: rect.top as f32 + h * 0.42 },
+            Vector2 {
+                X: cx,
+                Y: rect.top as f32,
+            },
+            Vector2 {
+                X: cx,
+                Y: rect.top as f32 + h * 0.42,
+            },
             &top_highlight_stops,
         ) {
             if let Ok(brush) = brush.cast::<ID2D1Brush>() {
@@ -2765,9 +2742,8 @@ impl DesktopApp {
 
         // Faint diagonal glass reflection (static low alpha, no RGB flow).
         let sheen_scale = material_sheen_scale(setting);
-        let sheen_alpha = (if low_power { 0.014 } else { 0.024 })
-            * sheen_scale
-            * if light { 0.85 } else { 1.0 };
+        let sheen_alpha =
+            (if low_power { 0.014 } else { 0.024 }) * sheen_scale * if light { 0.85 } else { 1.0 };
         let clear = D2D1_COLOR_F {
             r: hl[0],
             g: hl[1],
@@ -2932,7 +2908,7 @@ impl DesktopApp {
         };
         // SAFETY: geometry and brush are live for the call.
         unsafe {
-            let _ = target.FillGeometry(&geometry, &brush, None);
+            target.FillGeometry(&geometry, &brush, None);
         }
     }
 
@@ -2955,7 +2931,7 @@ impl DesktopApp {
         };
         // SAFETY: geometry and brush are live for the call.
         unsafe {
-            let _ = target.DrawGeometry(&geometry, &brush, width.max(0.6), None);
+            target.DrawGeometry(&geometry, &brush, width.max(0.6), None);
         }
     }
 
@@ -3021,19 +2997,13 @@ impl DesktopApp {
                     .map(|step| {
                         let u = step as f32 / 6.0 - 1.0;
                         let x = (eye_cx + u * proj.hw).clamp(min_x, max_x);
-                        let y = (eye_cy
-                            + pose.lid_curve * 1.45 * proj.arc_scale * (1.0 - u * u))
+                        let y = (eye_cy + pose.lid_curve * 1.45 * proj.arc_scale * (1.0 - u * u))
                             .clamp(min_y, max_y);
                         (x, y)
                     })
                     .collect();
                 if let Some(path) = build_polyline_path(target, &points, false) {
-                    self.stroke_island_geometry(
-                        target,
-                        path,
-                        arc_color,
-                        proj.stroke_width,
-                    );
+                    self.stroke_island_geometry(target, path, arc_color, proj.stroke_width);
                 }
             }
         }
@@ -3125,7 +3095,12 @@ impl DesktopApp {
         let base_spread_dip = (1.40 + 0.60 * expanded_mix).min(max_spread_dip);
         let base_offset_y = (0.80 + 0.60 * height_ratio) * scale;
         let shadow_shell = unified_island_body(main, second);
-        let shadow_rgb = [shadow_rgba[0], shadow_rgba[1], shadow_rgba[2], shadow_rgba[3]];
+        let shadow_rgb = [
+            shadow_rgba[0],
+            shadow_rgba[1],
+            shadow_rgba[2],
+            shadow_rgba[3],
+        ];
         // Extra expanded shadow layers fade in continuously with expanded_mix
         // instead of popping at a threshold.
         let shadow_layers: [(f32, f32, f32); 3] = [
@@ -3232,10 +3207,8 @@ impl DesktopApp {
             // transitions never pop the compact widget text in at full opacity.
             let idle_reveal = ((1.0 - expanded_mix) * (1.0 - content_alpha)).clamp(0.0, 1.0);
             let compact = &self.island.compact_widgets;
-            let layout = compact_widgets::idle_compact_layout(
-                compact.left.as_ref(),
-                compact.right.as_ref(),
-            );
+            let layout =
+                compact_widgets::idle_compact_layout(compact.left.as_ref(), compact.right.as_ref());
             let game_mode = self.island.game_mode_active;
             let game_layout = compact_widgets::game_hud_layout();
             let has_compact_widgets = game_mode
@@ -3355,8 +3328,7 @@ impl DesktopApp {
         }
 
         let resident = self.island.model.phase() == IslandPhase::Resident;
-        let compact_content_alpha =
-            content_alpha * (1.0 - expanded_mix) * orientation_clarity;
+        let compact_content_alpha = content_alpha * (1.0 - expanded_mix) * orientation_clarity;
         if expanded_mix < 0.98 && compact_content_alpha > 0.02 {
             if resident {
                 self.draw_island_resident(
@@ -3430,10 +3402,8 @@ impl DesktopApp {
         } else {
             center_y
         };
-        let capsule_cx =
-            horizontal_cx + (vertical_cx - horizontal_cx) * vertical_mix;
-        let capsule_cy =
-            horizontal_cy + (vertical_cy - horizontal_cy) * vertical_mix;
+        let capsule_cx = horizontal_cx + (vertical_cx - horizontal_cx) * vertical_mix;
+        let capsule_cy = horizontal_cy + (vertical_cy - horizontal_cy) * vertical_mix;
         let expanded_cx =
             main.left as f32 + pad_x + dip_to_px_f32(EXPANDED_EYE_SLOT_DIP * 0.5, dpi);
         let expanded_cy = if dual_expanded {
@@ -3450,9 +3420,8 @@ impl DesktopApp {
         // without pushing row height.
         // Expanded eyes scale from 1.0 down to EXPANDED_EYE_SCALE_DIP (0.94).
         let eye_scale = 1.0 - (1.0 - EXPANDED_EYE_SCALE_DIP) * expanded_mix;
-        let eye_alpha = alpha
-            * springs.eye_alpha.value.clamp(0.0, 1.0)
-            * (1.0 - hidden_mix).clamp(0.0, 1.0);
+        let eye_alpha =
+            alpha * springs.eye_alpha.value.clamp(0.0, 1.0) * (1.0 - hidden_mix).clamp(0.0, 1.0);
         let safe_half_dip = eye_slot_safe_half_dip(vertical_mix, expanded_mix);
         self.draw_island_eyes(
             target,
@@ -3528,7 +3497,11 @@ impl DesktopApp {
         let scale = dpi.max(96) as f32 / 96.0;
         // Hidden strip hover is a <= 0.5 DIP thickening + endpoint bloom only:
         // it never expands, translates, or renders full eyes.
-        let hover_boost = if self.island.hidden_strip_hover { 0.5 } else { 0.0 };
+        let hover_boost = if self.island.hidden_strip_hover {
+            0.5
+        } else {
+            0.0
+        };
         let thickness = ((3.0 + hover_boost) * scale).round().max(2.0);
         let offset = (2.0 * scale).round().max(1.0);
         let flush = self.island_shell_flush_edges(rect);
@@ -3550,8 +3523,14 @@ impl DesktopApp {
                     right: (x + thickness).round() as i32,
                     bottom: y1.round() as i32,
                 },
-                Vector2 { X: x + thickness * 0.5, Y: y0 },
-                Vector2 { X: x + thickness * 0.5, Y: y1 },
+                Vector2 {
+                    X: x + thickness * 0.5,
+                    Y: y0,
+                },
+                Vector2 {
+                    X: x + thickness * 0.5,
+                    Y: y1,
+                },
             )
         } else {
             let y = if flush.bottom {
@@ -3571,15 +3550,25 @@ impl DesktopApp {
                     right: x1.round() as i32,
                     bottom: (y + thickness).round() as i32,
                 },
-                Vector2 { X: x0, Y: y + thickness * 0.5 },
-                Vector2 { X: x1, Y: y + thickness * 0.5 },
+                Vector2 {
+                    X: x0,
+                    Y: y + thickness * 0.5,
+                },
+                Vector2 {
+                    X: x1,
+                    Y: y + thickness * 0.5,
+                },
             )
         };
         let accent = [0.38_f32, 0.86, 1.0];
         let dark = [0.012_f32, 0.016, 0.024];
         let hovered = self.island.hidden_strip_hover;
         let light = self.island.tokens.light;
-        let accent = if light { [0.16_f32, 0.56, 0.95] } else { accent };
+        let accent = if light {
+            [0.16_f32, 0.56, 0.95]
+        } else {
+            accent
+        };
         let dark = if light { [0.985_f32, 0.990, 1.0] } else { dark };
         let edge_alpha = if hovered { 1.0 } else { 0.90 };
         let center_alpha = if hovered { 0.95 } else { 0.88 };
@@ -3596,19 +3585,33 @@ impl DesktopApp {
             a: (center_alpha * alpha).clamp(0.0, 1.0),
         };
         let stops = [
-            D2D1_GRADIENT_STOP { position: 0.0, color: edge_color },
-            D2D1_GRADIENT_STOP { position: 0.04, color: edge_color },
-            D2D1_GRADIENT_STOP { position: 0.28, color: center_color },
-            D2D1_GRADIENT_STOP { position: 0.72, color: center_color },
-            D2D1_GRADIENT_STOP { position: 0.96, color: edge_color },
-            D2D1_GRADIENT_STOP { position: 1.0, color: edge_color },
+            D2D1_GRADIENT_STOP {
+                position: 0.0,
+                color: edge_color,
+            },
+            D2D1_GRADIENT_STOP {
+                position: 0.04,
+                color: edge_color,
+            },
+            D2D1_GRADIENT_STOP {
+                position: 0.28,
+                color: center_color,
+            },
+            D2D1_GRADIENT_STOP {
+                position: 0.72,
+                color: center_color,
+            },
+            D2D1_GRADIENT_STOP {
+                position: 0.96,
+                color: edge_color,
+            },
+            D2D1_GRADIENT_STOP {
+                position: 1.0,
+                color: edge_color,
+            },
         ];
-        let shape = IslandShellShape::new(
-            target,
-            line,
-            thickness * 0.5,
-            IslandFlushEdges::default(),
-        );
+        let shape =
+            IslandShellShape::new(target, line, thickness * 0.5, IslandFlushEdges::default());
         self.fill_island_gradient(target, &shape, start, end, &stops);
     }
 
@@ -3662,8 +3665,7 @@ impl DesktopApp {
     ) {
         let scale = dpi.max(96) as f32 / 96.0;
         let light = self.island.tokens.light;
-        let primary_width =
-            compact_widgets::compact_primary_width_dip(&view.primary) * scale;
+        let primary_width = compact_widgets::compact_primary_width_dip(&view.primary) * scale;
         let primary_right = (primary_left_px + primary_width + 4.0 * scale).min(right_limit_px);
         if primary_right > primary_left_px + 1.0 {
             let primary_rect = RECT {
@@ -3786,8 +3788,9 @@ impl DesktopApp {
                 DWRITE_TEXT_ALIGNMENT_TRAILING,
                 DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
             );
-            let label_left =
-                cell_left + (layout.value_widths_dip[index] + compact_widgets::GAME_HUD_VALUE_GAP_DIP) * scale;
+            let label_left = cell_left
+                + (layout.value_widths_dip[index] + compact_widgets::GAME_HUD_VALUE_GAP_DIP)
+                    * scale;
             let label_right = main.left as f32
                 + (layout.cell_lefts_dip[index] + layout.cell_widths_dip[index]) * scale;
             let label_rect = RECT {
@@ -3882,7 +3885,7 @@ impl DesktopApp {
     }
 
     /// Idle weather capsule content: hairline separator + vector weather icon
-    /// + temperature + condition, mirroring the Windows taskbar bottom-left
+    /// and temperature + condition, mirroring the Windows taskbar bottom-left
     /// widget next to the island's eye pair.
     #[allow(clippy::too_many_arguments)]
     fn draw_island_idle_weather(
@@ -3901,9 +3904,7 @@ impl DesktopApp {
         // Soft hairline between the eye pair and the weather block.
         let sep_h = (10.0 * scale).round().max(2.0) as i32;
         let sep_w = (1.0 * scale).round().max(1.0) as i32;
-        let sep_x = (main.left as f32
-            + x_offset_px
-            + weather::WEATHER_SEPARATOR_X_DIP * scale)
+        let sep_x = (main.left as f32 + x_offset_px + weather::WEATHER_SEPARATOR_X_DIP * scale)
             .round() as i32;
         let sep = RECT {
             left: sep_x,
@@ -3926,8 +3927,7 @@ impl DesktopApp {
             0.0,
         );
         let icon_size = weather::WEATHER_ICON_SIZE_DIP * scale;
-        let icon_left =
-            main.left as f32 + x_offset_px + weather::WEATHER_ICON_LEFT_DIP * scale;
+        let icon_left = main.left as f32 + x_offset_px + weather::WEATHER_ICON_LEFT_DIP * scale;
         let icon_rect = RECT {
             left: icon_left.round() as i32,
             top: (cy - icon_size * 0.5).round() as i32,
@@ -3936,8 +3936,7 @@ impl DesktopApp {
         };
         self.draw_island_weather_icon(target, icon_rect, alpha, weather.icon, now_ms);
         let temp_width = weather::idle_weather_temp_width_dip(&weather.temperature);
-        let temp_left =
-            main.left as f32 + x_offset_px + weather::WEATHER_TEMP_LEFT_DIP * scale;
+        let temp_left = main.left as f32 + x_offset_px + weather::WEATHER_TEMP_LEFT_DIP * scale;
         let temp_right = temp_left + temp_width * scale;
         let temp_rect = RECT {
             left: temp_left.round() as i32,
@@ -3965,14 +3964,11 @@ impl DesktopApp {
             DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
         );
         if !weather.condition.is_empty() {
-            let cond_left = temp_right
-                + weather::WEATHER_TEMP_CONDITION_GAP_DIP * scale;
+            let cond_left = temp_right + weather::WEATHER_TEMP_CONDITION_GAP_DIP * scale;
             let cond_rect = RECT {
                 left: cond_left.round() as i32,
                 top: main.top,
-                right: (main.right as f32
-                    - weather::WEATHER_RIGHT_PAD_DIP * scale)
-                    .round() as i32,
+                right: (main.right as f32 - weather::WEATHER_RIGHT_PAD_DIP * scale).round() as i32,
                 bottom: main.bottom,
             };
             let cond_color = if light {
@@ -4080,7 +4076,14 @@ impl DesktopApp {
                 }
             }
             WeatherIcon::ClearNight => {
-                self.draw_island_weather_crescent(target, cx - 0.08 * half, cy, half * 0.92, moon, a);
+                self.draw_island_weather_crescent(
+                    target,
+                    cx - 0.08 * half,
+                    cy,
+                    half * 0.92,
+                    moon,
+                    a,
+                );
                 // Tiny companion star so the night icon reads at 20 DIP.
                 let twinkle = 0.75 + 0.25 * (now_ms as f32 * 0.0028).sin();
                 let star_color = color([star_rgb[0], star_rgb[1], star_rgb[2], 0.90 * twinkle], a);
@@ -4100,8 +4103,24 @@ impl DesktopApp {
                 );
             }
             WeatherIcon::PartlyCloudyDay => {
-                self.draw_island_sun_mini(target, cx - 0.30 * half, cy - 0.28 * half, half, sun, sun_soft, a, now_ms);
-                self.draw_island_weather_cloud(target, cx + 0.18 * half, cy + 0.20 * half, half * 0.92, cloud, a);
+                self.draw_island_sun_mini(
+                    target,
+                    cx - 0.30 * half,
+                    cy - 0.28 * half,
+                    half,
+                    sun,
+                    sun_soft,
+                    a,
+                    now_ms,
+                );
+                self.draw_island_weather_cloud(
+                    target,
+                    cx + 0.18 * half,
+                    cy + 0.20 * half,
+                    half * 0.92,
+                    cloud,
+                    a,
+                );
             }
             WeatherIcon::PartlyCloudyNight => {
                 self.draw_island_weather_crescent(
@@ -4112,7 +4131,14 @@ impl DesktopApp {
                     moon,
                     a,
                 );
-                self.draw_island_weather_cloud(target, cx + 0.16 * half, cy + 0.20 * half, half * 0.92, cloud, a);
+                self.draw_island_weather_cloud(
+                    target,
+                    cx + 0.16 * half,
+                    cy + 0.20 * half,
+                    half * 0.92,
+                    cloud,
+                    a,
+                );
             }
             WeatherIcon::Cloudy => {
                 self.draw_island_weather_cloud(
@@ -4123,7 +4149,14 @@ impl DesktopApp {
                     cloud_dim,
                     a,
                 );
-                self.draw_island_weather_cloud(target, cx + 0.14 * half, cy + 0.14 * half, half * 0.88, cloud, a);
+                self.draw_island_weather_cloud(
+                    target,
+                    cx + 0.14 * half,
+                    cy + 0.14 * half,
+                    half * 0.88,
+                    cloud,
+                    a,
+                );
             }
             WeatherIcon::Rain => {
                 self.draw_island_weather_cloud(target, cx, cy - 0.22 * half, half * 0.86, cloud, a);
@@ -4164,11 +4197,22 @@ impl DesktopApp {
                 }
             }
             WeatherIcon::Fog => {
-                self.draw_island_weather_cloud(target, cx, cy - 0.32 * half, half * 0.78, cloud_dim, a);
+                self.draw_island_weather_cloud(
+                    target,
+                    cx,
+                    cy - 0.32 * half,
+                    half * 0.78,
+                    cloud_dim,
+                    a,
+                );
                 let width = (1.4 * half / 10.0).max(1.0);
-                for (index, &(x0, x1, y)) in [(-0.70, 0.70, 0.24), (-0.54, 0.62, 0.50), (-0.66, 0.40, 0.74)]
-                    .iter()
-                    .enumerate()
+                for (index, &(x0, x1, y)) in [
+                    (-0.70, 0.70, 0.24),
+                    (-0.54, 0.62, 0.50),
+                    (-0.66, 0.40, 0.74),
+                ]
+                .iter()
+                .enumerate()
                 {
                     let alpha_scale = 1.0 - index as f32 * 0.18;
                     let p0 = (cx + x0 * half, cy + y * half);
@@ -4185,7 +4229,13 @@ impl DesktopApp {
             }
             WeatherIcon::Wind => {
                 let width = (1.4 * half / 10.0).max(1.0);
-                for &(x0, x1, y, lift) in [(-0.66, 0.48, 0.12, -0.10), (-0.76, 0.68, 0.42, 0.08), (-0.50, 0.34, 0.72, -0.06)].iter() {
+                for &(x0, x1, y, lift) in [
+                    (-0.66, 0.48, 0.12, -0.10),
+                    (-0.76, 0.68, 0.42, 0.08),
+                    (-0.50, 0.34, 0.72, -0.06),
+                ]
+                .iter()
+                {
                     let mut points = Vec::with_capacity(9);
                     for step in 0..=8 {
                         let t = step as f32 / 8.0;
@@ -4215,7 +4265,13 @@ impl DesktopApp {
     ) {
         let pulse = 1.0 + 0.04 * (now_ms as f32 * 0.0021).sin();
         let core = 0.27 * half * pulse;
-        self.fill_island_circle(target, cx, cy, core * 1.5, color([1.0, 0.72, 0.25, 0.16], alpha));
+        self.fill_island_circle(
+            target,
+            cx,
+            cy,
+            core * 1.5,
+            color([1.0, 0.72, 0.25, 0.16], alpha),
+        );
         self.fill_island_circle(target, cx, cy, core, sun);
         self.fill_island_circle(
             target,
@@ -4273,9 +4329,21 @@ impl DesktopApp {
         alpha: f32,
     ) {
         let _ = alpha;
-        self.fill_island_circle(target, cx - 0.40 * half, cy + 0.12 * half, 0.26 * half, fill);
+        self.fill_island_circle(
+            target,
+            cx - 0.40 * half,
+            cy + 0.12 * half,
+            0.26 * half,
+            fill,
+        );
         self.fill_island_circle(target, cx, cy - 0.10 * half, 0.38 * half, fill);
-        self.fill_island_circle(target, cx + 0.38 * half, cy + 0.10 * half, 0.28 * half, fill);
+        self.fill_island_circle(
+            target,
+            cx + 0.38 * half,
+            cy + 0.10 * half,
+            0.28 * half,
+            fill,
+        );
         let width = 1.36 * half;
         let height = 0.38 * half;
         let base = RECT {
@@ -4336,13 +4404,7 @@ impl DesktopApp {
     }
 
     /// Draws a small amber unread alert dot on the capsule edge.
-    fn draw_island_unread_dot(
-        &self,
-        target: &ID2D1RenderTarget,
-        main: RECT,
-        dpi: u32,
-        alpha: f32,
-    ) {
+    fn draw_island_unread_dot(&self, target: &ID2D1RenderTarget, main: RECT, dpi: u32, alpha: f32) {
         let radius = dip_to_px(3, dpi).max(2);
         let cx = main.right - radius - dip_to_px(7, dpi);
         let cy = main.top + radius + dip_to_px(5, dpi);
@@ -4396,10 +4458,8 @@ impl DesktopApp {
             // 42/32/20 DIP, 5 DIP cross padding, 12 DIP end padding) maps to
             // the bottom slot of the 28 DIP wide vertical capsule with the
             // exact same geometry turned 90°.
-            let pad_cross =
-                dip_to_px(RESIDENT_VERTICAL_CROSS_PAD_DIP.round() as i32, dpi).max(1);
-            let pad_end =
-                dip_to_px(RESIDENT_VERTICAL_END_PAD_DIP.round() as i32, dpi).max(1);
+            let pad_cross = dip_to_px(RESIDENT_VERTICAL_CROSS_PAD_DIP.round() as i32, dpi).max(1);
+            let pad_end = dip_to_px(RESIDENT_VERTICAL_END_PAD_DIP.round() as i32, dpi).max(1);
             let slot_len = dip_to_px(indicator_w_dip.round() as i32, dpi).max(4);
             RECT {
                 left: main.left + pad_cross,
@@ -4469,8 +4529,7 @@ impl DesktopApp {
                 let radius = dip_to_px(5, dpi).max(3);
                 let cx = (inner.left + inner.right) / 2;
                 let cy = (inner.top + inner.bottom) / 2;
-                let pulse = 0.85
-                    + 0.15 * ((now_ms as f32 * 0.006).sin() * 0.5 + 0.5);
+                let pulse = 0.85 + 0.15 * ((now_ms as f32 * 0.006).sin() * 0.5 + 0.5);
                 let dot = RECT {
                     left: cx - radius,
                     top: cy - radius,
@@ -4478,10 +4537,8 @@ impl DesktopApp {
                     bottom: cy + radius,
                 };
                 let floor = alpha * RESIDENT_FG_MIN_ALPHA_FRACTION;
-                let amber_fill = clamp_resident_foreground(
-                    [1.0, 0.68, 0.28],
-                    (alpha * 0.66 * pulse).max(floor),
-                );
+                let amber_fill =
+                    clamp_resident_foreground([1.0, 0.68, 0.28], (alpha * 0.66 * pulse).max(floor));
                 let amber_stroke =
                     clamp_resident_foreground([1.0, 0.80, 0.48], (alpha * pulse).max(floor));
                 self.draw_d2d_rounded_rectangle_stroke_impl(
@@ -5315,8 +5372,7 @@ impl DesktopApp {
             let wave = if playing {
                 if let Some(bands) = live_bands {
                     let pos = if bar_count > 1 {
-                        index as f32
-                            * (crate::island::spectrum::BAND_COUNT - 1) as f32
+                        index as f32 * (crate::island::spectrum::BAND_COUNT - 1) as f32
                             / (bar_count - 1) as f32
                     } else {
                         0.0
@@ -5393,6 +5449,7 @@ impl DesktopApp {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn draw_island_progress_liquid(
         &self,
         target: &ID2D1RenderTarget,
@@ -5462,9 +5519,7 @@ impl DesktopApp {
             let shimmer_h = (rect_width(&track) as f32 * 0.9).max(2.0);
             RECT {
                 left: track.left,
-                top: (shimmer_y - shimmer_h * 0.5)
-                    .max(track.top as f32)
-                    .round() as i32,
+                top: (shimmer_y - shimmer_h * 0.5).max(track.top as f32).round() as i32,
                 right: track.right,
                 bottom: (shimmer_y + shimmer_h * 0.5)
                     .min(track.bottom as f32)
@@ -5549,9 +5604,7 @@ impl DesktopApp {
                 ellipsis,
             );
         }
-        self.draw_d2d_text_ellipsis(
-            target, text, rect, format, fill, h_align, v_align, ellipsis,
-        );
+        self.draw_d2d_text_ellipsis(target, text, rect, format, fill, h_align, v_align, ellipsis);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -5619,10 +5672,9 @@ impl DesktopApp {
             }
             let shadow = self.current_island_text_shadow(fill.a);
             if shadow.alpha > 0.0 {
-                if let Some(shadow_brush) = self.cached_brush(
-                    target,
-                    color([0.0, 0.012, 0.03, shadow.alpha], 1.0),
-                ) {
+                if let Some(shadow_brush) =
+                    self.cached_brush(target, color([0.0, 0.012, 0.03, shadow.alpha], 1.0))
+                {
                     target.DrawTextLayout(
                         Vector2 {
                             X: (rect.left + shadow.dx_px) as f32,
@@ -5739,10 +5791,8 @@ impl DesktopApp {
                     // SAFETY: `cursor` is writable.
                     if unsafe { GetCursorPos(&mut cursor) }.is_ok() {
                         if !self.island.drag_active {
-                            let threshold = dip_to_px(
-                                island_drag_threshold_dip(),
-                                self.island.dpi.max(96),
-                            );
+                            let threshold =
+                                dip_to_px(island_drag_threshold_dip(), self.island.dpi.max(96));
                             let dx = cursor.x - self.island.drag_start_cursor.x;
                             let dy = cursor.y - self.island.drag_start_cursor.y;
                             if dx * dx + dy * dy >= threshold * threshold {
@@ -5820,9 +5870,8 @@ impl DesktopApp {
                     if self.island.model.idle_pressed {
                         let (main, second) = self.island_content_rects();
                         let tolerance = island_idle_hit_tolerance_px(self.island.dpi);
-                        let hit = point_hits_island_with_tolerance(
-                            point, main, second, tolerance, true,
-                        );
+                        let hit =
+                            point_hits_island_with_tolerance(point, main, second, tolerance, true);
                         self.island.model.set_idle_pressed(false);
                         if hit && self.island.visible && !self.island.fullscreen_hidden {
                             self.island.model.trigger_idle_click(now);
@@ -5883,8 +5932,7 @@ impl DesktopApp {
                 // feedback; any press on the capsule body becomes a pending
                 // edge drag until it moves past the 4-6 px threshold.
                 let point = client_point_from_lparam(lparam);
-                let hidden_strip =
-                    self.island.model.idle_hidden || self.island.model.manual_hidden;
+                let hidden_strip = self.island.model.idle_hidden || self.island.model.manual_hidden;
                 if hidden_strip
                     && self.island.visible
                     && !self.island.fullscreen_hidden
@@ -6182,15 +6230,8 @@ impl DesktopApp {
         // Pulling the capsule outward past its docked edge folds it live into
         // the hidden strip (top -> drag up, bottom -> drag down, left -> drag
         // left, right -> drag right); releasing keeps it hidden until woken.
-        let force_threshold = dip_to_px(
-            ISLAND_FORCE_HIDE_DRAG_DIP.round() as i32,
-            monitor.dpi,
-        );
-        let outward_px = dock::drag_outward_px(
-            self.island.drag_start_cursor,
-            cursor,
-            edge,
-        );
+        let force_threshold = dip_to_px(ISLAND_FORCE_HIDE_DRAG_DIP.round() as i32, monitor.dpi);
+        let outward_px = dock::drag_outward_px(self.island.drag_start_cursor, cursor, edge);
         // Hysteresis: crossing the threshold folds immediately; while already
         // folded, only pulling back clearly inside the threshold unfolds again.
         // Crossing to another dock edge cancels outward-fold so dragging from
@@ -6516,7 +6557,10 @@ impl DesktopApp {
             // suppresses hover/outside-click logic; keep only repaint.
             self.island.frame_clock.set_active(false);
             self.island.frame_clock_active = false;
-            let mut dirty = self.island.model.update(now, dt, self.island.model.max_width_dip, false);
+            let mut dirty =
+                self.island
+                    .model
+                    .update(now, dt, self.island.model.max_width_dip, false);
             dirty |= self.island_ensure_formats();
             self.island_ensure_timer(ISLAND_ANIM_INTERVAL_MS);
             if dirty || self.island.model.is_animating(now) {
@@ -6547,10 +6591,10 @@ impl DesktopApp {
                 self.island_refresh_game_hud(now);
             }
             self.island.last_compact_widget_poll_ms = 0;
-        } else if idle_horizontal {
-            if now.saturating_sub(self.island.last_compact_widget_poll_ms) >= 250 {
-                self.island_refresh_compact_widgets(now);
-            }
+        } else if idle_horizontal
+            && now.saturating_sub(self.island.last_compact_widget_poll_ms) >= 250
+        {
+            self.island_refresh_compact_widgets(now);
         }
         self.island.model.idle_width_dip = if !self.island.model.dock_vertical
             && !self.island.settings.mute
@@ -6583,8 +6627,8 @@ impl DesktopApp {
         } else if !self.island.settings.auto_hide_idle {
             self.island.model.set_idle_hidden(false);
         } else {
-            let quiet = now.saturating_sub(self.island.last_interaction_ms)
-                >= ISLAND_AUTO_HIDE_IDLE_MS;
+            let quiet =
+                now.saturating_sub(self.island.last_interaction_ms) >= ISLAND_AUTO_HIDE_IDLE_MS;
             let can_hide = quiet
                 && !self.island.settings.mute
                 && self.island.model.current.is_none()
@@ -6687,22 +6731,20 @@ impl DesktopApp {
         let fallback_target = if shell_blur_desired { 0.0 } else { 1.0 };
         let fallback_mix_before = self.island.shell_fallback_mix;
         let follow = 1.0 - (-dt * 14.0).exp();
-        let next_mix = fallback_mix_before
-            + (fallback_target - fallback_mix_before) * follow.clamp(0.0, 1.0);
+        let next_mix =
+            fallback_mix_before + (fallback_target - fallback_mix_before) * follow.clamp(0.0, 1.0);
         self.island.shell_fallback_mix = if (fallback_target - next_mix).abs() < 0.002 {
             fallback_target
         } else {
             next_mix.clamp(0.0, 1.0)
         };
-        let fallback_moving =
-            (self.island.shell_fallback_mix - fallback_target).abs() > 0.001;
+        let fallback_moving = (self.island.shell_fallback_mix - fallback_target).abs() > 0.001;
         if (self.island.shell_fallback_mix - fallback_mix_before).abs() > 0.0005 {
             dirty = true;
         }
         self.island.frame_metrics.press_scale =
             1.0 - 0.22 * self.island.model.springs.press_mix.value.clamp(0.0, 1.0);
-        self.island.frame_metrics.expression_transitions =
-            self.island.model.expression.transitions;
+        self.island.frame_metrics.expression_transitions = self.island.model.expression.transitions;
         self.island.frame_metrics.crossfade_max_delta =
             self.island.model.expression.last_crossfade_delta;
         self.island.frame_metrics.compositor_fallback_active =
@@ -6752,9 +6794,8 @@ impl DesktopApp {
         // Per-monitor VBlank frames drive genuinely animated high-rate spans
         // (overlay / transition / spring / echo); low-power and reduced-motion
         // stay on the quantised timer. A stalled pacer falls back to 16 ms.
-        let frame_clock_requested = high_rate
-            && !self.island.settings.low_power
-            && !self.island.model.reduced_motion;
+        let frame_clock_requested =
+            high_rate && !self.island.settings.low_power && !self.island.model.reduced_motion;
         if frame_clock_requested && !self.island.frame_clock_active {
             self.island.frame_clock_armed_ms = now;
             self.island.frame_clock_active = true;
@@ -6780,8 +6821,7 @@ impl DesktopApp {
         self.island.frame_metrics.last_timer_interval_ms = timer_interval;
         if self.island.model.history_revision != self.island.history_revision_saved {
             self.island.history_revision_saved = self.island.model.history_revision;
-            if let Err(error) =
-                crate::island::model::save_history_file(self.island.model.history())
+            if let Err(error) = crate::island::model::save_history_file(self.island.model.history())
             {
                 write_diagnostic_log_entry(
                     &format!("Island history save failed: {error}"),
@@ -6812,8 +6852,7 @@ impl DesktopApp {
             && matches!(
                 phase,
                 IslandPhase::Split | IslandPhase::Expanded | IslandPhase::Resident
-            )
-        {
+            ) {
             (now / 55) % 64
         } else {
             0
@@ -6856,7 +6895,11 @@ impl DesktopApp {
         let arc_blend_bucket = signature_arc_bucket(lid_avg, open_avg);
         let hover_active = self.island.model.idle_hover;
         let pressed_target = self.island.model.idle_pressed;
-        let theme_mode = if self.island.tokens.light { "light" } else { "dark" };
+        let theme_mode = if self.island.tokens.light {
+            "light"
+        } else {
+            "dark"
+        };
         let compositor_fallback_active = self.island_is_low_power_blur_disabled();
         // Diagnostic counters (`transitions`, `crossfade_max_delta`) stay in
         // IslandFrameMetrics and are intentionally decoupled from this visual
@@ -6929,13 +6972,12 @@ impl DesktopApp {
             .as_ref()
             .map(TelemetryHub::snapshot)
             .unwrap_or_default();
-        let disk_percent = if left_kind == CompactWidgetKind::Disk
-            || right_kind == CompactWidgetKind::Disk
-        {
-            Self::compact_disk_percent()
-        } else {
-            None
-        };
+        let disk_percent =
+            if left_kind == CompactWidgetKind::Disk || right_kind == CompactWidgetKind::Disk {
+                Self::compact_disk_percent()
+            } else {
+                None
+            };
         let clock = compact_widgets::WidgetClock::now();
         let inputs = CompactWidgetInputs {
             weather: self.island.weather.as_ref(),
@@ -7030,17 +7072,11 @@ impl DesktopApp {
                 self.island.model.set_expression_dormant(false);
                 self.island.model.wake_from_hidden();
                 write_diagnostic_log_entry(
-                    &format!(
-                        "Island game mode active process={}",
-                        game_detection.process
-                    ),
+                    &format!("Island game mode active process={}", game_detection.process),
                     DiagnosticLogLevel::Info,
                 );
             } else {
-                write_diagnostic_log_entry(
-                    "Island game mode exited",
-                    DiagnosticLogLevel::Info,
-                );
+                write_diagnostic_log_entry("Island game mode exited", DiagnosticLogLevel::Info);
             }
             self.island_restart_telemetry();
             self.island.last_signature.clear();
@@ -7215,12 +7251,8 @@ impl DesktopApp {
         let (main, _) = self.island_content_rects();
         let center_x = (main.left + main.right) / 2;
         // SAFETY: plain async key-state query (skip dodge while pressing).
-        let left_down =
-            (unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } as u16 & 0x8000) != 0;
-        if self.island.settings.dodge_pointer
-            && !left_down
-            && !self.island.model.is_dodging()
-        {
+        let left_down = (unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } as u16 & 0x8000) != 0;
+        if self.island.settings.dodge_pointer && !left_down && !self.island.model.is_dodging() {
             let trigger = (DODGE_TRIGGER_DISTANCE_DIP * scale).round() as i32;
             let zone = RECT {
                 left: main.left - trigger,
@@ -7273,11 +7305,11 @@ impl DesktopApp {
         } else {
             self.island.hover_enter_ms = 0;
         }
-        let hover_ready =
-            hover_greeting_ready(hovered, self.island.hover_enter_ms, now);
+        let hover_ready = hover_greeting_ready(hovered, self.island.hover_enter_ms, now);
         if hover_ready {
             self.island.frame_metrics.hover_enter_delay_ms =
-                now.saturating_sub(self.island.hover_enter_ms).min(u32::MAX as u64) as u32;
+                now.saturating_sub(self.island.hover_enter_ms)
+                    .min(u32::MAX as u64) as u32;
         }
         self.island.model.set_idle_hover(hover_ready);
         let center = (center_x, (main.top + main.bottom) / 2);
@@ -7285,10 +7317,12 @@ impl DesktopApp {
         // converts the offset to DIP with `scale` (amplitude is clamped to
         // +/- GAZE_MAX_OFFSET_DIP, inside the eye safe box).
         if hover_ready {
-            self.island
-                .model
-                .gaze
-                .update_cursor(now, Some((local.x, local.y)), Some(center), scale);
+            self.island.model.gaze.update_cursor(
+                now,
+                Some((local.x, local.y)),
+                Some(center),
+                scale,
+            );
         } else {
             self.island.model.gaze.clear_target();
         }
@@ -7487,10 +7521,7 @@ impl DesktopApp {
         };
         let snapshot = hub.snapshot();
         let low_battery = snapshot.battery.as_ref().is_some_and(|battery| {
-            battery.available
-                && !battery.charging
-                && !battery.plugged_in
-                && battery.percent <= 20.0
+            battery.available && !battery.charging && !battery.plugged_in && battery.percent <= 20.0
         });
         let high_memory = snapshot
             .memory
@@ -7756,7 +7787,10 @@ mod tests {
         assert_eq!(rects[0].bottom - rects[0].top, 28);
         assert_eq!(rects[0].left, main.left + 14);
         assert_eq!(rects[2].right, main.right - 14);
-        assert_eq!(rects[0].right - rects[0].left, rects[1].right - rects[1].left);
+        assert_eq!(
+            rects[0].right - rects[0].left,
+            rects[1].right - rects[1].left
+        );
 
         let single_main = RECT {
             left: 100,
@@ -7777,10 +7811,7 @@ mod tests {
 
     #[test]
     fn detail_filter_removes_self_descriptive_demo_subtitles() {
-        assert_eq!(
-            island_visible_detail("灵动岛青蓝发光胶囊 · 眼部表情"),
-            ""
-        );
+        assert_eq!(island_visible_detail("灵动岛青蓝发光胶囊 · 眼部表情"), "");
         assert_eq!(island_visible_detail("青蓝发光胶囊"), "");
         assert_eq!(island_visible_detail("   "), "");
         assert_eq!(island_visible_detail("同步 62%"), "同步 62%");
@@ -7800,12 +7831,18 @@ mod tests {
         let edge = POINT { x: 97, y: 15 };
         let outside = POINT { x: 96, y: 15 };
         let far = POINT { x: 4, y: 4 };
-        assert!(point_hits_island_with_tolerance(edge, main, second, 3, true));
+        assert!(point_hits_island_with_tolerance(
+            edge, main, second, 3, true
+        ));
         assert!(!point_hits_island_with_tolerance(
             outside, main, second, 3, true
         ));
-        assert!(!point_hits_island_with_tolerance(far, main, second, 3, true));
-        assert!(!point_hits_island_with_tolerance(edge, main, second, 3, false));
+        assert!(!point_hits_island_with_tolerance(
+            far, main, second, 3, true
+        ));
+        assert!(!point_hits_island_with_tolerance(
+            edge, main, second, 3, false
+        ));
     }
 
     #[test]
@@ -7834,19 +7871,15 @@ mod tests {
             },
             dpi: 96,
         };
-        let normal_top =
-            island_window_rect_docked(&monitor, 360.0, DockEdge::Top, 0.5, false);
+        let normal_top = island_window_rect_docked(&monitor, 360.0, DockEdge::Top, 0.5, false);
         let flush_top = island_window_rect_docked(&monitor, 360.0, DockEdge::Top, 0.5, true);
         assert_eq!(normal_top.top, monitor.work.top + 2);
         assert_eq!(flush_top.top, monitor.work.top);
-        let flush_bottom =
-            island_window_rect_docked(&monitor, 360.0, DockEdge::Bottom, 0.5, true);
+        let flush_bottom = island_window_rect_docked(&monitor, 360.0, DockEdge::Bottom, 0.5, true);
         assert_eq!(flush_bottom.bottom, monitor.work.bottom);
-        let flush_left =
-            island_window_rect_docked(&monitor, 360.0, DockEdge::Left, 0.5, true);
+        let flush_left = island_window_rect_docked(&monitor, 360.0, DockEdge::Left, 0.5, true);
         assert_eq!(flush_left.left, monitor.work.left);
-        let flush_right =
-            island_window_rect_docked(&monitor, 360.0, DockEdge::Right, 0.5, true);
+        let flush_right = island_window_rect_docked(&monitor, 360.0, DockEdge::Right, 0.5, true);
         assert_eq!(flush_right.right, monitor.work.right);
         // Zero client margin + zero host gap lands the visible shell exactly
         // on the work-area boundary, activating the flush corner rule.
@@ -7854,8 +7887,7 @@ mod tests {
         let idle = layout_for(None, false, 360.0);
         springs.main_width.snap(idle.main_width);
         springs.height.snap(idle.height);
-        let (main, second) =
-            client_island_rects_docked(400, 160, 96, &springs, 0.0, DockEdge::Top);
+        let (main, second) = client_island_rects_docked(400, 160, 96, &springs, 0.0, DockEdge::Top);
         let screen_shell = RECT {
             left: main.left + flush_top.left,
             top: main.top + flush_top.top,
@@ -7969,22 +8001,26 @@ mod tests {
         let scale = 1.25_f32;
         let side_gap = ((margin + ISLAND_SIDE_DOCK_EXPAND_INSET_DIP) * scale).round() as i32;
 
-        let (main_t, _) = client_island_rects_docked(
-            surface_w, surface_h, 120, &springs, margin, DockEdge::Top,
-        );
+        let (main_t, _) =
+            client_island_rects_docked(surface_w, surface_h, 120, &springs, margin, DockEdge::Top);
         assert_eq!(main_t.top, (margin * scale).round() as i32);
 
         let (main_b, _) = client_island_rects_docked(
-            surface_w, surface_h, 120, &springs, margin, DockEdge::Bottom,
+            surface_w,
+            surface_h,
+            120,
+            &springs,
+            margin,
+            DockEdge::Bottom,
         );
-        assert!(
-            (main_b.bottom - (surface_h as i32 - (margin * scale).round() as i32)).abs() <= 1
-        );
+        assert!((main_b.bottom - (surface_h as i32 - (margin * scale).round() as i32)).abs() <= 1);
 
-        let (main_l, second_l) = client_island_rects_docked(
-            surface_w, surface_h, 120, &springs, margin, DockEdge::Left,
+        let (main_l, second_l) =
+            client_island_rects_docked(surface_w, surface_h, 120, &springs, margin, DockEdge::Left);
+        assert!(
+            (main_l.left - side_gap).abs() <= 1,
+            "left expansion slides inward"
         );
-        assert!((main_l.left - side_gap).abs() <= 1, "left expansion slides inward");
         assert!(second_l.right <= surface_w as i32);
         assert!(
             ((main_l.top + main_l.bottom) / 2 - surface_h as i32 / 2).abs() <= 1,
@@ -7992,7 +8028,12 @@ mod tests {
         );
 
         let (main_r, second_r) = client_island_rects_docked(
-            surface_w, surface_h, 120, &springs, margin, DockEdge::Right,
+            surface_w,
+            surface_h,
+            120,
+            &springs,
+            margin,
+            DockEdge::Right,
         );
         assert!(
             (second_r.right - (surface_w as i32 - side_gap)).abs() <= 1,
@@ -8075,11 +8116,17 @@ mod tests {
         // WM_NCHITTEST via island_hit_test_client).
         assert!(point_in_rect(
             &geom.region_rect,
-            POINT { x: geom.region_rect.left, y: geom.region_rect.top }
+            POINT {
+                x: geom.region_rect.left,
+                y: geom.region_rect.top
+            }
         ));
         assert!(!point_in_rect(
             &geom.region_rect,
-            POINT { x: geom.region_rect.left - 1, y: geom.region_rect.top }
+            POINT {
+                x: geom.region_rect.left - 1,
+                y: geom.region_rect.top
+            }
         ));
 
         // Expanded unified body: region/backdrop/shell all wrap the same union.
@@ -8104,7 +8151,10 @@ mod tests {
             assert_eq!(geom.visual_body.top, main.top);
             assert_eq!(geom.visual_body.bottom, main.bottom);
             let pad = dip_to_px(3, dpi);
-            assert_eq!(geom.region_rect, crate::island::geometry::inflate_rect(expected, pad, pad));
+            assert_eq!(
+                geom.region_rect,
+                crate::island::geometry::inflate_rect(expected, pad, pad)
+            );
             let scale = dpi as f32 / 96.0;
             let expected_radius = layout.radius * scale + pad as f32;
             assert!((geom.corner_radius_px - expected_radius).abs() < 0.01);
@@ -8131,7 +8181,12 @@ mod tests {
         springs.height.snap(layout.height);
         springs.radius.snap(layout.radius);
         let (host_w_dip, host_h_dip) = island_host_size_dip(380.0);
-        for edge in [DockEdge::Top, DockEdge::Bottom, DockEdge::Left, DockEdge::Right] {
+        for edge in [
+            DockEdge::Top,
+            DockEdge::Bottom,
+            DockEdge::Left,
+            DockEdge::Right,
+        ] {
             let (main, second) = client_island_rects_docked(
                 (host_w_dip * 2.0) as u32,
                 (host_h_dip * 2.0) as u32,
@@ -8154,9 +8209,9 @@ mod tests {
     #[test]
     fn resident_clamp_keeps_cool_amber_and_pink_distinguishable() {
         let colors = [
-            [0.34_f32, 0.86, 1.0],  // cold cyan
-            [1.0, 0.74, 0.36],      // amber warning
-            [0.96, 0.72, 0.78],     // soft pink happy
+            [0.34_f32, 0.86, 1.0], // cold cyan
+            [1.0, 0.74, 0.36],     // amber warning
+            [0.96, 0.72, 0.78],    // soft pink happy
         ];
         let clamped: Vec<[f32; 3]> = colors
             .iter()
@@ -8211,6 +8266,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::assertions_on_constants)]
     fn resident_tiers_keep_generous_eye_indicator_gap() {
         // Idle eye pair half-width in DIP (spacing + width) * EYE_VECTOR_SCALE.
         let eye_half = (6.0_f32 + 2.1) * EYE_VECTOR_SCALE;
@@ -8265,7 +8321,10 @@ mod tests {
                     "{kind:?} @ {dpi} dpi"
                 );
                 let pad = dip_to_px(3, dpi);
-                assert_eq!(rect_width(&geom.region_rect), rect_width(&geom.visual_body) + 2 * pad);
+                assert_eq!(
+                    rect_width(&geom.region_rect),
+                    rect_width(&geom.visual_body) + 2 * pad
+                );
                 let center = POINT {
                     x: (main.left + main.right) / 2,
                     y: (main.top + main.bottom) / 2,
@@ -8288,7 +8347,6 @@ mod tests {
             }
         }
     }
-
 
     #[test]
     fn minimal_eyes_are_symmetric_geometric_primitives_without_pupils_or_brows() {
@@ -8347,7 +8405,11 @@ mod tests {
     fn idle_hit_tolerance_scales_across_dpi_with_96_floor() {
         let base = island_idle_hit_tolerance_px(96);
         assert!(base >= 1);
-        assert_eq!(island_idle_hit_tolerance_px(72), base, "96 DPI is the floor");
+        assert_eq!(
+            island_idle_hit_tolerance_px(72),
+            base,
+            "96 DPI is the floor"
+        );
         assert_eq!(island_idle_hit_tolerance_px(96), base);
         let t120 = island_idle_hit_tolerance_px(120);
         let t144 = island_idle_hit_tolerance_px(144);
@@ -8364,10 +8426,28 @@ mod tests {
                 bottom: 10 + height,
             };
             let second = RECT::default();
-            let inside_edge = POINT { x: main.left - tolerance, y: main.top + height / 2 };
-            let just_outside = POINT { x: main.left - tolerance - 1, y: main.top + height / 2 };
-            assert!(point_hits_island_with_tolerance(inside_edge, main, second, tolerance, true));
-            assert!(!point_hits_island_with_tolerance(just_outside, main, second, tolerance, true));
+            let inside_edge = POINT {
+                x: main.left - tolerance,
+                y: main.top + height / 2,
+            };
+            let just_outside = POINT {
+                x: main.left - tolerance - 1,
+                y: main.top + height / 2,
+            };
+            assert!(point_hits_island_with_tolerance(
+                inside_edge,
+                main,
+                second,
+                tolerance,
+                true
+            ));
+            assert!(!point_hits_island_with_tolerance(
+                just_outside,
+                main,
+                second,
+                tolerance,
+                true
+            ));
         }
     }
 
@@ -8376,16 +8456,37 @@ mod tests {
         // Overlay / transition / hover-spring/gaze motion forces 16 ms;
         // visible Idle also stays at 16 ms for smooth continuous screenplays,
         // and only the explicit low-power tier backs off to 33 ms.
-        assert_eq!(island_target_interval_ms(true, true, true, false), ISLAND_ANIM_INTERVAL_MS);
-        assert_eq!(island_target_interval_ms(true, false, true, true), ISLAND_ANIM_INTERVAL_MS);
-        assert_eq!(island_target_interval_ms(false, true, true, false), ISLAND_LOW_POWER_INTERVAL_MS);
-        assert_eq!(island_target_interval_ms(false, true, false, true), ISLAND_IDLE_REST_INTERVAL_MS);
+        assert_eq!(
+            island_target_interval_ms(true, true, true, false),
+            ISLAND_ANIM_INTERVAL_MS
+        );
+        assert_eq!(
+            island_target_interval_ms(true, false, true, true),
+            ISLAND_ANIM_INTERVAL_MS
+        );
+        assert_eq!(
+            island_target_interval_ms(false, true, true, false),
+            ISLAND_LOW_POWER_INTERVAL_MS
+        );
+        assert_eq!(
+            island_target_interval_ms(false, true, false, true),
+            ISLAND_IDLE_REST_INTERVAL_MS
+        );
         // Visible Idle must stay at 60 FPS for smooth gaze/breath/blink;
         // low-power mode is the 33 ms backoff tier.
         assert_eq!(ISLAND_IDLE_REST_INTERVAL_MS, ISLAND_ANIM_INTERVAL_MS);
-        assert_eq!(island_target_interval_ms(false, true, false, false), ISLAND_ANIM_INTERVAL_MS);
-        assert_eq!(island_target_interval_ms(false, false, false, true), ISLAND_STATUS_INTERVAL_MS);
-        assert_eq!(island_target_interval_ms(false, false, true, false), ISLAND_LOW_POWER_INTERVAL_MS);
+        assert_eq!(
+            island_target_interval_ms(false, true, false, false),
+            ISLAND_ANIM_INTERVAL_MS
+        );
+        assert_eq!(
+            island_target_interval_ms(false, false, false, true),
+            ISLAND_STATUS_INTERVAL_MS
+        );
+        assert_eq!(
+            island_target_interval_ms(false, false, true, false),
+            ISLAND_LOW_POWER_INTERVAL_MS
+        );
     }
 
     #[test]
@@ -8415,13 +8516,43 @@ mod tests {
         };
         let safe_dip = eye_slot_safe_half_dip(0.0, 0.0);
         for dpi in [96u32, 120, 144, 192] {
-            let left = project_minimal_eyes(480.0, 60.0, dpi, 1.0, 0.0, &pose, pose.open, pose.spacing, safe_dip);
+            let left = project_minimal_eyes(
+                480.0,
+                60.0,
+                dpi,
+                1.0,
+                0.0,
+                &pose,
+                pose.open,
+                pose.spacing,
+                safe_dip,
+            );
             let mut pose_right = pose;
             pose_right.gaze_x = 0.65;
-            let right = project_minimal_eyes(480.0, 60.0, dpi, 1.0, 0.0, &pose_right, pose_right.open, pose_right.spacing, safe_dip);
+            let right = project_minimal_eyes(
+                480.0,
+                60.0,
+                dpi,
+                1.0,
+                0.0,
+                &pose_right,
+                pose_right.open,
+                pose_right.spacing,
+                safe_dip,
+            );
             let mut pose_left = pose;
             pose_left.gaze_x = -0.65;
-            let left_glance = project_minimal_eyes(480.0, 60.0, dpi, 1.0, 0.0, &pose_left, pose_left.open, pose_left.spacing, safe_dip);
+            let left_glance = project_minimal_eyes(
+                480.0,
+                60.0,
+                dpi,
+                1.0,
+                0.0,
+                &pose_left,
+                pose_left.open,
+                pose_left.spacing,
+                safe_dip,
+            );
             let travel = (right.centers[0].0 - left_glance.centers[0].0).abs();
             assert!(
                 travel >= 2.0,
@@ -8441,8 +8572,28 @@ mod tests {
         micro_a.gaze_x = 0.0;
         let mut micro_b = pose;
         micro_b.gaze_x = 0.02;
-        let pa = project_minimal_eyes(480.0, 60.0, 120, 1.0, 0.0, &micro_a, micro_a.open, micro_a.spacing, safe_dip);
-        let pb = project_minimal_eyes(480.0, 60.0, 120, 1.0, 0.0, &micro_b, micro_b.open, micro_b.spacing, safe_dip);
+        let pa = project_minimal_eyes(
+            480.0,
+            60.0,
+            120,
+            1.0,
+            0.0,
+            &micro_a,
+            micro_a.open,
+            micro_a.spacing,
+            safe_dip,
+        );
+        let pb = project_minimal_eyes(
+            480.0,
+            60.0,
+            120,
+            1.0,
+            0.0,
+            &micro_b,
+            micro_b.open,
+            micro_b.spacing,
+            safe_dip,
+        );
         let micro_shift = (pb.centers[0].0 - pa.centers[0].0).abs();
         assert!(
             micro_shift > 0.005 && micro_shift < 1.0,
@@ -8484,10 +8635,19 @@ mod tests {
                     for index in 0..2 {
                         let rect = proj.capsule_rect(index);
                         let eps = 0.01_f32;
-                        assert!(rect.left >= safe.left as f32 - eps, "dpi {dpi} left clipped");
+                        assert!(
+                            rect.left >= safe.left as f32 - eps,
+                            "dpi {dpi} left clipped"
+                        );
                         assert!(rect.top >= safe.top as f32 - eps, "dpi {dpi} top clipped");
-                        assert!(rect.right <= safe.right as f32 + eps, "dpi {dpi} right clipped");
-                        assert!(rect.bottom <= safe.bottom as f32 + eps, "dpi {dpi} bottom clipped");
+                        assert!(
+                            rect.right <= safe.right as f32 + eps,
+                            "dpi {dpi} right clipped"
+                        );
+                        assert!(
+                            rect.bottom <= safe.bottom as f32 + eps,
+                            "dpi {dpi} bottom clipped"
+                        );
                         assert!(rect.left < rect.right && rect.top < rect.bottom);
                     }
                     let r0 = proj.capsule_rect(0);
@@ -8573,13 +8733,34 @@ mod tests {
     #[test]
     fn frame_metrics_track_gap_draw_present_and_expand_first_frame() {
         let mut metrics = IslandFrameMetrics::default();
-        assert!(!record_frame_metrics(&mut metrics, 1000, 1.5, 0.4, None, 16));
+        assert!(!record_frame_metrics(
+            &mut metrics,
+            1000,
+            1.5,
+            0.4,
+            None,
+            16
+        ));
         assert_eq!(metrics.frame_gap_ms, 0);
-        assert!(!record_frame_metrics(&mut metrics, 1016, 2.0, 0.6, None, 16));
+        assert!(!record_frame_metrics(
+            &mut metrics,
+            1016,
+            2.0,
+            0.6,
+            None,
+            16
+        ));
         assert_eq!(metrics.frame_gap_ms, 16);
         // An expand request completes on the next frame: first-frame latency
         // is recorded and the worst-case counters keep the max.
-        assert!(record_frame_metrics(&mut metrics, 1032, 4.5, 1.2, Some(7.25), 16));
+        assert!(record_frame_metrics(
+            &mut metrics,
+            1032,
+            4.5,
+            1.2,
+            Some(7.25),
+            16
+        ));
         assert_eq!(metrics.frame_gap_ms, 16);
         assert!((metrics.expand_first_frame_ms - 7.25).abs() < 1e-4);
         assert_eq!(metrics.max_frame_gap_ms, 16);
@@ -8588,7 +8769,14 @@ mod tests {
         assert_eq!(metrics.frames, 3);
         assert_eq!(metrics.last_timer_interval_ms, 16);
         // A long stall is captured as the new max gap.
-        assert!(!record_frame_metrics(&mut metrics, 1232, 1.0, 0.2, None, 200));
+        assert!(!record_frame_metrics(
+            &mut metrics,
+            1232,
+            1.0,
+            0.2,
+            None,
+            200
+        ));
         assert_eq!(metrics.frame_gap_ms, 200);
         assert_eq!(metrics.max_frame_gap_ms, 200);
     }
@@ -8596,17 +8784,28 @@ mod tests {
     #[test]
     fn island_diag_flag_accepts_explicit_boolean_values() {
         for flag in ["1", "true", "TRUE", " on ", "Yes"] {
-            assert!(parse_island_diag_flag(Some(flag)), "expected {flag:?} to enable");
+            assert!(
+                parse_island_diag_flag(Some(flag)),
+                "expected {flag:?} to enable"
+            );
         }
         for flag in ["", "0", "false", "off", "no", "2", "enabled"] {
-            assert!(!parse_island_diag_flag(Some(flag)), "expected {flag:?} to stay off");
+            assert!(
+                !parse_island_diag_flag(Some(flag)),
+                "expected {flag:?} to stay off"
+            );
         }
         assert!(!parse_island_diag_flag(None));
     }
 
     #[test]
     fn transition_region_envelope_never_shrinks_mid_animation() {
-        let desired = RECT { left: 100, top: 20, right: 200, bottom: 48 };
+        let desired = RECT {
+            left: 100,
+            top: 20,
+            right: 200,
+            bottom: 48,
+        };
         let applied_none = RECT::default();
         // Growing from Idle: first update returns a quantized outward envelope
         // that fully contains the exact geometry.
@@ -8614,10 +8813,20 @@ mod tests {
         assert!(env.left <= desired.left && env.top <= desired.top);
         assert!(env.right >= desired.right && env.bottom >= desired.bottom);
         // Motion inside the same 8 px quantum does not rebuild.
-        let slightly_bigger = RECT { left: 98, top: 20, right: 199, bottom: 48 };
+        let slightly_bigger = RECT {
+            left: 98,
+            top: 20,
+            right: 199,
+            bottom: 48,
+        };
         assert_eq!(next_applied_region(slightly_bigger, env, false, 8), None);
         // Larger growth expands immediately and contains the visual body.
-        let grown = RECT { left: 60, top: 20, right: 300, bottom: 60 };
+        let grown = RECT {
+            left: 60,
+            top: 20,
+            right: 300,
+            bottom: 60,
+        };
         let env2 = next_applied_region(grown, env, false, 8).expect("grown envelope");
         assert!(env2.left <= grown.left && env2.right >= grown.right);
         assert!(env2.left <= env.left && env2.right >= env.right);
@@ -8625,8 +8834,14 @@ mod tests {
         // shrink that would clip the still-animated shell).
         assert_eq!(next_applied_region(slightly_bigger, env2, false, 8), None);
         // Once settled it snaps to the exact shared geometry.
-        assert_eq!(next_applied_region(slightly_bigger, env2, true, 8), Some(slightly_bigger));
-        assert_eq!(next_applied_region(slightly_bigger, slightly_bigger, true, 8), None);
+        assert_eq!(
+            next_applied_region(slightly_bigger, env2, true, 8),
+            Some(slightly_bigger)
+        );
+        assert_eq!(
+            next_applied_region(slightly_bigger, slightly_bigger, true, 8),
+            None
+        );
     }
 
     #[test]
@@ -8665,10 +8880,16 @@ mod tests {
             let scale = dpi as f32 / 96.0;
             let surface_w = (500.0 * scale).round() as u32;
             let surface_h = (160.0 * scale).round() as u32;
-            let side_gap = ((margin_dip + ISLAND_SIDE_DOCK_EXPAND_INSET_DIP) * scale).round() as i32;
+            let side_gap =
+                ((margin_dip + ISLAND_SIDE_DOCK_EXPAND_INSET_DIP) * scale).round() as i32;
             let pad = dip_to_px(ISLAND_REGION_PAD_DIP, dpi);
             let mut placed = Vec::new();
-            for edge in [DockEdge::Left, DockEdge::Right, DockEdge::Top, DockEdge::Bottom] {
+            for edge in [
+                DockEdge::Left,
+                DockEdge::Right,
+                DockEdge::Top,
+                DockEdge::Bottom,
+            ] {
                 let (main, second) = client_island_rects_docked(
                     surface_w, surface_h, dpi, &springs, margin_dip, edge,
                 );
@@ -8678,8 +8899,14 @@ mod tests {
                 // clips the expanded shell / shadow on any edge.
                 assert!(geom.region_rect.left >= 0, "{edge:?} @ {dpi} region left");
                 assert!(geom.region_rect.top >= 0, "{edge:?} @ {dpi} region top");
-                assert!(geom.region_rect.right <= surface_w as i32, "{edge:?} @ {dpi} region right");
-                assert!(geom.region_rect.bottom <= surface_h as i32, "{edge:?} @ {dpi} region bottom");
+                assert!(
+                    geom.region_rect.right <= surface_w as i32,
+                    "{edge:?} @ {dpi} region right"
+                );
+                assert!(
+                    geom.region_rect.bottom <= surface_h as i32,
+                    "{edge:?} @ {dpi} region bottom"
+                );
                 if edge.is_vertical() {
                     // Side-docked expansion slides inward symmetrically.
                     let edge_gap = match edge {
@@ -8740,8 +8967,7 @@ mod tests {
         let alert = IslandEvent::new(EventKind::Alert, "Alert", "detail");
         let done = IslandEvent::new(EventKind::TaskComplete, "Done", "ok");
         for event in [&media, &progress, &alert, &done] {
-            let layout =
-                crate::island::model::layout_for_docked(Some(event), false, 380.0, true);
+            let layout = crate::island::model::layout_for_docked(Some(event), false, 380.0, true);
             // Exact 90° rotation of the horizontal pill: 28 DIP wide, length
             // equals the horizontal width tier, radius stays 14 DIP.
             assert_eq!(layout.main_width, 28.0);
@@ -8784,15 +9010,11 @@ mod tests {
                 // indicator slot (42/32/20 DIP) after the 12 DIP bottom pad;
                 // cross padding 5 DIP leaves 18 DIP across the 28 DIP width.
                 let eye_center_y = main.top as f32
-                    + dip_to_px_f32(
-                        layout.pad_y + RESIDENT_EYE_SLOT_DIP * 0.5,
-                        dpi,
-                    );
+                    + dip_to_px_f32(layout.pad_y + RESIDENT_EYE_SLOT_DIP * 0.5, dpi);
                 let eye_bottom_bound = eye_center_y + dip_to_px_f32(10.0, dpi);
                 let slot_len = resident_indicator_slot_dip(event.kind);
-                let indicator_top = main.bottom
-                    - dip_to_px(12, dpi)
-                    - dip_to_px(slot_len.round() as i32, dpi);
+                let indicator_top =
+                    main.bottom - dip_to_px(12, dpi) - dip_to_px(slot_len.round() as i32, dpi);
                 assert!(
                     indicator_top as f32 - eye_bottom_bound >= dip_to_px_f32(8.0, dpi),
                     "{:?} @ {dpi}: eye band and indicator overlap",
@@ -8845,8 +9067,18 @@ mod tests {
     #[test]
     fn transition_region_corner_never_inflates_into_an_oval() {
         // Top-centered capsule -> right-docked vertical capsule during a drag.
-        let top = RECT { left: 250, top: 8, right: 360, bottom: 43 };
-        let side = RECT { left: 574, top: 45, right: 609, bottom: 155 };
+        let top = RECT {
+            left: 250,
+            top: 8,
+            right: 360,
+            bottom: 43,
+        };
+        let side = RECT {
+            left: 574,
+            top: 45,
+            right: 609,
+            bottom: 155,
+        };
         let g_top = island_shell_geometry(top, RECT::default(), 14.0, 120);
         let g_side = island_shell_geometry(side, RECT::default(), 14.0, 120);
         let first = next_applied_region(g_top.region_rect, RECT::default(), false, 8)
@@ -8863,7 +9095,10 @@ mod tests {
         // moving capsule into a wedge/oval.
         let corner = region_corner_diameter_px(&g_side);
         let expected = ((14.0_f32 * 1.25 + 3.75) * 2.0).round() as i32;
-        assert!((corner - expected).abs() <= 1, "corner {corner} expected {expected}");
+        assert!(
+            (corner - expected).abs() <= 1,
+            "corner {corner} expected {expected}"
+        );
         assert!(corner < 60, "corner must not scale with envelope span");
     }
 }

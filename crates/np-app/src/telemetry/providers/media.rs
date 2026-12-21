@@ -60,15 +60,11 @@ impl MediaSampler {
         // failing call must not turn the whole sample into an error and hide
         // an otherwise active media session from the Island: degrade each
         // field independently and keep `has_session = true`.
-        match session.GetPlaybackInfo() {
-            Ok(playback) => match playback.PlaybackStatus() {
-                Ok(status) => {
-                    sample.playing = status == PlaybackStatus::Playing;
-                    sample.paused = status == PlaybackStatus::Paused;
-                }
-                Err(_) => {}
-            },
-            Err(_) => {}
+        if let Ok(playback) = session.GetPlaybackInfo() {
+            if let Ok(status) = playback.PlaybackStatus() {
+                sample.playing = status == PlaybackStatus::Playing;
+                sample.paused = status == PlaybackStatus::Paused;
+            }
         }
         if let Ok(operation) = session.TryGetMediaPropertiesAsync() {
             if let Ok(properties) = operation.join() {

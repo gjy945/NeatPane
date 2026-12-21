@@ -126,14 +126,12 @@ impl DesktopApp {
             let name = wide_array(&find_data.cFileName);
             if name != "." && name != ".." {
                 let always_hidden = crate::shell_item_visibility::is_always_hidden(&name);
-                let hidden =
-                    (find_data.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN.0) != 0;
+                let hidden = (find_data.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN.0) != 0;
                 if !always_hidden && (show_hidden_items || !hidden) {
                     let mut entry = FolderEntry {
                         name: name.clone(),
                         full_path: format!("{source_folder}\\{name}"),
-                        is_directory: (find_data.dwFileAttributes
-                            & FILE_ATTRIBUTE_DIRECTORY.0)
+                        is_directory: (find_data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY.0)
                             != 0,
                         last_write_time: find_data.ftLastWriteTime,
                         ..FolderEntry::default()
@@ -228,8 +226,7 @@ impl DesktopApp {
             if a.is_directory != b.is_directory {
                 return b.is_directory.cmp(&a.is_directory);
             }
-            folder_sort_rules::compare_insensitive(&a.name, &b.name)
-                .cmp(&0)
+            folder_sort_rules::compare_insensitive(&a.name, &b.name).cmp(&0)
         });
         let widget = unsafe { &mut *widget };
         let mode = folder_sort_rules::normalize_mode(widget.folder_sort_mode);
@@ -281,7 +278,11 @@ impl DesktopApp {
     }
 
     /// Legacy `CollectFileCategoryWidget`.
-    pub(crate) fn collect_file_category_widget(&mut self, widget_index: usize, persist: bool) -> bool {
+    pub(crate) fn collect_file_category_widget(
+        &mut self,
+        widget_index: usize,
+        persist: bool,
+    ) -> bool {
         if widget_index >= self.widgets.len()
             || self.widgets[widget_index].widget_type != DesktopWidgetType::FileCategories
         {
@@ -294,7 +295,8 @@ impl DesktopApp {
             Some(app_ptr as *mut dyn crate::widgets::widget_base::WidgetApp)
         };
         let data = &mut self.widgets[widget_index] as *mut crate::types::DesktopWidget;
-        let mut collector = crate::widgets::file_categories::FileCategories::new(Some(data), widget_app);
+        let mut collector =
+            crate::widgets::file_categories::FileCategories::new(Some(data), widget_app);
         let changed = collector.collect_top_level_desktop_items();
         if !changed {
             return false;
@@ -307,7 +309,8 @@ impl DesktopApp {
             if !self.hwnd.0.is_null() {
                 // SAFETY: plain invalidation of the overlay window.
                 unsafe {
-                    let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, true);
+                    let _ =
+                        windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, true);
                 }
             }
         }
@@ -322,13 +325,15 @@ impl DesktopApp {
                 continue;
             }
             let app_ptr = self.self_ptr.get();
-            let widget_app: Option<crate::widgets::widget_base::WidgetAppPtr> = if app_ptr.is_null() {
+            let widget_app: Option<crate::widgets::widget_base::WidgetAppPtr> = if app_ptr.is_null()
+            {
                 None
             } else {
                 Some(app_ptr as *mut dyn crate::widgets::widget_base::WidgetApp)
             };
             let data = &mut self.widgets[index] as *mut crate::types::DesktopWidget;
-            let mut collector = crate::widgets::file_categories::FileCategories::new(Some(data), widget_app);
+            let mut collector =
+                crate::widgets::file_categories::FileCategories::new(Some(data), widget_app);
             collector.prune_uncollectable_items();
             if self.widgets[index].auto_collect {
                 if active.is_none() {

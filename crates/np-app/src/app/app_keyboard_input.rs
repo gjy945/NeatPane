@@ -169,7 +169,8 @@ impl DesktopApp {
             if (flags & (GCS_COMPSTR.0 | GCS_CURSORPOS.0)) != 0 {
                 let composition = read_ime_composition_string(context, GCS_COMPSTR);
                 // SAFETY: queried through the same IME context.
-                let ime_cursor = unsafe { ImmGetCompositionStringW(context, GCS_CURSORPOS, None, 0) };
+                let ime_cursor =
+                    unsafe { ImmGetCompositionStringW(context, GCS_CURSORPOS, None, 0) };
                 let cursor = if ime_cursor >= 0 {
                     ime_cursor as usize
                 } else {
@@ -314,10 +315,7 @@ impl DesktopApp {
 
     /// Legacy `OnKeyDown`.
     pub(crate) fn on_key_down(&mut self, key: usize) {
-        if key == VK_CONTROL.0 as usize
-            || key == VK_MENU.0 as usize
-            || key == VK_SHIFT.0 as usize
-        {
+        if key == VK_CONTROL.0 as usize || key == VK_MENU.0 as usize || key == VK_SHIFT.0 as usize {
             self.refresh_drag_hint_from_keyboard();
             return;
         }
@@ -383,17 +381,13 @@ impl DesktopApp {
             }
             k if k == b'V' as usize => {
                 if ctrl {
-                    let popup_pasted = if self.dock_folder_popup_open
-                        && self.dock_folder_popup_available
-                    {
-                        let folder = self
-                            .dock_folder_popup_widget
-                            .source_folder_path
-                            .clone();
-                        self.paste_clipboard_to_folder_path(&folder)
-                    } else {
-                        false
-                    };
+                    let popup_pasted =
+                        if self.dock_folder_popup_open && self.dock_folder_popup_available {
+                            let folder = self.dock_folder_popup_widget.source_folder_path.clone();
+                            self.paste_clipboard_to_folder_path(&folder)
+                        } else {
+                            false
+                        };
                     if !popup_pasted
                         && !self.paste_clipboard_to_folder_mapping(
                             self.find_folder_mapping_shortcut_target(),

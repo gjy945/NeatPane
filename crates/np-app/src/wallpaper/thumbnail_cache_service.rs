@@ -9,6 +9,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use windows::core::{HSTRING, PCWSTR};
+use windows::Win32::Foundation::GENERIC_READ;
 use windows::Win32::Foundation::SIZE as WIN_SIZE;
 use windows::Win32::Graphics::Gdi::{DeleteObject, HGDIOBJ, HPALETTE};
 use windows::Win32::Graphics::Imaging::{
@@ -16,13 +17,10 @@ use windows::Win32::Graphics::Imaging::{
     IWICBitmapDecoder, IWICBitmapSource, IWICImagingFactory, WICBitmapEncoderNoCache,
     WICBitmapIgnoreAlpha, WICBitmapInterpolationModeFant, WICDecodeMetadataCacheOnDemand,
 };
-use windows::Win32::Foundation::GENERIC_READ;
 use windows::Win32::System::Com::StructuredStorage::{CreateStreamOnHGlobal, GetHGlobalFromStream};
-use windows::Win32::System::Com::{
-    CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER,
-};
+use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
 use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
-use windows::Win32::UI::Shell::{SHGetKnownFolderPath, FOLDERID_RoamingAppData, KF_FLAG_DEFAULT};
+use windows::Win32::UI::Shell::{FOLDERID_RoamingAppData, SHGetKnownFolderPath, KF_FLAG_DEFAULT};
 
 use crate::utils::wide_to_utf8;
 
@@ -102,11 +100,7 @@ fn to_hex(data: &[u8]) -> String {
 
 /// Computes the thumbnail cache key: 40-char lowercase hex SHA-1(path|mtime).
 pub fn compute_thumbnail_cache_key(source_path: &str, modification_time: i64) -> String {
-    let material = format!(
-        "{}|{}",
-        wide_to_utf8(source_path),
-        modification_time
-    );
+    let material = format!("{}|{}", wide_to_utf8(source_path), modification_time);
     to_hex(&sha1(material.as_bytes()))
 }
 
@@ -182,7 +176,12 @@ impl ThumbnailCacheService {
 
     /// Builds a thumbnail PNG for `source_path`, hitting disk cache when
     /// possible. Returns false on corrupt images without writing the cache.
-    pub fn get_or_build(&self, source_path: &str, thumb_size: u32, png_bytes: &mut Vec<u8>) -> bool {
+    pub fn get_or_build(
+        &self,
+        source_path: &str,
+        thumb_size: u32,
+        png_bytes: &mut Vec<u8>,
+    ) -> bool {
         let Some(mtime) = filetime_of(source_path) else {
             return false;
         };
@@ -228,17 +227,25 @@ fn encode_scaled_png(
     let scaler = unsafe { factory.CreateBitmapScaler() }.ok()?;
     unsafe {
         scaler
-            .Initialize(source, target_width, target_height, WICBitmapInterpolationModeFant)
+            .Initialize(
+                source,
+                target_width,
+                target_height,
+                WICBitmapInterpolationModeFant,
+            )
             .ok()?;
     }
 
     // Encode to a PNG memory block through an OLE memory stream.
     unsafe {
-        let ole_stream = CreateStreamOnHGlobal(windows::Win32::Foundation::HGLOBAL::default(), true).ok()?;
+        let ole_stream =
+            CreateStreamOnHGlobal(windows::Win32::Foundation::HGLOBAL::default(), true).ok()?;
         let encoder = factory
             .CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())
             .ok()?;
-        encoder.Initialize(&ole_stream, WICBitmapEncoderNoCache).ok()?;
+        encoder
+            .Initialize(&ole_stream, WICBitmapEncoderNoCache)
+            .ok()?;
 
         let mut frame_encode = None;
         let mut props = None;
@@ -294,7 +301,10 @@ fn build_thumbnail_png_shell(source_path: &str, thumb_size: u32) -> Option<Vec<u
         IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK,
         SIIGBF_THUMBNAILONLY,
     };
-    let wide: Vec<u16> = source_path.encode_utf16().chain(std::iter::once(0)).collect();
+    let wide: Vec<u16> = source_path
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
     unsafe {
         let item: IShellItemImageFactory =
             SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None).ok()?;
@@ -314,11 +324,7 @@ fn build_thumbnail_png_shell(source_path: &str, thumb_size: u32) -> Option<Vec<u
             let factory: IWICImagingFactory =
                 CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
             let wic_bitmap = factory
-                .CreateBitmapFromHBITMAP(
-                    bitmap,
-                    HPALETTE::default(),
-                    WICBitmapIgnoreAlpha,
-                )
+                .CreateBitmapFromHBITMAP(bitmap, HPALETTE::default(), WICBitmapIgnoreAlpha)
                 .ok()?;
             let source: IWICBitmapSource =
                 windows::core::Interface::cast::<IWICBitmapSource>(&wic_bitmap).ok()?;
@@ -331,9 +337,9 @@ fn build_thumbnail_png_shell(source_path: &str, thumb_size: u32) -> Option<Vec<u
 
 /// Default cache directory: `%AppData%/NeatPane/Cache/WallpaperThumb`.
 pub fn get_default_thumbnail_cache_directory() -> String {
-    let Ok(app_data) = (unsafe {
-        SHGetKnownFolderPath(&FOLDERID_RoamingAppData, KF_FLAG_DEFAULT, None)
-    }) else {
+    let Ok(app_data) =
+        (unsafe { SHGetKnownFolderPath(&FOLDERID_RoamingAppData, KF_FLAG_DEFAULT, None) })
+    else {
         return String::new();
     };
     let base = unsafe { app_data.to_string() }.unwrap_or_default();
@@ -350,10 +356,12 @@ pub fn get_default_thumbnail_cache_directory() -> String {
 mod tests {
     use super::*;
 
-
     #[test]
     fn sha1_matches_known_vector() {
-        assert_eq!(to_hex(&sha1(b"abc")), "a9993e364706816aba3e25717850c26c9cd0d89d");
+        assert_eq!(
+            to_hex(&sha1(b"abc")),
+            "a9993e364706816aba3e25717850c26c9cd0d89d"
+        );
         assert_eq!(
             to_hex(&sha1(b"")),
             "da39a3ee5e6b4b0d3255bfef95601890afd80709"
@@ -364,17 +372,16 @@ mod tests {
     fn cache_key_is_sha1_of_path_and_mtime() {
         let key = compute_thumbnail_cache_key("C:\\a.png", 123);
         assert_eq!(key.len(), 40);
-        assert!(key.chars().all(|ch| ch.is_ascii_hexdigit() && !ch.is_ascii_uppercase()));
+        assert!(key
+            .chars()
+            .all(|ch| ch.is_ascii_hexdigit() && !ch.is_ascii_uppercase()));
         let expected = to_hex(&sha1(b"C:\\a.png|123"));
         assert_eq!(key, expected);
     }
 
     #[test]
     fn cache_put_get_roundtrip_and_invalid_keys() {
-        let dir = std::env::temp_dir().join(format!(
-            "neatpane_thumb_test_{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("neatpane_thumb_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let service = ThumbnailCacheService::new(dir.to_string_lossy().to_string());
         let key = "a".repeat(40);
@@ -404,5 +411,4 @@ mod tests {
         let mut bytes = Vec::new();
         assert!(!service.get_or_build("Z:\\definitely\\missing\\image.png", 64, &mut bytes));
     }
-
 }

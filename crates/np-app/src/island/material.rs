@@ -197,7 +197,12 @@ impl IslandGlassPalette {
 
     /// Resolves stateful fill opacity and fallback alpha. Hover/press only
     /// change opacity; the shell geometry and content width never inflate.
-    pub fn resolved(&self, hover_mix: f32, press_mix: f32, blur_active: bool) -> ResolvedGlassPalette {
+    pub fn resolved(
+        &self,
+        hover_mix: f32,
+        press_mix: f32,
+        blur_active: bool,
+    ) -> ResolvedGlassPalette {
         let hover = hover_mix.clamp(0.0, 1.0);
         let press = press_mix.clamp(0.0, 1.0);
         let mut base = self.base_rgba;
@@ -208,11 +213,7 @@ impl IslandGlassPalette {
         if !blur_active {
             base = self.fallback_rgba;
         }
-        let shadow = if self.light {
-            self.shadow_rgba
-        } else {
-            self.shadow_rgba
-        };
+        let shadow = self.shadow_rgba;
         ResolvedGlassPalette {
             light: self.light,
             base_rgba: base,
@@ -253,8 +254,7 @@ impl IslandGlassPalette {
         let t = expanded_mix.clamp(0.0, 1.0);
         let mut out = [0.0_f32; 4];
         for i in 0..4 {
-            out[i] = self.shadow_rgba[i]
-                + (self.shadow_expanded_rgba[i] - self.shadow_rgba[i]) * t;
+            out[i] = self.shadow_rgba[i] + (self.shadow_expanded_rgba[i] - self.shadow_rgba[i]) * t;
         }
         out
     }
@@ -328,7 +328,10 @@ mod tests {
     #[test]
     fn dual_theme_glass_palette_ssot_matches_spec_and_fallback() {
         let dark = IslandGlassPalette::dark();
-        assert_eq!(dark.base_rgba, [24.0 / 255.0, 28.0 / 255.0, 36.0 / 255.0, 0.78]);
+        assert_eq!(
+            dark.base_rgba,
+            [24.0 / 255.0, 28.0 / 255.0, 36.0 / 255.0, 0.78]
+        );
         assert_eq!(dark.hover_rgba[3], 0.84);
         assert_eq!(dark.press_rgba[3], 0.88);
         assert_eq!(dark.border_rgba, [1.0, 1.0, 1.0, 0.14]);
@@ -343,7 +346,10 @@ mod tests {
         );
         assert_eq!(light.hover_rgba[3], 0.90);
         assert_eq!(light.press_rgba[3], 0.92);
-        assert_eq!(light.border_rgba, [15.0 / 255.0, 23.0 / 255.0, 42.0 / 255.0, 0.12]);
+        assert_eq!(
+            light.border_rgba,
+            [15.0 / 255.0, 23.0 / 255.0, 42.0 / 255.0, 0.12]
+        );
         assert_eq!(light.shadow_rgba[3], 0.12);
         assert_eq!(light.shadow_expanded_rgba[3], 0.16);
         assert_eq!(light.fallback_rgba[3], 0.95);
@@ -363,7 +369,9 @@ mod tests {
             let opaque = palette.resolved_with_fallback(0.0, 0.0, 1.0);
             assert_eq!(live, palette.resolved(0.0, 0.0, true));
             assert_eq!(opaque, palette.resolved(0.0, 0.0, false));
-            assert!((mid.base_rgba[3] - (live.base_rgba[3] + opaque.base_rgba[3]) * 0.5).abs() < 1e-6);
+            assert!(
+                (mid.base_rgba[3] - (live.base_rgba[3] + opaque.base_rgba[3]) * 0.5).abs() < 1e-6
+            );
         }
         let light_fallback = light.resolved(0.0, 0.0, false);
         assert!((light_fallback.base_rgba[3] - 0.95).abs() < 1e-6);
@@ -371,6 +379,9 @@ mod tests {
             IslandGlassPalette::for_theme(true),
             IslandGlassPalette::light()
         );
-        assert_eq!(IslandGlassPalette::for_theme(false), IslandGlassPalette::dark());
+        assert_eq!(
+            IslandGlassPalette::for_theme(false),
+            IslandGlassPalette::dark()
+        );
     }
 }

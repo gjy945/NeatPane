@@ -83,9 +83,7 @@ pub(crate) fn launch_shell_item(
 ) -> bool {
     let mut file_path = parsing_name.trim().to_owned();
     if desktop_icon_clsid.is_empty()
-        && (file_path.is_empty()
-            || file_path.starts_with("::")
-            || file_path.starts_with("shell:"))
+        && (file_path.is_empty() || file_path.starts_with("::") || file_path.starts_with("shell:"))
     {
         let pidl_path = path_from_pidl(pidl);
         if !pidl_path.is_empty() {

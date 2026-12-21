@@ -120,10 +120,7 @@ pub fn wallpaper_folder_settings_load(path: &str, settings: &mut WallpaperFolder
 }
 
 /// Saves folder configuration as JSON.
-pub fn wallpaper_folder_settings_save(
-    path: &str,
-    settings: &WallpaperFolderSettings,
-) -> bool {
+pub fn wallpaper_folder_settings_save(path: &str, settings: &WallpaperFolderSettings) -> bool {
     if let Some(parent) = Path::new(path).parent() {
         if !parent.as_os_str().is_empty() {
             let _ = std::fs::create_dir_all(parent);

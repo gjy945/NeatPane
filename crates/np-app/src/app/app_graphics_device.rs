@@ -452,8 +452,7 @@ impl DesktopApp {
                 let desktop_marquee_active = self.marquee_active
                     && !self.marquee_dock_folder_popup
                     && self.marquee_widget_index >= self.widgets.len();
-                let force_complete_glass_collection =
-                    self.desktop_backdrop_full_collection_pending;
+                let force_complete_glass_collection = self.desktop_backdrop_full_collection_pending;
                 let complete_glass_collection =
                     crate::app::desktop_backdrop_update_rules::should_collect_all_panels(
                         force_complete_glass_collection,
@@ -464,8 +463,9 @@ impl DesktopApp {
                         &client,
                     );
                 if widget_preview_active && self.mouse_down_widget_index < self.widgets.len() {
-                    let frame = self
-                        .get_standalone_widget_frame_rect(&self.widgets[self.mouse_down_widget_index]);
+                    let frame = self.get_standalone_widget_frame_rect(
+                        &self.widgets[self.mouse_down_widget_index],
+                    );
                     self.desktop_backdrop_compositor
                         .borrow_mut()
                         .remove_panel(frame);
@@ -543,9 +543,7 @@ impl DesktopApp {
         hidden_mode: bool,
     ) {
         let context_key = context.as_raw() as usize;
-        if context_key != self.brush_cache_context.get()
-            || self.brush_cache.borrow().len() >= 512
-        {
+        if context_key != self.brush_cache_context.get() || self.brush_cache.borrow().len() >= 512 {
             self.brush_cache.borrow_mut().clear();
             self.brush_cache_context.set(context_key);
         }
@@ -555,9 +553,7 @@ impl DesktopApp {
         // A target resolved inside the open popup stays visible above it while
         // every other target remains covered by the popup.
         unsafe { self.draw_popup_drop_preview_layer(context, hidden_mode) };
-        if !self.rendering_floating_dock
-            && !self.lua_widget_panel_request.widget_id.is_empty()
-        {
+        if !self.rendering_floating_dock && !self.lua_widget_panel_request.widget_id.is_empty() {
             let mut render_lua_panel = !hidden_mode;
             if hidden_mode {
                 render_lua_panel = self

@@ -136,8 +136,10 @@ impl DesktopApp {
             if !intersects_update(widget_frame, 2, update_rect) {
                 continue;
             }
-            if matches!(self.widget_action, WidgetAction::Move | WidgetAction::Resize)
-                && self.mouse_down_widget_index == index
+            if matches!(
+                self.widget_action,
+                WidgetAction::Move | WidgetAction::Resize
+            ) && self.mouse_down_widget_index == index
             {
                 continue;
             }
@@ -246,16 +248,13 @@ impl DesktopApp {
             (popup.top + popup.bottom) as f32 * 0.5,
         );
         if self.popup_has_anchor {
-            origin.0 = (self.popup_anchor_point.x as f32)
-                .clamp(popup.left as f32, popup.right as f32);
-            origin.1 = (self.popup_anchor_point.y as f32)
-                .clamp(popup.top as f32, popup.bottom as f32);
+            origin.0 =
+                (self.popup_anchor_point.x as f32).clamp(popup.left as f32, popup.right as f32);
+            origin.1 =
+                (self.popup_anchor_point.y as f32).clamp(popup.top as f32, popup.bottom as f32);
         }
-        let transform = crate::app::app_popup_render::scale_about_origin(
-            origin,
-            animation.scale,
-            &previous,
-        );
+        let transform =
+            crate::app::app_popup_render::scale_about_origin(origin, animation.scale, &previous);
         // SAFETY: applies the popup transform for the caller's scope.
         unsafe { context.SetTransform(&transform) };
         Some(previous)
@@ -290,22 +289,18 @@ impl DesktopApp {
         let target_slot = self.drag_session.target_slot();
         let target_region = self.drag_session.target_region();
         // OLE external drags join the activity check through the controller.
-        if !(self.drag_session.is_active()
-            || self.drag_drop_controller.is_external_drag_active())
+        if !(self.drag_session.is_active() || self.drag_drop_controller.is_external_drag_active())
             || (hidden_mode && !self.is_retained_container(target_container))
             || target_region == HitRegion::None
         {
             return;
         }
 
-        let popup_target = self
-            .get_open_popup_widget()
-            .is_some_and(|widget| {
-                let widget_ptr = widget as *const DesktopWidget as *mut DesktopWidget;
-                self.widget_data_for_container(target_container)
-                    .is_some_and(|data| std::ptr::eq(data, widget_ptr))
-            })
-            && target_slot.is_some()
+        let popup_target = self.get_open_popup_widget().is_some_and(|widget| {
+            let widget_ptr = widget as *const DesktopWidget as *mut DesktopWidget;
+            self.widget_data_for_container(target_container)
+                .is_some_and(|data| std::ptr::eq(data, widget_ptr))
+        }) && target_slot.is_some()
             && {
                 let popup_slot = self
                     .popup_drag_target_slot
@@ -313,11 +308,13 @@ impl DesktopApp {
                     .map(|slot| slot.as_ref() as *const Slot as *mut Slot);
                 target_slot == popup_slot
             };
-        if popup_drag_rules::resolve_drop_preview_layer(popup_target) != if popup_layer {
-            DropPreviewLayer::Popup
-        } else {
-            DropPreviewLayer::Background
-        } {
+        if popup_drag_rules::resolve_drop_preview_layer(popup_target)
+            != if popup_layer {
+                DropPreviewLayer::Popup
+            } else {
+                DropPreviewLayer::Background
+            }
+        {
             return;
         }
 
@@ -326,7 +323,8 @@ impl DesktopApp {
             // SAFETY: widget data lives in the app-owned model.
             unsafe { (*data).widget_type }
         });
-        let target_instance = target_widget_data.and_then(|data| self.widget_instance_for_container_data(data));
+        let target_instance =
+            target_widget_data.and_then(|data| self.widget_instance_for_container_data(data));
         let source_list = self.drag_session.source_list();
         let group_entry_target = target_widget_type.is_some_and(|widget_type| {
             (source_list.has_collection_group_entries
@@ -386,8 +384,7 @@ impl DesktopApp {
             unsafe { context.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE) };
         }
 
-        let render_target =
-            windows::core::Interface::cast::<ID2D1RenderTarget>(context).ok();
+        let render_target = windows::core::Interface::cast::<ID2D1RenderTarget>(context).ok();
         if let Some(slot) = target_slot {
             if target_region == HitRegion::Handoff {
                 // SAFETY: the session target slot lives in the runtime tree.
@@ -422,11 +419,7 @@ impl DesktopApp {
         } else {
             // SAFETY: the target container lives in the runtime tree.
             unsafe {
-                (*target_container).draw_drop_preview(
-                    context,
-                    std::ptr::null_mut(),
-                    target_region,
-                );
+                (*target_container).draw_drop_preview(context, std::ptr::null_mut(), target_region);
             }
         }
 
@@ -449,9 +442,7 @@ impl DesktopApp {
         context: &ID2D1DeviceContext,
         hidden_mode: bool,
     ) {
-        let Ok(render_target) =
-            windows::core::Interface::cast::<ID2D1RenderTarget>(context)
-        else {
+        let Ok(render_target) = windows::core::Interface::cast::<ID2D1RenderTarget>(context) else {
             return;
         };
 
@@ -470,8 +461,8 @@ impl DesktopApp {
             {
                 let mut target = self.widgets[target_index].bounds;
                 if let Some(instance_index) = self.widget_instance_index_for_data(target_index) {
-                    if let Some(container) = self.widget_instances[instance_index]
-                        .widget_container_ref()
+                    if let Some(container) =
+                        self.widget_instances[instance_index].widget_container_ref()
                     {
                         target = container.frame_rect();
                     }
@@ -629,8 +620,7 @@ impl DesktopApp {
         }
 
         if self.marquee_active {
-            if !self.marquee_dock_folder_popup && self.marquee_widget_index >= self.widgets.len()
-            {
+            if !self.marquee_dock_folder_popup && self.marquee_widget_index >= self.widgets.len() {
                 for item in &mut self.items_oo {
                     if item.kind() != ItemKind::DesktopIcon {
                         continue;
@@ -674,19 +664,10 @@ impl DesktopApp {
                     bottom: viewport.bottom as f32,
                 };
                 // SAFETY: paired with `PopAxisAlignedClip` below.
-                unsafe {
-                    context.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE)
-                };
-                if marquee_rect.right > marquee_rect.left
-                    && marquee_rect.bottom > marquee_rect.top
+                unsafe { context.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE) };
+                if marquee_rect.right > marquee_rect.left && marquee_rect.bottom > marquee_rect.top
                 {
-                    self.draw_d2d_rounded_rectangle_impl(
-                        context,
-                        marquee_rect,
-                        0.0,
-                        fill,
-                        stroke,
-                    );
+                    self.draw_d2d_rounded_rectangle_impl(context, marquee_rect, 0.0, fill, stroke);
                 }
                 // SAFETY: matches the push above.
                 unsafe { context.PopAxisAlignedClip() };
@@ -697,13 +678,7 @@ impl DesktopApp {
             } else if marquee_rect.right > marquee_rect.left
                 && marquee_rect.bottom > marquee_rect.top
             {
-                self.draw_d2d_rounded_rectangle_impl(
-                    context,
-                    marquee_rect,
-                    0.0,
-                    fill,
-                    stroke,
-                );
+                self.draw_d2d_rounded_rectangle_impl(context, marquee_rect, 0.0, fill, stroke);
             }
             let _ = D2D1_ANTIALIAS_MODE_PER_PRIMITIVE;
         }

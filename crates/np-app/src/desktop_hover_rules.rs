@@ -7,7 +7,8 @@ pub fn owns_interaction_capture<T: PartialEq + Default>(
     floating_dock_window: T,
 ) -> bool {
     let null = T::default();
-    capture_window != null && (capture_window == desktop_window || capture_window == floating_dock_window)
+    capture_window != null
+        && (capture_window == desktop_window || capture_window == floating_dock_window)
 }
 
 /// Whether passive hover can be cleared.

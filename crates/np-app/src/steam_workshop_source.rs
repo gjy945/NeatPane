@@ -25,9 +25,10 @@ use crate::data_paths::get_executable_directory_path;
 use crate::json_value::{parse_json, JsonType, JsonValue};
 use crate::steam_workshop_sync::SteamWorkshopSubscriptionSnapshot;
 use crate::widget_package::{
-    localize_package_manifest, query_matches, PackageArtifact, PackageDetails, PackageManifest,
-    PackageQuery, PackageSourceRef, PackageUpdate, PackageVersionRef, ProviderCapabilities,
-    ProviderStatus, WidgetPackageManager, WidgetPackageValidator, IWidgetPackageSource,
+    localize_package_manifest, query_matches, IWidgetPackageSource, PackageArtifact,
+    PackageDetails, PackageManifest, PackageQuery, PackageSourceRef, PackageUpdate,
+    PackageVersionRef, ProviderCapabilities, ProviderStatus, WidgetPackageManager,
+    WidgetPackageValidator,
 };
 
 const MAXIMUM_BRIDGE_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
@@ -59,7 +60,6 @@ impl UniqueHandle {
         self.value = HANDLE::default();
     }
 }
-
 
 impl Drop for UniqueHandle {
     fn drop(&mut self) {
@@ -354,17 +354,8 @@ impl SteamWorkshopSource {
         let deadline = Instant::now() + Duration::from_secs(timeout_seconds.max(1) as u64);
         loop {
             let mut available: u32 = 0;
-            if unsafe {
-                PeekNamedPipe(
-                    read_pipe.value,
-                    None,
-                    0,
-                    None,
-                    Some(&mut available),
-                    None,
-                )
-            }
-            .is_err()
+            if unsafe { PeekNamedPipe(read_pipe.value, None, 0, None, Some(&mut available), None) }
+                .is_err()
             {
                 if unsafe { WaitForSingleObject(process_handle.value, 0) } == WAIT_OBJECT_0 {
                     break;
@@ -427,9 +418,7 @@ impl SteamWorkshopSource {
             let newline = if end == 0 {
                 None
             } else {
-                result.output[..end]
-                    .iter()
-                    .rposition(|&byte| byte == b'\n')
+                result.output[..end].iter().rposition(|&byte| byte == b'\n')
             };
             let begin = newline.map(|index| index + 1).unwrap_or(0);
             let line = &result.output[begin..end];
@@ -655,9 +644,7 @@ impl SteamWorkshopSource {
             let details = details.unwrap();
             let owner_steam_id = json_string(details, "ownerSteamId").unwrap_or_default();
             if !digits_only(&owner_steam_id)
-                || (verify_owner
-                    && !expected_owner.is_empty()
-                    && owner_steam_id != expected_owner)
+                || (verify_owner && !expected_owner.is_empty() && owner_steam_id != expected_owner)
             {
                 *error = "Steam Workshop item owner identity changed".to_owned();
                 return None;
@@ -671,9 +658,7 @@ impl SteamWorkshopSource {
             }
             let install_info = json_field(item, "installInfo", JsonType::Object);
             let folder = install_info.and_then(|info| json_string(info, "folder"));
-            let wide_folder = folder
-                .filter(|value| !value.is_empty())
-                .map(PathBuf::from);
+            let wide_folder = folder.filter(|value| !value.is_empty()).map(PathBuf::from);
             if install_info.is_none()
                 || !json_boolean(install_info.unwrap(), "available").unwrap_or(false)
                 || wide_folder.is_none()
@@ -927,11 +912,19 @@ mod tests {
     fn external_item_identity_splits_and_binds() {
         let mut published = String::new();
         let mut owner = String::new();
-        assert!(split_external_item_id("123@456", &mut published, &mut owner));
+        assert!(split_external_item_id(
+            "123@456",
+            &mut published,
+            &mut owner
+        ));
         assert_eq!((published.as_str(), owner.as_str()), ("123", "456"));
         assert_eq!(bound_external_item_id("123", "456"), "123@456");
         assert_eq!(bound_external_item_id("123", ""), "123");
-        assert!(!split_external_item_id("abc@456", &mut published, &mut owner));
+        assert!(!split_external_item_id(
+            "abc@456",
+            &mut published,
+            &mut owner
+        ));
         assert!(!split_external_item_id("123@x", &mut published, &mut owner));
     }
 

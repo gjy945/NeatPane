@@ -10,13 +10,16 @@ use std::ffi::{c_void, CString};
 use std::sync::OnceLock;
 
 use windows::core::BOOL;
-use windows::Win32::Foundation::{GetLastError, ERROR_CLASS_ALREADY_EXISTS, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
+use windows::Win32::Foundation::{
+    GetLastError, ERROR_CLASS_ALREADY_EXISTS, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE,
+    WPARAM,
+};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_ALPHA_MODE_IGNORE, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_U,
 };
 use windows::Win32::Graphics::Direct2D::{
-    ID2D1Device, ID2D1DeviceContext, D2D1_BITMAP_OPTIONS_NONE,
-    D2D1_BITMAP_PROPERTIES1, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_UNIT_MODE_PIXELS,
+    ID2D1Device, ID2D1DeviceContext, D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_PROPERTIES1,
+    D2D1_INTERPOLATION_MODE_LINEAR, D2D1_UNIT_MODE_PIXELS,
 };
 use windows::Win32::Graphics::DirectComposition::{
     IDCompositionAnimation, IDCompositionDesktopDevice, IDCompositionEffectGroup,
@@ -38,15 +41,15 @@ use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerforma
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetAncestor, GetWindowLongPtrW, GetWindowRect,
-    GetWindowPlacement, GetWindowThreadProcessId, IsIconic, IsWindow, LoadCursorW, RegisterClassExW,
-    SetWindowLongPtrW, SetWindowPos, ShowWindow, SystemParametersInfoW, UnregisterClassW,
-    ANIMATIONINFO, CREATESTRUCTW, GA_ROOT, GWLP_USERDATA, HTTRANSPARENT, HWND_TOPMOST, IDC_ARROW,
-    MA_NOACTIVATE, SPI_GETANIMATION, SPI_GETCLIENTAREAANIMATION, SWP_NOACTIVATE, SWP_NOCOPYBITS,
-    SWP_NOOWNERZORDER, SWP_NOSENDCHANGING, SWP_NOZORDER, SW_HIDE, SW_SHOWNOACTIVATE, WM_DESTROY,
-    WM_ERASEBKGND, WM_MOUSEACTIVATE, WM_NCCREATE, WM_NCHITTEST, WM_PAINT, WINDOWPLACEMENT,
-    WS_CLIPCHILDREN, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetAncestor, GetWindowLongPtrW,
+    GetWindowPlacement, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindow, LoadCursorW,
+    RegisterClassExW, SetWindowLongPtrW, SetWindowPos, ShowWindow, SystemParametersInfoW,
+    UnregisterClassW, ANIMATIONINFO, CREATESTRUCTW, GA_ROOT, GWLP_USERDATA, HTTRANSPARENT,
+    HWND_TOPMOST, IDC_ARROW, MA_NOACTIVATE, SPI_GETANIMATION, SPI_GETCLIENTAREAANIMATION,
+    SWP_NOACTIVATE, SWP_NOCOPYBITS, SWP_NOOWNERZORDER, SWP_NOSENDCHANGING, SWP_NOZORDER, SW_HIDE,
+    SW_SHOWNOACTIVATE, WINDOWPLACEMENT, WM_DESTROY, WM_ERASEBKGND, WM_MOUSEACTIVATE, WM_NCCREATE,
+    WM_NCHITTEST, WM_PAINT, WS_CLIPCHILDREN, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows_numerics::Matrix3x2;
 
@@ -608,7 +611,10 @@ impl Drop for DockWindowTransition {
         if !self.instance.is_invalid() {
             // SAFETY: unregistering the class registered by this instance.
             unsafe {
-                let _ = UnregisterClassW(windows::core::w!("NeatPaneDockWindowTransition"), Some(self.instance));
+                let _ = UnregisterClassW(
+                    windows::core::w!("NeatPaneDockWindowTransition"),
+                    Some(self.instance),
+                );
             }
         }
     }
@@ -779,7 +785,11 @@ impl DockWindowTransition {
 
         // SAFETY: plain window query.
         let root = unsafe { GetAncestor(source_window, GA_ROOT) };
-        let source_window = if root.is_invalid() { source_window } else { root };
+        let source_window = if root.is_invalid() {
+            source_window
+        } else {
+            root
+        };
         let mut window_rect = RECT::default();
         if !self.resolve_visible_window_rect(source_window, &mut window_rect) {
             return false;
@@ -837,7 +847,11 @@ impl DockWindowTransition {
 
         // SAFETY: plain window query.
         let root = unsafe { GetAncestor(source_window, GA_ROOT) };
-        let source_window = if root.is_invalid() { source_window } else { root };
+        let source_window = if root.is_invalid() {
+            source_window
+        } else {
+            root
+        };
         let start_action = resolve_dock_window_transition_start_action(
             self.is_active(),
             self.source_window == source_window,
@@ -846,8 +860,7 @@ impl DockWindowTransition {
         );
         match start_action {
             DockWindowTransitionStartAction::ContinueActive => {
-                if direction == DockWindowTransitionDirection::Restore
-                    && restore_callback.is_some()
+                if direction == DockWindowTransitionDirection::Restore && restore_callback.is_some()
                 {
                     self.restore_callback = restore_callback;
                 }
@@ -917,12 +930,8 @@ impl DockWindowTransition {
 
         let mut snapshot_prepared = false;
         if capture_policy != DockWindowTransitionCapturePolicy::LiveThumbnailOnly {
-            snapshot_prepared = self.prepare_snapshot(
-                self.source_window,
-                &window_rect,
-                self.direction,
-                true,
-            );
+            snapshot_prepared =
+                self.prepare_snapshot(self.source_window, &window_rect, self.direction, true);
         }
         if !self.ensure_window() {
             self.cancel();
@@ -967,11 +976,7 @@ impl DockWindowTransition {
         let host_width = (self.snapshot_host_rect.right - self.snapshot_host_rect.left).max(1);
         let host_height = (self.snapshot_host_rect.bottom - self.snapshot_host_rect.top).max(1);
         let insert_after = match keep_below_window {
-            Some(hwnd)
-                if !hwnd.is_invalid() && unsafe { IsWindow(Some(hwnd)) }.as_bool() =>
-            {
-                hwnd
-            }
+            Some(hwnd) if !hwnd.is_invalid() && unsafe { IsWindow(Some(hwnd)) }.as_bool() => hwnd,
             _ => HWND_TOPMOST,
         };
         // A topmost HWND used as hWndInsertAfter keeps the transition in the
@@ -1018,11 +1023,7 @@ impl DockWindowTransition {
                     }
                     None => false,
                 };
-            let presented = if composition_ready {
-                true
-            } else {
-                dwm_flush()
-            };
+            let presented = if composition_ready { true } else { dwm_flush() };
             if !presented {
                 self.cancel();
                 return false;
@@ -1051,8 +1052,7 @@ impl DockWindowTransition {
             return false;
         }
 
-        if self.surface == DockWindowTransitionSurface::Snapshot
-            && self.composition.timeline_active
+        if self.surface == DockWindowTransitionSurface::Snapshot && self.composition.timeline_active
         {
             let progress = ((monotonic_time_milliseconds() - self.animation_start_time_ms)
                 / self.animation_duration_ms.max(1.0))
@@ -1195,9 +1195,8 @@ impl DockWindowTransition {
             }
 
             let mut bitmap_info = BITMAPINFO::default();
-            bitmap_info.bmiHeader.biSize = std::mem::size_of::<
-                windows::Win32::Graphics::Gdi::BITMAPINFOHEADER,
-            >() as u32;
+            bitmap_info.bmiHeader.biSize =
+                std::mem::size_of::<windows::Win32::Graphics::Gdi::BITMAPINFOHEADER>() as u32;
             bitmap_info.bmiHeader.biWidth = pixel_size.cx;
             bitmap_info.bmiHeader.biHeight = -pixel_size.cy;
             bitmap_info.bmiHeader.biPlanes = 1;
@@ -1470,13 +1469,13 @@ fn create_composition_snapshot(
         let Ok(context) = surface.BeginDraw::<ID2D1DeviceContext>(None, &mut update_offset) else {
             return false;
         };
-        context.SetDpi(DOCK_WINDOW_SNAPSHOT_RENDER_DPI, DOCK_WINDOW_SNAPSHOT_RENDER_DPI);
+        context.SetDpi(
+            DOCK_WINDOW_SNAPSHOT_RENDER_DPI,
+            DOCK_WINDOW_SNAPSHOT_RENDER_DPI,
+        );
         let draw_result = (|| -> windows::core::Result<()> {
             context.SetUnitMode(D2D1_UNIT_MODE_PIXELS);
-            let transform = Matrix3x2::translation(
-                update_offset.x as f32,
-                update_offset.y as f32,
-            );
+            let transform = Matrix3x2::translation(update_offset.x as f32, update_offset.y as f32);
             context.SetTransform(&transform);
             let clear_color = D2D1_COLOR_F {
                 r: 0.0,
@@ -1577,16 +1576,12 @@ impl DockWindowTransition {
         let from_scale_y = height(&self.from_rect) as f32 / snapshot_height;
         let to_scale_x = width(&self.to_rect) as f32 / snapshot_width;
         let to_scale_y = height(&self.to_rect) as f32 / snapshot_height;
-        let from_radius_x = resolve_dock_window_transition_corner_radius(
-            &self.from_rect,
-            &self.dock_rect,
-        ) as f32
-            / from_scale_x;
-        let from_radius_y = resolve_dock_window_transition_corner_radius(
-            &self.from_rect,
-            &self.dock_rect,
-        ) as f32
-            / from_scale_y;
+        let from_radius_x =
+            resolve_dock_window_transition_corner_radius(&self.from_rect, &self.dock_rect) as f32
+                / from_scale_x;
+        let from_radius_y =
+            resolve_dock_window_transition_corner_radius(&self.from_rect, &self.dock_rect) as f32
+                / from_scale_y;
         let to_radius_x =
             resolve_dock_window_transition_corner_radius(&self.to_rect, &self.dock_rect) as f32
                 / to_scale_x;
@@ -1730,7 +1725,8 @@ impl DockWindowTransition {
             return false;
         }
 
-        let frame = interpolate_dock_window_transition_rect(&self.from_rect, &self.to_rect, progress);
+        let frame =
+            interpolate_dock_window_transition_rect(&self.from_rect, &self.to_rect, progress);
         let width = (frame.right - frame.left).max(1);
         let height = (frame.bottom - frame.top).max(1);
         let eased = ease_dock_window_transition(progress);
@@ -1739,8 +1735,7 @@ impl DockWindowTransition {
                 * eased)
             .round() as i32;
         let frame_opacity = frame_opacity.clamp(0, 255) as u8;
-        let corner_radius =
-            resolve_dock_window_transition_corner_radius(&frame, &self.dock_rect);
+        let corner_radius = resolve_dock_window_transition_corner_radius(&frame, &self.dock_rect);
         let geometry_changed = !self.has_last_frame || frame != self.last_frame_rect;
         let opacity_changed = !self.has_last_frame || frame_opacity != self.last_frame_opacity;
         if !geometry_changed && !opacity_changed {
@@ -1770,12 +1765,8 @@ impl DockWindowTransition {
             let result = unsafe {
                 (|| -> windows::core::Result<()> {
                     if geometry_changed {
-                        visual.SetOffsetX2(
-                            (frame.left - self.snapshot_host_rect.left) as f32,
-                        )?;
-                        visual.SetOffsetY2(
-                            (frame.top - self.snapshot_host_rect.top) as f32,
-                        )?;
+                        visual.SetOffsetX2((frame.left - self.snapshot_host_rect.left) as f32)?;
+                        visual.SetOffsetY2((frame.top - self.snapshot_host_rect.top) as f32)?;
                         scale_transform.SetScaleX2(scale_x)?;
                         scale_transform.SetScaleY2(scale_y)?;
                         let radius_x = if scale_x > 0.0 {
@@ -2155,9 +2146,7 @@ impl DockWindowTransition {
     #[must_use]
     pub fn is_active_for(&self, window: HWND) -> bool {
         // SAFETY: plain window queries.
-        if !self.is_active()
-            || window.is_invalid()
-            || !unsafe { IsWindow(Some(window)) }.as_bool()
+        if !self.is_active() || window.is_invalid() || !unsafe { IsWindow(Some(window)) }.as_bool()
         {
             return false;
         }
@@ -2192,8 +2181,7 @@ unsafe extern "system" fn window_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     // SAFETY: the window stores the owning transition in GWLP_USERDATA.
-    let mut self_ptr =
-        GetWindowLongPtrW(window, GWLP_USERDATA) as *mut DockWindowTransition;
+    let mut self_ptr = GetWindowLongPtrW(window, GWLP_USERDATA) as *mut DockWindowTransition;
     if message == WM_NCCREATE {
         let create = lparam.0 as *const CREATESTRUCTW;
         if !create.is_null() {
@@ -2274,14 +2262,20 @@ mod tests {
             right: 48,
             bottom: 48,
         };
-        assert_eq!(resolve_dock_window_transition_corner_radius(&frame, &dock), 9);
+        assert_eq!(
+            resolve_dock_window_transition_corner_radius(&frame, &dock),
+            9
+        );
         let tiny = RECT {
             left: 0,
             top: 0,
             right: 1,
             bottom: 1,
         };
-        assert_eq!(resolve_dock_window_transition_corner_radius(&frame, &tiny), 0);
+        assert_eq!(
+            resolve_dock_window_transition_corner_radius(&frame, &tiny),
+            0
+        );
         let other_frame = RECT {
             left: 0,
             top: 0,
@@ -2308,7 +2302,10 @@ mod tests {
             right: 200,
             bottom: 200,
         };
-        assert_eq!(interpolate_dock_window_transition_rect(&from, &to, 0.0), from);
+        assert_eq!(
+            interpolate_dock_window_transition_rect(&from, &to, 0.0),
+            from
+        );
         assert_eq!(interpolate_dock_window_transition_rect(&from, &to, 1.0), to);
         assert_eq!(
             interpolate_dock_window_transition_rect(&from, &to, 0.5),

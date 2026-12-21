@@ -4,9 +4,7 @@
 
 use windows::Win32::Foundation::{HWND, POINT, POINTL};
 use windows::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
-use windows::Win32::System::Ole::{
-    DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE,
-};
+use windows::Win32::System::Ole::{DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetAncestor, GetCursorPos, GetDesktopWindow, IsChild, IsWindow, IsWindowVisible,
     WindowFromPoint, GA_ROOT,
@@ -37,9 +35,7 @@ impl DesktopApp {
             root = window;
         }
 
-        if Self::is_same_window_tree(self.hwnd, window)
-            || window == self.hwnd
-            || root == self.hwnd
+        if Self::is_same_window_tree(self.hwnd, window) || window == self.hwnd || root == self.hwnd
         {
             return true;
         }

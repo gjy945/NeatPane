@@ -15,8 +15,8 @@ use windows::Win32::System::LibraryLoader::{GetModuleFileNameW, GetModuleHandleW
 use windows::Win32::System::Recovery::{RegisterApplicationRestart, RESTART_NO_CRASH};
 use windows::Win32::System::Registry::{
     RegCloseKey, RegCreateKeyExW, RegDeleteKeyValueW, RegOpenKeyExW, RegQueryValueExW,
-    RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_BINARY, REG_OPTION_NON_VOLATILE,
-    REG_VALUE_TYPE,
+    RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_BINARY,
+    REG_OPTION_NON_VOLATILE, REG_VALUE_TYPE,
 };
 use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::System::Threading::GetCurrentProcessId;
@@ -143,9 +143,14 @@ fn should_prevent_auto_restart() -> bool {
             return true;
         }
         recent.push(now);
-        let bytes =
-            std::slice::from_raw_parts(recent.as_ptr().cast::<u8>(), recent.len() * 4);
-        let _ = RegSetValueExW(key, PCWSTR(value_name.as_ptr()), None, REG_BINARY, Some(bytes));
+        let bytes = std::slice::from_raw_parts(recent.as_ptr().cast::<u8>(), recent.len() * 4);
+        let _ = RegSetValueExW(
+            key,
+            PCWSTR(value_name.as_ptr()),
+            None,
+            REG_BINARY,
+            Some(bytes),
+        );
         let _ = RegCloseKey(key);
         false
     }
@@ -162,10 +167,9 @@ unsafe extern "system" fn unhandled_filter(info: *const EXCEPTION_POINTERS) -> i
         if length > 0 {
             self_path[length.min(self_path.len() - 1)] = 0;
         }
-        let parameters = wide_z(&format!(
-            "--wait-for-pid={}",
-            unsafe { GetCurrentProcessId() }
-        ));
+        let parameters = wide_z(&format!("--wait-for-pid={}", unsafe {
+            GetCurrentProcessId()
+        }));
         // SAFETY: both strings are NUL-terminated for the call duration.
         unsafe {
             ShellExecuteW(

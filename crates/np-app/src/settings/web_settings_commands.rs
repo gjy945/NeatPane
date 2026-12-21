@@ -24,6 +24,7 @@ use crate::dock_settings::{
     SystemTaskbarDynamicRule, SystemTaskbarPolicy, SystemTaskbarThemeMode,
 };
 use crate::full_data_backup::FullDataBackupManager;
+use crate::island::settings::IslandSettings;
 use crate::json_value::{parse_json, JsonValue};
 use crate::l10n;
 use crate::personalization::{make_appearance_preset, APPEARANCE_PRESET_CUSTOM};
@@ -32,7 +33,6 @@ use crate::settings_window::SettingsWindow;
 use crate::utils::{json_escape_utf8, write_diagnostic_log_entry, DiagnosticLogLevel};
 use crate::widget_engine::WidgetEngine;
 use crate::widget_spacing_rules;
-use crate::island::settings::IslandSettings;
 
 pub(crate) fn json_str(value: &str) -> String {
     format!("\"{}\"", json_escape_utf8(value))
@@ -354,11 +354,7 @@ fn component_spacing_maximum(settings: &mut SettingsWindow) -> f32 {
     }
 }
 
-fn apply_dynamic_rule(
-    data: &JsonValue,
-    key: &str,
-    rule: &mut SystemTaskbarDynamicRule,
-) -> bool {
+fn apply_dynamic_rule(data: &JsonValue, key: &str, rule: &mut SystemTaskbarDynamicRule) -> bool {
     let Some(rule_value) = data.find(key) else {
         return false;
     };
@@ -865,8 +861,7 @@ impl SettingsWindow {
                         if v.is_boolean() {
                             settings.dock_enabled_ = v.boolean;
                             let enabled = settings.dock_enabled_;
-                            if let Some(callback) =
-                                settings.dock_enabled_changed_callback_.as_mut()
+                            if let Some(callback) = settings.dock_enabled_changed_callback_.as_mut()
                             {
                                 callback(enabled);
                             }
@@ -912,9 +907,7 @@ impl SettingsWindow {
                     if data.find("autoHideTaskbar").is_some()
                         || data.find("taskbarPolicy").is_some()
                     {
-                        set_system_taskbar_policy(
-                            settings.dock_settings_.system_taskbar_policy,
-                        );
+                        set_system_taskbar_policy(settings.dock_settings_.system_taskbar_policy);
                     }
                     if settings.dock_settings_dirty_ {
                         call_dock_changed(settings);
@@ -932,14 +925,16 @@ impl SettingsWindow {
                                 }
                                 1 => {
                                     settings.dock_settings_.system_taskbar_backdrop_enabled = true;
-                                    settings.dock_settings_.system_taskbar_follow_personalization =
-                                        true;
+                                    settings
+                                        .dock_settings_
+                                        .system_taskbar_follow_personalization = true;
                                     settings.dock_settings_.system_taskbar_content_theme = -1;
                                 }
                                 2..=7 => {
                                     settings.dock_settings_.system_taskbar_backdrop_enabled = true;
-                                    settings.dock_settings_.system_taskbar_follow_personalization =
-                                        false;
+                                    settings
+                                        .dock_settings_
+                                        .system_taskbar_follow_personalization = false;
                                     settings.dock_settings_.system_taskbar_content_theme = -1;
                                     let mode_to_preset = [-1, -1, 0, 1, 6, 7, 10, 11];
                                     let preset = mode_to_preset[mode as usize];
@@ -948,8 +943,9 @@ impl SettingsWindow {
                                 }
                                 8 => {
                                     settings.dock_settings_.system_taskbar_backdrop_enabled = true;
-                                    settings.dock_settings_.system_taskbar_follow_personalization =
-                                        false;
+                                    settings
+                                        .dock_settings_
+                                        .system_taskbar_follow_personalization = false;
                                     settings
                                         .dock_settings_
                                         .system_taskbar_appearance
@@ -964,8 +960,9 @@ impl SettingsWindow {
                                 }
                                 9 => {
                                     settings.dock_settings_.system_taskbar_backdrop_enabled = true;
-                                    settings.dock_settings_.system_taskbar_follow_personalization =
-                                        false;
+                                    settings
+                                        .dock_settings_
+                                        .system_taskbar_follow_personalization = false;
                                     settings.dock_settings_.system_taskbar_content_theme = -1;
                                     settings.dock_settings_.system_taskbar_appearance =
                                         make_transparent_taskbar_appearance();
@@ -977,8 +974,7 @@ impl SettingsWindow {
                     }
                     if let Some(v) = data.find("contentTheme") {
                         if v.is_number() {
-                            settings.dock_settings_.system_taskbar_content_theme =
-                                v.number as i32;
+                            settings.dock_settings_.system_taskbar_content_theme = v.number as i32;
                             mark_dock(settings);
                         }
                     }
@@ -1103,8 +1099,7 @@ impl SettingsWindow {
                     }
                     if let Some(v) = data.find("shortcutArrowMode") {
                         if v.is_number() {
-                            settings.shortcut_arrow_mode_ =
-                                (v.number as i32).clamp(0, 2);
+                            settings.shortcut_arrow_mode_ = (v.number as i32).clamp(0, 2);
                             call_display_changed(settings);
                         }
                     }
@@ -1606,10 +1601,7 @@ impl SettingsWindow {
                     let Some(url) = args.find("url").filter(|v| v.is_string()) else {
                         return "{\"error\":\"missing url\"}".to_owned();
                     };
-                    let operation = "open"
-                        .encode_utf16()
-                        .chain(Some(0))
-                        .collect::<Vec<u16>>();
+                    let operation = "open".encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
                     let file = url
                         .string
                         .encode_utf16()
@@ -1635,10 +1627,7 @@ impl SettingsWindow {
                             settings.debug_unlocked_ = true;
                         }
                     }
-                    return format!(
-                        "{{\"unlocked\":{}}}",
-                        bool_str(settings.debug_unlocked_)
-                    );
+                    return format!("{{\"unlocked\":{}}}", bool_str(settings.debug_unlocked_));
                 }
 
                 if act == "debug.crashTest" {
@@ -1651,9 +1640,7 @@ impl SettingsWindow {
 
                 if act == "debug.diagnostics" {
                     if settings.animation_diagnostics_enabled_ {
-                        if let Some(provider) =
-                            settings.animation_diagnostics_provider_.as_mut()
-                        {
+                        if let Some(provider) = settings.animation_diagnostics_provider_.as_mut() {
                             let status = provider();
                             return format!("{{\"status\":{}}}", json_str(&status));
                         }
@@ -1877,10 +1864,7 @@ impl SettingsWindow {
                             json_str(&install_error)
                         );
                     }
-                    return format!(
-                        "{{\"ok\":false,\"error\":{}}}",
-                        json_str(&install_error)
-                    );
+                    return format!("{{\"ok\":false,\"error\":{}}}", json_str(&install_error));
                 }
 
                 if act == "installLocalConfirmed" {
@@ -1903,10 +1887,7 @@ impl SettingsWindow {
                         call_reload(settings);
                         return "{\"ok\":true}".to_owned();
                     }
-                    return format!(
-                        "{{\"ok\":false,\"error\":{}}}",
-                        json_str(&install_error)
-                    );
+                    return format!("{{\"ok\":false,\"error\":{}}}", json_str(&install_error));
                 }
 
                 if act == "openDevFolder" {
@@ -1929,9 +1910,7 @@ impl SettingsWindow {
                             .parent()
                             .map(PathBuf::from)
                             .unwrap_or_default();
-                        target = base
-                            .join("authoring")
-                            .join("neatpane-lua-widget");
+                        target = base.join("authoring").join("neatpane-lua-widget");
                         if !copy_data_tree(&source, &target).ok {
                             return "{\"ok\":false,\"error\":\"export failed\"}".to_owned();
                         }
@@ -1954,10 +1933,7 @@ impl SettingsWindow {
                             return if result.ok {
                                 "{\"ok\":true}".to_owned()
                             } else {
-                                format!(
-                                    "{{\"ok\":false,\"error\":{}}}",
-                                    json_str(&result.error)
-                                )
+                                format!("{{\"ok\":false,\"error\":{}}}", json_str(&result.error))
                             };
                         }
                     }
@@ -1974,11 +1950,8 @@ impl SettingsWindow {
                         if result.ok {
                             migrated += 1;
                         } else {
-                            let _ = writeln!(
-                                failures,
-                                "{}: {}",
-                                candidate.legacy_name, result.error
-                            );
+                            let _ =
+                                writeln!(failures, "{}: {}", candidate.legacy_name, result.error);
                         }
                     }
                     if migrated > 0 {
@@ -2024,10 +1997,7 @@ impl EncodeWideZ for std::ffi::OsStr {
 }
 
 fn shell_open_path(path: &std::path::Path) {
-    let operation = "open"
-        .encode_utf16()
-        .chain(Some(0))
-        .collect::<Vec<u16>>();
+    let operation = "open".encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
     let file = path.as_os_str().encode_wide_z();
     unsafe {
         windows::Win32::UI::Shell::ShellExecuteW(
@@ -2062,6 +2032,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::field_reassign_with_default)]
     fn topbar_snapshot_exposes_every_switch_and_select() {
         let mut settings = IslandSettings::default();
         settings.material = "frosted".into();
@@ -2095,7 +2066,10 @@ mod tests {
             "showWeather",
             "maxWidthDip",
         ] {
-            assert!(json.contains(&format!("\"{key}\":")), "missing {key}: {json}");
+            assert!(
+                json.contains(&format!("\"{key}\":")),
+                "missing {key}: {json}"
+            );
         }
         assert!(json.contains("\"material\":\"frosted\""));
         assert!(json.contains("\"autoHideIdle\":true"));

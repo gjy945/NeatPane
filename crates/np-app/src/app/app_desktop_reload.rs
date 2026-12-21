@@ -5,14 +5,13 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use windows::Win32::UI::Shell::{
-    SHChangeNotifyDeregister, SHChangeNotifyEntry, SHChangeNotifyRegister,
-    SHGetSpecialFolderLocation, SHCNE_ATTRIBUTES, SHCNE_CREATE, SHCNE_DELETE,
-    SHCNE_MKDIR, SHCNE_RENAMEITEM, SHCNE_RENAMEFOLDER, SHCNE_RMDIR, SHCNE_UPDATEDIR,
-    SHCNE_UPDATEITEM, SHCNRF_InterruptLevel, SHCNRF_NewDelivery, SHCNRF_ShellLevel,
-    SHCNRF_SOURCE, CSIDL_BITBUCKET,
-};
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
+use windows::Win32::UI::Shell::{
+    SHCNRF_InterruptLevel, SHCNRF_NewDelivery, SHCNRF_ShellLevel, SHChangeNotifyDeregister,
+    SHChangeNotifyEntry, SHChangeNotifyRegister, SHGetSpecialFolderLocation, CSIDL_BITBUCKET,
+    SHCNE_ATTRIBUTES, SHCNE_CREATE, SHCNE_DELETE, SHCNE_MKDIR, SHCNE_RENAMEFOLDER,
+    SHCNE_RENAMEITEM, SHCNE_RMDIR, SHCNE_UPDATEDIR, SHCNE_UPDATEITEM, SHCNRF_SOURCE,
+};
 
 use crate::app::desktop_app::DesktopApp;
 use crate::constants::{DOCK_PAGE_ID, SHELL_CHANGE_MESSAGE};
@@ -84,9 +83,7 @@ impl DesktopApp {
         }
         self.ensure_item_lookup_cache();
         let cache = self.item_lookup_cache.borrow();
-        let Some(cache) = cache.as_ref() else {
-            return None;
-        };
+        let cache = cache.as_ref()?;
         if let Some(&index) = cache.by_layout_key.get(key) {
             return Some(index);
         }
@@ -328,9 +325,7 @@ impl DesktopApp {
         self.shell_change_registration_id = unsafe {
             SHChangeNotifyRegister(
                 self.hwnd,
-                SHCNRF_SOURCE(
-                    SHCNRF_ShellLevel.0 | SHCNRF_InterruptLevel.0 | SHCNRF_NewDelivery.0,
-                ),
+                SHCNRF_SOURCE(SHCNRF_ShellLevel.0 | SHCNRF_InterruptLevel.0 | SHCNRF_NewDelivery.0),
                 events as i32,
                 SHELL_CHANGE_MESSAGE,
                 entry_count,
@@ -506,11 +501,8 @@ impl DesktopApp {
 
         let mut overflow_slots: std::collections::HashMap<String, i32> =
             std::collections::HashMap::new();
-        let visible_page_ids: HashSet<String> = self
-            .grid_pages
-            .iter()
-            .map(|page| page.id.clone())
-            .collect();
+        let visible_page_ids: HashSet<String> =
+            self.grid_pages.iter().map(|page| page.id.clone()).collect();
         for index in unslotted {
             let span = self.items[index].grid_span;
             let span = GridSpan {
@@ -564,11 +556,7 @@ impl DesktopApp {
             let mut placed_in_new_page = false;
             let overflow_ids: Vec<String> = overflow_slots.keys().cloned().collect();
             for page_id in overflow_ids {
-                let columns = self
-                    .saved_page_columns
-                    .get(&page_id)
-                    .copied()
-                    .unwrap_or(1);
+                let columns = self.saved_page_columns.get(&page_id).copied().unwrap_or(1);
                 let rows = self.saved_page_rows.get(&page_id).copied().unwrap_or(1);
                 let capacity = (columns * rows).max(1);
                 let next_slot = overflow_slots.get(&page_id).copied().unwrap_or(0);
@@ -678,22 +666,22 @@ use std::sync::Arc;
 
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{
-    CloseHandle, GetLastError, HANDLE, HWND, ERROR_INSUFFICIENT_BUFFER, INVALID_HANDLE_VALUE,
+    CloseHandle, GetLastError, ERROR_INSUFFICIENT_BUFFER, HANDLE, HWND, INVALID_HANDLE_VALUE,
     WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows::Win32::Security::{GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER};
 use windows::Win32::Storage::FileSystem::{
-    CreateFileW, FindClose, FindFirstFileW, GetDriveTypeW, GetFileAttributesW, ReadDirectoryChangesW,
-    FILE_ATTRIBUTE_DIRECTORY, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OVERLAPPED,
-    FILE_LIST_DIRECTORY, FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME,
-    FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_CHANGE_SIZE, FILE_SHARE_DELETE, FILE_SHARE_READ,
-    FILE_SHARE_WRITE, OPEN_EXISTING,
+    CreateFileW, FindClose, FindFirstFileW, GetDriveTypeW, GetFileAttributesW,
+    ReadDirectoryChangesW, FILE_ATTRIBUTE_DIRECTORY, FILE_FLAG_BACKUP_SEMANTICS,
+    FILE_FLAG_OVERLAPPED, FILE_LIST_DIRECTORY, FILE_NOTIFY_CHANGE_DIR_NAME,
+    FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_CHANGE_SIZE,
+    FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
 };
-use windows::Win32::System::IO::{GetOverlappedResult, OVERLAPPED};
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::{
     CreateEventW, GetCurrentProcess, OpenProcessToken, SetEvent, WaitForMultipleObjects,
 };
+use windows::Win32::System::IO::{GetOverlappedResult, OVERLAPPED};
 use windows::Win32::UI::WindowsAndMessaging::{IsWindow, PostMessageW};
 
 /// Legacy `RecycleBinPollState`.
@@ -984,7 +972,12 @@ fn recycle_bin_watcher_body(context: WatcherContext) {
         let mut bytes_returned = 0u32;
         // SAFETY: the overlapped structure belongs to this watch.
         if unsafe {
-            GetOverlappedResult(watch.directory, &watch.overlapped, &mut bytes_returned, false)
+            GetOverlappedResult(
+                watch.directory,
+                &watch.overlapped,
+                &mut bytes_returned,
+                false,
+            )
         }
         .is_ok()
         {

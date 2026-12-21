@@ -43,10 +43,7 @@ impl DesktopApp {
     ///
     /// Returns the item bounds and the widget whose visibility governs them.
     #[must_use]
-    pub(crate) fn get_visible_collection_item_bounds(
-        &self,
-        item_index: usize,
-    ) -> (RECT, usize) {
+    pub(crate) fn get_visible_collection_item_bounds(&self, item_index: usize) -> (RECT, usize) {
         if item_index >= self.items.len() {
             return (RECT::default(), RenameController::INVALID_INDEX);
         }
@@ -89,7 +86,8 @@ impl DesktopApp {
                     continue;
                 }
                 // SAFETY: the kind check above guarantees a `DesktopIcon`.
-                let icon = unsafe { &*(item as *const dyn crate::core::item::Item as *const DesktopIcon) };
+                let icon =
+                    unsafe { &*(item as *const dyn crate::core::item::Item as *const DesktopIcon) };
                 if icon.desktop_item() != target {
                     continue;
                 }
@@ -164,8 +162,7 @@ impl DesktopApp {
                             }
                             // SAFETY: the kind check above guarantees a `FolderEntryIcon`.
                             let icon = unsafe {
-                                &*(item
-                                    as *const dyn crate::core::item::Item
+                                &*(item as *const dyn crate::core::item::Item
                                     as *const crate::core::item::FolderEntryIcon)
                             };
                             if icon.folder_entry() != target {
@@ -197,7 +194,6 @@ impl DesktopApp {
         }
         RECT::default()
     }
-
 }
 
 /// Legacy list-mode text rect inside one row.

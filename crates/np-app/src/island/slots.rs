@@ -48,9 +48,7 @@ pub fn slot_plan(kind: EventKind, expanded: bool, width_dip: f32) -> IslandSlotP
     let width = width_dip.max(0.0);
     // Every event kind keeps the eye pair; it is the island's identity.
     let title = width >= TITLE_MIN_WIDTH_DIP;
-    let complement = expanded
-        && kind.uses_expanded_dual()
-        && width >= COMPLEMENT_MIN_WIDTH_DIP;
+    let complement = expanded && kind.uses_expanded_dual() && width >= COMPLEMENT_MIN_WIDTH_DIP;
     let actions = expanded && width >= ACTIONS_MIN_WIDTH_DIP;
     // Detail is only meaningful where the renderer actually shows it:
     // expanded single cards and the compact morph capsule (dual cards have
@@ -61,7 +59,7 @@ pub fn slot_plan(kind: EventKind, expanded: bool, width_dip: f32) -> IslandSlotP
     } else {
         COMPACT_DETAIL_MIN_WIDTH_DIP
     };
-    let detail = expanded == false && width >= COMPACT_DETAIL_MIN_WIDTH_DIP
+    let detail = !expanded && width >= COMPACT_DETAIL_MIN_WIDTH_DIP
         || expanded && detail_capable && width >= detail_threshold;
     let detail = detail_capable && title && detail;
     IslandSlotPlan {

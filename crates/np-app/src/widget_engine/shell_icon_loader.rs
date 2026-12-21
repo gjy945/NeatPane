@@ -124,10 +124,9 @@ impl Drop for AsyncShellIconLoader {
             if raw != 0 {
                 // SAFETY: the handle is owned by the loader and never handed out.
                 unsafe {
-                    let _ = windows::Win32::Graphics::Gdi::DeleteObject(HBITMAP(
-                        raw as *mut core::ffi::c_void,
-                    )
-                    .into());
+                    let _ = windows::Win32::Graphics::Gdi::DeleteObject(
+                        HBITMAP(raw as *mut core::ffi::c_void).into(),
+                    );
                 }
             }
         }
@@ -158,10 +157,9 @@ fn run_worker(shared: Arc<(Mutex<LoaderState>, Condvar)>) {
         {
             let (lock, _) = &*shared;
             let mut state = lock.lock().unwrap_or_else(|error| error.into_inner());
-            state.completed.push_back((
-                path,
-                bitmap.map_or(0, |bitmap| bitmap.0 as isize),
-            ));
+            state
+                .completed
+                .push_back((path, bitmap.map_or(0, |bitmap| bitmap.0 as isize)));
             state.ready.push(widget_id);
         }
     }

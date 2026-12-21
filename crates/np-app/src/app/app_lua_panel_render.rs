@@ -3,7 +3,7 @@
 //! Lua widget panel geometry, animation render cache and drawing.
 
 use windows::Win32::Foundation::{POINT, RECT};
-use windows::Win32::Graphics::Direct2D::Common::{D2D_SIZE_U, D2D1_COLOR_F, D2D_RECT_F};
+use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F, D2D_SIZE_U};
 use windows::Win32::Graphics::Direct2D::{
     ID2D1DeviceContext, ID2D1RenderTarget, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
     D2D1_INTERPOLATION_MODE_LINEAR,
@@ -42,9 +42,10 @@ impl DesktopApp {
                 .find(|page| page.id == source.grid_cell.page_id);
         }
         if source_page.is_none() {
-            source_page = self.grid_pages.iter().find(|page| {
-                point_in_rect(&page.bounds, self.lua_widget_panel_anchor_point)
-            });
+            source_page = self
+                .grid_pages
+                .iter()
+                .find(|page| point_in_rect(&page.bounds, self.lua_widget_panel_anchor_point));
         }
         if let Some(page) = source_page {
             work = page.work_area;

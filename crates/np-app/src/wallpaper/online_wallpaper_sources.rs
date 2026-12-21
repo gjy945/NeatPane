@@ -135,8 +135,7 @@ fn percent_encode(value: &str) -> String {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let mut out = String::with_capacity(value.len() * 3);
     for &byte in value.as_bytes() {
-        let allowed = byte.is_ascii_alphanumeric()
-            || matches!(byte, b'-' | b'_' | b'.' | b'~');
+        let allowed = byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~');
         if allowed {
             out.push(byte as char);
         } else {
@@ -222,18 +221,8 @@ fn network_error(error: &str) -> String {
 /// Provider descriptor for the online page selector.
 pub(crate) fn meta_json(config: &OnlineConfig) -> String {
     let providers = [
-        (
-            PROVIDER_SUCROSE,
-            "Sucrose Store".to_owned(),
-            false,
-            true,
-        ),
-        (
-            PROVIDER_WALLHAVEN,
-            "Wallhaven".to_owned(),
-            false,
-            true,
-        ),
+        (PROVIDER_SUCROSE, "Sucrose Store".to_owned(), false, true),
+        (PROVIDER_WALLHAVEN, "Wallhaven".to_owned(), false, true),
         (
             PROVIDER_UNSPLASH,
             if config.unsplash_key.trim().is_empty() {
@@ -309,10 +298,7 @@ pub(crate) fn provider_sorts(provider: &str) -> Vec<(&'static str, &'static str)
             ("views", "最多浏览"),
             ("random", "随机发现"),
         ],
-        PROVIDER_UNSPLASH => vec![
-            ("latest", "最新"),
-            ("popular", "最热 / 相关"),
-        ],
+        PROVIDER_UNSPLASH => vec![("latest", "最新"), ("popular", "最热 / 相关")],
         PROVIDER_WIKIMEDIA => vec![
             ("relevance", "相关度"),
             ("latest", "最新上传"),
@@ -370,8 +356,9 @@ fn query_sucrose(
     };
     if !loaded {
         return OnlinePage {
-            error: "Sucrose 在线壁纸索引加载失败（需访问 sucrose.soferity.com / GitHub，请稍后重试）"
-                .to_owned(),
+            error:
+                "Sucrose 在线壁纸索引加载失败（需访问 sucrose.soferity.com / GitHub，请稍后重试）"
+                    .to_owned(),
             ..Default::default()
         };
     }
@@ -379,7 +366,11 @@ fn query_sucrose(
     match query.sort.as_str() {
         "title_asc" => entries.sort_by(|a, b| a.title.cmp(&b.title)),
         "title_desc" => entries.sort_by(|a, b| b.title.cmp(&a.title)),
-        _ => entries.sort_by(|a, b| a.category.cmp(&b.category).then_with(|| a.title.cmp(&b.title))),
+        _ => entries.sort_by(|a, b| {
+            a.category
+                .cmp(&b.category)
+                .then_with(|| a.title.cmp(&b.title))
+        }),
     }
     let mut categories: Vec<(String, String)> = Vec::new();
     for entry in &entries {
@@ -485,7 +476,9 @@ fn query_wallhaven(query: &OnlineQuery, config: &OnlineConfig) -> OnlinePage {
     }
     let meta = root.find("meta");
     let total = meta.map(|m| json_number(m, "total") as i32).unwrap_or(0);
-    let last_page = meta.map(|m| json_number(m, "last_page") as i32).unwrap_or(1);
+    let last_page = meta
+        .map(|m| json_number(m, "last_page") as i32)
+        .unwrap_or(1);
     let mut items = Vec::new();
     if let Some(data) = root.find("data") {
         for entry in &data.array {
@@ -921,7 +914,12 @@ pub(crate) fn detail_event_json(seq: u64, updates: &[(String, String)]) -> Strin
 }
 
 /// Formats an `online.result` event payload for the Slint UI thread.
-pub(crate) fn result_event_json(seq: u64, provider: &str, page: i32, result: &OnlinePage) -> String {
+pub(crate) fn result_event_json(
+    seq: u64,
+    provider: &str,
+    page: i32,
+    result: &OnlinePage,
+) -> String {
     let mut items = String::new();
     for (index, item) in result.items.iter().enumerate() {
         if index > 0 {
@@ -967,13 +965,9 @@ pub(crate) fn result_event_json(seq: u64, provider: &str, page: i32, result: &On
 }
 
 pub(crate) fn is_direct_store_id(store_id: &str) -> bool {
-    [
-        "wallhaven-",
-        "unsplash-",
-        "wikimedia-",
-    ]
-    .iter()
-    .any(|prefix| store_id.starts_with(prefix))
+    ["wallhaven-", "unsplash-", "wikimedia-"]
+        .iter()
+        .any(|prefix| store_id.starts_with(prefix))
 }
 
 fn extension_from_url(url: &str) -> String {
@@ -1013,7 +1007,11 @@ pub(crate) fn download_direct(
         return String::new();
     }
     let local = item_dir.join(format!("{store_id}.{ext}"));
-    if local.is_file() && std::fs::metadata(&local).map(|m| m.len() > 0).unwrap_or(false) {
+    if local.is_file()
+        && std::fs::metadata(&local)
+            .map(|m| m.len() > 0)
+            .unwrap_or(false)
+    {
         write_direct_marker(&item_dir, store_id);
         return local.to_string_lossy().into_owned();
     }
@@ -1066,7 +1064,10 @@ mod tests {
     fn url_extensions_fall_back_to_jpg() {
         assert_eq!(extension_from_url("https://img.example/a.png?x=1"), "png");
         assert_eq!(extension_from_url("https://img.example/photo-123"), "jpg");
-        assert_eq!(extension_from_url("https://img.example/clip.webm#t"), "webm");
+        assert_eq!(
+            extension_from_url("https://img.example/clip.webm#t"),
+            "webm"
+        );
     }
 
     #[test]
@@ -1079,10 +1080,8 @@ mod tests {
 
     #[test]
     fn config_round_trips() {
-        let path = std::env::temp_dir().join(format!(
-            "neatpane_online_cfg_{}.json",
-            std::process::id()
-        ));
+        let path =
+            std::env::temp_dir().join(format!("neatpane_online_cfg_{}.json", std::process::id()));
         let path_text = path.to_string_lossy().into_owned();
         let config = OnlineConfig {
             wallhaven_key: "w\"key".to_owned(),

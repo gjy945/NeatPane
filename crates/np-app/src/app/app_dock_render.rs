@@ -47,12 +47,10 @@ impl DesktopApp {
         let Ok(target) = context.cast::<ID2D1RenderTarget>() else {
             return false;
         };
-        let appearance = self
-            .settings_window
-            .as_ref()
-            .map_or_else(|| self.get_resolved_personalization(), |window| {
-                window.personalization_.clone()
-            });
+        let appearance = self.settings_window.as_ref().map_or_else(
+            || self.get_resolved_personalization(),
+            |window| window.personalization_.clone(),
+        );
 
         let luminance = appearance.widget_bg_r * 0.2126
             + appearance.widget_bg_g * 0.7152
@@ -201,8 +199,8 @@ impl DesktopApp {
         };
         let scaled_spacing = ((DOCK_SPACING as f32)
             * clamp_dock_scale(self.dock_settings.thickness_scale))
-            .round()
-            .max(1.0) as i32;
+        .round()
+        .max(1.0) as i32;
         let width = rect.right - rect.left;
         let height = rect.bottom - rect.top;
         let icon_size = (width.min(height) - scaled_spacing).max(1);
@@ -336,11 +334,8 @@ impl DesktopApp {
             };
             let column = (i % 2) as i32;
             let row = (i / 2) as i32;
-            let cell = crate::dock_collection_icon_rules::cell_rect(
-                &collection_layout,
-                column,
-                row,
-            );
+            let cell =
+                crate::dock_collection_icon_rules::cell_rect(&collection_layout, column, row);
             self.draw_dock_desktop_item(&target, item, cell, light_theme);
         }
         if state == 2 {
@@ -361,8 +356,8 @@ impl DesktopApp {
         };
         let scaled_spacing = ((DOCK_SPACING as f32)
             * clamp_dock_scale(self.dock_settings.thickness_scale))
-            .round()
-            .max(1.0) as i32;
+        .round()
+        .max(1.0) as i32;
         let width = rect.right - rect.left;
         let height = rect.bottom - rect.top;
         let icon_size = (width.min(height) - scaled_spacing).max(1);
@@ -373,7 +368,10 @@ impl DesktopApp {
             bottom: rect.top + (height + icon_size) / 2,
         };
         let light_theme = self.is_light_content_theme();
-        let icon_alpha = self.get_resolved_personalization().dock_icon_opacity.clamp(0.0, 1.0);
+        let icon_alpha = self
+            .get_resolved_personalization()
+            .dock_icon_opacity
+            .clamp(0.0, 1.0);
         if let Some(bitmap) = app
             .icon_bitmap
             .and_then(|handle| self.get_or_create_d2d_bitmap_default(handle))
@@ -437,11 +435,14 @@ impl DesktopApp {
         let alpha = cut_alpha * icon_opacity.clamp(0.0, 1.0);
         let mut drawn_bitmap = false;
         if item.icon_state != IconState::Loading {
-            if let Some(handle) = item.icon_bitmap.as_ref().map(crate::types::OwnedBitmap::handle) {
-                if let Some(bitmap) = self.get_or_create_d2d_bitmap(
-                    handle,
-                    !recycle_bin && self.icon_beautify_enabled,
-                ) {
+            if let Some(handle) = item
+                .icon_bitmap
+                .as_ref()
+                .map(crate::types::OwnedBitmap::handle)
+            {
+                if let Some(bitmap) = self
+                    .get_or_create_d2d_bitmap(handle, !recycle_bin && self.icon_beautify_enabled)
+                {
                     let destination = Self::to_d2d_rect_impl(bitmap_target);
                     // SAFETY: drawing on the target that owns the bitmap.
                     unsafe {
@@ -510,12 +511,11 @@ impl DesktopApp {
             ),
         };
 
-        let indicator =
-            crate::dock_window_rules::resolve_dock_running_indicator_color(
-                light_theme,
-                foreground,
-                minimized,
-            );
+        let indicator = crate::dock_window_rules::resolve_dock_running_indicator_color(
+            light_theme,
+            foreground,
+            minimized,
+        );
         let brush_color = color(
             indicator.red,
             indicator.green,

@@ -1,6 +1,8 @@
 //! Port of the legacy `src/dock_drop_rules.h`.
 
-use windows::Win32::System::Ole::{DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE, DROPEFFECT_NONE};
+use windows::Win32::System::Ole::{
+    DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE, DROPEFFECT_NONE,
+};
 
 use crate::core::drop_model::DropAction;
 
@@ -40,10 +42,22 @@ mod tests {
 
     #[test]
     fn effect_prefers_link_then_copy() {
-        assert_eq!(choose_external_mapping_effect(DROPEFFECT_LINK.0 | DROPEFFECT_COPY.0), DROPEFFECT_LINK.0);
-        assert_eq!(choose_external_mapping_effect(DROPEFFECT_COPY.0 | DROPEFFECT_MOVE.0), DROPEFFECT_COPY.0);
-        assert_eq!(choose_external_mapping_effect(DROPEFFECT_MOVE.0), DROPEFFECT_NONE.0);
-        assert_eq!(choose_external_mapping_effect(DROPEFFECT_NONE.0), DROPEFFECT_NONE.0);
+        assert_eq!(
+            choose_external_mapping_effect(DROPEFFECT_LINK.0 | DROPEFFECT_COPY.0),
+            DROPEFFECT_LINK.0
+        );
+        assert_eq!(
+            choose_external_mapping_effect(DROPEFFECT_COPY.0 | DROPEFFECT_MOVE.0),
+            DROPEFFECT_COPY.0
+        );
+        assert_eq!(
+            choose_external_mapping_effect(DROPEFFECT_MOVE.0),
+            DROPEFFECT_NONE.0
+        );
+        assert_eq!(
+            choose_external_mapping_effect(DROPEFFECT_NONE.0),
+            DROPEFFECT_NONE.0
+        );
     }
 
     #[test]

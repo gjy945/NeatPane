@@ -6,15 +6,15 @@
 use std::path::{Path, PathBuf};
 
 use windows::core::PCWSTR;
-use windows::Win32::Foundation::{CloseHandle, GENERIC_WRITE, FILETIME, HANDLE, HMODULE};
+use windows::Win32::Foundation::{CloseHandle, FILETIME, GENERIC_WRITE, HANDLE, HMODULE};
 use windows::Win32::Storage::FileSystem::{
     CompareFileTime, CreateDirectoryW, CreateFileW, DeleteFileW, FindClose, FindFirstFileW,
     FindNextFileW, WriteFile, CREATE_ALWAYS, FILE_APPEND_DATA, FILE_ATTRIBUTE_DIRECTORY,
     FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, OPEN_ALWAYS, WIN32_FIND_DATAW,
 };
 use windows::Win32::System::Diagnostics::Debug::{
-    MiniDumpNormal, MiniDumpWriteDump, MiniDumpWithDataSegs, MiniDumpWithProcessThreadData,
-    MiniDumpWithThreadInfo, RtlCaptureStackBackTrace, SymFromAddrW, SymGetLineFromAddrW64,
+    MiniDumpNormal, MiniDumpWithDataSegs, MiniDumpWithProcessThreadData, MiniDumpWithThreadInfo,
+    MiniDumpWriteDump, RtlCaptureStackBackTrace, SymFromAddrW, SymGetLineFromAddrW64,
     SymGetModuleInfoW64, SymInitializeW, SymSetOptions, EXCEPTION_CONTINUE_SEARCH,
     EXCEPTION_EXECUTE_HANDLER, EXCEPTION_POINTERS, IMAGEHLP_LINEW64, IMAGEHLP_MODULEW64,
     MINIDUMP_EXCEPTION_INFORMATION, MINIDUMP_TYPE, SYMBOL_INFOW, SYMOPT_DEFERRED_LOADS,
@@ -26,10 +26,10 @@ use windows::Win32::System::LibraryLoader::{
 };
 use windows::Win32::System::ProcessStatus::{GetModuleInformation, MODULEINFO};
 use windows::Win32::System::SystemInformation::GetTickCount;
-use windows::Win32::System::Threading::{GetCurrentProcess, GetCurrentProcessId, GetCurrentThreadId};
-use windows::Win32::UI::Shell::{
-    CMINVOKECOMMANDINFO, CMINVOKECOMMANDINFOEX, IContextMenu,
+use windows::Win32::System::Threading::{
+    GetCurrentProcess, GetCurrentProcessId, GetCurrentThreadId,
 };
+use windows::Win32::UI::Shell::{IContextMenu, CMINVOKECOMMANDINFO, CMINVOKECOMMANDINFOEX};
 
 use crate::data_paths::get_data_subdirectory_path;
 
@@ -38,13 +38,18 @@ pub fn install_crash_handler() {
     let mut exe_dir = [0u16; 260];
     // SAFETY: buffer is valid and writable.
     let len = unsafe { GetModuleFileNameW(None, &mut exe_dir) } as usize;
-    if let Some(slash) = exe_dir[..len].iter().rposition(|&unit| unit == u16::from(b'\\')) {
+    if let Some(slash) = exe_dir[..len]
+        .iter()
+        .rposition(|&unit| unit == u16::from(b'\\'))
+    {
         exe_dir[slash] = 0;
     }
 
     // SAFETY: debug helper option bitmask has no preconditions.
     unsafe {
-        SymSetOptions(SYMOPT_DEFERRED_LOADS | SYMOPT_LOAD_LINES | SYMOPT_UNDNAME | SYMOPT_NO_PROMPTS);
+        SymSetOptions(
+            SYMOPT_DEFERRED_LOADS | SYMOPT_LOAD_LINES | SYMOPT_UNDNAME | SYMOPT_NO_PROMPTS,
+        );
     }
     // SAFETY: process pseudo-handle and NUL-terminated search path are valid.
     let _ = unsafe { SymInitializeW(GetCurrentProcess(), PCWSTR(exe_dir.as_ptr()), true) };
@@ -58,7 +63,10 @@ fn wide_path(path: &Path) -> Vec<u16> {
 }
 
 fn format_wide(units: &[u16]) -> String {
-    let end = units.iter().position(|&unit| unit == 0).unwrap_or(units.len());
+    let end = units
+        .iter()
+        .position(|&unit| unit == 0)
+        .unwrap_or(units.len());
     String::from_utf16_lossy(&units[..end])
 }
 
@@ -203,7 +211,8 @@ pub unsafe extern "system" fn crash_handler(info: *const EXCEPTION_POINTERS) -> 
     // SAFETY: process/thread IDs and tick count are infallible.
     let pid = unsafe { GetCurrentProcessId() };
     let tick = unsafe { GetTickCount() };
-    let header = format!("\r\n=== CRASH 0x{code:08X} at 0x{addr:016X}  pid={pid}  tick={tick} ===\r\n");
+    let header =
+        format!("\r\n=== CRASH 0x{code:08X} at 0x{addr:016X}  pid={pid}  tick={tick} ===\r\n");
     write_utf16(file, &header);
 
     // SAFETY: context pointer is valid for the exception being handled.
@@ -212,14 +221,20 @@ pub unsafe extern "system" fn crash_handler(info: *const EXCEPTION_POINTERS) -> 
     if !ctx.is_null() {
         // SAFETY: x64 CONTEXT pointer is valid.
         let ctx = unsafe { &*ctx };
-        let line = format!("  RIP={:016X} RSP={:016X} RBP={:016X}\r\n", ctx.Rip, ctx.Rsp, ctx.Rbp);
+        let line = format!(
+            "  RIP={:016X} RSP={:016X} RBP={:016X}\r\n",
+            ctx.Rip, ctx.Rsp, ctx.Rbp
+        );
         write_utf16(file, &line);
     }
     #[cfg(target_arch = "x86")]
     if !ctx.is_null() {
         // SAFETY: x86 CONTEXT pointer is valid.
         let ctx = unsafe { &*ctx };
-        let line = format!("  EIP={:08X} ESP={:08X} EBP={:08X}\r\n", ctx.Eip, ctx.Esp, ctx.Ebp);
+        let line = format!(
+            "  EIP={:08X} ESP={:08X} EBP={:08X}\r\n",
+            ctx.Eip, ctx.Esp, ctx.Ebp
+        );
         write_utf16(file, &line);
     }
 
@@ -253,15 +268,19 @@ pub unsafe extern "system" fn crash_handler(info: *const EXCEPTION_POINTERS) -> 
                 ..Default::default()
             };
             // SAFETY: `mod_info` is writable.
-            let module_name =
-                if unsafe { SymGetModuleInfoW64(h_process, sym_ref.ModBase, &mut mod_info) }.is_ok() {
-                    format_wide(&mod_info.ModuleName)
-                } else {
-                    "?".to_string()
-                };
+            let module_name = if unsafe {
+                SymGetModuleInfoW64(h_process, sym_ref.ModBase, &mut mod_info)
+            }
+            .is_ok()
+            {
+                format_wide(&mod_info.ModuleName)
+            } else {
+                "?".to_string()
+            };
             // SAFETY: `NameLen` units follow the fixed symbol header in the same allocation.
-            let name_units =
-                unsafe { std::slice::from_raw_parts(sym_ref.Name.as_ptr(), sym_ref.NameLen as usize) };
+            let name_units = unsafe {
+                std::slice::from_raw_parts(sym_ref.Name.as_ptr(), sym_ref.NameLen as usize)
+            };
             let sym_name = String::from_utf16_lossy(name_units);
 
             let mut line = IMAGEHLP_LINEW64 {
@@ -270,7 +289,9 @@ pub unsafe extern "system" fn crash_handler(info: *const EXCEPTION_POINTERS) -> 
             };
             let mut line_disp = 0u32;
             // SAFETY: `line` is writable.
-            if unsafe { SymGetLineFromAddrW64(h_process, frame_addr, &mut line_disp, &mut line) }.is_ok() {
+            if unsafe { SymGetLineFromAddrW64(h_process, frame_addr, &mut line_disp, &mut line) }
+                .is_ok()
+            {
                 let file_name = if line.FileName.is_null() {
                     String::new()
                 } else {

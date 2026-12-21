@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::Mutex;
 
-use windows::core::{BOOL, Interface, PCWSTR};
+use windows::core::{Interface, BOOL, PCWSTR};
 use windows::Win32::Foundation::{
     CloseHandle, FALSE, GENERIC_WRITE, HANDLE, HWND, LPARAM, POINT, RECT, SIZE, TRUE, WIN32_ERROR,
 };
@@ -19,10 +19,10 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_NO_WRAP,
 };
 use windows::Win32::Graphics::Gdi::{
-    AddFontMemResourceEx, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject,
-    GetDC, GetDIBits, GetMonitorInfoW, GetObjectW, InflateRect, IntersectRect,
-    ReleaseDC, SelectObject, UnionRect, BITMAP, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
-    DIB_RGB_COLORS, HDC, HMONITOR, MONITORINFOEXW,
+    AddFontMemResourceEx, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC,
+    GetDIBits, GetMonitorInfoW, GetObjectW, InflateRect, IntersectRect, ReleaseDC, SelectObject,
+    UnionRect, BITMAP, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HDC, HMONITOR,
+    MONITORINFOEXW,
 };
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, GetFileSizeEx, MoveFileExW, SetFilePointerEx, WriteFile, FILE_ATTRIBUTE_NORMAL,
@@ -30,9 +30,9 @@ use windows::Win32::Storage::FileSystem::{
     MOVEFILE_WRITE_THROUGH, OPEN_ALWAYS,
 };
 use windows::Win32::System::Registry::{
-    REG_OPTION_NON_VOLATILE, RegCloseKey, RegCreateKeyExW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY,
+    RegCloseKey, RegCreateKeyExW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY,
     HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_QUERY_VALUE, KEY_READ, KEY_WOW64_64KEY, KEY_WRITE,
-    REG_DWORD, REG_VALUE_TYPE,
+    REG_DWORD, REG_OPTION_NON_VOLATILE, REG_VALUE_TYPE,
 };
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::Controls::IImageList;
@@ -47,7 +47,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CharUpperBuffW, CreateIconFromResourceEx, DestroyIcon, DrawIconEx, EnumWindows, FindWindowExW,
     FindWindowW, GetShellWindow, GetSystemMetrics, GetWindowThreadProcessId,
     LookupIconIdFromDirectoryEx, RemovePropW, SendMessageTimeoutW, ShowWindow, DI_NORMAL, HICON,
-    LR_DEFAULTCOLOR, MONITORINFOF_PRIMARY, SM_CXSMICON, SM_CYSMICON, SMTO_NORMAL, SW_SHOW,
+    LR_DEFAULTCOLOR, MONITORINFOF_PRIMARY, SMTO_NORMAL, SM_CXSMICON, SM_CYSMICON, SW_SHOW,
 };
 
 use crate::constants::{
@@ -112,7 +112,9 @@ pub unsafe extern "system" fn find_def_view_proc(hwnd: HWND, lparam: LPARAM) -> 
     unsafe { GetWindowThreadProcessId(def_view, Some(&mut candidate_process_id)) };
     // ShellContextMenuSite creates a short-lived DefView in this process to
     // support cascaded verbs; only the Explorer process owns the real desktop.
-    if !is_explorer_desktop_view_process(candidate_process_id, unsafe { (*search).shell_process_id }) {
+    if !is_explorer_desktop_view_process(candidate_process_id, unsafe {
+        (*search).shell_process_id
+    }) {
         return TRUE;
     }
 
@@ -141,7 +143,9 @@ pub unsafe extern "system" fn enum_grid_page_monitor_proc(
     let mut monitor_info = MONITORINFOEXW::default();
     monitor_info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
     // SAFETY: `monitor_info` is a properly sized writable buffer.
-    if !unsafe { GetMonitorInfoW(monitor, (&mut monitor_info.monitorInfo) as *mut _ as *mut _) }.as_bool() {
+    if !unsafe { GetMonitorInfoW(monitor, (&mut monitor_info.monitorInfo) as *mut _ as *mut _) }
+        .as_bool()
+    {
         return TRUE;
     }
 
@@ -204,15 +208,7 @@ fn icon_from_ico_bytes(ico: &'static [u8], cx: i32, cy: i32) -> Option<HICON> {
         if offset >= ico.len() {
             return None;
         }
-        CreateIconFromResourceEx(
-            &ico[offset..],
-            true,
-            0x0003_0000,
-            cx,
-            cy,
-            LR_DEFAULTCOLOR,
-        )
-        .ok()
+        CreateIconFromResourceEx(&ico[offset..], true, 0x0003_0000, cx, cy, LR_DEFAULTCOLOR).ok()
     }
 }
 
@@ -240,12 +236,7 @@ fn embedded_font_bytes(resource_id: u32) -> Option<&'static [u8]> {
 unsafe fn load_embedded_font(resource_id: u32) -> Option<HANDLE> {
     let bytes = embedded_font_bytes(resource_id)?;
     let count = 0u32;
-    let font_handle = AddFontMemResourceEx(
-        bytes.as_ptr().cast(),
-        bytes.len() as u32,
-        None,
-        &count,
-    );
+    let font_handle = AddFontMemResourceEx(bytes.as_ptr().cast(), bytes.len() as u32, None, &count);
     if font_handle.0.is_null() {
         None
     } else {
@@ -297,7 +288,10 @@ thread_local! {
 }
 
 /// Creates the centered Font Awesome text format backed by the embedded font.
-pub fn create_fa_text_format(factory: Option<&IDWriteFactory>, font_size: f32) -> Option<IDWriteTextFormat> {
+pub fn create_fa_text_format(
+    factory: Option<&IDWriteFactory>,
+    font_size: f32,
+) -> Option<IDWriteTextFormat> {
     let factory = factory?;
 
     let font_data = FA_FONT_DATA.with(|slot| {
@@ -324,7 +318,8 @@ pub fn create_fa_text_format(factory: Option<&IDWriteFactory>, font_size: f32) -
     };
 
     // SAFETY: `CreateTextFormat` with NUL-terminated literals is valid.
-    let collection = collection.and_then(|collection| collection.cast::<IDWriteFontCollection>().ok());
+    let collection =
+        collection.and_then(|collection| collection.cast::<IDWriteFontCollection>().ok());
     let format = unsafe {
         factory.CreateTextFormat(
             PCWSTR(wide_z("Font Awesome 6 Free Solid").as_ptr()),
@@ -372,7 +367,8 @@ pub fn create_fluent_text_format(
     let collection = FLUENT_FONT_COLLECTION.with(|slot| slot.borrow().clone());
 
     // SAFETY: `CreateTextFormat` with NUL-terminated literals is valid.
-    let collection = collection.and_then(|collection| collection.cast::<IDWriteFontCollection>().ok());
+    let collection =
+        collection.and_then(|collection| collection.cast::<IDWriteFontCollection>().ok());
     let format = unsafe {
         factory.CreateTextFormat(
             PCWSTR(wide_z("FluentSystemIcons-Regular").as_ptr()),
@@ -402,10 +398,8 @@ pub fn create_fluent_text_format(
 /// Locates the Explorer desktop host windows (`Progman`, `DefView`, ListView).
 pub fn find_desktop_windows() -> DesktopWindows {
     // SAFETY: NUL-terminated class names.
-    let progman = unsafe {
-        FindWindowW(PCWSTR(wide_z("Progman").as_ptr()), PCWSTR::null())
-    }
-    .unwrap_or_default();
+    let progman = unsafe { FindWindowW(PCWSTR(wide_z("Progman").as_ptr()), PCWSTR::null()) }
+        .unwrap_or_default();
     let mut result = DesktopWindows {
         progman,
         ..DesktopWindows::default()
@@ -435,14 +429,15 @@ pub fn find_desktop_windows() -> DesktopWindows {
     }
     if shell_process_window.0.is_null() {
         // SAFETY: NUL-terminated class name.
-        shell_process_window = unsafe {
-            FindWindowW(PCWSTR(wide_z("Shell_TrayWnd").as_ptr()), PCWSTR::null())
-        }
-        .unwrap_or_default();
+        shell_process_window =
+            unsafe { FindWindowW(PCWSTR(wide_z("Shell_TrayWnd").as_ptr()), PCWSTR::null()) }
+                .unwrap_or_default();
     }
     if !shell_process_window.0.is_null() {
         // SAFETY: out pointer is valid.
-        unsafe { GetWindowThreadProcessId(shell_process_window, Some(&mut search.shell_process_id)) };
+        unsafe {
+            GetWindowThreadProcessId(shell_process_window, Some(&mut search.shell_process_id))
+        };
     }
 
     if !result.progman.0.is_null() {
@@ -470,7 +465,10 @@ pub fn find_desktop_windows() -> DesktopWindows {
     if search.def_view.0.is_null() {
         // SAFETY: callback writes into `search` for the duration of the call.
         unsafe {
-            let _ = EnumWindows(Some(find_def_view_proc), LPARAM((&mut search as *mut DefViewSearch) as isize));
+            let _ = EnumWindows(
+                Some(find_def_view_proc),
+                LPARAM((&mut search as *mut DefViewSearch) as isize),
+            );
         }
     }
 
@@ -503,7 +501,8 @@ pub fn restore_explorer_icon_layer_now() {
     if !windows.list_view.0.is_null() {
         // SAFETY: handle checked above.
         unsafe {
-            if windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(windows.list_view)).as_bool() {
+            if windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(windows.list_view)).as_bool()
+            {
                 let _ = ShowWindow(windows.list_view, SW_SHOW);
                 let prop = wide_z(HIDDEN_BY_NEATPANE_PROP);
                 let _ = RemovePropW(windows.list_view, PCWSTR(prop.as_ptr()));
@@ -581,7 +580,8 @@ pub fn paths_equal_insensitive(left: &str, right: &str) -> bool {
     let left: Vec<u16> = left.encode_utf16().collect();
     let right: Vec<u16> = right.encode_utf16().collect();
     // SAFETY: both slices are valid UTF-16 buffers.
-    let result = unsafe { windows::Win32::Globalization::CompareStringOrdinal(&left, &right, true) };
+    let result =
+        unsafe { windows::Win32::Globalization::CompareStringOrdinal(&left, &right, true) };
     result == windows::Win32::Globalization::CSTR_EQUAL
 }
 
@@ -615,10 +615,22 @@ pub fn try_read_desktop_icon_registry_value(
     let mut key = HKEY::default();
     // SAFETY: registry handles and out pointer are valid.
     let opened = unsafe {
-        RegOpenKeyExW(root, PCWSTR(sub_key_w.as_ptr()), Some(0), KEY_READ | KEY_WOW64_64KEY, &mut key)
+        RegOpenKeyExW(
+            root,
+            PCWSTR(sub_key_w.as_ptr()),
+            Some(0),
+            KEY_READ | KEY_WOW64_64KEY,
+            &mut key,
+        )
     } == WIN32_ERROR(0)
         || unsafe {
-            RegOpenKeyExW(root, PCWSTR(sub_key_w.as_ptr()), Some(0), KEY_READ, &mut key)
+            RegOpenKeyExW(
+                root,
+                PCWSTR(sub_key_w.as_ptr()),
+                Some(0),
+                KEY_READ,
+                &mut key,
+            )
         } == WIN32_ERROR(0);
     if !opened {
         return false;
@@ -694,14 +706,11 @@ pub fn try_write_desktop_icon_registry_value(
     let clsid_w = wide_z(clsid);
     // SAFETY: `key` is open and data pointer valid.
     let status = unsafe {
-        let bytes = std::slice::from_raw_parts((&value as *const u32).cast::<u8>(), std::mem::size_of::<u32>());
-        RegSetValueExW(
-            key,
-            PCWSTR(clsid_w.as_ptr()),
-            None,
-            REG_DWORD,
-            Some(bytes),
-        )
+        let bytes = std::slice::from_raw_parts(
+            (&value as *const u32).cast::<u8>(),
+            std::mem::size_of::<u32>(),
+        );
+        RegSetValueExW(key, PCWSTR(clsid_w.as_ptr()), None, REG_DWORD, Some(bytes))
     };
     // SAFETY: closes the opened key.
     let _ = unsafe { RegCloseKey(key) };
@@ -841,7 +850,14 @@ pub fn create_top_down_32bpp_dib(
     let mut bits: *mut c_void = std::ptr::null_mut();
     // SAFETY: BITMAPINFO is valid and `bits` is a writable out pointer.
     let bitmap = unsafe {
-        CreateDIBSection(reference_dc, &bitmap_info, DIB_RGB_COLORS, &mut bits, None, 0)
+        CreateDIBSection(
+            reference_dc,
+            &bitmap_info,
+            DIB_RGB_COLORS,
+            &mut bits,
+            None,
+            0,
+        )
     };
     match bitmap {
         Ok(bitmap) => Some((bitmap, bits)),
@@ -854,7 +870,9 @@ pub fn premultiply_bgra_pixels(pixels: &mut [u32], width: i32, height: i32) {
     if width <= 0 || height <= 0 {
         return;
     }
-    let count = (width as usize).saturating_mul(height as usize).min(pixels.len());
+    let count = (width as usize)
+        .saturating_mul(height as usize)
+        .min(pixels.len());
     let mut needs_premultiply = false;
     for &pixel in &pixels[..count] {
         let a = ((pixel >> 24) & 0xff) as u8;
@@ -885,7 +903,8 @@ pub fn premultiply_bgra_pixels(pixels: &mut [u32], width: i32, height: i32) {
             r = ((i32::from(r) * i32::from(a) + 127) / 255) as u8;
             g = ((i32::from(g) * i32::from(a) + 127) / 255) as u8;
             b = ((i32::from(b) * i32::from(a) + 127) / 255) as u8;
-            *pixel = (u32::from(a) << 24) | (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b);
+            *pixel =
+                (u32::from(a) << 24) | (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b);
         }
     }
 }
@@ -939,7 +958,9 @@ pub fn copy_bitmap_to_alpha_dib(
     };
     if lines == 0 {
         // SAFETY: releases the acquired screen DC.
-        unsafe { let _ = ReleaseDC(None, screen_dc); };
+        unsafe {
+            let _ = ReleaseDC(None, screen_dc);
+        };
         return None;
     }
 
@@ -968,12 +989,17 @@ pub fn copy_bitmap_to_alpha_dib(
             unsafe {
                 std::ptr::copy_nonoverlapping(pixels.as_ptr(), bits.cast::<u32>(), pixels.len());
             }
-            size = SIZE { cx: width, cy: height };
+            size = SIZE {
+                cx: width,
+                cy: height,
+            };
         }
         (copy, size)
     });
     // SAFETY: releases the acquired screen DC.
-    unsafe { let _ = ReleaseDC(None, screen_dc); };
+    unsafe {
+        let _ = ReleaseDC(None, screen_dc);
+    };
     let (copy, size) = copy?;
     if size.cx == 0 {
         return Some((copy, size));
@@ -998,7 +1024,9 @@ pub fn create_alpha_bitmap_from_icon(
     }
 
     let Some((bitmap, bits)) = create_top_down_32bpp_dib(Some(screen_dc), width, height) else {
-        unsafe { let _ = ReleaseDC(None, screen_dc); };
+        unsafe {
+            let _ = ReleaseDC(None, screen_dc);
+        };
         return None;
     };
     if bits.is_null() {
@@ -1046,8 +1074,16 @@ pub fn create_alpha_bitmap_from_icon(
     premultiply_bgra_pixels(pixel_slice, width, height);
 
     // SAFETY: releases the acquired screen DC.
-    unsafe { let _ = ReleaseDC(None, screen_dc); };
-    Some((bitmap, SIZE { cx: width, cy: height }))
+    unsafe {
+        let _ = ReleaseDC(None, screen_dc);
+    };
+    Some((
+        bitmap,
+        SIZE {
+            cx: width,
+            cy: height,
+        },
+    ))
 }
 
 /// Gets a high-resolution shell icon bitmap for an absolute PIDL.
@@ -1074,11 +1110,15 @@ pub fn get_high_resolution_shell_icon_bitmap(
                 if !bitmap.0.is_null() {
                     if let Some(alpha) = copy_bitmap_to_alpha_dib(Some(bitmap)) {
                         // SAFETY: `bitmap` is owned by us.
-                        unsafe { let _ = DeleteObject(bitmap.into()); };
+                        unsafe {
+                            let _ = DeleteObject(bitmap.into());
+                        };
                         return Some(alpha);
                     }
                     // SAFETY: `bitmap` is owned by us.
-                    unsafe { let _ = DeleteObject(bitmap.into()); };
+                    unsafe {
+                        let _ = DeleteObject(bitmap.into());
+                    };
                 }
             }
         }
@@ -1098,16 +1138,19 @@ pub fn get_high_resolution_shell_icon_bitmap(
             const ILD_TRANSPARENT: u32 = 0x0000_0001;
             const ILD_PRESERVEALPHA: u32 = 0x0000_1000;
             // SAFETY: COM call on a live interface.
-            if let Ok(icon) = unsafe {
-                image_list.GetIcon(
-                    fallback_index,
-                    ILD_TRANSPARENT | ILD_PRESERVEALPHA,
-                )
-            } {
+            if let Ok(icon) =
+                unsafe { image_list.GetIcon(fallback_index, ILD_TRANSPARENT | ILD_PRESERVEALPHA) }
+            {
                 if !icon.0.is_null() {
-                    let result = create_alpha_bitmap_from_icon(Some(icon), ICON_BITMAP_SIZE, ICON_BITMAP_SIZE);
+                    let result = create_alpha_bitmap_from_icon(
+                        Some(icon),
+                        ICON_BITMAP_SIZE,
+                        ICON_BITMAP_SIZE,
+                    );
                     // SAFETY: icon returned by GetIcon is owned here.
-                    unsafe { let _ = DestroyIcon(icon); };
+                    unsafe {
+                        let _ = DestroyIcon(icon);
+                    };
                     if let Some(bitmap) = result {
                         return Some(bitmap);
                     }
@@ -1128,9 +1171,15 @@ pub fn get_high_resolution_shell_icon_bitmap(
         )
     };
     if !icon_info.hIcon.0.is_null() {
-        let result = create_alpha_bitmap_from_icon(Some(icon_info.hIcon), ICON_BITMAP_SIZE, ICON_BITMAP_SIZE);
+        let result = create_alpha_bitmap_from_icon(
+            Some(icon_info.hIcon),
+            ICON_BITMAP_SIZE,
+            ICON_BITMAP_SIZE,
+        );
         // SAFETY: icon returned by SHGetFileInfoW is owned here.
-        unsafe { let _ = DestroyIcon(icon_info.hIcon); };
+        unsafe {
+            let _ = DestroyIcon(icon_info.hIcon);
+        };
         return result;
     }
     None
@@ -1267,7 +1316,9 @@ pub enum DiagnosticLogLevel {
 static DIAGNOSTIC_LOG_MUTEX: Mutex<()> = Mutex::new(());
 
 pub fn write_diagnostic_log_entry(message: &str, level: DiagnosticLogLevel) {
-    let _guard = DIAGNOSTIC_LOG_MUTEX.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _guard = DIAGNOSTIC_LOG_MUTEX
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
 
     const MAXIMUM_LOG_BYTES: i64 = 1024 * 1024;
     let filename = get_data_file_path("NeatPane.log");
@@ -1277,25 +1328,27 @@ pub fn write_diagnostic_log_entry(message: &str, level: DiagnosticLogLevel) {
         std::path::PathBuf::from(previous)
     };
 
-    let open = |path: &std::path::Path, disposition: windows::Win32::Storage::FileSystem::FILE_CREATION_DISPOSITION| {
-        let wide: Vec<u16> = path
-            .to_string_lossy()
-            .encode_utf16()
-            .chain(std::iter::once(0))
-            .collect();
-        let handle = unsafe {
-            CreateFileW(
-                PCWSTR(wide.as_ptr()),
-                GENERIC_WRITE.0,
-                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                None,
-                disposition,
-                FILE_ATTRIBUTE_NORMAL,
-                None,
-            )
+    let open =
+        |path: &std::path::Path,
+         disposition: windows::Win32::Storage::FileSystem::FILE_CREATION_DISPOSITION| {
+            let wide: Vec<u16> = path
+                .to_string_lossy()
+                .encode_utf16()
+                .chain(std::iter::once(0))
+                .collect();
+            let handle = unsafe {
+                CreateFileW(
+                    PCWSTR(wide.as_ptr()),
+                    GENERIC_WRITE.0,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                    None,
+                    disposition,
+                    FILE_ATTRIBUTE_NORMAL,
+                    None,
+                )
+            };
+            handle.ok()
         };
-        handle.ok()
-    };
 
     // SAFETY: diagnostic log path is a valid NUL-terminated conversion.
     let Some(mut file) = open(&filename, OPEN_ALWAYS) else {
@@ -1328,7 +1381,10 @@ pub fn write_diagnostic_log_entry(message: &str, level: DiagnosticLogLevel) {
         }
         .is_ok();
         let reopened = if moved {
-            open(&filename, windows::Win32::Storage::FileSystem::CREATE_ALWAYS)
+            open(
+                &filename,
+                windows::Win32::Storage::FileSystem::CREATE_ALWAYS,
+            )
         } else {
             open(&filename, OPEN_ALWAYS)
         };
@@ -1376,7 +1432,10 @@ fn wide_z(text: &str) -> Vec<u16> {
 }
 
 fn format_wide(units: &[u16]) -> String {
-    let end = units.iter().position(|&unit| unit == 0).unwrap_or(units.len());
+    let end = units
+        .iter()
+        .position(|&unit| unit == 0)
+        .unwrap_or(units.len());
     String::from_utf16_lossy(&units[..end])
 }
 
@@ -1392,9 +1451,12 @@ mod tests {
             "{20D04FE0-3AEA-1069-A2D8-08002B30309D}"
         );
         assert_eq!(extract_clsid_text("no braces"), "");
-        assert_eq!(extract_clsid_text("} {" ), "");
+        assert_eq!(extract_clsid_text("} {"), "");
         assert_eq!(extract_clsid_text("{"), "");
-        assert_eq!(trim_trailing_path_separators("C:\\folder\\\\\\".to_string()), "C:\\folder");
+        assert_eq!(
+            trim_trailing_path_separators("C:\\folder\\\\\\".to_string()),
+            "C:\\folder"
+        );
         assert_eq!(trim_trailing_path_separators("C:\\".to_string()), "C:\\");
         assert!(paths_equal_insensitive("C:\\Temp\\", "c:\\temp"));
         assert!(!paths_equal_insensitive("", ""));
@@ -1422,15 +1484,32 @@ mod tests {
 
     #[test]
     fn geometry_helpers() {
-        assert_eq!(make_rect(1, 2, 3, 4), RECT { left: 1, top: 2, right: 3, bottom: 4 });
-        assert!(rects_intersect(&make_rect(0, 0, 10, 10), &make_rect(5, 5, 15, 15)));
-        assert!(!rects_intersect(&make_rect(0, 0, 10, 10), &make_rect(10, 0, 20, 10)));
+        assert_eq!(
+            make_rect(1, 2, 3, 4),
+            RECT {
+                left: 1,
+                top: 2,
+                right: 3,
+                bottom: 4
+            }
+        );
+        assert!(rects_intersect(
+            &make_rect(0, 0, 10, 10),
+            &make_rect(5, 5, 15, 15)
+        ));
+        assert!(!rects_intersect(
+            &make_rect(0, 0, 10, 10),
+            &make_rect(10, 0, 20, 10)
+        ));
         assert_eq!(
             normalize_rect(POINT { x: 10, y: 5 }, POINT { x: 2, y: 9 }),
             make_rect(2, 5, 10, 9)
         );
         assert!(is_rect_empty_rect(&make_rect(5, 5, 5, 10)));
-        assert_eq!(inflate_copy(make_rect(10, 10, 20, 20), 2), make_rect(8, 8, 22, 22));
+        assert_eq!(
+            inflate_copy(make_rect(10, 10, 20, 20), 2),
+            make_rect(8, 8, 22, 22)
+        );
         assert_eq!(
             union_copy(&make_rect(0, 0, 0, 0), &make_rect(1, 2, 3, 4)),
             make_rect(1, 2, 3, 4)
@@ -1442,11 +1521,21 @@ mod tests {
         assert_eq!(json_escape_utf8("a\"b\\c\n\r\t"), "a\\\"b\\\\c\\n\\r\\t");
         let mut value = String::new();
         let mut end = 0;
-        assert!(parse_json_string_at("\"hello\\nworld\" tail", 0, &mut value, &mut end));
+        assert!(parse_json_string_at(
+            "\"hello\\nworld\" tail",
+            0,
+            &mut value,
+            &mut end
+        ));
         assert_eq!(value, "hello\nworld");
         assert_eq!(end, 14);
         assert!(!parse_json_string_at("x\"abc\"", 0, &mut value, &mut end));
-        assert!(!parse_json_string_at("\"unterminated", 0, &mut value, &mut end));
+        assert!(!parse_json_string_at(
+            "\"unterminated",
+            0,
+            &mut value,
+            &mut end
+        ));
     }
 
     #[test]

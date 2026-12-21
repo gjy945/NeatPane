@@ -305,7 +305,8 @@ impl DesktopApp {
         let mut result = 0;
         for offset in 1..=raw_max {
             let index = (visible_count - 1) + offset as usize;
-            if index < self.saved_page_ids.len() && self.page_has_content(&self.saved_page_ids[index])
+            if index < self.saved_page_ids.len()
+                && self.page_has_content(&self.saved_page_ids[index])
             {
                 result = offset;
             }
@@ -335,10 +336,13 @@ impl DesktopApp {
             )
         };
         let mut info = windows::Win32::Graphics::Gdi::MONITORINFOEXW::default();
-        info.monitorInfo.cbSize = std::mem::size_of::<windows::Win32::Graphics::Gdi::MONITORINFOEXW>() as u32;
+        info.monitorInfo.cbSize =
+            std::mem::size_of::<windows::Win32::Graphics::Gdi::MONITORINFOEXW>() as u32;
         // SAFETY: reads monitor info for the resolved handle.
-        if !unsafe { windows::Win32::Graphics::Gdi::GetMonitorInfoW(monitor, &mut info.monitorInfo) }
-            .as_bool()
+        if !unsafe {
+            windows::Win32::Graphics::Gdi::GetMonitorInfoW(monitor, &mut info.monitorInfo)
+        }
+        .as_bool()
         {
             return self.get_first_page_grid_page();
         }
@@ -378,7 +382,9 @@ impl DesktopApp {
         unsafe {
             let _ = windows::Win32::Graphics::Gdi::ScreenToClient(self.hwnd, &mut client_point);
         }
-        let Some(found_id) = self.grid_page_from_point(client_point).map(|page| page.id.clone())
+        let Some(found_id) = self
+            .grid_page_from_point(client_point)
+            .map(|page| page.id.clone())
         else {
             return;
         };
@@ -400,7 +406,9 @@ impl DesktopApp {
         unsafe {
             let _ = windows::Win32::Graphics::Gdi::ScreenToClient(self.hwnd, &mut client_point);
         }
-        let Some(found_id) = self.grid_page_from_point(client_point).map(|page| page.id.clone())
+        let Some(found_id) = self
+            .grid_page_from_point(client_point)
+            .map(|page| page.id.clone())
         else {
             return;
         };
@@ -421,7 +429,8 @@ impl DesktopApp {
         let page_id = self.grid_pages[index].id.clone();
         let page_columns = self.grid_pages[index].columns;
         let page_rows = self.grid_pages[index].rows;
-        self.saved_page_columns.insert(page_id.clone(), page_columns);
+        self.saved_page_columns
+            .insert(page_id.clone(), page_columns);
         self.saved_page_rows.insert(page_id, page_rows);
         self.apply_dock_work_area_reservation();
         self.relayout_displaced_items();
@@ -430,8 +439,7 @@ impl DesktopApp {
         if !self.hwnd.0.is_null() {
             // SAFETY: plain invalidation of the overlay window.
             unsafe {
-                let _ =
-                    windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, true);
+                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, true);
             }
         }
     }
@@ -526,13 +534,15 @@ impl DesktopApp {
         }
         let mut maximum = crate::widget_spacing_rules::MAXIMUM_COMPONENT_SCALE;
         for page in &self.grid_pages {
-            maximum = maximum.min(crate::widget_spacing_rules::maximum_component_scale_for_page(
-                page.cell_width,
-                page.cell_height,
-                page.gap_x,
-                page.gap_y,
-                crate::utils::calculate_widget_cell_scale(page.cell_width, page.cell_height),
-            ));
+            maximum = maximum.min(
+                crate::widget_spacing_rules::maximum_component_scale_for_page(
+                    page.cell_width,
+                    page.cell_height,
+                    page.gap_x,
+                    page.gap_y,
+                    crate::utils::calculate_widget_cell_scale(page.cell_width, page.cell_height),
+                ),
+            );
         }
         // Large Collection slots retain the complete desktop item cell, so
         // only inter-row gaps may be compressed.
@@ -626,8 +636,7 @@ impl DesktopApp {
         let background_end_g = background_end_g.clamp(0.0, 1.0);
         let background_end_b = background_end_b.clamp(0.0, 1.0);
         let gradient_direction = gradient_direction.clamp(0, 3);
-        let differs =
-            |lhs: f32, rhs: f32| (lhs - rhs).abs() > 0.0005;
+        let differs = |lhs: f32, rhs: f32| (lhs - rhs).abs() > 0.0005;
 
         if enabled == self.icon_beautify_enabled
             && beautify_mode == self.icon_beautify_mode
@@ -685,19 +694,15 @@ impl DesktopApp {
         const REFERENCE_DIAGONAL_INCHES: f32 = 27.0;
         const COMFORTABLE_CELL_WIDTH_INCHES: f32 = 0.87;
         const COMFORTABLE_CELL_HEIGHT_INCHES: f32 = 1.20;
-        let effective_diagonal = REFERENCE_DIAGONAL_INCHES
-            * (diagonal_inches / REFERENCE_DIAGONAL_INCHES).sqrt();
+        let effective_diagonal =
+            REFERENCE_DIAGONAL_INCHES * (diagonal_inches / REFERENCE_DIAGONAL_INCHES).sqrt();
         let aspect_diagonal =
             ((aspect_width * aspect_width + aspect_height * aspect_height) as f32).sqrt();
-        let physical_width =
-            effective_diagonal * aspect_width as f32 / aspect_diagonal;
-        let physical_height =
-            effective_diagonal * aspect_height as f32 / aspect_diagonal;
+        let physical_width = effective_diagonal * aspect_width as f32 / aspect_diagonal;
+        let physical_height = effective_diagonal * aspect_height as f32 / aspect_diagonal;
         GridSpan {
-            columns: ((physical_width / COMFORTABLE_CELL_WIDTH_INCHES).round() as i32)
-                .clamp(4, 50),
-            rows: ((physical_height / COMFORTABLE_CELL_HEIGHT_INCHES).round() as i32)
-                .clamp(3, 50),
+            columns: ((physical_width / COMFORTABLE_CELL_WIDTH_INCHES).round() as i32).clamp(4, 50),
+            rows: ((physical_height / COMFORTABLE_CELL_HEIGHT_INCHES).round() as i32).clamp(3, 50),
         }
     }
 
@@ -733,8 +738,7 @@ impl DesktopApp {
         if !self.hwnd.0.is_null() {
             // SAFETY: plain invalidation of the overlay window.
             unsafe {
-                let _ =
-                    windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, true);
+                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, true);
             }
         }
         self.restore_desktop_window_layer();
@@ -772,8 +776,7 @@ impl DesktopApp {
         if !self.hwnd.0.is_null() {
             // SAFETY: plain invalidation of the overlay window.
             unsafe {
-                let _ =
-                    windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, true);
+                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, true);
             }
         }
         self.restore_desktop_window_layer();
@@ -785,16 +788,11 @@ impl DesktopApp {
         if self.saved_page_ids.is_empty() || self.grid_pages.is_empty() {
             return from_offset;
         }
-        let visible_page_count = self
-            .saved_page_ids
-            .len()
-            .min(self.grid_pages.len()) as i32;
+        let visible_page_count = self.saved_page_ids.len().min(self.grid_pages.len()) as i32;
         let mut offset = from_offset;
         loop {
             offset += direction;
-            if offset < 0
-                || offset > self.saved_page_ids.len() as i32 - visible_page_count
-            {
+            if offset < 0 || offset > self.saved_page_ids.len() as i32 - visible_page_count {
                 return from_offset;
             }
             let page_index = (visible_page_count - 1 + offset) as usize;
@@ -819,8 +817,7 @@ impl DesktopApp {
         if !self.hwnd.0.is_null() {
             // SAFETY: plain invalidation of the overlay window.
             unsafe {
-                let _ =
-                    windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, true);
+                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, true);
             }
         }
         self.restore_desktop_window_layer();
@@ -834,8 +831,7 @@ impl DesktopApp {
         if !self.hwnd.0.is_null() {
             // SAFETY: plain invalidation of the overlay window.
             unsafe {
-                let _ =
-                    windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, true);
+                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, true);
             }
         }
         self.restore_desktop_window_layer();
@@ -869,17 +865,16 @@ impl DesktopApp {
                 y: (bounds.top + bounds.bottom) / 2,
             };
             let device = self.dcomp_device.clone();
-            self.page_notify_compositor_driven =
-                DesktopApp::animate_composition_animation_overlay(
-                    &mut self.page_notify_animation_overlay,
-                    device.as_ref(),
-                    1.0,
-                    1.0,
-                    anchor,
-                    0.0,
-                    1.0,
-                    crate::constants::PAGE_NOTIFY_FADE_MS,
-                );
+            self.page_notify_compositor_driven = DesktopApp::animate_composition_animation_overlay(
+                &mut self.page_notify_animation_overlay,
+                device.as_ref(),
+                1.0,
+                1.0,
+                anchor,
+                0.0,
+                1.0,
+                crate::constants::PAGE_NOTIFY_FADE_MS,
+            );
             if self.page_notify_compositor_driven {
                 let _ = self.commit_composition_animation_frame();
             } else {
@@ -948,9 +943,9 @@ impl DesktopApp {
                                     app.reset_page_notify_text_cache();
                                     if !app.hwnd.0.is_null()
                                         && unsafe {
-                                            windows::Win32::UI::WindowsAndMessaging::IsWindow(
-                                                Some(app.hwnd),
-                                            )
+                                            windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(
+                                                app.hwnd,
+                                            ))
                                             .as_bool()
                                         }
                                     {
@@ -996,11 +991,7 @@ impl DesktopApp {
                     };
                     // SAFETY: plain invalidation of the overlay window.
                     let _ = unsafe {
-                        windows::Win32::Graphics::Gdi::InvalidateRect(
-                            Some(app.hwnd),
-                            rect,
-                            false,
-                        )
+                        windows::Win32::Graphics::Gdi::InvalidateRect(Some(app.hwnd), rect, false)
                     };
                 }
             })),
@@ -1073,8 +1064,7 @@ impl DesktopApp {
         if !self.hwnd.0.is_null() {
             // SAFETY: plain invalidation of the overlay window.
             unsafe {
-                let _ =
-                    windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, true);
+                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, true);
             }
         }
     }
@@ -1196,8 +1186,8 @@ impl DesktopApp {
                 x: self.virtual_left,
                 y: self.virtual_top,
             };
-            let parent = windows::Win32::UI::WindowsAndMessaging::GetParent(self.hwnd)
-                .unwrap_or_default();
+            let parent =
+                windows::Win32::UI::WindowsAndMessaging::GetParent(self.hwnd).unwrap_or_default();
             if !parent.0.is_null() {
                 let _ = windows::Win32::Graphics::Gdi::ScreenToClient(parent, &mut origin);
                 let _ = windows::Win32::UI::WindowsAndMessaging::SetWindowPos(

@@ -217,11 +217,10 @@ impl GuideWidget {
             secondary_stroke,
         );
 
-        let button_format = self.container.widget.cu_text_format_weight(
-            15.0,
-            DWRITE_FONT_WEIGHT_SEMI_BOLD,
-            true,
-        );
+        let button_format =
+            self.container
+                .widget
+                .cu_text_format_weight(15.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, true);
         app.draw_d2d_text(
             &target,
             &l10n::tr("guide.add_widget"),
@@ -270,10 +269,7 @@ impl GuideWidget {
             );
             app.draw_d2d_text(
                 &target,
-                &l10n::tr_format(
-                    "guide.new_page_title",
-                    &[&(page_index + 1).to_string()],
-                ),
+                &l10n::tr_format("guide.new_page_title", &[&(page_index + 1).to_string()]),
                 title,
                 self.container
                     .widget
@@ -496,4 +492,3 @@ impl Container for GuideWidget {
         true
     }
 }
-

@@ -116,7 +116,10 @@ pub(crate) fn wait_until(stop: &(Mutex<bool>, Condvar), deadline: Instant) {
         if *guard {
             return;
         }
-        let _ = stop.1.wait_timeout(guard, wait).unwrap_or_else(|e| e.into_inner());
+        let _ = stop
+            .1
+            .wait_timeout(guard, wait)
+            .unwrap_or_else(|e| e.into_inner());
     }
 }
 
@@ -156,8 +159,7 @@ where
                     break;
                 }
                 let started = Instant::now();
-                let result =
-                    std::panic::catch_unwind(AssertUnwindSafe(|| sample()));
+                let result = std::panic::catch_unwind(AssertUnwindSafe(&mut sample));
                 let elapsed = started.elapsed();
                 let sampled_at = Instant::now();
                 match result {
@@ -226,8 +228,7 @@ pub fn read_fresh<T: Clone>(cell: &ProviderCell<T>, interval_ms: u64) -> Option<
         return None;
     }
     let updated = state.updated_at?;
-    let stale_after =
-        Duration::from_millis(interval_ms.saturating_mul(3).saturating_add(500));
+    let stale_after = Duration::from_millis(interval_ms.saturating_mul(3).saturating_add(500));
     (updated.elapsed() <= stale_after).then_some(value)
 }
 
@@ -262,18 +263,13 @@ mod tests {
             notified_thread.fetch_add(1, Ordering::Relaxed);
         })));
         let cell_thread = Arc::clone(&cell);
-        let mut control = spawn_provider(
-            "test-panic",
-            MIN_INTERVAL_MS,
-            cell_thread,
-            move || {
-                let count = calls_thread.fetch_add(1, Ordering::Relaxed);
-                if count == 0 {
-                    panic!("injected failure");
-                }
-                Ok(count as u32)
-            },
-        );
+        let mut control = spawn_provider("test-panic", MIN_INTERVAL_MS, cell_thread, move || {
+            let count = calls_thread.fetch_add(1, Ordering::Relaxed);
+            if count == 0 {
+                panic!("injected failure");
+            }
+            Ok(count as u32)
+        });
         std::thread::sleep(Duration::from_millis(600));
         let state = cell.state.lock().unwrap();
         assert!(state.error.is_none(), "provider should recover after panic");

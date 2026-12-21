@@ -7,7 +7,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use windows::core::{implement, Ref, Result as WinResult};
-use windows::Win32::Foundation::{POINTL, E_UNEXPECTED};
+use windows::Win32::Foundation::{E_UNEXPECTED, POINTL};
 use windows::Win32::System::Com::IDataObject;
 use windows::Win32::System::Ole::{
     IDropSource, IDropSource_Impl, IDropTarget, IDropTarget_Impl, DROPEFFECT,

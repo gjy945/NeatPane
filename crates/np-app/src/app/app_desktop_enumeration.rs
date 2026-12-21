@@ -8,31 +8,27 @@ use windows::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows::Win32::Graphics::Gdi::HMONITOR;
 use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_NORMAL;
 use windows::Win32::UI::Shell::{
-    ILClone, ILCombine, ILFree, IEnumIDList, SHGetDesktopFolder, SHGetFileInfoW,
-    SHGetPathFromIDListW, SHGetSpecialFolderLocation, SHGetSpecialFolderPathW, SHCONTF_FOLDERS,
-    SHCONTF_INCLUDEHIDDEN, SHCONTF_NONFOLDERS, SHFILEINFOW, SHGDN_FORPARSING, SHGDN_NORMAL,
-    SHGFI_DISPLAYNAME, SHGFI_FLAGS, SHGFI_PIDL, SHGFI_SYSICONINDEX, SHGFI_TYPENAME, CSIDL_COMMON_DESKTOPDIRECTORY,
-    CSIDL_DESKTOP, CSIDL_DESKTOPDIRECTORY, CSIDL_PROFILE,
+    IEnumIDList, ILClone, ILCombine, ILFree, SHGetDesktopFolder, SHGetFileInfoW,
+    SHGetPathFromIDListW, SHGetSpecialFolderLocation, SHGetSpecialFolderPathW,
+    CSIDL_COMMON_DESKTOPDIRECTORY, CSIDL_DESKTOP, CSIDL_DESKTOPDIRECTORY, CSIDL_PROFILE,
+    SHCONTF_FOLDERS, SHCONTF_INCLUDEHIDDEN, SHCONTF_NONFOLDERS, SHFILEINFOW, SHGDN_FORPARSING,
+    SHGDN_NORMAL, SHGFI_DISPLAYNAME, SHGFI_FLAGS, SHGFI_PIDL, SHGFI_SYSICONINDEX, SHGFI_TYPENAME,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetParent, GetSystemMetrics, GetWindowRect, IsWindow, SetTimer, SetWindowPos, HWND_TOP,
-    SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
-    SWP_FRAMECHANGED, SWP_NOACTIVATE,
+    SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_FRAMECHANGED,
+    SWP_NOACTIVATE,
 };
 
-use crate::app::desktop_app::{
-    DesktopApp, IconLoadPhase, IconLoadTask, SendPidl,
-};
+use crate::app::desktop_app::{DesktopApp, IconLoadPhase, IconLoadTask, SendPidl};
 use crate::app::grid_geometry::slot_from_cell;
-use crate::constants::{
-    DISPLAY_TOPOLOGY_REFRESH_DEBOUNCE_MS, DISPLAY_TOPOLOGY_REFRESH_TIMER_ID,
-};
+use crate::constants::{DISPLAY_TOPOLOGY_REFRESH_DEBOUNCE_MS, DISPLAY_TOPOLOGY_REFRESH_TIMER_ID};
 use crate::display_topology_refresh;
 use crate::types::{DesktopItem, GridCell, GridSpan, IconState, OwnedBitmap, Pidl};
 use crate::utils::{
     are_explorer_hidden_items_visible, is_visible_by_desktop_icon_settings,
-    resolve_desktop_icon_clsid, str_ret_to_string, to_upper_invariant,
-    write_diagnostic_log_entry, DiagnosticLogLevel,
+    resolve_desktop_icon_clsid, str_ret_to_string, to_upper_invariant, write_diagnostic_log_entry,
+    DiagnosticLogLevel,
 };
 
 /// `SFGAO_HIDDEN`.
@@ -42,7 +38,10 @@ const SFGAO_NONENUMERATED: u32 = 0x0010_0000;
 
 /// Converts a NUL-terminated wide field.
 fn wide_field(value: &[u16]) -> String {
-    let len = value.iter().position(|&unit| unit == 0).unwrap_or(value.len());
+    let len = value
+        .iter()
+        .position(|&unit| unit == 0)
+        .unwrap_or(value.len());
     String::from_utf16_lossy(&value[..len])
 }
 
@@ -169,17 +168,15 @@ impl DesktopApp {
         };
 
         let show_hidden_items = are_explorer_hidden_items_visible();
-        let mut enum_flags =
-            SHCONTF_FOLDERS.0 as u32 | SHCONTF_NONFOLDERS.0 as u32;
+        let mut enum_flags = SHCONTF_FOLDERS.0 as u32 | SHCONTF_NONFOLDERS.0 as u32;
         if show_hidden_items {
             enum_flags |= SHCONTF_INCLUDEHIDDEN.0 as u32;
         }
 
         let mut enumerator: Option<IEnumIDList> = None;
         // SAFETY: out pointer is valid; COM enumeration.
-        let enum_result = unsafe {
-            desktop_folder.EnumObjects(self.hwnd, enum_flags, &mut enumerator)
-        };
+        let enum_result =
+            unsafe { desktop_folder.EnumObjects(self.hwnd, enum_flags, &mut enumerator) };
         let Some(enumerator) = enumerator.filter(|_| enum_result.is_ok()) else {
             write_diagnostic_log_entry("EnumObjects FAILED", DiagnosticLogLevel::Error);
             return;
@@ -216,23 +213,19 @@ impl DesktopApp {
                 str_ret_to_string(&desktop_folder, child.cast_const(), SHGDN_FORPARSING);
 
             let mut item_path_buffer = [0u16; 260];
-            let item_path = if unsafe {
-                SHGetPathFromIDListW(absolute.cast_const(), &mut item_path_buffer)
-            }
-            .as_bool()
-            {
-                let len = item_path_buffer
-                    .iter()
-                    .position(|&c| c == 0)
-                    .unwrap_or(0);
-                if len != 0 {
-                    String::from_utf16_lossy(&item_path_buffer[..len])
+            let item_path =
+                if unsafe { SHGetPathFromIDListW(absolute.cast_const(), &mut item_path_buffer) }
+                    .as_bool()
+                {
+                    let len = item_path_buffer.iter().position(|&c| c == 0).unwrap_or(0);
+                    if len != 0 {
+                        String::from_utf16_lossy(&item_path_buffer[..len])
+                    } else {
+                        String::new()
+                    }
                 } else {
                     String::new()
-                }
-            } else {
-                String::new()
-            };
+                };
 
             if crate::shell_item_visibility::is_always_hidden(if item_path.is_empty() {
                 &parsing_name
@@ -247,8 +240,7 @@ impl DesktopApp {
                 continue;
             }
 
-            let clsid =
-                resolve_desktop_icon_clsid(&parsing_name, &item_path, &user_profile_path);
+            let clsid = resolve_desktop_icon_clsid(&parsing_name, &item_path, &user_profile_path);
             let is_desktop_icon = !clsid.is_empty();
 
             if !is_desktop_icon {
@@ -259,12 +251,12 @@ impl DesktopApp {
                     && ((attrs & SFGAO_NONENUMERATED) != 0
                         || (!show_hidden_items && (attrs & SFGAO_HIDDEN) != 0))
                 {
-                        // SAFETY: both allocations are owned here.
-                        unsafe {
-                            ILFree(Some(absolute.cast_const()));
-                            ILFree(Some(child.cast_const()));
-                        }
-                        continue;
+                    // SAFETY: both allocations are owned here.
+                    unsafe {
+                        ILFree(Some(absolute.cast_const()));
+                        ILFree(Some(child.cast_const()));
+                    }
+                    continue;
                 }
             }
 
@@ -427,18 +419,13 @@ impl DesktopApp {
             old.bitmap.take();
         }
 
-        write_diagnostic_log_entry(
-            &format!("Loaded {count} items"),
-            DiagnosticLogLevel::Info,
-        );
+        write_diagnostic_log_entry(&format!("Loaded {count} items"), DiagnosticLogLevel::Info);
     }
 
     /// Legacy `CaptureDisplayTopologySignature`.
     #[must_use]
     pub(crate) fn capture_display_topology_signature(&self) -> String {
-        use windows::Win32::Graphics::Gdi::{
-            EnumDisplayMonitors, GetMonitorInfoW, MONITORINFOEXW,
-        };
+        use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, MONITORINFOEXW};
         use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 
         let mut records: Vec<DisplayRecord> = Vec::new();
@@ -500,9 +487,8 @@ impl DesktopApp {
                 GetSystemMetrics(SM_CYVIRTUALSCREEN),
             )
         };
-        let mut signature = format!(
-            "{virtual_left},{virtual_top},{virtual_width},{virtual_height}"
-        );
+        let mut signature =
+            format!("{virtual_left},{virtual_top},{virtual_width},{virtual_height}");
         for record in &records {
             signature.push('|');
             signature.push_str(&record.device_name);

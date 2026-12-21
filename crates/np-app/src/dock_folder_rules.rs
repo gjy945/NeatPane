@@ -161,7 +161,10 @@ mod tests {
     #[test]
     fn scroll_extent_counts_non_empty_separators() {
         assert_eq!(shared_scrollable_extent(2, 1, 1, 1, 10, 5), 5 * 10 + 3 * 5);
-        assert_eq!(scrollable_extent_for_layout(true, 2, 1, 1, 1, 10, 5), 4 * 10 + 2 * 5);
+        assert_eq!(
+            scrollable_extent_for_layout(true, 2, 1, 1, 1, 10, 5),
+            4 * 10 + 2 * 5
+        );
         assert_eq!(shared_scrollable_extent(0, 0, 0, 0, 10, 5), 0);
     }
 

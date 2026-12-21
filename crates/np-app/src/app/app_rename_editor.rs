@@ -4,10 +4,9 @@
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    CreateFontW, DeleteObject, GetMonitorInfoW, GetStockObject, MapWindowPoints,
-    MonitorFromPoint, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_GUI_FONT,
-    DEFAULT_PITCH, FF_DONTCARE, FW_NORMAL, HGDIOBJ, MONITOR_DEFAULTTONEAREST, MONITORINFO,
-    OUT_DEFAULT_PRECIS,
+    CreateFontW, DeleteObject, GetMonitorInfoW, GetStockObject, MapWindowPoints, MonitorFromPoint,
+    CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_GUI_FONT, DEFAULT_PITCH,
+    FF_DONTCARE, FW_NORMAL, HGDIOBJ, MONITORINFO, MONITOR_DEFAULTTONEAREST, OUT_DEFAULT_PRECIS,
 };
 use windows::Win32::UI::Controls::{EM_SETMARGINS, EM_SETSEL};
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
@@ -15,9 +14,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{SetFocus, VK_ESCAPE, VK_RETURN
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, PostMessageW, SendMessageW, SetWindowPos, EC_LEFTMARGIN, EC_RIGHTMARGIN,
-    ES_AUTOHSCROLL, ES_AUTOVSCROLL,
-    ES_CENTER, ES_LEFT, ES_MULTILINE, ES_WANTRETURN, HWND_TOPMOST, SWP_SHOWWINDOW, WM_KEYDOWN,
-    WM_KILLFOCUS, WM_MOUSEWHEEL, WS_EX_CLIENTEDGE, WS_EX_TOOLWINDOW,
+    ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_CENTER, ES_LEFT, ES_MULTILINE, ES_WANTRETURN, HWND_TOPMOST,
+    SWP_SHOWWINDOW, WM_KEYDOWN, WM_KILLFOCUS, WM_MOUSEWHEEL, WS_EX_CLIENTEDGE, WS_EX_TOOLWINDOW,
     WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
 };
 
@@ -210,14 +208,14 @@ impl DesktopApp {
             return;
         }
 
-        let visibility_widget_index =
-            self.resolve_rename_visibility_widget_index(widget_index);
+        let visibility_widget_index = self.resolve_rename_visibility_widget_index(widget_index);
         if visibility_widget_index < self.widgets.len() {
             self.interaction_pinned_widget_id = self.widgets[visibility_widget_index].id.clone();
             if !self.hwnd.0.is_null() {
                 // SAFETY: plain invalidation of the app-owned overlay window.
                 unsafe {
-                    let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);
+                    let _ =
+                        windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);
                 }
             }
         }
@@ -259,9 +257,7 @@ impl DesktopApp {
         let entry = &self.dock_folder_popup_widget.folder_entries[member_index];
         let text = entry.name.clone();
         let selection_end = rename_initial_selection_end(&entry.name, entry.is_directory);
-        if !self.create_rename_edit(rect, &text, style, font_px, margin_px, selection_end) {
-            return;
-        }
+        if !self.create_rename_edit(rect, &text, style, font_px, margin_px, selection_end) {}
     }
 
     /// Legacy `BeginDockAnchoredRename`.
@@ -296,7 +292,8 @@ impl DesktopApp {
         let mut dpi_x = 96;
         let mut dpi_y = 96;
         // SAFETY: plain DPI query for the chosen monitor.
-        if unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) }.is_err() {
+        if unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) }.is_err()
+        {
             dpi_x = 96;
         }
         let dpi = i32::try_from(dpi_x).unwrap_or(96);
@@ -453,12 +450,7 @@ impl DesktopApp {
                     app.rename_commit_pending = true;
                     // SAFETY: posts to the app-owned overlay window.
                     let posted = unsafe {
-                        PostMessageW(
-                            Some(app.hwnd),
-                            COMMIT_RENAME_MESSAGE,
-                            WPARAM(0),
-                            LPARAM(0),
-                        )
+                        PostMessageW(Some(app.hwnd), COMMIT_RENAME_MESSAGE, WPARAM(0), LPARAM(0))
                     };
                     if posted.is_err() {
                         app.rename_commit_pending = false;
@@ -479,8 +471,10 @@ fn mul_div(value: i32, numerator: i32, denominator: i32) -> i32 {
     if denominator == 0 {
         return 0;
     }
-    i32::try_from((i64::from(value) * i64::from(numerator) + i64::from(denominator / 2))
-        / i64::from(denominator))
+    i32::try_from(
+        (i64::from(value) * i64::from(numerator) + i64::from(denominator / 2))
+            / i64::from(denominator),
+    )
     .unwrap_or(i32::MAX)
 }
 

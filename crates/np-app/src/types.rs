@@ -105,7 +105,13 @@ fn copy_bitmap(source: HBITMAP) -> Option<(OwnedBitmap, SIZE)> {
     }
     let mut bitmap = BITMAP::default();
     // SAFETY: `bitmap` is a valid out parameter.
-    if unsafe { GetObjectW(source.into(), std::mem::size_of::<BITMAP>() as i32, Some((&raw mut bitmap).cast())) } == 0
+    if unsafe {
+        GetObjectW(
+            source.into(),
+            std::mem::size_of::<BITMAP>() as i32,
+            Some((&raw mut bitmap).cast()),
+        )
+    } == 0
     {
         return None;
     }

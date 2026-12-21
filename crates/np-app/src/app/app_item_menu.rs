@@ -30,10 +30,8 @@ const GLYPH_CLOSE: &str = "\u{F369}";
 impl DesktopApp {
     /// Legacy `PrepareMenuIconsForPoint`.
     pub(crate) fn prepare_menu_appearance(&mut self, screen_point: POINT) {
-        self.menu_dpi = crate::app::app_context_commands::menu_dpi_for_point(
-            screen_point,
-            self.hwnd,
-        );
+        self.menu_dpi =
+            crate::app::app_context_commands::menu_dpi_for_point(screen_point, self.hwnd);
         let appearance = ItemRenderHost::resolved_personalization(self);
         self.menu_appearance_style = appearance.context_menu_style.clamp(0, 4);
         self.menu_light_theme = match self.menu_appearance_style {
@@ -80,7 +78,9 @@ impl DesktopApp {
             anchor: screen_point,
             dpi: self.menu_dpi,
             light_theme: self.menu_light_theme,
-            appearance: Appearance::from_index(usize::try_from(self.menu_appearance_style).unwrap_or(0)),
+            appearance: Appearance::from_index(
+                usize::try_from(self.menu_appearance_style).unwrap_or(0),
+            ),
             ..Default::default()
         };
         self.configure_modern_menu_event_pump(&mut options);
@@ -114,7 +114,9 @@ impl DesktopApp {
             }
         }
 
-        let mut can_file = self.items[item_index as usize].desktop_icon_clsid.is_empty();
+        let mut can_file = self.items[item_index as usize]
+            .desktop_icon_clsid
+            .is_empty();
         let mut item_path = String::new();
         if can_file {
             match desktop_item_path(&self.items[item_index as usize]) {
@@ -122,9 +124,9 @@ impl DesktopApp {
                 None => can_file = false,
             }
         }
-        let can_reveal = selected_count == 1 && can_file && crate::item_location::can_reveal(&item_path);
-        let can_copy_path =
-            selected_count > 0 && selected_file_paths.len() == selected_count;
+        let can_reveal =
+            selected_count == 1 && can_file && crate::item_location::can_reveal(&item_path);
+        let can_copy_path = selected_count > 0 && selected_file_paths.len() == selected_count;
         let can_run_as_administrator =
             selected_count == 1 && is_administrator_runnable_path(&item_path);
         let can_show_properties = selected_count == 1 && can_file && !item_path.is_empty();
@@ -319,7 +321,11 @@ impl DesktopApp {
                 if !self.hwnd.0.is_null() {
                     // SAFETY: plain invalidation of the app-owned overlay window.
                     unsafe {
-                        let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, true);
+                        let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
+                            Some(self.hwnd),
+                            None,
+                            true,
+                        );
                     }
                 }
             }
@@ -338,4 +344,3 @@ impl DesktopApp {
         }
     }
 }
-

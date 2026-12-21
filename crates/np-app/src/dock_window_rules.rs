@@ -299,11 +299,26 @@ mod tests {
     #[test]
     fn icon_source_priority() {
         use DockWindowIconSource::*;
-        assert_eq!(resolve_dock_window_icon_source(true, true, true, true), AppUserModel);
-        assert_eq!(resolve_dock_window_icon_source(false, true, false, true), Executable);
-        assert_eq!(resolve_dock_window_icon_source(false, true, true, true), Window);
-        assert_eq!(resolve_dock_window_icon_source(false, true, true, false), GenericExecutable);
-        assert_eq!(resolve_dock_window_icon_source(false, false, false, false), None);
+        assert_eq!(
+            resolve_dock_window_icon_source(true, true, true, true),
+            AppUserModel
+        );
+        assert_eq!(
+            resolve_dock_window_icon_source(false, true, false, true),
+            Executable
+        );
+        assert_eq!(
+            resolve_dock_window_icon_source(false, true, true, true),
+            Window
+        );
+        assert_eq!(
+            resolve_dock_window_icon_source(false, true, true, false),
+            GenericExecutable
+        );
+        assert_eq!(
+            resolve_dock_window_icon_source(false, false, false, false),
+            None
+        );
     }
 
     #[test]
@@ -313,9 +328,18 @@ mod tests {
         assert_eq!(resolve_dock_click_action(true, true, false), Restore);
         assert_eq!(resolve_dock_click_action(true, false, true), Minimize);
         assert_eq!(resolve_dock_click_action(true, false, false), Activate);
-        assert_eq!(resolve_dock_window_preview_click_action(true, true), Restore);
-        assert_eq!(resolve_dock_window_preview_click_action(false, true), Minimize);
-        assert_eq!(resolve_dock_window_preview_click_action(false, false), Activate);
+        assert_eq!(
+            resolve_dock_window_preview_click_action(true, true),
+            Restore
+        );
+        assert_eq!(
+            resolve_dock_window_preview_click_action(false, true),
+            Minimize
+        );
+        assert_eq!(
+            resolve_dock_window_preview_click_action(false, false),
+            Activate
+        );
         assert!(should_suppress_dock_window_command(true));
         assert!(!should_suppress_dock_click_release(usize::MAX, usize::MAX));
         assert!(should_suppress_dock_click_release(3, 3));
@@ -332,39 +356,61 @@ mod tests {
         assert!(!needs_dock_restore_request_fallback(false, false));
         assert!(should_switch_dock_window_after_show(true, true));
         assert!(!should_switch_dock_window_after_show(true, false));
-        assert!(is_dock_window_activation_popup_eligible(true, true, false, false));
+        assert!(is_dock_window_activation_popup_eligible(
+            true, true, false, false
+        ));
         assert!(should_retry_dock_window_foreground_activation(false, true));
         assert!(is_dock_window_synchronous_activation_safe(true, true));
         assert_eq!(
-            resolve_dock_window_activation_observation_action(true, false, true, true, true, false, false),
+            resolve_dock_window_activation_observation_action(
+                true, false, true, true, true, false, false
+            ),
             WaitForRestore
         );
         assert_eq!(
-            resolve_dock_window_activation_observation_action(true, false, true, true, false, false, false),
+            resolve_dock_window_activation_observation_action(
+                true, false, true, true, false, false, false
+            ),
             Activate
         );
         assert_eq!(
-            resolve_dock_window_activation_observation_action(true, false, true, true, false, false, true),
+            resolve_dock_window_activation_observation_action(
+                true, false, true, true, false, false, true
+            ),
             Stop
         );
         assert_eq!(
-            resolve_dock_window_activation_observation_action(true, false, true, false, true, false, false),
+            resolve_dock_window_activation_observation_action(
+                true, false, true, false, true, false, false
+            ),
             Stop
         );
     }
 
     #[test]
     fn restore_placement_and_style_rules() {
-        assert!(should_restore_dock_window_maximized(WPF_RESTORETOMAXIMIZED.0, 0));
+        assert!(should_restore_dock_window_maximized(
+            WPF_RESTORETOMAXIMIZED.0,
+            0
+        ));
         assert!(should_restore_dock_window_maximized(0, SW_SHOWMAXIMIZED.0));
         assert_eq!(
             resolve_dock_restore_show_command(WPF_RESTORETOMAXIMIZED.0, 0),
             SW_SHOWMAXIMIZED.0
         );
         assert_eq!(resolve_dock_restore_show_command(0, 0), SW_RESTORE.0);
-        assert!(is_task_window_style_eligible(WS_EX_APPWINDOW.0 as isize, true));
-        assert!(!is_task_window_style_eligible(WS_EX_TOOLWINDOW.0 as isize, false));
-        assert!(!is_task_window_style_eligible(WS_EX_NOACTIVATE.0 as isize, false));
+        assert!(is_task_window_style_eligible(
+            WS_EX_APPWINDOW.0 as isize,
+            true
+        ));
+        assert!(!is_task_window_style_eligible(
+            WS_EX_TOOLWINDOW.0 as isize,
+            false
+        ));
+        assert!(!is_task_window_style_eligible(
+            WS_EX_NOACTIVATE.0 as isize,
+            false
+        ));
         assert!(!is_task_window_style_eligible(0, true));
         assert!(is_task_window_style_eligible(0, false));
     }

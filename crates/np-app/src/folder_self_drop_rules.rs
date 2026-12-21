@@ -51,7 +51,10 @@ mod tests {
 
     #[test]
     fn normalization_strips_trailing_separators_and_uppercases() {
-        assert_eq!(normalize_folder_path("c:/users/me/".to_owned()), "C:\\USERS\\ME");
+        assert_eq!(
+            normalize_folder_path("c:/users/me/".to_owned()),
+            "C:\\USERS\\ME"
+        );
         assert_eq!(normalize_folder_path("C:\\".to_owned()), "C:");
         assert_eq!(normalize_folder_path(String::new()), "");
     }
@@ -59,7 +62,10 @@ mod tests {
     #[test]
     fn dropping_into_self_or_child_is_rejected() {
         let sources = vec!["C:\\Users\\me\\Docs".to_owned()];
-        assert!(is_self_contained_folder_drop(&sources, "c:\\users\\me\\docs\\"));
+        assert!(is_self_contained_folder_drop(
+            &sources,
+            "c:\\users\\me\\docs\\"
+        ));
         assert!(is_self_contained_folder_drop(
             &sources,
             "C:\\Users\\me\\Docs\\Sub"

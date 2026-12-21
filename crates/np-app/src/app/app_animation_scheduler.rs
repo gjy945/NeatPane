@@ -136,9 +136,7 @@ impl DesktopApp {
                             Some(&dirty as *const windows::Win32::Foundation::RECT)
                         };
                         // SAFETY: plain invalidation of the overlay window.
-                        let _ = unsafe {
-                            InvalidateRect(Some(app.hwnd), rect, false)
-                        };
+                        let _ = unsafe { InvalidateRect(Some(app.hwnd), rect, false) };
                     }
                 } else if !app.hwnd.0.is_null() {
                     let fade_ms = crate::constants::PAGE_NOTIFY_FADE_MS;
@@ -158,9 +156,7 @@ impl DesktopApp {
                             Some(&dirty as *const windows::Win32::Foundation::RECT)
                         };
                         // SAFETY: plain invalidation of the overlay window.
-                        let _ = unsafe {
-                            InvalidateRect(Some(app.hwnd), rect, false)
-                        };
+                        let _ = unsafe { InvalidateRect(Some(app.hwnd), rect, false) };
                     }
                 }
 
@@ -243,9 +239,7 @@ impl DesktopApp {
                     app.reset_collection_popup_animation_cache();
                     if !app.hwnd.0.is_null() {
                         // SAFETY: plain invalidation of the overlay window.
-                        let _ = unsafe {
-                            InvalidateRect(Some(app.hwnd), Some(&dirty), false)
-                        };
+                        let _ = unsafe { InvalidateRect(Some(app.hwnd), Some(&dirty), false) };
                     }
                 } else if app.update_collection_popup_composition_animation(false) {
                     let _ = app.commit_composition_animation_frame();
@@ -285,8 +279,7 @@ impl DesktopApp {
                 // SAFETY: `self_ptr` is set once after boxing and never moves.
                 let app = unsafe { &mut *app_ptr };
                 if app.desktop_pointer_present_pending
-                    && (app.hwnd.0.is_null()
-                        || !unsafe { IsWindow(Some(app.hwnd)) }.as_bool())
+                    && (app.hwnd.0.is_null() || !unsafe { IsWindow(Some(app.hwnd)) }.as_bool())
                 {
                     app.desktop_pointer_present_pending = false;
                 }
@@ -319,12 +312,11 @@ impl DesktopApp {
                     app.floating_dock_pointer_present_pending = false;
                     let mut update = RECT::default();
                     // SAFETY: plain update-region query and repaint.
-                    if unsafe {
-                        GetUpdateRect(app.floating_dock_hwnd, Some(&mut update), false)
-                    }
-                    .as_bool()
+                    if unsafe { GetUpdateRect(app.floating_dock_hwnd, Some(&mut update), false) }
+                        .as_bool()
                     {
-                        let _ = unsafe { ValidateRect(Some(app.floating_dock_hwnd), Some(&update)) };
+                        let _ =
+                            unsafe { ValidateRect(Some(app.floating_dock_hwnd), Some(&update)) };
                         if !unsafe { app.render_floating_dock_composition_frame() } {
                             // SAFETY: plain invalidation of the floating host.
                             let _ = unsafe {
@@ -361,11 +353,13 @@ impl DesktopApp {
             self.pointer_recovery_frame_token = 0;
         }
         if self.dock_bounce_animation_frame_token != 0 {
-            self.scheduler.cancel(self.dock_bounce_animation_frame_token);
+            self.scheduler
+                .cancel(self.dock_bounce_animation_frame_token);
             self.dock_bounce_animation_frame_token = 0;
         }
         if self.page_notify_animation_frame_token != 0 {
-            self.scheduler.cancel(self.page_notify_animation_frame_token);
+            self.scheduler
+                .cancel(self.page_notify_animation_frame_token);
             self.page_notify_animation_frame_token = 0;
         }
     }

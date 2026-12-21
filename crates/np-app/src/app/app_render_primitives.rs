@@ -190,9 +190,11 @@ impl DesktopApp {
 
         // 原生毛玻璃由下层 CompositionBackdropBrush 提供，本层只绘制色调和装饰。
         if personalization.glass_enabled && register_backdrop {
-            self.desktop_backdrop_compositor
-                .borrow_mut()
-                .add_panel(frame, radius, personalization.glass_blur_radius);
+            self.desktop_backdrop_compositor.borrow_mut().add_panel(
+                frame,
+                radius,
+                personalization.glass_blur_radius,
+            );
         }
         let rounded = Self::rounded_rect(frame, radius);
 

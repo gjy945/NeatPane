@@ -8,9 +8,9 @@
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    CreateFontW, CreateSolidBrush, DeleteObject, GetStockObject, MapWindowPoints, CLEARTYPE_QUALITY,
-    CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_GUI_FONT, DEFAULT_PITCH, FF_DONTCARE, FW_NORMAL,
-    HBRUSH, HFONT, HGDIOBJ, OUT_DEFAULT_PRECIS,
+    CreateFontW, CreateSolidBrush, DeleteObject, GetStockObject, MapWindowPoints,
+    CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_GUI_FONT, DEFAULT_PITCH,
+    FF_DONTCARE, FW_NORMAL, HBRUSH, HFONT, HGDIOBJ, OUT_DEFAULT_PRECIS,
 };
 use windows::Win32::UI::Controls::{EM_SETMARGINS, EM_SETSEL};
 use windows::Win32::UI::Input::Ime::GCS_RESULTSTR;
@@ -18,15 +18,15 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, SetFocus, VK_CONTROL, VK_DELETE, VK_ESCAPE, VK_RETURN,
 };
 use windows::Win32::UI::Shell::{
-    DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass, ShellExecuteExW, ShellExecuteW,
-    SHParseDisplayName, SEE_MASK_IDLIST, SHELLEXECUTEINFOW,
+    DefSubclassProc, RemoveWindowSubclass, SHParseDisplayName, SetWindowSubclass, ShellExecuteExW,
+    ShellExecuteW, SEE_MASK_IDLIST, SHELLEXECUTEINFOW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, GetWindowTextLengthW, GetWindowTextW, SendMessageW,
     SetWindowPos, EC_LEFTMARGIN, EC_RIGHTMARGIN, ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_LEFT,
     ES_MULTILINE, ES_NOHIDESEL, ES_WANTRETURN, HWND_TOPMOST, SWP_SHOWWINDOW, SW_SHOWNORMAL,
-    WM_CHAR, WM_CLEAR, WM_CUT, WM_IME_COMPOSITION, WM_KEYDOWN, WM_KILLFOCUS, WM_PASTE,
-    WM_SETFONT, WM_UNDO, WINDOW_STYLE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
+    WINDOW_STYLE, WM_CHAR, WM_CLEAR, WM_CUT, WM_IME_COMPOSITION, WM_KEYDOWN, WM_KILLFOCUS,
+    WM_PASTE, WM_SETFONT, WM_UNDO, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
     WS_VSCROLL,
 };
 
@@ -138,9 +138,7 @@ impl DesktopApp {
         max_results: i32,
     ) -> Vec<LuaDesktopItemInfo> {
         let mut result = Vec::new();
-        for (name, parsing_name) in
-            crate::app::lua_app_index::search_apps(query, max_results)
-        {
+        for (name, parsing_name) in crate::app::lua_app_index::search_apps(query, max_results) {
             let mut launch_path = parsing_name.clone();
             let lower = launch_path.to_ascii_lowercase();
             let has_shell_prefix = lower.starts_with("shell:");
@@ -148,11 +146,7 @@ impl DesktopApp {
             let has_drive_prefix =
                 launch_path.len() >= 2 && launch_path.as_bytes().get(1) == Some(&b':');
             let has_unc_prefix = launch_path.starts_with("\\\\");
-            if !has_shell_prefix
-                && !has_namespace_prefix
-                && !has_drive_prefix
-                && !has_unc_prefix
-            {
+            if !has_shell_prefix && !has_namespace_prefix && !has_drive_prefix && !has_unc_prefix {
                 launch_path = format!("shell:AppsFolder\\{launch_path}");
             }
             result.push(LuaDesktopItemInfo {
@@ -335,11 +329,8 @@ impl DesktopApp {
             if !self.hwnd.0.is_null() {
                 // SAFETY: plain invalidation of the overlay window.
                 unsafe {
-                    let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
-                        Some(self.hwnd),
-                        None,
-                        false,
-                    );
+                    let _ =
+                        windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);
                 }
             }
             return;
@@ -359,8 +350,7 @@ impl DesktopApp {
         }
 
         let Some(widget_index) = self.widgets.iter().position(|widget| {
-            widget.id == request.widget_id
-                && widget.widget_type == DesktopWidgetType::LuaScript
+            widget.id == request.widget_id && widget.widget_type == DesktopWidgetType::LuaScript
         }) else {
             return;
         };
@@ -418,9 +408,7 @@ impl DesktopApp {
         // SAFETY: plain native EDIT creation owned by the overlay window.
         let created = unsafe {
             CreateWindowExW(
-                windows::Win32::UI::WindowsAndMessaging::WINDOW_EX_STYLE(
-                    WS_EX_TOOLWINDOW_TOPMOST,
-                ),
+                windows::Win32::UI::WindowsAndMessaging::WINDOW_EX_STYLE(WS_EX_TOOLWINDOW_TOPMOST),
                 pcwstr(&class_name),
                 pcwstr(&window_text),
                 WINDOW_STYLE(style),
@@ -558,8 +546,7 @@ impl DesktopApp {
         if !self.hwnd.0.is_null() {
             // SAFETY: plain invalidation of the overlay window.
             unsafe {
-                let _ =
-                    windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);
+                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);
             }
         }
     }
@@ -620,11 +607,8 @@ impl DesktopApp {
             if !self.hwnd.0.is_null() {
                 // SAFETY: plain invalidation of the overlay window.
                 unsafe {
-                    let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
-                        Some(self.hwnd),
-                        None,
-                        false,
-                    );
+                    let _ =
+                        windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);
                 }
             }
         }
@@ -640,8 +624,7 @@ impl DesktopApp {
         if !self.hwnd.0.is_null() {
             // SAFETY: plain invalidation of the overlay window.
             unsafe {
-                let _ =
-                    windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);
+                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);
             }
         }
     }

@@ -53,7 +53,8 @@ fn current_windows_version() -> (u32, u32) {
             return (0, 0);
         };
         // SAFETY: the module handle is valid and the name is NUL-terminated.
-        let Some(procedure) = (unsafe { GetProcAddress(module, PCSTR(c"RtlGetVersion".as_ptr().cast())) })
+        let Some(procedure) =
+            (unsafe { GetProcAddress(module, PCSTR(c"RtlGetVersion".as_ptr().cast())) })
         else {
             return (0, 0);
         };

@@ -72,7 +72,8 @@ impl DesktopApp {
                 if let Some(entry) = dock_ref.entry_at_point(self.last_mouse_point) {
                     hover_kind = 1;
                     hover_index = unsafe { (*entry).entry_index() };
-                } else if let Some(running) = dock_ref.running_item_at_point(self.last_mouse_point) {
+                } else if let Some(running) = dock_ref.running_item_at_point(self.last_mouse_point)
+                {
                     hover_kind = 2;
                     hover_index = unsafe { (*running).running_index() };
                 } else if let Some(frequent) =
@@ -109,11 +110,9 @@ impl DesktopApp {
             self.floating_dock_last_pointer_present_tick = now;
             self.invalidate_floating_dock_window(true);
         } else if self.floating_dock_hover_tail_token == 0 {
-            let delay = remaining_pointer_frame_delay(
-                now,
-                self.floating_dock_last_pointer_present_tick,
-            )
-            .max(1);
+            let delay =
+                remaining_pointer_frame_delay(now, self.floating_dock_last_pointer_present_tick)
+                    .max(1);
             let app_ptr = self.self_ptr.get();
             if app_ptr.is_null() {
                 return;
@@ -153,9 +152,7 @@ impl DesktopApp {
         self.dock_handoff_dwell_index = slot_index;
         self.dock_handoff_dwell_start_tick = now;
         self.dock_handoff_dwell_ready = false;
-        if !self.hwnd.0.is_null()
-            && unsafe { IsWindow(Some(self.hwnd)) }.as_bool()
-        {
+        if !self.hwnd.0.is_null() && unsafe { IsWindow(Some(self.hwnd)) }.as_bool() {
             // SAFETY: installs the dwell timer on the overlay window.
             let _ = unsafe {
                 windows::Win32::UI::WindowsAndMessaging::SetTimer(

@@ -4,9 +4,7 @@
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{RECT, SIZE};
 use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
-use windows::Win32::Graphics::Direct2D::{
-    ID2D1DeviceContext, D2D1_DRAW_TEXT_OPTIONS_CLIP,
-};
+use windows::Win32::Graphics::Direct2D::{ID2D1DeviceContext, D2D1_DRAW_TEXT_OPTIONS_CLIP};
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_NORMAL,
     DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER,
@@ -34,10 +32,9 @@ impl DesktopApp {
         if self.grid_pages.is_empty() {
             return (RECT::default(), RECT::default());
         }
-        let mut target_index = self
-            .grid_pages
-            .iter()
-            .position(|page| !self.last_monitor_page_id.is_empty() && page.id == self.last_monitor_page_id);
+        let mut target_index = self.grid_pages.iter().position(|page| {
+            !self.last_monitor_page_id.is_empty() && page.id == self.last_monitor_page_id
+        });
         if target_index.is_none() {
             target_index = self.build_monitor_render_order().last().copied();
         }
@@ -253,8 +250,7 @@ impl DesktopApp {
             return;
         }
         let dragging = (self.drag_session.is_active()
-            && (!self.drag_session.items().is_empty()
-                || self.drag_session.is_active()))
+            && (!self.drag_session.items().is_empty() || self.drag_session.is_active()))
             || self.widget_action == WidgetAction::Move;
         let hovering = self.nav_hover_side != 0;
         if !self.page_notify_active() && !dragging && !hovering {
@@ -267,8 +263,20 @@ impl DesktopApp {
         let hover_prev = self.nav_hover_side == -1;
         let hover_next = self.nav_hover_side == 1;
         unsafe {
-            self.draw_nav_arrow(context, prev_rect, "\u{25C0}", has_prev, dragging || hover_prev);
-            self.draw_nav_arrow(context, next_rect, "\u{25B6}", has_next, dragging || hover_next);
+            self.draw_nav_arrow(
+                context,
+                prev_rect,
+                "\u{25C0}",
+                has_prev,
+                dragging || hover_prev,
+            );
+            self.draw_nav_arrow(
+                context,
+                next_rect,
+                "\u{25B6}",
+                has_next,
+                dragging || hover_next,
+            );
         }
     }
 
@@ -336,9 +344,8 @@ impl DesktopApp {
         let width = (rect.right - rect.left) as f32;
         let height = (rect.bottom - rect.top) as f32;
         let units: Vec<u16> = arrow.encode_utf16().collect();
-        let Ok(layout) = (unsafe {
-            factory.CreateTextLayout(&units, &format, width, height)
-        }) else {
+        let Ok(layout) = (unsafe { factory.CreateTextLayout(&units, &format, width, height) })
+        else {
             return;
         };
         let Some(brush) = self.cached_brush(context, color(0.0, 0.0, 0.0, text_alpha)) else {

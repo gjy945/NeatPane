@@ -92,8 +92,8 @@ pub const fn available_icon_height(
     title_gap: i32,
     text_height: i32,
 ) -> i32 {
-    let value = cell_height - non_negative(top_inset) - non_negative(title_gap)
-        - non_negative(text_height);
+    let value =
+        cell_height - non_negative(top_inset) - non_negative(title_gap) - non_negative(text_height);
     if value < 1 {
         1
     } else {

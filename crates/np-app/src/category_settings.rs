@@ -392,9 +392,7 @@ pub fn parse_category_extension_list(text: &str) -> Vec<String> {
     let mut seen = HashSet::new();
     let mut token = String::new();
 
-    let flush_token = |token: &mut String,
-                       result: &mut Vec<String>,
-                       seen: &mut HashSet<String>| {
+    let flush_token = |token: &mut String, result: &mut Vec<String>, seen: &mut HashSet<String>| {
         if token.is_empty() {
             return;
         }
@@ -450,7 +448,11 @@ pub fn load_category_settings(path: &Path, settings: &mut CategorySettings) -> b
             let Some(value) = read_string_field(&text, descriptor.json_field) else {
                 continue;
             };
-            if let Some(rule) = migrated.rules.iter_mut().find(|rule| rule.id == descriptor.id) {
+            if let Some(rule) = migrated
+                .rules
+                .iter_mut()
+                .find(|rule| rule.id == descriptor.id)
+            {
                 rule.extensions = normalize_category_extension_text(&value);
             }
         }
@@ -532,10 +534,7 @@ pub fn get_category_label(settings: &CategorySettings, category_id: &str) -> Str
 
 /// Returns the first rule ID whose extension list contains `extension_upper`.
 #[must_use]
-pub fn category_id_for_extension(
-    settings: &CategorySettings,
-    extension_upper: &str,
-) -> String {
+pub fn category_id_for_extension(settings: &CategorySettings, extension_upper: &str) -> String {
     let extension = upper(extension_upper);
     if extension.is_empty() {
         return String::new();
@@ -569,9 +568,9 @@ fn json_escape_utf8(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        category_id_for_extension, get_category_label, get_category_order,
-        load_category_settings, normalize_category_extension_text,
-        parse_category_extension_list, save_category_settings, CategoryRule, CategorySettings,
+        category_id_for_extension, get_category_label, get_category_order, load_category_settings,
+        normalize_category_extension_text, parse_category_extension_list, save_category_settings,
+        CategoryRule, CategorySettings,
     };
 
     fn temporary_root(name: &str) -> std::path::PathBuf {
@@ -588,7 +587,10 @@ mod tests {
     fn defaults_cover_the_five_builtin_rules() {
         let settings = CategorySettings::defaults();
         let ids: Vec<&str> = settings.rules.iter().map(|rule| rule.id.as_str()).collect();
-        assert_eq!(ids, vec!["videos", "images", "documents", "archives", "audio"]);
+        assert_eq!(
+            ids,
+            vec!["videos", "images", "documents", "archives", "audio"]
+        );
         assert_eq!(settings.tab_font_size, 15.0);
         assert_eq!(
             settings.rules[0].extensions,
@@ -611,16 +613,22 @@ mod tests {
         let settings = CategorySettings::defaults();
         assert_eq!(
             get_category_order(&settings),
-            vec!["all", "folders", "videos", "images", "documents", "archives", "audio", "others"]
+            vec![
+                "all",
+                "folders",
+                "videos",
+                "images",
+                "documents",
+                "archives",
+                "audio",
+                "others"
+            ]
         );
         assert_eq!(
             get_category_label(&settings, "videos"),
             "widget.categories.default_video"
         );
-        assert_eq!(
-            category_id_for_extension(&settings, ".mkv"),
-            "videos"
-        );
+        assert_eq!(category_id_for_extension(&settings, ".mkv"), "videos");
         assert_eq!(category_id_for_extension(&settings, ".zzz"), "");
     }
 

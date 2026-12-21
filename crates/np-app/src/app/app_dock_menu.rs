@@ -7,10 +7,10 @@ use windows::Win32::Foundation::POINT;
 use crate::app::app_context_commands::{menu_row, menu_separator};
 use crate::app::desktop_app::{DesktopApp, DockAppIdentity, DockAppIdentityKind};
 use crate::constants::{
-    CONTEXT_DOCK_CLOSE_APPLICATION, CONTEXT_DOCK_DETAILED_SETTINGS, CONTEXT_DOCK_KEEP_WHEN_HIDDEN_OFF,
-    CONTEXT_DOCK_KEEP_WHEN_HIDDEN_ON, CONTEXT_DOCK_LAYOUT_EDGE, CONTEXT_DOCK_LAYOUT_ISLAND,
-    CONTEXT_DOCK_POSITION_BOTTOM, CONTEXT_DOCK_POSITION_LEFT, CONTEXT_DOCK_POSITION_RIGHT,
-    CONTEXT_DOCK_POSITION_TOP, CONTEXT_DOCK_SHOW_FREQUENT_ITEMS,
+    CONTEXT_DOCK_CLOSE_APPLICATION, CONTEXT_DOCK_DETAILED_SETTINGS,
+    CONTEXT_DOCK_KEEP_WHEN_HIDDEN_OFF, CONTEXT_DOCK_KEEP_WHEN_HIDDEN_ON, CONTEXT_DOCK_LAYOUT_EDGE,
+    CONTEXT_DOCK_LAYOUT_ISLAND, CONTEXT_DOCK_POSITION_BOTTOM, CONTEXT_DOCK_POSITION_LEFT,
+    CONTEXT_DOCK_POSITION_RIGHT, CONTEXT_DOCK_POSITION_TOP, CONTEXT_DOCK_SHOW_FREQUENT_ITEMS,
 };
 use crate::dock_settings::{get_dock_settings_path, save_dock_settings, DockPosition};
 use crate::menu_fluent_glyphs;
@@ -236,11 +236,7 @@ impl DesktopApp {
         if !self.hwnd.0.is_null() {
             // SAFETY: plain invalidation of the app-owned overlay window.
             unsafe {
-                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
-                    Some(self.hwnd),
-                    None,
-                    true,
-                );
+                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, true);
             }
         }
     }
@@ -264,9 +260,7 @@ impl DesktopApp {
             app_user_model_id: running.app_user_model_id.clone(),
             ..Default::default()
         };
-        if identity.kind == DockAppIdentityKind::Executable
-            && identity.executable_path.is_empty()
-        {
+        if identity.kind == DockAppIdentityKind::Executable && identity.executable_path.is_empty() {
             return;
         }
 

@@ -283,7 +283,11 @@ impl CalendarService {
         // SAFETY: GetLocalTime returns a value struct.
         let now = unsafe { GetLocalTime() };
         CalendarNow {
-            date: format_date(i32::from(now.wYear), i32::from(now.wMonth), i32::from(now.wDay)),
+            date: format_date(
+                i32::from(now.wYear),
+                i32::from(now.wMonth),
+                i32::from(now.wDay),
+            ),
             minutes: i32::from(now.wHour) * 60 + i32::from(now.wMinute),
         }
     }
@@ -843,7 +847,11 @@ impl CalendarService {
             let event_start = absolute_minute(&event.date, base_minutes);
             let event_end = absolute_minute(
                 &event.date,
-                if event.all_day { 1439 } else { event.end_minutes },
+                if event.all_day {
+                    1439
+                } else {
+                    event.end_minutes
+                },
             );
             let trigger = event_start - i64::from(event.reminder_minutes);
             let trigger_key = trigger_key(trigger);
@@ -903,8 +911,14 @@ mod tests {
         assert_eq!(info.weekday, 5); // Thursday, 1 = Sunday
         assert!(CalendarService::get_date_info("2023-02-29").is_none());
         assert!(CalendarService::get_date_info("2024-13-01").is_none());
-        assert_eq!(CalendarService::add_days("2024-02-28", 1).as_deref(), Some("2024-02-29"));
-        assert_eq!(CalendarService::add_days("2024-03-01", -1).as_deref(), Some("2024-02-29"));
+        assert_eq!(
+            CalendarService::add_days("2024-02-28", 1).as_deref(),
+            Some("2024-02-29")
+        );
+        assert_eq!(
+            CalendarService::add_days("2024-03-01", -1).as_deref(),
+            Some("2024-02-29")
+        );
         assert_eq!(CalendarService::add_days("9999-12-31", 1), None);
         assert_eq!(CalendarService::add_days("0001-01-01", -1), None);
     }

@@ -10,12 +10,12 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use windows::core::PCWSTR;
+use windows::Win32::Foundation::CloseHandle;
 use windows::Win32::Foundation::{GetLastError, GENERIC_WRITE, HANDLE};
 use windows::Win32::Storage::FileSystem::{
     CopyFileW, CreateFileW, DeleteFileW, FlushFileBuffers, MoveFileExW, WriteFile, CREATE_NEW,
     FILE_ATTRIBUTE_NORMAL, FILE_SHARE_NONE, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
 };
-use windows::Win32::Foundation::CloseHandle;
 
 static TEMPORARY_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -46,8 +46,15 @@ fn write_handle(file: HANDLE, contents: &[u8], error: &mut Option<String>) -> bo
         let request = u32::try_from(remaining.len()).unwrap_or(u32::MAX) as usize;
         let mut written = 0u32;
         // SAFETY: the slice lives through the call and `written` is writable.
-        if unsafe { WriteFile(file, Some(&remaining[..request]), Some(&raw mut written), None) }
-            .is_err()
+        if unsafe {
+            WriteFile(
+                file,
+                Some(&remaining[..request]),
+                Some(&raw mut written),
+                None,
+            )
+        }
+        .is_err()
             || written as usize != request
         {
             set_error(error, "WriteFile", unsafe { GetLastError() }.0);
@@ -63,7 +70,11 @@ fn write_handle(file: HANDLE, contents: &[u8], error: &mut Option<String>) -> bo
     true
 }
 
-fn copy_backup_atomically(source: &Path, backup: Option<&Path>, error: &mut Option<String>) -> bool {
+fn copy_backup_atomically(
+    source: &Path,
+    backup: Option<&Path>,
+    error: &mut Option<String>,
+) -> bool {
     let Some(backup) = backup else {
         return true;
     };
@@ -74,8 +85,14 @@ fn copy_backup_atomically(source: &Path, backup: Option<&Path>, error: &mut Opti
     let wide_source = wide(source);
     let wide_temporary = wide(&temporary);
     // SAFETY: both strings are NUL-terminated and live through the call.
-    if unsafe { CopyFileW(PCWSTR(wide_source.as_ptr()), PCWSTR(wide_temporary.as_ptr()), false) }
-        .is_err()
+    if unsafe {
+        CopyFileW(
+            PCWSTR(wide_source.as_ptr()),
+            PCWSTR(wide_temporary.as_ptr()),
+            false,
+        )
+    }
+    .is_err()
     {
         set_error(error, "CopyFileW", unsafe { GetLastError() }.0);
         let _ = unsafe { DeleteFileW(PCWSTR(wide_temporary.as_ptr())) };
@@ -186,8 +203,14 @@ pub fn write_all(
         MOVEFILE_REPLACE_EXISTING.0 | MOVEFILE_WRITE_THROUGH.0,
     );
     // SAFETY: both paths are NUL-terminated and live through the call.
-    if unsafe { MoveFileExW(PCWSTR(wide_temporary.as_ptr()), PCWSTR(wide_path.as_ptr()), flags) }
-        .is_err()
+    if unsafe {
+        MoveFileExW(
+            PCWSTR(wide_temporary.as_ptr()),
+            PCWSTR(wide_path.as_ptr()),
+            flags,
+        )
+    }
+    .is_err()
     {
         set_error(error, "MoveFileExW", unsafe { GetLastError() }.0);
         let _ = unsafe { DeleteFileW(PCWSTR(wide_temporary.as_ptr())) };
@@ -208,10 +231,8 @@ mod tests {
 
     #[test]
     fn writes_and_reads_round_trip() {
-        let root = std::env::temp_dir().join(format!(
-            "neatpane-atomic-file-test-{}",
-            std::process::id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("neatpane-atomic-file-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let path = root.join("data.json");
         let backup = root.join("data.json.bak");

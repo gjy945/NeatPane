@@ -231,10 +231,12 @@ fn looks_like_data_directory(path: &Path) -> bool {
 }
 
 fn is_excluded_data_path(relative: &Path) -> bool {
-    let mut components = relative.components().filter_map(|component| match component {
-        Component::Normal(part) => Some(part.to_string_lossy().into_owned()),
-        _ => None,
-    });
+    let mut components = relative
+        .components()
+        .filter_map(|component| match component {
+            Component::Normal(part) => Some(part.to_string_lossy().into_owned()),
+            _ => None,
+        });
     let Some(first) = components.next() else {
         return false;
     };
@@ -249,8 +251,7 @@ fn is_excluded_data_path(relative: &Path) -> bool {
     }
     if first.eq_ignore_ascii_case("widgets") {
         if let Some(second) = components.next() {
-            if second.eq_ignore_ascii_case("staging") || second.eq_ignore_ascii_case("quarantine")
-            {
+            if second.eq_ignore_ascii_case("staging") || second.eq_ignore_ascii_case("quarantine") {
                 return true;
             }
         }
@@ -283,9 +284,7 @@ fn is_safe_archive_path(name: &str) -> bool {
     }
     let mut begin = 0usize;
     while begin <= name.len() {
-        let end = name[begin..]
-            .find(['/', '\\'])
-            .map(|index| begin + index);
+        let end = name[begin..].find(['/', '\\']).map(|index| begin + index);
         let part = &name[begin..end.unwrap_or(name.len())];
         if part.is_empty() || part == "." || part == ".." {
             return false;
@@ -351,6 +350,7 @@ fn collect_records_with_progress(
     };
     let total_count = count_plain_files(&extended_data);
     let mut seen_count = 0usize;
+    #[allow(clippy::too_many_arguments)]
     fn walk(
         extended_data: &Path,
         dir: &Path,
@@ -646,7 +646,8 @@ fn validate_backup_directory_with_progress(
     progress: &mut BackupProgress,
 ) -> bool {
     let data = root.join("data");
-    if !looks_like_data_directory(&data) || !read_manifest(&root.join(K_MANIFEST_NAME), manifest, error)
+    if !looks_like_data_directory(&data)
+        || !read_manifest(&root.join(K_MANIFEST_NAME), manifest, error)
     {
         if error.is_empty() {
             *error = "backup does not contain valid NeatPane data".to_owned();
@@ -690,7 +691,8 @@ fn validate_backup_directory_with_progress(
     }
     let mut actual = Vec::new();
     let mut actual_bytes: u64 = 0;
-    if collect_records_with_progress(&data, &mut actual, &mut actual_bytes, error, progress).is_err()
+    if collect_records_with_progress(&data, &mut actual, &mut actual_bytes, error, progress)
+        .is_err()
     {
         return false;
     }
@@ -892,6 +894,7 @@ fn build_backup_directory(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_backup_directory_with_progress(
     source_data: &Path,
     destination: &Path,
@@ -1092,7 +1095,13 @@ fn write_store_zip_with_progress(
         }
         true
     }
-    if !collect(&extended_root, &extended_root, &mut items, &mut archive_payload, error) {
+    if !collect(
+        &extended_root,
+        &extended_root,
+        &mut items,
+        &mut archive_payload,
+        error,
+    ) {
         return false;
     }
     if items.is_empty() {
@@ -1163,7 +1172,9 @@ fn write_store_zip_with_progress(
         write32(&mut header, item.size as u32);
         write16(&mut header, item.path.len() as u16);
         write16(&mut header, 0);
-        if !write_bytes(&mut archive, &mut position, &header) || !write_bytes(&mut archive, &mut position, item.path.as_bytes()) {
+        if !write_bytes(&mut archive, &mut position, &header)
+            || !write_bytes(&mut archive, &mut position, item.path.as_bytes())
+        {
             *error = "cannot write backup archive payload".to_owned();
             return false;
         }
@@ -1215,7 +1226,9 @@ fn write_store_zip_with_progress(
         write16(&mut header, 0);
         write32(&mut header, 0);
         write32(&mut header, item.offset);
-        if !write_bytes(&mut archive, &mut position, &header) || !write_bytes(&mut archive, &mut position, item.path.as_bytes()) {
+        if !write_bytes(&mut archive, &mut position, &header)
+            || !write_bytes(&mut archive, &mut position, item.path.as_bytes())
+        {
             *error = "cannot finish backup archive".to_owned();
             return false;
         }
@@ -1252,10 +1265,9 @@ fn write_store_zip_with_progress(
     }
     .is_err()
     {
-        *error = format!(
-            "cannot publish backup archive: {}",
-            unsafe { windows::Win32::Foundation::GetLastError().0 }
-        );
+        *error = format!("cannot publish backup archive: {}", unsafe {
+            windows::Win32::Foundation::GetLastError().0
+        });
         let _ = fs::remove_file(&temporary);
         return false;
     }
@@ -1426,7 +1438,11 @@ fn extract_store_zip_with_progress(
         }
         file_count += 1;
         total_bytes += u64::from(uncompressed_size);
-        progress("extract", total_bytes.min(archive_size) as usize, archive_size as usize);
+        progress(
+            "extract",
+            total_bytes.min(archive_size) as usize,
+            archive_size as usize,
+        );
         if file_count > K_MAX_FILES {
             *error = "backup archive contains too many files".to_owned();
             return false;
@@ -1437,7 +1453,11 @@ fn extract_store_zip_with_progress(
                 return false;
             }
         }
-        let mut output = match OpenOptions::new().write(true).create_new(true).open(&target) {
+        let mut output = match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&target)
+        {
             Ok(file) => file,
             Err(err) => {
                 *error = format!(
@@ -1658,25 +1678,24 @@ impl FullDataBackupManager {
                 }
                 let mut manifest = BackupManifest::default();
                 let mut manifest_error = String::new();
-                if read_manifest(&path.join(K_MANIFEST_NAME), &mut manifest, &mut manifest_error)
-                    && looks_like_data_directory(&path.join("data"))
+                if read_manifest(
+                    &path.join(K_MANIFEST_NAME),
+                    &mut manifest,
+                    &mut manifest_error,
+                ) && looks_like_data_directory(&path.join("data"))
                 {
                     result.push(manifest_to_info(&path, &manifest));
                 }
             }
         }
-        let migration_root = self
-            .state_root
-            .join("TempState")
-            .join("PortableMigration");
+        let migration_root = self.state_root.join("TempState").join("PortableMigration");
         if let Ok(entries) = fs::read_dir(&migration_root) {
             for entry in entries.flatten() {
                 let path = entry.path();
                 if !path.is_dir() || is_reparse_point(&path) {
                     continue;
                 }
-                let Some(name) = path.file_name().map(|n| n.to_string_lossy().into_owned())
-                else {
+                let Some(name) = path.file_name().map(|n| n.to_string_lossy().into_owned()) else {
                     continue;
                 };
                 let Some(token) = name.strip_prefix("backup-") else {
@@ -1786,7 +1805,8 @@ impl FullDataBackupManager {
             &mut manifest,
             &mut result.error,
             progress,
-        ) || !write_store_zip_with_progress(&export_root, archive, &mut result.error, progress) {
+        ) || !write_store_zip_with_progress(&export_root, archive, &mut result.error, progress)
+        {
             if !temporary_root.as_os_str().is_empty() {
                 let _ = remove_tree(&temporary_root);
             }
@@ -1888,9 +1908,7 @@ impl FullDataBackupManager {
         let allowed_roots: Vec<PathBuf> = if backup.migration_rollback {
             vec![
                 self.backup_root.clone(),
-                self.state_root
-                    .join("TempState")
-                    .join("PortableMigration"),
+                self.state_root.join("TempState").join("PortableMigration"),
             ]
         } else {
             vec![self.backup_root.clone()]
@@ -1925,16 +1943,20 @@ mod tests {
 
     #[test]
     fn create_export_import_and_delete_roundtrip() {
-        let root = std::env::temp_dir().join(format!(
-            "np-full-backup-{}",
-            timestamp_token()
-        ));
+        let root = std::env::temp_dir().join(format!("np-full-backup-{}", timestamp_token()));
         let active_data = root.join("active");
         fs::create_dir_all(active_data.join("widgets").join("staging")).unwrap();
         fs::write(active_data.join("NeatPane.layout.json"), b"{\"layout\":1}").unwrap();
-        fs::write(active_data.join("NeatPane.general.json"), b"{\"general\":1}").unwrap();
         fs::write(
-            active_data.join("widgets").join("staging").join("ignored.txt"),
+            active_data.join("NeatPane.general.json"),
+            b"{\"general\":1}",
+        )
+        .unwrap();
+        fs::write(
+            active_data
+                .join("widgets")
+                .join("staging")
+                .join("ignored.txt"),
             b"skip",
         )
         .unwrap();
@@ -1957,7 +1979,12 @@ mod tests {
         let created = manager.create();
         assert!(created.ok, "{}", created.error);
         assert_eq!(created.backup.file_count, 3);
-        assert!(!created.backup.root.join("data").join("NeatPane.log").exists());
+        assert!(!created
+            .backup
+            .root
+            .join("data")
+            .join("NeatPane.log")
+            .exists());
         assert!(!created
             .backup
             .root

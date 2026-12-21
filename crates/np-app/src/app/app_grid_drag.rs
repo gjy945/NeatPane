@@ -7,10 +7,10 @@ use windows::Win32::Foundation::{LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::EnumDisplayMonitors;
 
 use crate::app::desktop_app::DesktopApp;
+use crate::app::grid_geometry::find_grid_page;
 use crate::constants::{
     CELL_WIDTH, GAP_PERCENT_X, GAP_PERCENT_Y, GRID_MARGIN_X, GRID_MARGIN_Y, MIN_CELL_HEIGHT,
 };
-use crate::app::grid_geometry::find_grid_page;
 use crate::types::{GridPage, MonitorEnumContext};
 
 impl DesktopApp {
@@ -54,7 +54,9 @@ impl DesktopApp {
                 None,
                 None,
                 Some(crate::utils::enum_grid_page_monitor_proc),
-                LPARAM((&mut context as *mut MonitorEnumContext).cast::<core::ffi::c_void>() as isize),
+                LPARAM(
+                    (&mut context as *mut MonitorEnumContext).cast::<core::ffi::c_void>() as isize,
+                ),
             );
         }
         self.grid_pages = context.pages;
@@ -167,8 +169,8 @@ impl DesktopApp {
 
             let pitch = inner_extent as f32 / count as f32;
             let max_gap = ((inner_extent - count) / count).max(0);
-            let target_gap = ((pitch * gap_percent * icon_spacing_scale).round() as i32)
-                .clamp(0, max_gap);
+            let target_gap =
+                ((pitch * gap_percent * icon_spacing_scale).round() as i32).clamp(0, max_gap);
 
             // Half an internal gap is retained at each page edge. The remaining
             // area is divided without ever changing the requested count.
@@ -244,8 +246,8 @@ impl DesktopApp {
             } else {
                 page.work_area.top + page.margin_y
             };
-            let left = origin
-                + crate::app::grid_geometry::get_grid_axis_offset(page, index, horizontal);
+            let left =
+                origin + crate::app::grid_geometry::get_grid_axis_offset(page, index, horizontal);
             let center = left
                 + if horizontal {
                     page.cell_width
@@ -285,7 +287,11 @@ impl DesktopApp {
         let axis_index_for_drag = |horizontal: bool| -> i32 {
             let count = if horizontal { page.columns } else { page.rows };
             let coordinate = if horizontal { point.x } else { point.y };
-            let margin = if horizontal { page.margin_x } else { page.margin_y };
+            let margin = if horizontal {
+                page.margin_x
+            } else {
+                page.margin_y
+            };
             let cell_size = if horizontal {
                 page.cell_width
             } else {
@@ -297,8 +303,8 @@ impl DesktopApp {
                 page.work_area.top + margin
             };
             for index in 0..count {
-                let cell_left =
-                    origin + crate::app::grid_geometry::get_grid_axis_offset(page, index, horizontal);
+                let cell_left = origin
+                    + crate::app::grid_geometry::get_grid_axis_offset(page, index, horizontal);
                 let cell_right = cell_left + cell_size;
                 if coordinate < cell_right {
                     return index;
@@ -383,8 +389,7 @@ impl DesktopApp {
                 selected_indexes.push(index);
                 min_column = min_column.min(item.grid_cell.column);
                 min_row = min_row.min(item.grid_cell.row);
-                max_column =
-                    max_column.max(item.grid_cell.column + item.grid_span.columns.max(1));
+                max_column = max_column.max(item.grid_cell.column + item.grid_span.columns.max(1));
                 max_row = max_row.max(item.grid_cell.row + item.grid_span.rows.max(1));
             }
         }
@@ -402,8 +407,9 @@ impl DesktopApp {
         } else {
             group_columns
         };
-        target_cell.column =
-            target_cell.column.clamp(0, (page.columns - spread_columns).max(0));
+        target_cell.column = target_cell
+            .column
+            .clamp(0, (page.columns - spread_columns).max(0));
         target_cell.row = target_cell.row.clamp(0, (page.rows - group_rows).max(0));
 
         let mut sequence_index = 0;
@@ -438,8 +444,7 @@ impl DesktopApp {
                     }
                 }
             } else {
-                moved_cell.column +=
-                    self.items[item_index].grid_cell.column - min_column;
+                moved_cell.column += self.items[item_index].grid_cell.column - min_column;
                 moved_cell.row += self.items[item_index].grid_cell.row - min_row;
             }
 
@@ -577,7 +582,11 @@ impl DesktopApp {
             } else {
                 anchor_page_id
             },
-            column: if min_column != i32::MAX { min_column } else { 0 },
+            column: if min_column != i32::MAX {
+                min_column
+            } else {
+                0
+            },
             row: if min_row != i32::MAX { min_row } else { 0 },
         };
         let group_rect = crate::app::grid_geometry::get_grid_rect(
@@ -606,12 +615,20 @@ impl DesktopApp {
                 continue;
             }
             if item.grid_cell.page_id == target_page_id {
-                crate::app::app_desktop_reload::mark_grid_area(&mut used_slots, &item.grid_cell, item.grid_span);
+                crate::app::app_desktop_reload::mark_grid_area(
+                    &mut used_slots,
+                    &item.grid_cell,
+                    item.grid_span,
+                );
             }
         }
         for widget in &self.widgets {
             if !self.is_grouped_widget(widget) {
-                crate::app::app_desktop_reload::mark_grid_area(&mut used_slots, &widget.grid_cell, widget.grid_span);
+                crate::app::app_desktop_reload::mark_grid_area(
+                    &mut used_slots,
+                    &widget.grid_cell,
+                    widget.grid_span,
+                );
             }
         }
 
@@ -629,7 +646,8 @@ impl DesktopApp {
             span.columns = span.columns.clamp(1, target_page.columns.max(1));
             span.rows = span.rows.clamp(1, target_page.rows.max(1));
 
-            if !crate::app::app_desktop_reload::are_grid_slots_marked(&used_slots, &new_cell, span) {
+            if !crate::app::app_desktop_reload::are_grid_slots_marked(&used_slots, &new_cell, span)
+            {
                 crate::app::app_desktop_reload::mark_grid_area(&mut used_slots, &new_cell, span);
                 item.grid_cell = new_cell;
                 item.grid_span = span;
@@ -644,8 +662,16 @@ impl DesktopApp {
                         column,
                         row,
                     };
-                    if !crate::app::app_desktop_reload::are_grid_slots_marked(&used_slots, &try_cell, span) {
-                        crate::app::app_desktop_reload::mark_grid_area(&mut used_slots, &try_cell, span);
+                    if !crate::app::app_desktop_reload::are_grid_slots_marked(
+                        &used_slots,
+                        &try_cell,
+                        span,
+                    ) {
+                        crate::app::app_desktop_reload::mark_grid_area(
+                            &mut used_slots,
+                            &try_cell,
+                            span,
+                        );
                         item.grid_cell = try_cell;
                         item.grid_span = span;
                         found = true;

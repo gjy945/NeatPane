@@ -98,9 +98,7 @@ impl DesktopApp {
         // another visible item or standalone widget occupies the page.
         self.remove_redundant_guide_widgets();
 
-        let first_page_id = self
-            .get_first_page_grid_page()
-            .map(|page| page.id.clone());
+        let first_page_id = self.get_first_page_grid_page().map(|page| page.id.clone());
         let pages: Vec<(String, i32, i32, i32, i32)> = self
             .grid_pages
             .iter()
@@ -125,9 +123,8 @@ impl DesktopApp {
                     item.grid_cell.page_id = first_page_id.clone();
                 }
             }
-            if let Some((_, columns, rows, _, _)) = pages
-                .iter()
-                .find(|page| page.0 == item.grid_cell.page_id)
+            if let Some((_, columns, rows, _, _)) =
+                pages.iter().find(|page| page.0 == item.grid_cell.page_id)
             {
                 item.grid_span.columns = item.grid_span.columns.clamp(1, (*columns).max(1));
                 item.grid_span.rows = item.grid_span.rows.clamp(1, (*rows).max(1));
@@ -160,17 +157,12 @@ impl DesktopApp {
                     widget.grid_cell.page_id = first_page_id.clone();
                 }
             }
-            if let Some((_, columns, rows, cell_width, cell_height)) = pages
-                .iter()
-                .find(|page| page.0 == widget.grid_cell.page_id)
+            if let Some((_, columns, rows, cell_width, cell_height)) =
+                pages.iter().find(|page| page.0 == widget.grid_cell.page_id)
             {
                 let current_span = widget.grid_span;
-                widget.grid_span = DesktopApp::clamp_widget_grid_span(
-                    widget,
-                    current_span,
-                    *columns,
-                    *rows,
-                );
+                widget.grid_span =
+                    DesktopApp::clamp_widget_grid_span(widget, current_span, *columns, *rows);
                 widget.grid_cell.column = widget
                     .grid_cell
                     .column
@@ -194,11 +186,8 @@ impl DesktopApp {
     /// 与旧版 `containers_` 相同的命中测试容器顺序：桌面网格、独立组件容器、
     /// Dock 容器。组件容器由组件实例持有（在 `widget_container_ptrs` 中），
     /// 与 `self.containers` 里的拥有型容器一起按旧版顺序暴露给拖放命中测试。
-    pub(crate) fn container_hit_test_ptrs(
-        &self,
-    ) -> Vec<crate::core::container::ContainerPtr> {
-        let mut ptrs =
-            Vec::with_capacity(self.containers.len() + self.widget_container_ptrs.len());
+    pub(crate) fn container_hit_test_ptrs(&self) -> Vec<crate::core::container::ContainerPtr> {
+        let mut ptrs = Vec::with_capacity(self.containers.len() + self.widget_container_ptrs.len());
         if let Some(grid) = self.containers.first() {
             ptrs.push(
                 &**grid as *const dyn crate::core::container::Container
@@ -245,12 +234,14 @@ impl DesktopApp {
         } else {
             Some(app_ptr as *mut dyn crate::core::desktop::DesktopHost)
         };
-        let render_host_ptr: Option<*mut dyn crate::core::item::ItemRenderHost> = if app_ptr.is_null() {
-            None
-        } else {
-            Some(app_ptr as *mut dyn crate::core::item::ItemRenderHost)
-        };
-        let widget_app_ptr: Option<crate::widgets::widget_base::WidgetAppPtr> = if app_ptr.is_null() {
+        let render_host_ptr: Option<*mut dyn crate::core::item::ItemRenderHost> =
+            if app_ptr.is_null() {
+                None
+            } else {
+                Some(app_ptr as *mut dyn crate::core::item::ItemRenderHost)
+            };
+        let widget_app_ptr: Option<crate::widgets::widget_base::WidgetAppPtr> = if app_ptr.is_null()
+        {
             None
         } else {
             Some(app_ptr as *mut dyn crate::widgets::widget_base::WidgetApp)
@@ -264,9 +255,9 @@ impl DesktopApp {
             Some(items_ptr),
             host_ptr,
         ));
-        let grid_ptr: crate::core::container::ContainerPtr =
-            &mut *grid as *mut crate::core::desktop::DesktopGrid
-                as crate::core::container::ContainerPtr;
+        let grid_ptr: crate::core::container::ContainerPtr = &mut *grid
+            as *mut crate::core::desktop::DesktopGrid
+            as crate::core::container::ContainerPtr;
         self.desktop_grid_ptr = grid_ptr;
         self.containers
             .push(grid as Box<dyn crate::core::container::Container>);
@@ -280,11 +271,12 @@ impl DesktopApp {
             if collected_keys.contains(&to_upper_invariant(&item.layout_key)) {
                 continue;
             }
-            self.items_oo.push(Box::new(crate::core::item::DesktopIcon::new(
-                item as *mut DesktopItem,
-                Some(grid_ptr),
-                render_host_ptr,
-            )));
+            self.items_oo
+                .push(Box::new(crate::core::item::DesktopIcon::new(
+                    item as *mut DesktopItem,
+                    Some(grid_ptr),
+                    render_host_ptr,
+                )));
         }
 
         // Widgets.
@@ -297,7 +289,8 @@ impl DesktopApp {
             }
             let dock_exclusive = self.is_dock_exclusive_widget_id(&widget_key);
             let data_ptr = &mut self.widgets[index] as *mut DesktopWidget;
-            let Some(mut instance) = crate::widgets::widget_base::create_widget(Some(data_ptr), widget_app_ptr)
+            let Some(mut instance) =
+                crate::widgets::widget_base::create_widget(Some(data_ptr), widget_app_ptr)
             else {
                 continue;
             };
@@ -329,9 +322,9 @@ impl DesktopApp {
                     Some(entries_ptr),
                     area,
                 ));
-                let dock_ptr: crate::core::container::ContainerPtr =
-                    &mut *dock as *mut crate::core::dock::DockContainer
-                        as crate::core::container::ContainerPtr;
+                let dock_ptr: crate::core::container::ContainerPtr = &mut *dock
+                    as *mut crate::core::dock::DockContainer
+                    as crate::core::container::ContainerPtr;
                 self.dock_container_ptrs.push(dock_ptr);
                 self.containers
                     .push(dock as Box<dyn crate::core::container::Container>);

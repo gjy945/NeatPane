@@ -186,7 +186,8 @@ impl WallpaperEngineSource {
             }
         }
         for library in &unique_libraries {
-            let content_root = super::wallpaper_engine_rules::wallpaper_engine_workshop_content_path(library);
+            let content_root =
+                super::wallpaper_engine_rules::wallpaper_engine_workshop_content_path(library);
             let content_path = Path::new(&content_root);
             if !content_path.exists() {
                 continue;
@@ -248,8 +249,7 @@ impl IWallpaperSource for WallpaperEngineSource {
             // Classify by WE project type: scene/web/application need the WE
             // renderer and cannot be played here, so they are hidden.
             let we_type = result.project.project_type.as_str();
-            let is_scene_like =
-                we_type == "scene" || we_type == "web" || we_type == "application";
+            let is_scene_like = we_type == "scene" || we_type == "web" || we_type == "application";
             if is_scene_like {
                 continue;
             }
@@ -277,7 +277,6 @@ impl IWallpaperSource for WallpaperEngineSource {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -291,7 +290,10 @@ mod tests {
 
     #[test]
     fn path_key_ignores_case_and_separators() {
-        assert_eq!(normalize_path_key("f:/steam"), normalize_path_key("F:\\steam\\"));
+        assert_eq!(
+            normalize_path_key("f:/steam"),
+            normalize_path_key("F:\\steam\\")
+        );
         assert_ne!(
             normalize_path_key("f:\\steam"),
             normalize_path_key("f:\\steam2")

@@ -21,14 +21,12 @@ use windows::Win32::Storage::FileSystem::{
 };
 use windows::Win32::System::Com::Urlmon::URLDownloadToFileW;
 use windows::Win32::System::Com::{
-    CoCreateInstance, IDataObject, IPersistFile, DVASPECT_CONTENT, FORMATETC, TYMED_HGLOBAL,
-    CLSCTX_INPROC_SERVER,
+    CoCreateInstance, IDataObject, IPersistFile, CLSCTX_INPROC_SERVER, DVASPECT_CONTENT, FORMATETC,
+    TYMED_HGLOBAL,
 };
 use windows::Win32::System::DataExchange::RegisterClipboardFormatW;
 use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
-use windows::Win32::System::Ole::{
-    ReleaseStgMedium, CF_DIB, CF_HDROP, CF_UNICODETEXT,
-};
+use windows::Win32::System::Ole::{ReleaseStgMedium, CF_DIB, CF_HDROP, CF_UNICODETEXT};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::Shell::{DragQueryFileW, IShellLinkW, HDROP};
 
@@ -47,10 +45,7 @@ fn path_exists(path: &str) -> bool {
 
 /// Combines a folder and a name like `PathCombineW`.
 fn combine_path(folder: &str, name: &str) -> String {
-    Path::new(folder)
-        .join(name)
-        .to_string_lossy()
-        .into_owned()
+    Path::new(folder).join(name).to_string_lossy().into_owned()
 }
 
 /// Current temporary directory, or the empty string on failure.
@@ -206,11 +201,9 @@ impl DesktopApp {
             for index in 0..100 {
                 if index > 0 {
                     let name = match file_name.rfind('.') {
-                        Some(dot) => format!(
-                            "{} ({index}){}",
-                            &file_name[..dot],
-                            &file_name[dot..]
-                        ),
+                        Some(dot) => {
+                            format!("{} ({index}){}", &file_name[..dot], &file_name[dot..])
+                        }
                         None => format!("{file_name} ({index})"),
                     };
                     destination = combine_path(&temp_path, &name);
@@ -268,9 +261,8 @@ impl DesktopApp {
         }
 
         // SAFETY: standard COM activation of the in-proc ShellLink coclass.
-        let shell_link: windows::core::Result<IShellLinkW> = unsafe {
-            CoCreateInstance(&CLSID_SHELL_LINK, None, CLSCTX_INPROC_SERVER)
-        };
+        let shell_link: windows::core::Result<IShellLinkW> =
+            unsafe { CoCreateInstance(&CLSID_SHELL_LINK, None, CLSCTX_INPROC_SERVER) };
         let Ok(shell_link) = shell_link else {
             return String::new();
         };
@@ -279,12 +271,9 @@ impl DesktopApp {
         // SAFETY: COM calls on the live shell link.
         let saved = unsafe {
             shell_link.SetPath(PCWSTR(url_wide.as_ptr())).is_ok()
-                && shell_link
-                    .SetDescription(PCWSTR(url_wide.as_ptr()))
-                    .is_ok()
-                && windows::core::Interface::cast::<IPersistFile>(&shell_link).is_ok_and(
-                    |persist| persist.Save(PCWSTR(link_wide.as_ptr()), true).is_ok(),
-                )
+                && shell_link.SetDescription(PCWSTR(url_wide.as_ptr())).is_ok()
+                && windows::core::Interface::cast::<IPersistFile>(&shell_link)
+                    .is_ok_and(|persist| persist.Save(PCWSTR(link_wide.as_ptr()), true).is_ok())
         };
         if saved {
             link_path
@@ -305,7 +294,8 @@ impl DesktopApp {
 
         let mut url = String::new();
         // SAFETY: plain clipboard format registration.
-        let url_format = unsafe { RegisterClipboardFormatW(windows::core::w!("UniformResourceLocator")) };
+        let url_format =
+            unsafe { RegisterClipboardFormatW(windows::core::w!("UniformResourceLocator")) };
         let format = FORMATETC {
             cfFormat: url_format as u16,
             ptd: std::ptr::null_mut(),
@@ -392,15 +382,12 @@ impl DesktopApp {
             if header_ref.biCompression == BI_BITFIELDS.0 {
                 color_table_size = 3 * 4;
             }
-            let pixel_data = (header as *const u8).add(
-                header_ref.biSize as usize + usize::try_from(color_table_size).unwrap_or(0),
-            );
+            let pixel_data = (header as *const u8)
+                .add(header_ref.biSize as usize + usize::try_from(color_table_size).unwrap_or(0));
 
             let screen_dc = GetDC(None);
             let mut bitmap = HBITMAP::default();
-            if header_ref.biCompression == BI_RGB.0
-                || header_ref.biCompression == BI_BITFIELDS.0
-            {
+            if header_ref.biCompression == BI_RGB.0 || header_ref.biCompression == BI_BITFIELDS.0 {
                 bitmap = CreateDIBitmap(
                     screen_dc,
                     Some(header),
@@ -420,11 +407,8 @@ impl DesktopApp {
             }
 
             // SAFETY: standard in-proc WIC factory activation.
-            let wic_factory: windows::core::Result<IWICImagingFactory> = CoCreateInstance(
-                &CLSID_WICImagingFactory,
-                None,
-                CLSCTX_INPROC_SERVER,
-            );
+            let wic_factory: windows::core::Result<IWICImagingFactory> =
+                CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER);
             if let Ok(wic_factory) = wic_factory {
                 if let Ok(wic_bitmap) = wic_factory.CreateBitmapFromHBITMAP(
                     bitmap,
@@ -439,8 +423,7 @@ impl DesktopApp {
                     );
                     let png_path = combine_path(&temp_path, &name);
 
-                    let stream: windows::core::Result<IWICStream> =
-                        wic_factory.CreateStream();
+                    let stream: windows::core::Result<IWICStream> = wic_factory.CreateStream();
                     if let Ok(stream) = stream {
                         let png_wide = wide_z(&png_path);
                         if stream
@@ -450,10 +433,7 @@ impl DesktopApp {
                             let encoder = wic_factory
                                 .CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null());
                             if let Ok(encoder) = encoder {
-                                if encoder
-                                    .Initialize(&stream, WICBitmapEncoderNoCache)
-                                    .is_ok()
-                                {
+                                if encoder.Initialize(&stream, WICBitmapEncoderNoCache).is_ok() {
                                     let mut frame_encode = None;
                                     let mut properties = None;
                                     if encoder
@@ -461,9 +441,7 @@ impl DesktopApp {
                                         .is_ok()
                                     {
                                         if let Some(frame_encode) = frame_encode {
-                                            if frame_encode
-                                                .Initialize(properties.as_ref())
-                                                .is_ok()
+                                            if frame_encode.Initialize(properties.as_ref()).is_ok()
                                                 && frame_encode
                                                     .WriteSource(&wic_bitmap, std::ptr::null())
                                                     .is_ok()
@@ -571,9 +549,7 @@ impl DesktopApp {
 
     /// Legacy `TryGetNonFileDropPaths`: image, then URL, then text.
     #[must_use]
-    pub(crate) fn try_get_non_file_drop_paths(
-        data_object: Option<&IDataObject>,
-    ) -> Vec<String> {
+    pub(crate) fn try_get_non_file_drop_paths(data_object: Option<&IDataObject>) -> Vec<String> {
         let paths = Self::try_extract_image_from_data_object(data_object);
         if !paths.is_empty() {
             return paths;

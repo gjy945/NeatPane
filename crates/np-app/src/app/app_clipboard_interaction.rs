@@ -18,14 +18,15 @@ use windows::Win32::System::Ole::{
     OleGetClipboard, ReleaseStgMedium, CF_HDROP, DROPEFFECT_LINK, DROPEFFECT_MOVE,
 };
 use windows::Win32::UI::Shell::{
-    CMINVOKECOMMANDINFOEX, CSIDL_DESKTOPDIRECTORY, CFSTR_PREFERREDDROPEFFECT, FOF_ALLOWUNDO,
-    FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_WANTNUKEWARNING, FO_DELETE, SHGetSpecialFolderPathW,
+    SHGetSpecialFolderPathW, CFSTR_PREFERREDDROPEFFECT, CMINVOKECOMMANDINFOEX,
+    CSIDL_DESKTOPDIRECTORY, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_WANTNUKEWARNING,
+    FO_DELETE,
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 use crate::app::app_shell_file_operation::ShellFileCompletion;
 use crate::app::desktop_app::{wide_z, DesktopApp};
-use crate::core::drop_model::{DragSourceList, DropAction, DragSourceEntry, DropSourceKind};
+use crate::core::drop_model::{DragSourceEntry, DragSourceList, DropAction, DropSourceKind};
 use crate::core::item::{Item, ItemKind};
 use crate::shell_file_operation_worker::ShellFileOperationStep;
 use crate::types::DesktopWidgetType;
@@ -129,8 +130,9 @@ impl DesktopApp {
                 ItemKind::DockFrequent => true,
                 ItemKind::DockEntry => {
                     // SAFETY: the kind check above guarantees the adapter.
-                    let dock_item =
-                        unsafe { &*(item as *const dyn Item as *const crate::core::dock::DockEntryItem) };
+                    let dock_item = unsafe {
+                        &*(item as *const dyn Item as *const crate::core::dock::DockEntryItem)
+                    };
                     let index = dock_item.entry_index();
                     index < self.dock_entries.len() && self.dock_entries[index].keep_on_desktop
                 }
@@ -166,8 +168,9 @@ impl DesktopApp {
                 }
                 ItemKind::DockEntry => {
                     // SAFETY: the kind check above guarantees the adapter.
-                    let dock_item =
-                        unsafe { &*(item as *const dyn Item as *const crate::core::dock::DockEntryItem) };
+                    let dock_item = unsafe {
+                        &*(item as *const dyn Item as *const crate::core::dock::DockEntryItem)
+                    };
                     let index = dock_item.entry_index();
                     if index < self.dock_entries.len() && self.dock_entries[index].keep_on_desktop {
                         return crate::l10n::tr("core.drag.remove_dock_map");
@@ -180,10 +183,7 @@ impl DesktopApp {
     }
 
     /// Bounds of the dock container addressed by `source`, when it is one.
-    fn dock_container_for_ptr(
-        &self,
-        source: crate::core::container::ContainerPtr,
-    ) -> Option<RECT> {
+    fn dock_container_for_ptr(&self, source: crate::core::container::ContainerPtr) -> Option<RECT> {
         let source_key = source as *mut () as usize;
         if !self
             .dock_container_ptrs
@@ -231,8 +231,7 @@ impl DesktopApp {
             if group.widget_type != DesktopWidgetType::FileGroup {
                 return usize::MAX;
             }
-            let Some(child_index) = self.find_widget_index_by_id(&group.active_category_id)
-            else {
+            let Some(child_index) = self.find_widget_index_by_id(&group.active_category_id) else {
                 return usize::MAX;
             };
             if self.widgets[child_index].widget_type == DesktopWidgetType::FolderMapping
@@ -244,7 +243,8 @@ impl DesktopApp {
             }
         };
         if self.keyboard_nav_inside_widget && self.keyboard_nav_widget_index < self.widgets.len() {
-            let child_index = active_file_group_mapping(&self.widgets[self.keyboard_nav_widget_index]);
+            let child_index =
+                active_file_group_mapping(&self.widgets[self.keyboard_nav_widget_index]);
             if child_index < self.widgets.len() {
                 return child_index;
             }
@@ -374,7 +374,6 @@ impl DesktopApp {
         true
     }
 
-
     /// Legacy keyboard `Ctrl+X`/`Ctrl+C` desktop item clipboard publication.
     pub(crate) fn copy_cut_selected_desktop_items(&mut self, cut: bool) -> bool {
         self.cut_paths.clear();
@@ -444,7 +443,10 @@ impl DesktopApp {
                 }
                 .as_bool()
                 {
-                    let length = path.iter().position(|unit| *unit == 0).unwrap_or(path.len());
+                    let length = path
+                        .iter()
+                        .position(|unit| *unit == 0)
+                        .unwrap_or(path.len());
                     self.cut_paths
                         .insert(String::from_utf16_lossy(&path[..length]));
                 }
@@ -477,7 +479,10 @@ impl DesktopApp {
             }
             .as_bool()
             {
-                let length = path.iter().position(|unit| *unit == 0).unwrap_or(path.len());
+                let length = path
+                    .iter()
+                    .position(|unit| *unit == 0)
+                    .unwrap_or(path.len());
                 let path = String::from_utf16_lossy(&path[..length]);
                 self.cut_paths.remove(&path);
                 paths.push(path);
@@ -525,9 +530,7 @@ impl DesktopApp {
         let target_wide = wide_z(target_folder_path);
         // SAFETY: NUL-terminated path buffer.
         let attributes = unsafe { GetFileAttributesW(PCWSTR(target_wide.as_ptr())) };
-        if attributes == INVALID_FILE_ATTRIBUTES
-            || (attributes & FILE_ATTRIBUTE_DIRECTORY.0) == 0
-        {
+        if attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY.0) == 0 {
             return false;
         }
 
@@ -618,7 +621,10 @@ impl DesktopApp {
                 }
                 .as_bool()
                 {
-                    let length = path.iter().position(|unit| *unit == 0).unwrap_or(path.len());
+                    let length = path
+                        .iter()
+                        .position(|unit| *unit == 0)
+                        .unwrap_or(path.len());
                     let path = String::from_utf16_lossy(&path[..length]);
                     if clip_paths.contains(&path) {
                         from_desktop = true;

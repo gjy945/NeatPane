@@ -369,12 +369,20 @@ fn wire_callbacks(ui: &MainWindow, ctx: &Rc<UiContext>) {
 
     wire1!(on_wp_source_changed, i32, model::handle_wp_source);
     wire1!(on_theme_mode_changed, i32, model::handle_theme_mode_changed);
-    wire1!(on_wp_search_changed, slint::SharedString, model::handle_wp_search);
+    wire1!(
+        on_wp_search_changed,
+        slint::SharedString,
+        model::handle_wp_search
+    );
     wire1!(on_wp_category_changed, i32, model::handle_wp_category);
     wire1!(on_wp_provider_changed, i32, model::handle_wp_provider);
     wire1!(on_wp_sort_changed, i32, model::handle_wp_sort);
     wire1!(on_wp_page_changed, i32, model::handle_wp_page);
-    wire1!(on_wp_page_jump, slint::SharedString, model::handle_wp_page_jump);
+    wire1!(
+        on_wp_page_jump,
+        slint::SharedString,
+        model::handle_wp_page_jump
+    );
     wire0!(on_wp_add_folder, model::handle_wp_add_folder);
     wire0!(on_wp_add_file, model::handle_wp_add_file);
     wire1!(on_wp_remove_file, i32, model::handle_wp_remove_file);
@@ -392,7 +400,11 @@ fn wire_callbacks(ui: &MainWindow, ctx: &Rc<UiContext>) {
     wire1!(on_category_delete, i32, model::handle_category_delete);
     wire1!(on_widget_filter_changed, i32, model::handle_widget_filter);
     wire0!(on_widget_migrate_all, model::handle_widget_migrate_all);
-    wire1!(on_backup_create, slint::SharedString, model::handle_backup_create);
+    wire1!(
+        on_backup_create,
+        slint::SharedString,
+        model::handle_backup_create
+    );
     wire1!(on_backup_confirmed, bool, model::handle_backup_confirmed);
     wire0!(on_open_data_folder, model::handle_open_data_folder);
     wire0!(on_restart_explorer, model::handle_restart_explorer);
@@ -402,14 +414,19 @@ fn wire_callbacks(ui: &MainWindow, ctx: &Rc<UiContext>) {
     wire1!(on_install_confirmed, bool, model::handle_install_confirmed);
     wire1!(on_wp_cols_changed, i32, model::handle_cols_changed);
     wire0!(on_widget_editor_back, model::handle_widget_editor_back);
-    wire0!(on_widget_editor_reset_defaults, model::handle_widget_editor_reset_defaults);
+    wire0!(
+        on_widget_editor_reset_defaults,
+        model::handle_widget_editor_reset_defaults
+    );
 
     {
         let weak = ui.as_weak();
         let ctx = ctx.clone();
         ui.on_widget_editor_row_action(move |key, index, action, value, text| {
             if let Some(ui) = weak.upgrade() {
-                model::handle_widget_editor_row_action(&ui, &ctx, &key, index, &action, value, &text);
+                model::handle_widget_editor_row_action(
+                    &ui, &ctx, &key, index, &action, value, &text,
+                );
             }
         });
     }

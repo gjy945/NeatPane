@@ -7,9 +7,7 @@ pub const fn should_flush_after_owner_message(
     desktop_paint_in_progress: bool,
     floating_dock_paint_in_progress: bool,
 ) -> bool {
-    native_menu_active
-        && !desktop_paint_in_progress
-        && !floating_dock_paint_in_progress
+    native_menu_active && !desktop_paint_in_progress && !floating_dock_paint_in_progress
 }
 
 #[cfg(test)]

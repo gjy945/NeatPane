@@ -70,18 +70,10 @@ pub fn chinese_variant(tag: &LanguageTagParts) -> ChineseVariant {
     if tag.language != "zh" {
         return ChineseVariant::Unknown;
     }
-    if tag.script == "hant"
-        || tag.region == "hk"
-        || tag.region == "mo"
-        || tag.region == "tw"
-    {
+    if tag.script == "hant" || tag.region == "hk" || tag.region == "mo" || tag.region == "tw" {
         return ChineseVariant::Traditional;
     }
-    if tag.script == "hans"
-        || tag.region == "cn"
-        || tag.region == "my"
-        || tag.region == "sg"
-    {
+    if tag.script == "hans" || tag.region == "cn" || tag.region == "my" || tag.region == "sg" {
         return ChineseVariant::Simplified;
     }
     ChineseVariant::Unknown
@@ -173,8 +165,7 @@ pub fn resolve_best_language(available_languages: &[String], requested_language:
             continue;
         }
         if score > best_score
-            || (score == best_score
-                && (best.is_empty() || candidate.normalized < best_normalized))
+            || (score == best_score && (best.is_empty() || candidate.normalized < best_normalized))
         {
             best.clone_from(candidate_code);
             best_normalized.clone_from(&candidate.normalized);

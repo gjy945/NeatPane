@@ -67,17 +67,11 @@ pub const fn marquee_selects_viewport_item(
     intersects(&item_viewport_rect, marquee_content_rect)
 }
 
-pub fn resolve_active_item<T: Clone + PartialEq + Default>(
-    valid_items: &[T],
-    requested: &T,
-) -> T {
+pub fn resolve_active_item<T: Clone + PartialEq + Default>(valid_items: &[T], requested: &T) -> T {
     if valid_items.iter().any(|item| item == requested) {
         return requested.clone();
     }
-    valid_items
-        .first()
-        .cloned()
-        .unwrap_or_default()
+    valid_items.first().cloned().unwrap_or_default()
 }
 
 pub fn reorder_items<T: Clone>(
@@ -110,7 +104,10 @@ pub fn reorder_items<T: Clone>(
     }
 
     let insert_before = insert_before.min(source.len());
-    let removed_before = selected.iter().filter(|&&index| index < insert_before).count();
+    let removed_before = selected
+        .iter()
+        .filter(|&&index| index < insert_before)
+        .count();
     let adjusted_insert = (insert_before - removed_before).min(remaining.len());
     remaining.splice(adjusted_insert..adjusted_insert, moving);
     remaining
@@ -178,8 +175,16 @@ pub const fn resolve_categorized_content_top(
     tabs_gap: i32,
     search_gap: i32,
 ) -> i32 {
-    let rows = if hosted_tab_rows > 0 { hosted_tab_rows } else { 0 };
-    let stride = if tab_row_stride > 0 { tab_row_stride } else { 0 };
+    let rows = if hosted_tab_rows > 0 {
+        hosted_tab_rows
+    } else {
+        0
+    };
+    let stride = if tab_row_stride > 0 {
+        tab_row_stride
+    } else {
+        0
+    };
     let content_top = if tabs_visible {
         tabs_bottom + tabs_gap
     } else if search_visible {
@@ -202,7 +207,10 @@ pub enum DragSourceSelection {
     Rebuild,
 }
 
-pub const fn select_drag_source(captured_available: bool, same_drag_session: bool) -> DragSourceSelection {
+pub const fn select_drag_source(
+    captured_available: bool,
+    same_drag_session: bool,
+) -> DragSourceSelection {
     if captured_available && same_drag_session {
         DragSourceSelection::Captured
     } else {
@@ -226,7 +234,10 @@ pub fn claim_unique_allowed_items<T: Clone + PartialEq>(
     result
 }
 
-pub fn take_all_for_release<T, Active: Default>(children: &mut Vec<T>, active: &mut Active) -> Vec<T> {
+pub fn take_all_for_release<T, Active: Default>(
+    children: &mut Vec<T>,
+    active: &mut Active,
+) -> Vec<T> {
     let released = std::mem::take(children);
     *active = Active::default();
     released
@@ -240,7 +251,10 @@ pub struct Span {
 
 impl Default for Span {
     fn default() -> Self {
-        Self { columns: 1, rows: 1 }
+        Self {
+            columns: 1,
+            rows: 1,
+        }
     }
 }
 
@@ -319,7 +333,10 @@ mod tests {
 
     #[test]
     fn widths_distribute_remainder_left_to_right() {
-        assert_eq!(distribute_widths_to_fill(vec![10, 10, 10], 100), vec![34, 33, 33]);
+        assert_eq!(
+            distribute_widths_to_fill(vec![10, 10, 10], 100),
+            vec![34, 33, 33]
+        );
         assert_eq!(distribute_widths_to_fill(vec![40, 40], 50), vec![40, 40]);
         assert_eq!(distribute_widths_to_fill(vec![], 50), Vec::<i32>::new());
     }
@@ -327,7 +344,10 @@ mod tests {
     #[test]
     fn reorder_moves_selected_stably() {
         let source = vec![0, 1, 2, 3, 4];
-        assert_eq!(reorder_items(&source, &[3, 1, 3, 99], 5), vec![0, 2, 4, 1, 3]);
+        assert_eq!(
+            reorder_items(&source, &[3, 1, 3, 99], 5),
+            vec![0, 2, 4, 1, 3]
+        );
         assert_eq!(reorder_items(&source, &[0, 1], 4), vec![2, 3, 0, 1, 4]);
         assert_eq!(reorder_items(&source, &[], 2), source);
         assert_eq!(resolve_active_item(&[1, 2, 3], &2), 2);
@@ -337,7 +357,9 @@ mod tests {
 
     #[test]
     fn tab_and_content_layout_rules() {
-        assert!(accepts_file_group_child(FileGroupChildKind::DesktopFileCategories));
+        assert!(accepts_file_group_child(
+            FileGroupChildKind::DesktopFileCategories
+        ));
         assert!(accepts_file_group_child(FileGroupChildKind::FolderMapping));
         assert!(!accepts_file_group_child(FileGroupChildKind::Collection));
         assert!(!should_show_inner_category_tabs(true, true, false));
@@ -361,26 +383,46 @@ mod tests {
             resolve_categorized_content_top(10, 200, true, 300, false, 50, 2, 20, 4, 6),
             200
         );
-        assert_eq!(select_drag_source(true, true), DragSourceSelection::Captured);
-        assert_eq!(select_drag_source(true, false), DragSourceSelection::Rebuild);
+        assert_eq!(
+            select_drag_source(true, true),
+            DragSourceSelection::Captured
+        );
+        assert_eq!(
+            select_drag_source(true, false),
+            DragSourceSelection::Rebuild
+        );
     }
 
     #[test]
     fn claim_and_release_helpers() {
         let mut claimed = vec![2];
-        let result = claim_unique_allowed_items(&[1, 2, 3, 1, 4], &mut claimed, |item| *item % 2 == 0 || *item == 1);
+        let result = claim_unique_allowed_items(&[1, 2, 3, 1, 4], &mut claimed, |item| {
+            *item % 2 == 0 || *item == 1
+        });
         assert_eq!(result, vec![1, 4]);
         assert_eq!(claimed, vec![2, 1, 4]);
         let mut children = vec!['a', 'b'];
         let mut active = Some('a');
-        assert_eq!(take_all_for_release(&mut children, &mut active), vec!['a', 'b']);
+        assert_eq!(
+            take_all_for_release(&mut children, &mut active),
+            vec!['a', 'b']
+        );
         assert!(children.is_empty());
         assert_eq!(active, None);
     }
 
     #[test]
     fn exact_placements_wrap_and_fail_on_occupied() {
-        let spans = [Span { columns: 2, rows: 1 }, Span { columns: 2, rows: 2 }];
+        let spans = [
+            Span {
+                columns: 2,
+                rows: 1,
+            },
+            Span {
+                columns: 2,
+                rows: 2,
+            },
+        ];
         let occupied = std::cell::RefCell::new(Vec::<(i32, i32)>::new());
         let placements = plan_exact_placements(
             3,
@@ -397,17 +439,15 @@ mod tests {
         assert_eq!(placements[0].row, 0);
         assert_eq!(placements[1].column, 0);
         assert_eq!(placements[1].row, 1);
-        assert_eq!(placements[1].span, Span { columns: 2, rows: 2 });
-
-        let blocked = plan_exact_placements(
-            3,
-            4,
-            0,
-            0,
-            &spans,
-            |_| true,
-            |_| {},
+        assert_eq!(
+            placements[1].span,
+            Span {
+                columns: 2,
+                rows: 2
+            }
         );
+
+        let blocked = plan_exact_placements(3, 4, 0, 0, &spans, |_| true, |_| {});
         assert!(blocked.is_none());
     }
 }

@@ -1,7 +1,10 @@
 //! Port of the legacy `src/widgets/guide_widget_rules.h`.
 
 /// Guide only stays as an empty-page placeholder when nothing else is visible.
-pub fn should_remove(has_visible_desktop_item: bool, has_standalone_non_guide_widget: bool) -> bool {
+pub fn should_remove(
+    has_visible_desktop_item: bool,
+    has_standalone_non_guide_widget: bool,
+) -> bool {
     has_visible_desktop_item || has_standalone_non_guide_widget
 }
 

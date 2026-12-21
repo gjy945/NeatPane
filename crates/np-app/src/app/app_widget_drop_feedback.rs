@@ -26,9 +26,9 @@ use crate::core::desktop::DesktopHost;
 use crate::core::drag_target_resolver::DragTargetResolver;
 use crate::core::drop_model::{DragSourceList, DropPreviewList, DropTargetKind};
 use crate::core::slot::HitRegion;
+use crate::island::motion::{drag_companion_offsets, hover_influence_smoothstep};
 use crate::types::{DesktopWidget, DesktopWidgetType};
 use crate::ui_animation_scheduler::UiAnimationSurface;
-use crate::island::motion::{drag_companion_offsets, hover_influence_smoothstep};
 use crate::widgets::widget_drop_feedback::{
     WidgetDropSettleSeed, WidgetDropVisual, ACCENT_DARK, ACCENT_LIGHT,
 };
@@ -156,9 +156,7 @@ impl DesktopApp {
         };
         let changed = {
             let mut state = self.widget_drop_feedback.borrow_mut();
-            state.set_reduced_motion(
-                !crate::dock_launch_animation::system_animations_enabled(),
-            );
+            state.set_reduced_motion(!crate::dock_launch_animation::system_animations_enabled());
             state.set_target_with_influence(target_id.as_deref(), now, influence)
         };
         if changed {
@@ -511,8 +509,7 @@ impl DesktopApp {
                     let companion_size = ((size as f32) * (0.82 - 0.08 * index as f32))
                         .round()
                         .max(12.0) as i32;
-                    let companion_rect =
-                        centered_square_rect(cx + dx, cy + dy, companion_size);
+                    let companion_rect = centered_square_rect(cx + dx, cy + dy, companion_size);
                     let companion_alpha = alpha * (0.58 - 0.16 * index as f32);
                     self.draw_d2d_rounded_rectangle_stroke_impl(
                         &target,

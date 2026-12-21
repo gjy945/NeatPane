@@ -140,13 +140,11 @@ mod tests {
     #[test]
     fn family_picker_uses_first_available_and_falls_back() {
         assert_eq!(
-            pick_font_family(UI_FONT_FAMILIES, |family| family == "Segoe UI Variable Text"),
+            pick_font_family(UI_FONT_FAMILIES, |family| family
+                == "Segoe UI Variable Text"),
             "Segoe UI Variable Text"
         );
-        assert_eq!(
-            pick_font_family(UI_FONT_FAMILIES, |_| false),
-            "Segoe UI"
-        );
+        assert_eq!(pick_font_family(UI_FONT_FAMILIES, |_| false), "Segoe UI");
         assert_eq!(pick_font_family(&[], |_| true), "Segoe UI");
     }
 
@@ -179,6 +177,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::assertions_on_constants)]
     fn typography_scale_keeps_clear_hierarchy() {
         assert!(TITLE_LARGE_SIZE_DIP > TITLE_SIZE_DIP);
         assert!(TITLE_SIZE_DIP > VALUE_SIZE_DIP);
