@@ -464,6 +464,7 @@ pub type BoolCallback = Box<dyn FnMut(bool)>;
 pub type StringProvider = Box<dyn FnMut() -> String>;
 pub type FloatProvider = Box<dyn FnMut() -> f32>;
 pub type DockPreviewCallback = Box<dyn FnMut(&DockSettings)>;
+pub type PersonalizationPreviewCallback = Box<dyn FnMut(&PersonalizationSettings)>;
 
 /// The settings window state and services.
 pub struct SettingsWindow {
@@ -535,6 +536,7 @@ pub struct SettingsWindow {
     pub(crate) dock_settings_changed_callback_: Option<VoidCallback>,
     pub(crate) dock_settings_preview_changed_callback_: Option<DockPreviewCallback>,
     pub(crate) personalization_changed_callback_: Option<VoidCallback>,
+    pub(crate) personalization_preview_changed_callback_: Option<PersonalizationPreviewCallback>,
     pub(crate) display_settings_changed_callback_: Option<VoidCallback>,
     pub(crate) component_spacing_maximum_provider_: Option<FloatProvider>,
     pub(crate) category_settings_changed_callback_: Option<VoidCallback>,
@@ -632,6 +634,7 @@ impl SettingsWindow {
             dock_settings_changed_callback_: None,
             dock_settings_preview_changed_callback_: None,
             personalization_changed_callback_: None,
+            personalization_preview_changed_callback_: None,
             display_settings_changed_callback_: None,
             component_spacing_maximum_provider_: None,
             category_settings_changed_callback_: None,
@@ -705,6 +708,13 @@ impl SettingsWindow {
 
     pub fn set_personalization_changed_callback(&mut self, callback: VoidCallback) {
         self.personalization_changed_callback_ = Some(callback);
+    }
+
+    pub fn set_personalization_preview_changed_callback(
+        &mut self,
+        callback: PersonalizationPreviewCallback,
+    ) {
+        self.personalization_preview_changed_callback_ = Some(callback);
     }
 
     pub fn set_display_settings_changed_callback(&mut self, callback: VoidCallback) {

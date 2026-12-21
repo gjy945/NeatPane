@@ -1020,15 +1020,16 @@ fn telemetry_config_for_island(settings: &IslandSettings, game_mode: bool) -> Te
         ISLAND_MEDIA_POLL_INTERVAL_MS,
     );
     if game_mode {
-        // Game HUD lease: CPU, GPU, memory and foreground FPS only.
-        config.cpu_enabled = true;
-        config.cpu_interval_ms = 1000;
+        // Game HUD lease: memory, GPU usage, CPU/GPU temperature and
+        // foreground FPS only (CPU utilization is intentionally not shown).
         config.memory_enabled = true;
         config.memory_interval_ms = 1500;
         config.gpu_enabled = true;
         config.gpu_interval_ms = 1000;
         config.fps_enabled = true;
         config.fps_interval_ms = 600;
+        config.temperature_enabled = true;
+        config.temperature_interval_ms = 1000;
         return config;
     }
     // On-demand telemetry leases: only providers backing a selected idle
@@ -1745,6 +1746,7 @@ impl DesktopApp {
             || config.memory_enabled
             || config.gpu_enabled
             || config.fps_enabled
+            || config.temperature_enabled
             || config.battery_enabled
             || config.network_enabled;
         if !any_provider {
@@ -1828,6 +1830,7 @@ impl DesktopApp {
         self.island.model.set_dock_vertical(dock_edge.is_vertical());
         self.island.drag_pending = false;
         self.island.drag_active = false;
+        self.island.game_pointer_down = false;
         self.island
             .model
             .set_expression_dormant(self.island.settings.mute);
@@ -1925,6 +1928,9 @@ impl DesktopApp {
         self.island.visible = false;
         self.island.fullscreen_hidden = false;
         self.island.hovered = false;
+        self.island.drag_pending = false;
+        self.island.drag_active = false;
+        self.island.game_pointer_down = false;
         self.island.model = crate::island::model::IslandModel::default();
         self.island.timer_interval_ms = 0;
     }
@@ -3765,9 +3771,10 @@ impl DesktopApp {
             }
         };
         let cells = [
-            (view.cpu.as_str(), "CPU"),
-            (view.gpu.as_str(), "GPU"),
             (view.memory.as_str(), "内存"),
+            (view.gpu.as_str(), "GPU"),
+            (view.cpu_temp.as_str(), "CPU"),
+            (view.gpu_temp.as_str(), "GPU"),
             (view.fps.as_str(), "帧率"),
         ];
         for (index, (value, label)) in cells.iter().enumerate() {
@@ -5781,23 +5788,24 @@ impl DesktopApp {
                 }
                 if self.island.drag_pending || self.island.drag_active {
                     // SAFETY: plain async key-state query.
-                    let down =
+                    let async_down =
                         (unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } as u16 & 0x8000) != 0;
-                    if !down {
+                    let polled_down = self.island.game_mode_active && self.island.game_pointer_down;
+                    if !async_down && !polled_down {
                         self.island_finish_drag();
                         return LRESULT(0);
                     }
                     let mut cursor = POINT::default();
                     // SAFETY: `cursor` is writable.
                     if unsafe { GetCursorPos(&mut cursor) }.is_ok() {
-                        if !self.island.drag_active {
-                            let threshold =
-                                dip_to_px(island_drag_threshold_dip(), self.island.dpi.max(96));
-                            let dx = cursor.x - self.island.drag_start_cursor.x;
-                            let dy = cursor.y - self.island.drag_start_cursor.y;
-                            if dx * dx + dy * dy >= threshold * threshold {
-                                self.island_begin_drag();
-                            }
+                        if !self.island.drag_active
+                            && island_drag_threshold_reached(
+                                self.island.drag_start_cursor,
+                                cursor,
+                                self.island.dpi.max(96),
+                            )
+                        {
+                            self.island_begin_drag();
                         }
                         if self.island.drag_active {
                             self.island_update_drag(cursor);
@@ -5932,6 +5940,13 @@ impl DesktopApp {
                 // feedback; any press on the capsule body becomes a pending
                 // edge drag until it moves past the 4-6 px threshold.
                 let point = client_point_from_lparam(lparam);
+                // The game-mode poller may have already consumed this press
+                // (hidden-strip wake or a drag in progress).
+                if self.island.hidden_wake_click
+                    || (self.island.game_mode_active && self.island.drag_pending)
+                {
+                    return LRESULT(0);
+                }
                 let hidden_strip = self.island.model.idle_hidden || self.island.model.manual_hidden;
                 if hidden_strip
                     && self.island.visible
@@ -5954,26 +5969,7 @@ impl DesktopApp {
                     && !hidden_strip
                     && self.island_hit_test_client(point)
                 {
-                    let on_action = if self.island.model.expanded {
-                        self.island
-                            .model
-                            .current
-                            .as_ref()
-                            .map(|event| {
-                                let (main, _) = self.island_content_rects();
-                                let buttons = event_actions(event, self.island.media.playing);
-                                let rects = expanded_action_rects_for(
-                                    event,
-                                    main,
-                                    buttons.len(),
-                                    self.island.dpi.max(96),
-                                );
-                                rects.iter().any(|rect| point_in_rect(rect, point))
-                            })
-                            .unwrap_or(false)
-                    } else {
-                        false
-                    };
+                    let on_action = self.island_point_on_action(point);
                     if !on_action {
                         let mut cursor = POINT::default();
                         // SAFETY: `cursor` is writable and hwnd is live.
@@ -6028,6 +6024,7 @@ impl DesktopApp {
         self.island.hidden_wake_click = false;
         self.island.hidden_strip_hover = false;
         self.island.drag_pending = false;
+        self.island.game_pointer_down = false;
         // Drops hover/press/gaze/dodge and snaps residual brow/arc springs to
         // neutral on the same frame (no lingering warning arcs after focus loss).
         self.island.model.clear_pointer_and_arcs();
@@ -6050,6 +6047,120 @@ impl DesktopApp {
         let count = event_actions(event, self.island.media.playing).len();
         let rects = expanded_action_rects_for(event, main, count, self.island.dpi.max(96));
         self.island.hover_action = rects.iter().position(|rect| point_in_rect(rect, point));
+    }
+
+    fn island_point_on_action(&self, point: POINT) -> bool {
+        if !self.island.model.expanded {
+            return false;
+        }
+        let Some(event) = self.island.model.current.as_ref() else {
+            return false;
+        };
+        let (main, _) = self.island_content_rects();
+        let buttons = event_actions(event, self.island.media.playing);
+        let rects = expanded_action_rects_for(event, main, buttons.len(), self.island.dpi.max(96));
+        rects.iter().any(|rect| point_in_rect(rect, point))
+    }
+
+    /// Game-mode overlay drag fallback. Legacy mouse messages may never reach
+    /// the topmost island while a game is focused, so poll the global left
+    /// button and cursor on each tick and feed them into the normal drag state
+    /// machine (`drag_pending` -> `island_begin_drag` -> `island_update_drag`).
+    fn island_poll_game_drag(&mut self, now: u64) {
+        if !self.island.game_mode_active {
+            self.island.game_pointer_down = false;
+            return;
+        }
+        if !self.island.visible || self.island.fullscreen_hidden {
+            self.island.game_pointer_down = false;
+            return;
+        }
+        let hwnd = self.island.hwnd;
+        if !window_valid(hwnd) {
+            self.island.game_pointer_down = false;
+            return;
+        }
+        // SAFETY: plain async key-state query.
+        let left_down = (unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } as u16 & 0x8000) != 0;
+        let was_down = self.island.game_pointer_down;
+        self.island.game_pointer_down = left_down;
+        // If the release message never reached the island, clear the wake
+        // latch here so the next press is not ignored.
+        if !left_down && was_down && self.island.hidden_wake_click {
+            self.island.hidden_wake_click = false;
+        }
+        let mut cursor = POINT::default();
+        // SAFETY: `cursor` is writable.
+        if unsafe { GetCursorPos(&mut cursor) }.is_err() {
+            return;
+        }
+        if self.island.drag_active || self.island.drag_pending {
+            if !left_down {
+                self.island_finish_drag();
+                return;
+            }
+            if !self.island.drag_active
+                && island_drag_threshold_reached(
+                    self.island.drag_start_cursor,
+                    cursor,
+                    self.island.dpi.max(96),
+                )
+            {
+                self.island_begin_drag();
+            }
+            if self.island.drag_active {
+                self.island_update_drag(cursor);
+            }
+            return;
+        }
+        if !left_down || was_down || self.island.hidden_wake_click {
+            return;
+        }
+        let mut local = cursor;
+        // SAFETY: `local` is writable and hwnd is live.
+        let _ = unsafe { ScreenToClient(hwnd, &mut local) };
+        if !self.island_hit_test_client(local) {
+            return;
+        }
+        let hidden_strip = self.island.model.idle_hidden || self.island.model.manual_hidden;
+        if hidden_strip {
+            self.island.model.note_hidden_wake(now);
+            self.island.hidden_strip_hover = false;
+            self.island.hidden_wake_click = true;
+            self.island.last_interaction_ms = now;
+            self.island_ensure_timer(ISLAND_ANIM_INTERVAL_MS);
+            self.island.last_render_ms = 0;
+            self.island_invalidate();
+            write_diagnostic_log_entry(
+                "Island hidden strip wake (game pointer poll)",
+                DiagnosticLogLevel::Info,
+            );
+            return;
+        }
+        if self.island_point_on_action(local) {
+            return;
+        }
+        self.island.drag_pending = true;
+        self.island.drag_active = false;
+        self.island.drag_start_cursor = cursor;
+        let mut rect = RECT::default();
+        // SAFETY: `rect` is writable; fall back to cached.
+        if unsafe { GetWindowRect(hwnd, &mut rect) }.is_ok() {
+            self.island.drag_start_window = rect;
+        } else {
+            self.island.drag_start_window = self.island.window_rect;
+        }
+        // SAFETY: hwnd is live and the button is down.
+        let _ = unsafe { SetCapture(hwnd) };
+        self.island.last_interaction_ms = now;
+        self.island_ensure_timer(ISLAND_ANIM_INTERVAL_MS);
+        write_diagnostic_log_entry(
+            &format!(
+                "Island game pointer press cursor=({},{})",
+                cursor.x, cursor.y
+            ),
+            DiagnosticLogLevel::Info,
+        );
     }
 
     /// Shared collapse-arbitration entry used by every collapse source. Keeps
@@ -6512,6 +6623,11 @@ impl DesktopApp {
             self.island.last_interaction_ms = now;
         }
         let dt = dt_ms as f32 / 1000.0;
+        // Game mode overlay: games in fullscreen often hold mouse capture or
+        // suppress legacy mouse messages for topmost overlays, which would
+        // otherwise leave the capsule stuck in place. Poll the button/cursor
+        // directly and drive the same edge-drag state machine.
+        self.island_poll_game_drag(now);
         // Weather resource lease: only read the taskbar feed while a weather
         // widget is actually selected; deselecting releases the poll.
         if self.island.settings.weather_widget_active()
@@ -6933,8 +7049,9 @@ impl DesktopApp {
         Some((((total.saturating_sub(free)) as f64 / total as f64) * 100.0) as f32)
     }
 
-    /// Resolves the game-mode HUD from the telemetry snapshot (CPU, GPU,
-    /// memory, foreground FPS). Only runs while `game_mode_active`.
+    /// Resolves the game-mode HUD from the telemetry snapshot (memory, GPU
+    /// usage, CPU/GPU temperature, foreground FPS). Only runs while
+    /// `game_mode_active`.
     fn island_refresh_game_hud(&mut self, now: u64) {
         self.island.last_game_hud_poll_ms = now;
         let snapshot = self
@@ -6944,10 +7061,17 @@ impl DesktopApp {
             .map(TelemetryHub::snapshot)
             .unwrap_or_default();
         let inputs = CompactWidgetInputs {
-            cpu_percent: snapshot.cpu.as_ref().map(|cpu| cpu.usage_percent),
             gpu_percent: snapshot.gpu.as_ref().map(|gpu| gpu.usage_percent),
             memory_percent: snapshot.memory.as_ref().map(|memory| memory.usage_percent),
             fps: snapshot.fps.map(|fps| fps.fps),
+            cpu_temp_c: snapshot
+                .temperature
+                .as_ref()
+                .and_then(|temperature| temperature.cpu_c),
+            gpu_temp_c: snapshot
+                .temperature
+                .as_ref()
+                .and_then(|temperature| temperature.gpu_c),
             ..Default::default()
         };
         let next = compact_widgets::resolve_game_hud(&inputs);
@@ -6998,6 +7122,8 @@ impl DesktopApp {
             },
             gpu_percent: None,
             fps: None,
+            cpu_temp_c: None,
+            gpu_temp_c: None,
             memory_percent: if needs.memory {
                 snapshot.memory.as_ref().map(|memory| memory.usage_percent)
             } else {
@@ -7641,6 +7767,13 @@ fn island_drag_threshold_dip() -> i32 {
     5
 }
 
+fn island_drag_threshold_reached(start: POINT, cursor: POINT, dpi: u32) -> bool {
+    let threshold = dip_to_px(island_drag_threshold_dip(), dpi.max(96));
+    let dx = cursor.x - start.x;
+    let dy = cursor.y - start.y;
+    dx * dx + dy * dy >= threshold * threshold
+}
+
 fn island_phase_label(phase: IslandPhase) -> &'static str {
     match phase {
         IslandPhase::Idle => "idle",
@@ -8252,16 +8385,20 @@ mod tests {
         let config = telemetry_config_for_island(&settings, false);
         assert!(!config.media_enabled);
         assert!(!config.cpu_enabled && !config.memory_enabled && !config.gpu_enabled);
-        assert!(!config.fps_enabled);
+        assert!(!config.fps_enabled && !config.temperature_enabled);
         assert!(!config.network_enabled && !config.volume_enabled && !config.battery_enabled);
         assert!(!config.ime_enabled && !config.clock_enabled && !config.active_window_enabled);
         assert_eq!(config.media_interval_ms, ISLAND_MEDIA_POLL_INTERVAL_MS);
         let enabled = telemetry_config_for_island(&IslandSettings::default(), false);
         assert!(enabled.media_enabled);
-        // Game mode leases CPU/GPU/memory/FPS and parks media + weather.
+        // Game mode leases memory/GPU/FPS/temperature and parks media + weather;
+        // CPU utilization is no longer part of the HUD lease.
         let game = telemetry_config_for_island(&IslandSettings::default(), true);
         assert!(!game.media_enabled);
-        assert!(game.cpu_enabled && game.memory_enabled && game.gpu_enabled && game.fps_enabled);
+        assert!(!game.cpu_enabled);
+        assert!(
+            game.memory_enabled && game.gpu_enabled && game.fps_enabled && game.temperature_enabled
+        );
         assert!(!game.network_enabled && !game.battery_enabled);
     }
 
@@ -8860,6 +8997,28 @@ mod tests {
         assert!((dip_to_px_f32(88.0, 96) - 88.0).abs() < 1e-4);
         assert!((dip_to_px_f32(88.0, 120) - 110.0).abs() < 1e-4);
         assert!((dip_to_px_f32(1.0, 48) - 1.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn drag_threshold_requires_press_travel_at_current_dpi() {
+        let start = POINT { x: 987, y: 37 };
+        // 5 DIP at 125% is 6 px: diagonal travel below stays a click.
+        assert!(!island_drag_threshold_reached(
+            start,
+            POINT { x: 990, y: 41 },
+            120
+        ));
+        assert!(island_drag_threshold_reached(
+            start,
+            POINT { x: 993, y: 37 },
+            120
+        ));
+        // Upward drags work identically (game-mode polling uses this path).
+        assert!(island_drag_threshold_reached(
+            start,
+            POINT { x: 987, y: 31 },
+            120
+        ));
     }
 
     #[test]

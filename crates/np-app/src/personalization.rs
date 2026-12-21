@@ -17,6 +17,9 @@ pub const APPEARANCE_PRESET_ACRYLIC_LIGHT: i32 = 11;
 // Reserved for the system taskbar UI; intentionally omitted from global
 // component preset lists.
 pub const APPEARANCE_PRESET_TASKBAR_TRANSPARENT: i32 = 12;
+/// Component-only transparent preset: keeps icons and labels while removing
+/// the panel fill, border and bottom gradient.
+pub const APPEARANCE_PRESET_TRANSPARENT: i32 = 13;
 
 #[derive(Clone, Debug)]
 pub struct PersonalizationSettings {
@@ -42,6 +45,8 @@ pub struct PersonalizationSettings {
     pub title_opacity: f32,
     pub dock_icon_opacity: f32,
     pub dock_title_opacity: f32,
+    /// Whether desktop icons and widget item tiles show their names.
+    pub show_icon_titles: bool,
 }
 
 impl Default for PersonalizationSettings {
@@ -69,6 +74,7 @@ impl Default for PersonalizationSettings {
             title_opacity: 1.0,
             dock_icon_opacity: 1.0,
             dock_title_opacity: 1.0,
+            show_icon_titles: true,
         }
     }
 }
@@ -168,6 +174,18 @@ impl PersonalizationSettings {
     }
 
     #[must_use]
+    pub fn transparent_preset() -> Self {
+        let mut settings = Self::dark_preset();
+        settings.widget_alpha = 0.0;
+        settings.widget_border_alpha = 0.0;
+        settings.gradient_end_a = 0.0;
+        settings.glass_enabled = false;
+        settings.acrylic_enabled = false;
+        settings.background_preset = APPEARANCE_PRESET_TRANSPARENT;
+        settings
+    }
+
+    #[must_use]
     pub fn acrylic_light_preset() -> Self {
         let mut settings = Self::light_preset();
         // Match the neutral #F3F3F3 tint used by Windows light shell panels.
@@ -193,7 +211,7 @@ impl PersonalizationSettings {
 #[must_use]
 pub fn normalize_appearance_preset_id(preset_id: i32) -> i32 {
     match preset_id {
-        0 | 1 | 6 | 7 | 9 | 10 | 11 | 12 => preset_id,
+        0 | 1 | 6 | 7 | 9 | 10 | 11 | 12 | 13 => preset_id,
         3 | 4 => APPEARANCE_PRESET_LIGHT,
         2 | 5 => APPEARANCE_PRESET_DARK,
         8 => APPEARANCE_PRESET_GLASS_DARK,
@@ -215,6 +233,7 @@ pub fn make_appearance_preset(preset_id: i32) -> PersonalizationSettings {
             custom.background_preset = APPEARANCE_PRESET_CUSTOM;
             custom
         }
+        APPEARANCE_PRESET_TRANSPARENT => PersonalizationSettings::transparent_preset(),
         _ => PersonalizationSettings::dark_preset(),
     }
 }
@@ -378,6 +397,9 @@ pub fn load_personalization(
     if let Some(value) = read_double_field(&text, "dockTitleOpacity") {
         settings.dock_title_opacity = (value as f32).clamp(0.0, 1.0);
     }
+    if let Some(value) = read_bool_field(&text, "showIconTitles") {
+        settings.show_icon_titles = value;
+    }
     if let Some(value) = read_bool_field(&text, "acrylicEnabled") {
         settings.acrylic_enabled = value;
     }
@@ -396,11 +418,21 @@ pub fn load_personalization(
         let bar_height = settings.bar_height;
         let categorized_tab_font_size = settings.categorized_tab_font_size;
         let context_menu_style = settings.context_menu_style;
+        let icon_opacity = settings.icon_opacity;
+        let title_opacity = settings.title_opacity;
+        let dock_icon_opacity = settings.dock_icon_opacity;
+        let dock_title_opacity = settings.dock_title_opacity;
+        let show_icon_titles = settings.show_icon_titles;
         *settings = make_appearance_preset(settings.background_preset);
         settings.corner_radius = corner_radius;
         settings.bar_height = bar_height;
         settings.categorized_tab_font_size = categorized_tab_font_size;
         settings.context_menu_style = context_menu_style;
+        settings.icon_opacity = icon_opacity;
+        settings.title_opacity = title_opacity;
+        settings.dock_icon_opacity = dock_icon_opacity;
+        settings.dock_title_opacity = dock_title_opacity;
+        settings.show_icon_titles = show_icon_titles;
     }
     true
 }
@@ -458,6 +490,7 @@ pub fn save_personalization(path: &Path, settings: &PersonalizationSettings) -> 
         "  \"dockTitleOpacity\": {},",
         settings.dock_title_opacity
     );
+    let _ = writeln!(text, "  \"showIconTitles\": {},", settings.show_icon_titles);
     let _ = writeln!(text, "  \"acrylicEnabled\": {}", settings.acrylic_enabled);
     text.push_str("}\n");
     std::fs::write(path, text).is_ok()
@@ -470,7 +503,7 @@ mod tests {
         normalize_appearance_preset_id, save_personalization, PersonalizationSettings,
         APPEARANCE_PRESET_ACRYLIC_DARK, APPEARANCE_PRESET_CUSTOM, APPEARANCE_PRESET_DARK,
         APPEARANCE_PRESET_GLASS_DARK, APPEARANCE_PRESET_GLASS_LIGHT, APPEARANCE_PRESET_LIGHT,
-        APPEARANCE_PRESET_TASKBAR_TRANSPARENT,
+        APPEARANCE_PRESET_TASKBAR_TRANSPARENT, APPEARANCE_PRESET_TRANSPARENT,
     };
 
     fn temporary_root(name: &str) -> std::path::PathBuf {
@@ -492,6 +525,7 @@ mod tests {
         assert_eq!(settings.corner_radius, 12.0);
         assert_eq!(settings.categorized_tab_font_size, 15.0);
         assert_eq!(settings.icon_opacity, 1.0);
+        assert!(settings.show_icon_titles);
     }
 
     #[test]
@@ -507,6 +541,10 @@ mod tests {
         assert_eq!(
             normalize_appearance_preset_id(APPEARANCE_PRESET_TASKBAR_TRANSPARENT),
             APPEARANCE_PRESET_TASKBAR_TRANSPARENT
+        );
+        assert_eq!(
+            normalize_appearance_preset_id(APPEARANCE_PRESET_TRANSPARENT),
+            APPEARANCE_PRESET_TRANSPARENT
         );
         assert_eq!(normalize_appearance_preset_id(-1), APPEARANCE_PRESET_DARK);
     }
@@ -526,6 +564,14 @@ mod tests {
 
         let custom = make_appearance_preset(APPEARANCE_PRESET_CUSTOM);
         assert_eq!(custom.background_preset, APPEARANCE_PRESET_CUSTOM);
+
+        let transparent = make_appearance_preset(APPEARANCE_PRESET_TRANSPARENT);
+        assert_eq!(transparent.background_preset, APPEARANCE_PRESET_TRANSPARENT);
+        assert_eq!(transparent.widget_alpha, 0.0);
+        assert_eq!(transparent.widget_border_alpha, 0.0);
+        assert_eq!(transparent.gradient_end_a, 0.0);
+        assert!(!transparent.glass_enabled);
+        assert!(!transparent.acrylic_enabled);
     }
 
     #[test]
@@ -540,6 +586,7 @@ mod tests {
             context_menu_style: 2,
             icon_opacity: 0.75,
             dock_title_opacity: 0.5,
+            show_icon_titles: false,
             ..PersonalizationSettings::default()
         };
         assert!(save_personalization(&path, &settings));
@@ -559,6 +606,7 @@ mod tests {
         assert_eq!(loaded.context_menu_style, 2);
         assert_eq!(loaded.icon_opacity, 0.75);
         assert_eq!(loaded.dock_title_opacity, 0.5);
+        assert!(!loaded.show_icon_titles);
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -569,7 +617,10 @@ mod tests {
         std::fs::write(
             &path,
             r#"{"backgroundPreset": 10, "cornerRadius": 20, "barHeight": 28,
-                "categorizedTabFontSize": 17, "contextMenuStyle": 3}"#,
+                "categorizedTabFontSize": 17, "contextMenuStyle": 3,
+                "iconOpacity": 0.62, "titleOpacity": 0.48,
+                "dockIconOpacity": 0.7, "dockTitleOpacity": 0.55,
+                "showIconTitles": false}"#,
         )
         .unwrap();
         let mut settings = PersonalizationSettings::default();
@@ -579,6 +630,11 @@ mod tests {
         assert_eq!(settings.bar_height, 28.0);
         assert_eq!(settings.categorized_tab_font_size, 17.0);
         assert_eq!(settings.context_menu_style, 3);
+        assert_eq!(settings.icon_opacity, 0.62);
+        assert_eq!(settings.title_opacity, 0.48);
+        assert_eq!(settings.dock_icon_opacity, 0.7);
+        assert_eq!(settings.dock_title_opacity, 0.55);
+        assert!(!settings.show_icon_titles);
         assert_eq!(settings.widget_alpha, 0.80);
         let _ = std::fs::remove_dir_all(&root);
     }

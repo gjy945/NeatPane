@@ -10,4 +10,5 @@ pub mod ime;
 pub mod media;
 pub mod memory;
 pub mod network;
+pub mod temperature;
 pub mod volume;

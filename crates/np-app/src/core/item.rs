@@ -189,8 +189,11 @@ impl DesktopIcon {
         let drag_opacity = if dragged { 0.6 } else { 1.0 };
         let base_alpha = drag_opacity * cut_opacity;
         let personalization = app.resolved_personalization();
-        let icon_alpha = base_alpha * personalization.icon_opacity.clamp(0.0, 1.0);
-        let title_alpha = base_alpha * personalization.title_opacity.clamp(0.0, 1.0);
+        let icon_opacity_setting = personalization.icon_opacity.clamp(0.0, 1.0);
+        let title_opacity_setting =
+            icon_opacity_setting * personalization.title_opacity.clamp(0.0, 1.0);
+        let icon_alpha = base_alpha * icon_opacity_setting;
+        let title_alpha = base_alpha * title_opacity_setting;
 
         if hovered && !selected {
             let radius = 6.0 * app.item_layout_scale(rect);
@@ -408,8 +411,11 @@ impl FolderEntryIcon {
             1.0
         };
         let personalization = app.resolved_personalization();
-        let icon_opacity = base_opacity * personalization.icon_opacity.clamp(0.0, 1.0);
-        let title_opacity = base_opacity * personalization.title_opacity.clamp(0.0, 1.0);
+        let icon_opacity_setting = personalization.icon_opacity.clamp(0.0, 1.0);
+        let title_opacity_setting =
+            icon_opacity_setting * personalization.title_opacity.clamp(0.0, 1.0);
+        let icon_opacity = base_opacity * icon_opacity_setting;
+        let title_opacity = base_opacity * title_opacity_setting;
 
         if hovered && !selected {
             let radius = 6.0 * app.item_layout_scale(rect);

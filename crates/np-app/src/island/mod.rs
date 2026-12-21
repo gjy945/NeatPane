@@ -307,6 +307,10 @@ pub(crate) struct IslandHost {
     /// `drag_active` means the capsule is sliding along a docked edge.
     pub drag_pending: bool,
     pub drag_active: bool,
+    /// Last globally polled left-button state while game mode is active.
+    /// Games can hold mouse capture or suppress legacy mouse messages for the
+    /// overlay, so the island drives edge drags from cursor/key polling there.
+    pub game_pointer_down: bool,
     /// True while the current press only woke a hidden strip; its release is
     /// consumed as the wake gesture instead of triggering an event click.
     pub hidden_wake_click: bool,
@@ -430,6 +434,7 @@ impl Default for IslandHost {
             last_warning_ms: 0,
             drag_pending: false,
             drag_active: false,
+            game_pointer_down: false,
             hidden_wake_click: false,
             hidden_strip_hover: false,
             drag_start_cursor: POINT::default(),

@@ -322,9 +322,10 @@ fn call_layout_restore(settings: &mut SettingsWindow) {
     }
 }
 
-fn call_personalization_changed(settings: &mut SettingsWindow) {
-    if let Some(callback) = settings.personalization_changed_callback_.as_mut() {
-        callback();
+fn call_personalization_preview_changed(settings: &mut SettingsWindow) {
+    let preview = settings.personalization_.clone();
+    if let Some(callback) = settings.personalization_preview_changed_callback_.as_mut() {
+        callback(&preview);
     }
 }
 
@@ -417,7 +418,7 @@ impl SettingsWindow {
                 let p = &settings.personalization_;
                 let _ = write!(
                     os,
-                    "\"personalization\":{{\"backgroundPreset\":{},\"widgetBgR\":{},\"widgetBgG\":{},\"widgetBgB\":{},\"widgetAlpha\":{},\"widgetBorderR\":{},\"widgetBorderG\":{},\"widgetBorderB\":{},\"widgetBorderAlpha\":{},\"gradientEnabled\":{},\"gradientEndA\":{},\"glassEnabled\":{},\"{{glassBlurRadius}}\":{},\"acrylicEnabled\":{},\"contentTheme\":{},\"contextMenuStyle\":{},\"cornerRadius\":{},\"barHeight\":{},\"categorizedTabFontSize\":{},\"componentSpacingPct\":{},\"componentSpacingMax\":{},\"iconOpacity\":{},\"titleOpacity\":{},\"dockIconOpacity\":{},\"dockTitleOpacity\":{}}},",
+                    "\"personalization\":{{\"backgroundPreset\":{},\"widgetBgR\":{},\"widgetBgG\":{},\"widgetBgB\":{},\"widgetAlpha\":{},\"widgetBorderR\":{},\"widgetBorderG\":{},\"widgetBorderB\":{},\"widgetBorderAlpha\":{},\"gradientEnabled\":{},\"gradientEndA\":{},\"glassEnabled\":{},\"glassBlurRadius\":{},\"acrylicEnabled\":{},\"contentTheme\":{},\"contextMenuStyle\":{},\"cornerRadius\":{},\"barHeight\":{},\"categorizedTabFontSize\":{},\"componentSpacingPct\":{},\"componentSpacingMax\":{},\"iconOpacity\":{},\"titleOpacity\":{},\"dockIconOpacity\":{},\"dockTitleOpacity\":{},\"showIconTitles\":{}}},",
                     p.background_preset,
                     json_f32(p.widget_bg_r),
                     json_f32(p.widget_bg_g),
@@ -443,6 +444,7 @@ impl SettingsWindow {
                     json_f32(p.title_opacity),
                     json_f32(p.dock_icon_opacity),
                     json_f32(p.dock_title_opacity),
+                    bool_str(p.show_icon_titles),
                 );
                 let d = &settings.dock_settings_;
                 let _ = write!(
@@ -745,15 +747,48 @@ impl SettingsWindow {
                                     settings.personalization_.categorized_tab_font_size;
                                 let context_menu_style =
                                     settings.personalization_.context_menu_style;
+                                let icon_opacity = settings.personalization_.icon_opacity;
+                                let title_opacity = settings.personalization_.title_opacity;
+                                let dock_icon_opacity = settings.personalization_.dock_icon_opacity;
+                                let dock_title_opacity =
+                                    settings.personalization_.dock_title_opacity;
+                                let show_icon_titles = settings.personalization_.show_icon_titles;
                                 settings.personalization_ = make_appearance_preset(preset);
                                 settings.personalization_.corner_radius = corner_radius;
                                 settings.personalization_.bar_height = bar_height;
                                 settings.personalization_.categorized_tab_font_size =
                                     categorized_tab_font_size;
                                 settings.personalization_.context_menu_style = context_menu_style;
+                                settings.personalization_.icon_opacity = icon_opacity;
+                                settings.personalization_.title_opacity = title_opacity;
+                                settings.personalization_.dock_icon_opacity = dock_icon_opacity;
+                                settings.personalization_.dock_title_opacity = dock_title_opacity;
+                                settings.personalization_.show_icon_titles = show_icon_titles;
                             }
                             mark_personalization(settings);
                         }
+                    } else if [
+                        "widgetBgR",
+                        "widgetBgG",
+                        "widgetBgB",
+                        "widgetAlpha",
+                        "widgetBorderR",
+                        "widgetBorderG",
+                        "widgetBorderB",
+                        "widgetBorderAlpha",
+                        "gradientEndA",
+                        "glassEnabled",
+                        "glassBlurRadius",
+                        "acrylicEnabled",
+                        "contentTheme",
+                    ]
+                    .iter()
+                    .any(|key| data.find(key).is_some())
+                    {
+                        // Editing the panel palette turns the active preset
+                        // into the editable custom one.
+                        settings.personalization_.background_preset = APPEARANCE_PRESET_CUSTOM;
+                        mark_personalization(settings);
                     }
                     macro_rules! apply_float {
                         ($key:literal, $field:ident) => {
@@ -806,6 +841,7 @@ impl SettingsWindow {
                     apply_float!("titleOpacity", title_opacity);
                     apply_float!("dockIconOpacity", dock_icon_opacity);
                     apply_float!("dockTitleOpacity", dock_title_opacity);
+                    apply_bool!("showIconTitles", show_icon_titles);
 
                     if let Some(v) = data.find("componentSpacingPct") {
                         if v.is_number() {
@@ -821,7 +857,7 @@ impl SettingsWindow {
                     }
 
                     if settings.personalization_dirty_ {
-                        call_personalization_changed(settings);
+                        call_personalization_preview_changed(settings);
                     }
                     return "{\"ok\":true}".to_owned();
                 }
@@ -1286,7 +1322,7 @@ impl SettingsWindow {
                         call_category_changed(settings);
                     }
                     if settings.personalization_dirty_ {
-                        call_personalization_changed(settings);
+                        call_personalization_preview_changed(settings);
                     }
                     return "{\"ok\":true}".to_owned();
                 }

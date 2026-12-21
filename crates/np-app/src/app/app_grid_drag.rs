@@ -263,17 +263,78 @@ impl DesktopApp {
         best_index
     }
 
+    /// Whether desktop items currently use the compact icon-only row grid.
+    #[must_use]
+    pub(crate) fn compact_item_grid_active(&self) -> bool {
+        !self.get_resolved_personalization().show_icon_titles
+    }
+
+    /// Whether the active drag targets the widget grid rather than desktop icons.
+    fn drag_uses_widget_grid(&self) -> bool {
+        if matches!(
+            self.widget_action,
+            crate::app::desktop_app::WidgetAction::Move
+                | crate::app::desktop_app::WidgetAction::Resize
+        ) && self.mouse_down_widget_index < self.widgets.len()
+        {
+            return true;
+        }
+        if self.drag_session.is_active() {
+            let source = self.drag_session.source_list();
+            if source.has_widgets
+                || source.has_collection_group_entries
+                || source.has_file_group_entries
+            {
+                return true;
+            }
+        }
+        false
+    }
+
     /// Legacy `CellFromPoint`.
     #[must_use]
     pub(crate) fn cell_from_point(&self, point: POINT) -> crate::types::GridCell {
+        self.cell_from_point_with_item_grid(point, false)
+    }
+
+    /// Cell from point using the desktop-item grid (compact when names are hidden).
+    #[must_use]
+    pub(crate) fn item_cell_from_point(&self, point: POINT) -> crate::types::GridCell {
+        self.cell_from_point_with_item_grid(point, self.compact_item_grid_active())
+    }
+
+    fn cell_from_point_with_item_grid(
+        &self,
+        point: POINT,
+        compact_items: bool,
+    ) -> crate::types::GridCell {
         let mut cell = crate::types::GridCell::default();
         let Some(page) = self.grid_page_from_point(point) else {
             return cell;
         };
         cell.page_id = page.id.clone();
         cell.column = Self::get_grid_axis_index_from_point(page, point.x, true);
-        cell.row = Self::get_grid_axis_index_from_point(page, point.y, false);
+        cell.row = Self::item_row_index_from_point(page, point.y, compact_items);
         cell
+    }
+
+    fn item_row_index_from_point(page: &GridPage, coordinate: i32, compact: bool) -> i32 {
+        if !compact {
+            return Self::get_grid_axis_index_from_point(page, coordinate, false);
+        }
+        let count = page.rows.max(1);
+        if count <= 1 {
+            return 0;
+        }
+        let (cell_height, gap) = crate::app::grid_geometry::item_grid_metrics(page, true);
+        let origin = page.work_area.top + page.margin_y;
+        let pitch = (cell_height + gap).max(1);
+        for index in 0..count {
+            if coordinate < origin + index * pitch + cell_height {
+                return index;
+            }
+        }
+        count - 1
     }
 
     /// Legacy `CellFromPointForDrag`.
@@ -283,8 +344,12 @@ impl DesktopApp {
         let Some(page) = self.grid_page_from_point(point) else {
             return cell;
         };
+        let compact_items = self.compact_item_grid_active() && !self.drag_uses_widget_grid();
         cell.page_id = page.id.clone();
         let axis_index_for_drag = |horizontal: bool| -> i32 {
+            if !horizontal && compact_items {
+                return Self::item_row_index_from_point(page, point.y, true);
+            }
             let count = if horizontal { page.columns } else { page.rows };
             let coordinate = if horizontal { point.x } else { point.y };
             let margin = if horizontal {
@@ -589,10 +654,11 @@ impl DesktopApp {
             },
             row: if min_row != i32::MAX { min_row } else { 0 },
         };
-        let group_rect = crate::app::grid_geometry::get_grid_rect(
+        let group_rect = crate::app::grid_geometry::get_item_grid_rect(
             &self.grid_pages,
             &group_origin,
             crate::types::GridSpan::default(),
+            self.compact_item_grid_active(),
         );
         self.drag_group_origin_x = group_rect.left;
         self.drag_group_origin_y = group_rect.top;

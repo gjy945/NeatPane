@@ -11,6 +11,50 @@ use super::{
     Registry, UiState, FPS_LIMIT_LABELS, FPS_LIMIT_VALUES, RULE_KEYS,
 };
 use crate::json_value::JsonValue;
+use crate::personalization::{
+    normalize_appearance_preset_id, APPEARANCE_PRESET_ACRYLIC_DARK,
+    APPEARANCE_PRESET_ACRYLIC_LIGHT, APPEARANCE_PRESET_CUSTOM, APPEARANCE_PRESET_DARK,
+    APPEARANCE_PRESET_GLASS_DARK, APPEARANCE_PRESET_GLASS_LIGHT, APPEARANCE_PRESET_LIGHT,
+    APPEARANCE_PRESET_TRANSPARENT,
+};
+
+const APPEARANCE_PRESET_ORDER: [i32; 8] = [
+    APPEARANCE_PRESET_DARK,
+    APPEARANCE_PRESET_LIGHT,
+    APPEARANCE_PRESET_TRANSPARENT,
+    APPEARANCE_PRESET_GLASS_DARK,
+    APPEARANCE_PRESET_GLASS_LIGHT,
+    APPEARANCE_PRESET_ACRYLIC_DARK,
+    APPEARANCE_PRESET_ACRYLIC_LIGHT,
+    APPEARANCE_PRESET_CUSTOM,
+];
+const APPEARANCE_PRESET_LABELS: [&str; 8] = [
+    "深色",
+    "浅色",
+    "透明（无背景）",
+    "深色毛玻璃",
+    "浅色毛玻璃",
+    "深色亚克力",
+    "浅色亚克力",
+    "自定义",
+];
+
+fn appearance_preset_index(preset: i32) -> usize {
+    let normalized = normalize_appearance_preset_id(preset);
+    APPEARANCE_PRESET_ORDER
+        .iter()
+        .position(|id| *id == normalized)
+        .unwrap_or(0)
+}
+
+fn hex_color(r: f64, g: f64, b: f64) -> String {
+    let channel = |value: f64| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
+    format!("#{:02X}{:02X}{:02X}", channel(r), channel(g), channel(b))
+}
+
+fn percent_text(value: f64) -> String {
+    format!("{:.0}%", (value * 100.0).clamp(0.0, 100.0))
+}
 
 // ── 卡片构建 ─────────────────────────────────────────────────────────────
 
@@ -506,6 +550,97 @@ fn build_personalization(
         _ => 0,
     };
     let component_spacing_max = pn("componentSpacingMax").max(150.0);
+    let pb = |key: &str| {
+        p.and_then(|v| v.find(key))
+            .is_some_and(|value| value.boolean)
+    };
+    let glass_enabled = pb("glassEnabled");
+    let alpha_pct = |value: f64| (value * 100.0).clamp(0.0, 100.0) as f32;
+    let icon_alpha = pn("iconOpacity").clamp(0.0, 1.0);
+    let title_alpha = pn("titleOpacity").clamp(0.0, 1.0);
+    let show_icon_titles = pb("showIconTitles");
+
+    let mut background_items = vec![
+        select(
+            "p.backgroundPreset",
+            "背景样式",
+            appearance_preset_index(pn("backgroundPreset") as i32) as f32,
+            &APPEARANCE_PRESET_LABELS,
+        ),
+        slider_with_reset(
+            "p.widgetAlpha",
+            "背景不透明度",
+            alpha_pct(pn("widgetAlpha")),
+            0.0,
+            100.0,
+            1.0,
+            &percent_text(pn("widgetAlpha")),
+            "p.reset.widgetAlpha",
+        ),
+        slider_with_reset(
+            "p.widgetBorderAlpha",
+            "边框不透明度",
+            alpha_pct(pn("widgetBorderAlpha")),
+            0.0,
+            100.0,
+            1.0,
+            &percent_text(pn("widgetBorderAlpha")),
+            "p.reset.widgetBorderAlpha",
+        ),
+        slider_with_reset(
+            "p.gradientEndA",
+            "底栏渐变强度",
+            alpha_pct(pn("gradientEndA")),
+            0.0,
+            100.0,
+            1.0,
+            &percent_text(pn("gradientEndA")),
+            "p.reset.gradientEndA",
+        ),
+        button(
+            "p.color.widgetBg",
+            "组件背景色",
+            &hex_color(pn("widgetBgR"), pn("widgetBgG"), pn("widgetBgB")),
+            false,
+        ),
+        button(
+            "p.color.widgetBorder",
+            "组件边框色",
+            &hex_color(
+                pn("widgetBorderR"),
+                pn("widgetBorderG"),
+                pn("widgetBorderB"),
+            ),
+            false,
+        ),
+        switch("p.glassEnabled", "毛玻璃模糊背景", glass_enabled),
+    ];
+    if glass_enabled {
+        background_items.push(slider_with_reset(
+            "p.glassBlurRadius",
+            "毛玻璃模糊半径",
+            pn("glassBlurRadius"),
+            4.0,
+            48.0,
+            1.0,
+            &px_text(pn("glassBlurRadius") as f32),
+            "p.reset.glassBlurRadius",
+        ));
+        background_items.push(switch(
+            "p.acrylicEnabled",
+            "亚克力噪点（需毛玻璃）",
+            pb("acrylicEnabled"),
+        ));
+    }
+    background_items.push(select(
+        "p.contentTheme",
+        "图标与文字配色",
+        pn("contentTheme").round() as f32,
+        &["浅色文字", "深色文字"],
+    ));
+    background_items.push(note(
+        "背景样式作用于全部桌面卡片（集合、文件组、分类、文件夹映射、集合分组及跟随全局的组件）。修改颜色、透明度等会自动切换为「自定义」；将不透明度与渐变设为 0，或选择「透明（无背景）」，即可完全透出壁纸。",
+    ));
 
     vec![
         push_setting_card(
@@ -527,6 +662,7 @@ fn build_personalization(
                 ),
             ],
         ),
+        push_setting_card(registry, "桌面卡片背景", "", background_items),
         push_setting_card(
             registry,
             "组件布局",
@@ -576,18 +712,42 @@ fn build_personalization(
         ),
         push_setting_card(
             registry,
-            "桌面图标",
+            "桌面图标与卡片内容",
             "",
-            vec![slider_with_reset(
-                "d.iconSpacingPct",
-                "图标间距",
-                dn("iconSpacingPct"),
-                50.0,
-                200.0,
-                1.0,
-                &format!("{:.0}%", dn("iconSpacingPct")),
-                "d.reset.iconSpacing",
-            )],
+            vec![
+                switch("p.showIconTitles", "显示图标名称", show_icon_titles),
+                slider_with_reset(
+                    "d.iconSpacingPct",
+                    "图标间距",
+                    dn("iconSpacingPct"),
+                    50.0,
+                    200.0,
+                    1.0,
+                    &format!("{:.0}%", dn("iconSpacingPct")),
+                    "d.reset.iconSpacing",
+                ),
+                slider_with_reset(
+                    "p.iconOpacity",
+                    "图标与名称不透明度",
+                    alpha_pct(icon_alpha),
+                    0.0,
+                    100.0,
+                    1.0,
+                    &percent_text(icon_alpha),
+                    "p.reset.iconOpacity",
+                ),
+                slider_with_reset(
+                    "p.titleOpacity",
+                    "名称额外不透明度",
+                    alpha_pct(title_alpha),
+                    0.0,
+                    100.0,
+                    1.0,
+                    &percent_text(title_alpha),
+                    "p.reset.titleOpacity",
+                ),
+                note("图标与名称不透明度同时作用于桌面图标及所有桌面卡片（集合、文件组、分类、文件夹映射、集合分组）内的图标与名称；名称额外不透明度在图标不透明度基础上叠加（100% 表示随图标同步）。关闭「显示图标名称」后，桌面图标与卡片内名称会隐藏，桌面图标纵向排列也会自动收紧。Dock 可在「Dock 栏」中单独调整。"),
+            ],
         ),
     ]
 }
@@ -1293,10 +1453,13 @@ pub(crate) fn handle_item_action(
                 (format!("{{\"contextMenuStyle\":{style}}}"), false)
             }
             "backgroundPreset" => {
-                let preset_ids = [0_i32, 1, 6, 7, 9, 10, 11];
-                let index = (value.round().max(0.0) as usize).min(preset_ids.len() - 1);
+                let index =
+                    (value.round().max(0.0) as usize).min(APPEARANCE_PRESET_ORDER.len() - 1);
                 (
-                    format!("{{\"backgroundPreset\":{}}}", preset_ids[index]),
+                    format!(
+                        "{{\"backgroundPreset\":{}}}",
+                        APPEARANCE_PRESET_ORDER[index]
+                    ),
                     true,
                 )
             }
@@ -1313,10 +1476,14 @@ pub(crate) fn handle_item_action(
             ),
             "acrylicEnabled" => (
                 format!("{{\"acrylicEnabled\":{}}}", bool_str(value > 0.5)),
-                false,
+                true,
             ),
             "contentTheme" => (
                 format!("{{\"contentTheme\":{}}}", value.round() as i32),
+                true,
+            ),
+            "showIconTitles" => (
+                format!("{{\"showIconTitles\":{}}}", bool_str(value > 0.5)),
                 false,
             ),
             _ => return,
@@ -1518,6 +1685,11 @@ fn is_percent_slider(id: &str) -> bool {
         id,
         "d.iconSpacingPct"
             | "p.componentSpacingPct"
+            | "p.widgetAlpha"
+            | "p.widgetBorderAlpha"
+            | "p.gradientEndA"
+            | "p.iconOpacity"
+            | "p.titleOpacity"
             | "p.dockIconOpacity"
             | "p.dockTitleOpacity"
             | "dock.thickness"
@@ -1527,7 +1699,11 @@ fn is_percent_slider(id: &str) -> bool {
 fn is_plain_slider(id: &str) -> bool {
     matches!(
         id,
-        "p.cornerRadius" | "p.barHeight" | "p.categorizedTabFontSize" | "d.itemFontSize"
+        "p.cornerRadius"
+            | "p.barHeight"
+            | "p.categorizedTabFontSize"
+            | "p.glassBlurRadius"
+            | "d.itemFontSize"
     )
 }
 
@@ -1554,21 +1730,30 @@ fn current_slider_value(ctx: &Rc<UiContext>, id: &str) -> Option<f32> {
 /// Slider release: persist the live volume once and stop rebuilding cards
 /// during the drag.
 pub(crate) fn handle_item_release(ui: &MainWindow, ctx: &Rc<UiContext>, id: &str, value: f32) {
-    if id != "wp.volume" {
+    if id == "wp.volume" {
+        let muted = ctx
+            .state
+            .borrow()
+            .wall_state
+            .find("muted")
+            .is_some_and(|v| v.boolean);
+        let args = format!(
+            "{{\"volume\":{},\"muted\":{},\"persist\":true}}",
+            value / 100.0,
+            bool_str(muted)
+        );
+        request(ui, ctx, "wallpaper.volume", &args, |_ui, _ctx, _| {});
         return;
     }
-    let muted = ctx
-        .state
-        .borrow()
-        .wall_state
-        .find("muted")
-        .is_some_and(|v| v.boolean);
-    let args = format!(
-        "{{\"volume\":{},\"muted\":{},\"persist\":true}}",
-        value / 100.0,
-        bool_str(muted)
-    );
-    request(ui, ctx, "wallpaper.volume", &args, |_ui, _ctx, _| {});
+    if is_percent_slider(id)
+        || is_plain_slider(id)
+        || matches!(id, "dock.frequentItemCount" | "cat.tabFontSize")
+    {
+        // Re-apply the final value so the persisted state matches the slider,
+        // then refresh cards once to sync preset labels and conditional rows.
+        apply_slider_value(ui, ctx, id, value);
+        refresh_settings(ui, ctx);
+    }
 }
 
 pub(crate) fn apply_slider_value(ui: &MainWindow, ctx: &Rc<UiContext>, id: &str, value: f32) {
@@ -1710,6 +1895,22 @@ pub(crate) fn handle_item_click(ui: &MainWindow, ctx: &Rc<UiContext>, id: &str) 
             "{\"categorizedTabFontSize\":15}",
             true,
         ),
+        "p.reset.widgetAlpha" => {
+            write_group(ui, ctx, "personalization", "{\"widgetAlpha\":0.36}", true)
+        }
+        "p.reset.widgetBorderAlpha" => write_group(
+            ui,
+            ctx,
+            "personalization",
+            "{\"widgetBorderAlpha\":0.4}",
+            true,
+        ),
+        "p.reset.gradientEndA" => {
+            write_group(ui, ctx, "personalization", "{\"gradientEndA\":0.65}", true)
+        }
+        "p.reset.glassBlurRadius" => {
+            write_group(ui, ctx, "personalization", "{\"glassBlurRadius\":24}", true)
+        }
         "p.reset.iconOpacity" => {
             write_group(ui, ctx, "personalization", "{\"iconOpacity\":1}", true)
         }
@@ -1809,7 +2010,8 @@ fn pick_color(ui: &MainWindow, ctx: &Rc<UiContext>, id: &str) {
             _ => return,
         };
         let payload = format!("{{\"{prefix}R\":{r},\"{prefix}G\":{g},\"{prefix}B\":{b}}}");
-        write_group(ui, ctx, group, &payload, false);
+        let reload = group == "personalization";
+        write_group(ui, ctx, group, &payload, reload);
     });
 }
 
@@ -1928,4 +2130,52 @@ pub(crate) fn handle_category_reset(ui: &MainWindow, ctx: &Rc<UiContext>) {
 // 供其他模块使用
 pub(crate) fn apply_refresh_settings(ui: &MainWindow, ctx: &Rc<UiContext>) {
     refresh_settings(ui, ctx);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn appearance_preset_order_maps_every_select_index() {
+        for (index, preset) in APPEARANCE_PRESET_ORDER.iter().enumerate() {
+            assert_eq!(appearance_preset_index(*preset), index);
+        }
+        assert_eq!(
+            appearance_preset_index(APPEARANCE_PRESET_TRANSPARENT),
+            APPEARANCE_PRESET_ORDER
+                .iter()
+                .position(|id| *id == APPEARANCE_PRESET_TRANSPARENT)
+                .unwrap()
+        );
+        // Legacy aliases resolve to their normalized preset row.
+        assert_eq!(
+            appearance_preset_index(3),
+            appearance_preset_index(APPEARANCE_PRESET_LIGHT)
+        );
+    }
+
+    #[test]
+    fn appearance_percent_sliders_are_routed_as_percentages() {
+        for id in [
+            "p.widgetAlpha",
+            "p.widgetBorderAlpha",
+            "p.gradientEndA",
+            "p.iconOpacity",
+            "p.titleOpacity",
+            "p.dockIconOpacity",
+            "p.dockTitleOpacity",
+        ] {
+            assert!(is_percent_slider(id), "{id} should be a percent slider");
+        }
+        assert!(is_plain_slider("p.glassBlurRadius"));
+    }
+
+    #[test]
+    fn appearance_color_hex_and_percent_labels() {
+        assert_eq!(hex_color(0.08, 0.10, 0.13), "#141A21");
+        assert_eq!(hex_color(1.0, 1.0, 1.0), "#FFFFFF");
+        assert_eq!(percent_text(0.36), "36%");
+        assert_eq!(percent_text(1.5), "100%");
+    }
 }

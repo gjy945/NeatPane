@@ -375,6 +375,8 @@ pub struct CompactWidgetInputs<'a> {
     pub gpu_percent: Option<f32>,
     pub memory_percent: Option<f32>,
     pub fps: Option<f32>,
+    pub cpu_temp_c: Option<f32>,
+    pub gpu_temp_c: Option<f32>,
     pub disk_percent: Option<f32>,
     pub network_connected: bool,
     pub network_down_bps: Option<u64>,
@@ -677,19 +679,24 @@ pub fn resolve_compact_widgets(
     }
 }
 
-/// Game mode Idle HUD: CPU / GPU / memory / FPS values shown instead of the
-/// normal weather/compact widgets while a foreground game is active.
+/// Game mode Idle HUD: memory / GPU / CPU temp / GPU temp / FPS values shown
+/// instead of the normal weather/compact widgets while a foreground game is
+/// active.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GameHudView {
-    pub cpu: String,
-    pub gpu: String,
     pub memory: String,
+    pub gpu: String,
+    pub cpu_temp: String,
+    pub gpu_temp: String,
     pub fps: String,
 }
 
 impl GameHudView {
     pub fn signature(&self) -> String {
-        format!("{}|{}|{}|{}", self.cpu, self.gpu, self.memory, self.fps)
+        format!(
+            "{}|{}|{}|{}|{}",
+            self.memory, self.gpu, self.cpu_temp, self.gpu_temp, self.fps
+        )
     }
 }
 
@@ -702,37 +709,41 @@ pub const GAME_HUD_CELL_GAP_DIP: f32 = 6.0;
 /// left eye dot's margin (glyph right side bearings add the rest).
 pub const GAME_HUD_RIGHT_PAD_DIP: f32 = 6.5;
 pub const GAME_HUD_VALUE_GAP_DIP: f32 = 4.5;
-/// Fixed value columns reserve room for the widest expected value (`100%` /
-/// three-digit FPS) using right alignment so numbers never shift labels or
-/// make the capsule breathe.
+/// Fixed value columns reserve room for the widest expected value (`100%`,
+/// `100°C` / three-digit FPS) using right alignment so numbers never shift
+/// labels or make the capsule breathe.
 pub const GAME_HUD_PERCENT_VALUE_WIDTH_DIP: f32 = 34.0;
+pub const GAME_HUD_TEMP_VALUE_WIDTH_DIP: f32 = 38.0;
 pub const GAME_HUD_FPS_VALUE_WIDTH_DIP: f32 = 26.0;
 pub const GAME_HUD_LABEL_WIDTH_DIP: f32 = 22.0;
+pub const GAME_HUD_CELL_COUNT: usize = 5;
 
-/// Fixed layout of the four game-mode metric cells. Cell widths reserve the
-/// widest expected value (`100%` / three-digit FPS) and label, and each cell
-/// is right-aligned to its fixed right edge so the trailing gap matches the
-/// left eye margin.
+/// Fixed layout of the five game-mode metric cells (memory, GPU usage, CPU
+/// temperature, GPU temperature, FPS). Cell widths reserve the widest expected
+/// value (`100%`, `100°C`, three-digit FPS) and label, and each cell is
+/// right-aligned to its fixed right edge so the trailing gap matches the left
+/// eye margin.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GameHudLayout {
     pub total_width_dip: f32,
     pub eye_center_x_dip: f32,
     pub separator_x_dip: f32,
-    pub cell_lefts_dip: [f32; 4],
-    pub cell_widths_dip: [f32; 4],
-    pub value_widths_dip: [f32; 4],
+    pub cell_lefts_dip: [f32; GAME_HUD_CELL_COUNT],
+    pub cell_widths_dip: [f32; GAME_HUD_CELL_COUNT],
+    pub value_widths_dip: [f32; GAME_HUD_CELL_COUNT],
 }
 
 pub fn game_hud_layout() -> GameHudLayout {
     let value_widths = [
         GAME_HUD_PERCENT_VALUE_WIDTH_DIP,
         GAME_HUD_PERCENT_VALUE_WIDTH_DIP,
-        GAME_HUD_PERCENT_VALUE_WIDTH_DIP,
+        GAME_HUD_TEMP_VALUE_WIDTH_DIP,
+        GAME_HUD_TEMP_VALUE_WIDTH_DIP,
         GAME_HUD_FPS_VALUE_WIDTH_DIP,
     ];
     let widths = value_widths
         .map(|value_width| value_width + GAME_HUD_VALUE_GAP_DIP + GAME_HUD_LABEL_WIDTH_DIP);
-    let mut lefts = [0.0f32; 4];
+    let mut lefts = [0.0f32; GAME_HUD_CELL_COUNT];
     let mut cursor = GAME_HUD_CONTENT_LEFT_DIP;
     for (index, width) in widths.iter().enumerate() {
         lefts[index] = cursor;
@@ -762,11 +773,19 @@ fn game_hud_value(value: Option<f32>, percent: bool) -> String {
     }
 }
 
+fn game_hud_temp(value: Option<f32>) -> String {
+    match value {
+        Some(value) if value.is_finite() => format!("{:.0}°C", value.clamp(-20.0, 150.0)),
+        _ => "—".to_owned(),
+    }
+}
+
 pub fn resolve_game_hud(inputs: &CompactWidgetInputs<'_>) -> GameHudView {
     GameHudView {
-        cpu: game_hud_value(inputs.cpu_percent, true),
-        gpu: game_hud_value(inputs.gpu_percent, true),
         memory: game_hud_value(inputs.memory_percent, true),
+        gpu: game_hud_value(inputs.gpu_percent, true),
+        cpu_temp: game_hud_temp(inputs.cpu_temp_c),
+        gpu_temp: game_hud_temp(inputs.gpu_temp_c),
         fps: game_hud_value(inputs.fps, false),
     }
 }
@@ -972,6 +991,8 @@ mod tests {
             battery_percent: Some(85.0),
             battery_charging: true,
             cpu_percent: Some(18.4),
+            cpu_temp_c: Some(59.0),
+            gpu_temp_c: Some(52.0),
             gpu_percent: Some(42.0),
             memory_percent: Some(62.0),
             fps: Some(120.0),
@@ -1133,35 +1154,43 @@ mod tests {
     fn game_hud_formats_values_placeholders_and_fits_capsule() {
         let empty = CompactWidgetInputs::default();
         let hud = resolve_game_hud(&empty);
-        assert_eq!(hud.cpu, "—");
-        assert_eq!(hud.gpu, "—");
         assert_eq!(hud.memory, "—");
+        assert_eq!(hud.gpu, "—");
+        assert_eq!(hud.cpu_temp, "—");
+        assert_eq!(hud.gpu_temp, "—");
         assert_eq!(hud.fps, "—");
         let inputs = CompactWidgetInputs {
-            cpu_percent: Some(37.4),
-            gpu_percent: Some(88.0),
             memory_percent: Some(62.0),
+            gpu_percent: Some(88.0),
+            cpu_temp_c: Some(59.4),
+            gpu_temp_c: Some(51.6),
             fps: Some(143.6),
             ..Default::default()
         };
         let hud = resolve_game_hud(&inputs);
-        assert_eq!(hud.cpu, "37%");
-        assert_eq!(hud.gpu, "88%");
         assert_eq!(hud.memory, "62%");
+        assert_eq!(hud.gpu, "88%");
+        assert_eq!(hud.cpu_temp, "59°C");
+        assert_eq!(hud.gpu_temp, "52°C");
         assert_eq!(hud.fps, "144");
-        assert_eq!(hud.signature(), "37%|88%|62%|144");
+        assert_eq!(hud.signature(), "62%|88%|59°C|52°C|144");
         let layout = game_hud_layout();
-        assert!(layout.total_width_dip < 380.0);
+        assert!(
+            layout.total_width_dip < 380.0,
+            "total {}",
+            layout.total_width_dip
+        );
         assert!(layout.cell_lefts_dip[0] > layout.separator_x_dip);
         assert!(layout.cell_lefts_dip[0] > layout.eye_center_x_dip + 18.0);
-        for index in 1..4 {
+        for index in 1..GAME_HUD_CELL_COUNT {
             let prev_right = layout.cell_lefts_dip[index - 1] + layout.cell_widths_dip[index - 1];
             assert!(layout.cell_lefts_dip[index] > prev_right);
         }
-        let last_right = layout.cell_lefts_dip[3] + layout.cell_widths_dip[3];
+        let last_right = layout.cell_lefts_dip[GAME_HUD_CELL_COUNT - 1]
+            + layout.cell_widths_dip[GAME_HUD_CELL_COUNT - 1];
         assert!(last_right < layout.total_width_dip);
         assert!((layout.total_width_dip - (last_right + GAME_HUD_RIGHT_PAD_DIP)).abs() < 0.01);
-        for index in 0..4 {
+        for index in 0..GAME_HUD_CELL_COUNT {
             assert!(
                 (layout.cell_widths_dip[index]
                     - (layout.value_widths_dip[index]

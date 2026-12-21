@@ -162,6 +162,9 @@ impl DesktopApp {
         opacity: f32,
         light_theme: bool,
     ) {
+        if !self.get_resolved_personalization().show_icon_titles {
+            return;
+        }
         let (Some(factory), Some(item_format)) =
             (self.dwrite_factory.as_ref(), self.item_text_format.as_ref())
         else {

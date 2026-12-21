@@ -169,8 +169,12 @@ impl DesktopApp {
                 columns: landing.span.columns.max(1),
                 rows: landing.span.rows.max(1),
             };
-            let target_rect =
-                crate::app::grid_geometry::get_grid_rect(&self.grid_pages, &landing.cell, span);
+            let target_rect = crate::app::grid_geometry::get_item_grid_rect(
+                &self.grid_pages,
+                &landing.cell,
+                span,
+                self.compact_item_grid_active(),
+            );
             self.draw_d2d_rounded_rectangle_stroke_impl(
                 &target,
                 target_rect,
@@ -221,7 +225,7 @@ impl DesktopApp {
                     drag_point,
                 );
             } else {
-                let target_cell = self.cell_from_point(drag_point);
+                let target_cell = self.item_cell_from_point(drag_point);
                 cache.preview = if target_cell.page_id.is_empty() {
                     DropPreviewList::default()
                 } else {

@@ -29,6 +29,11 @@ use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, GetForegroundWindow, 
 /// Sampling window per provider tick (kept under half the configured
 /// interval so the provider never logs a slow-sample warning).
 const FPS_SAMPLE_WINDOW: Duration = Duration::from_millis(250);
+/// A dirty rect must cover at least this share of the foreground game area
+/// (or the minimum pixel floor below) to count as a game frame. Taskbar
+/// clocks, cursors and other small shell animations are much smaller.
+const GAME_DIRTY_AREA_DIVISOR: i64 = 32;
+const GAME_DIRTY_MIN_AREA_PX: i64 = 64 * 64;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FpsSample {
@@ -39,6 +44,7 @@ struct DuplicationState {
     _device: ID3D11Device,
     duplication: IDXGIOutputDuplication,
     origin: POINT,
+    output: RECT,
 }
 
 // SAFETY: the D3D11 device and duplication interface are created on and only
@@ -119,6 +125,7 @@ fn resolve_duplication_for_monitor(monitor: HMONITOR) -> Result<DuplicationState
                     x: desc.DesktopCoordinates.left,
                     y: desc.DesktopCoordinates.top,
                 },
+                output: desc.DesktopCoordinates,
             });
         }
         adapter_index += 1;
@@ -161,6 +168,90 @@ fn containment(rect: RECT, outer: RECT) -> bool {
         && rect.top >= outer.top
         && rect.right <= outer.right
         && rect.bottom <= outer.bottom
+}
+
+fn rect_intersects(a: RECT, b: RECT) -> bool {
+    a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+}
+
+fn rect_area(rect: RECT) -> i64 {
+    let width = (rect.right - rect.left).max(0) as i64;
+    let height = (rect.bottom - rect.top).max(0) as i64;
+    width * height
+}
+
+fn intersect_rect(a: RECT, b: RECT) -> RECT {
+    RECT {
+        left: a.left.max(b.left),
+        top: a.top.max(b.top),
+        right: a.right.min(b.right),
+        bottom: a.bottom.min(b.bottom),
+    }
+}
+
+fn translate_rect(rect: RECT, dx: i32, dy: i32) -> RECT {
+    RECT {
+        left: rect.left + dx,
+        top: rect.top + dy,
+        right: rect.right + dx,
+        bottom: rect.bottom + dy,
+    }
+}
+
+/// The foreground window's rectangle clipped to the captured output. Falls
+/// back to the whole output if it cannot be resolved.
+fn foreground_game_rect(output: RECT) -> RECT {
+    // SAFETY: plain foreground/window-rect queries.
+    let foreground = unsafe { GetForegroundWindow() };
+    if foreground.0.is_null() {
+        return output;
+    }
+    let mut rect = RECT::default();
+    // SAFETY: `rect` is writable and the handle is live.
+    if unsafe { GetWindowRect(foreground, &mut rect) }.is_err() {
+        return output;
+    }
+    let clipped = intersect_rect(rect, output);
+    if rect_area(clipped) > 0 {
+        clipped
+    } else {
+        output
+    }
+}
+
+/// True when at least one dirty rect outside the island's exclusion zone is a
+/// substantial update overlapping the foreground game window. DXGI reports
+/// dirty rects in the captured output's local coordinates; `game_rect` must
+/// use the same coordinate space.
+fn frame_updates_foreground_game(rects: &[RECT], exclusions: &[RECT], game_rect: RECT) -> bool {
+    let game_area = rect_area(game_rect);
+    let min_area = (game_area / GAME_DIRTY_AREA_DIVISOR).max(GAME_DIRTY_MIN_AREA_PX);
+    rects.iter().any(|rect| {
+        rect_area(*rect) >= min_area
+            && !exclusions.iter().any(|outer| containment(*rect, *outer))
+            && rect_intersects(*rect, game_rect)
+    })
+}
+
+/// Drops the coalesced frame that accumulated while the provider was idle
+/// between sample windows. Without this the first acquired frame carries the
+/// entire gap's `AccumulatedFrames` and is divided by only the sample window,
+/// inflating the reading by the interval/window ratio.
+fn drain_pending_frame(duplication: &IDXGIOutputDuplication) -> Result<(), String> {
+    let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
+    let mut resource: Option<IDXGIResource> = None;
+    // SAFETY: live duplication handle and stack outputs; timeout 0 returns the
+    // pending coalesced frame immediately or WAIT_TIMEOUT when none exists.
+    match unsafe { duplication.AcquireNextFrame(0, &mut info, &mut resource) } {
+        Ok(()) => {
+            // SAFETY: release the acquired frame before returning.
+            let _ = unsafe { duplication.ReleaseFrame() };
+            drop(resource);
+            Ok(())
+        }
+        Err(error) if waitable(&error) => Ok(()),
+        Err(error) => Err(format!("AcquireNextFrame: {error}")),
+    }
 }
 
 fn dirty_rects(duplication: &IDXGIOutputDuplication, metadata_bytes: u32) -> Vec<RECT> {
@@ -215,7 +306,14 @@ impl FpsSampler {
         }
         let state = self.state.as_ref().expect("duplication initialized");
         let origin = state.origin;
+        let output = state.output;
         let exclusions = island_exclusion_rects(origin);
+        if let Err(error) = drain_pending_frame(&state.duplication) {
+            self.reset();
+            return Err(error);
+        }
+        let game_rect = foreground_game_rect(output);
+        let game_local = translate_rect(game_rect, -origin.x, -origin.y);
         let started = Instant::now();
         let deadline = started + FPS_SAMPLE_WINDOW;
         let mut game_frames = 0u32;
@@ -234,19 +332,16 @@ impl FpsSampler {
                     .AcquireNextFrame(timeout, &mut info, &mut resource)
             } {
                 Ok(()) => {
-                    let mut changed_outside_island = false;
-                    if info.TotalMetadataBufferSize > 0 {
+                    let changed_game = if info.TotalMetadataBufferSize > 0 {
                         let rects = dirty_rects(&state.duplication, info.TotalMetadataBufferSize);
-                        changed_outside_island = rects.iter().any(|rect| {
-                            rect.right > rect.left
-                                && rect.bottom > rect.top
-                                && !exclusions.iter().any(|outer| containment(*rect, *outer))
-                        });
-                    }
+                        frame_updates_foreground_game(&rects, &exclusions, game_local)
+                    } else {
+                        false
+                    };
                     // SAFETY: release the acquired frame before the next call.
                     let _ = unsafe { state.duplication.ReleaseFrame() };
                     drop(resource);
-                    if changed_outside_island {
+                    if changed_game {
                         game_frames = game_frames.saturating_add(info.AccumulatedFrames.max(1));
                     }
                 }
@@ -300,5 +395,101 @@ mod tests {
         };
         assert!(containment(inside, outer));
         assert!(!containment(overlapping, outer));
+    }
+
+    #[test]
+    fn fullscreen_frame_ignores_island_and_shell_noise() {
+        let screen = RECT {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1080,
+        };
+        let island = RECT {
+            left: 652,
+            top: 0,
+            right: 1293,
+            bottom: 208,
+        };
+        let exclusions = [island];
+        let full = [screen];
+        let island_only = [RECT {
+            left: 781,
+            top: 4,
+            right: 1163,
+            bottom: 46,
+        }];
+        // Small taskbar/tray animation in the bottom-left corner.
+        let shell_noise = [RECT {
+            left: 0,
+            top: 1026,
+            right: 105,
+            bottom: 1080,
+        }];
+        assert!(frame_updates_foreground_game(&full, &exclusions, screen));
+        assert!(!frame_updates_foreground_game(
+            &island_only,
+            &exclusions,
+            screen
+        ));
+        assert!(!frame_updates_foreground_game(
+            &shell_noise,
+            &exclusions,
+            screen
+        ));
+    }
+
+    #[test]
+    fn windowed_game_counts_only_significant_updates_inside_its_rect() {
+        // Output at a non-zero origin: the foreground window is clipped to
+        // the output and translated into output-local dirty-rect space.
+        let origin = POINT { x: 1920, y: 0 };
+        let output = RECT {
+            left: 1920,
+            top: 0,
+            right: 3840,
+            bottom: 1080,
+        };
+        let game_desktop = RECT {
+            left: 2020,
+            top: 100,
+            right: 3020,
+            bottom: 700,
+        };
+        let game_local = translate_rect(intersect_rect(game_desktop, output), -origin.x, -origin.y);
+        let exclusions = [];
+        let inside = [RECT {
+            left: 180,
+            top: 150,
+            right: 980,
+            bottom: 650,
+        }];
+        let outside = [RECT {
+            left: 1200,
+            top: 100,
+            right: 1900,
+            bottom: 600,
+        }];
+        let tiny_inside = [RECT {
+            left: 180,
+            top: 150,
+            right: 240,
+            bottom: 210,
+        }];
+        assert!(frame_updates_foreground_game(
+            &inside,
+            &exclusions,
+            game_local
+        ));
+        assert!(!frame_updates_foreground_game(
+            &outside,
+            &exclusions,
+            game_local
+        ));
+        assert!(!frame_updates_foreground_game(
+            &tiny_inside,
+            &exclusions,
+            game_local
+        ));
     }
 }

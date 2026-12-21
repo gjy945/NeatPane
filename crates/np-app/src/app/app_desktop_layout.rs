@@ -99,6 +99,7 @@ impl DesktopApp {
         self.remove_redundant_guide_widgets();
 
         let first_page_id = self.get_first_page_grid_page().map(|page| page.id.clone());
+        let compact_item_grid = !self.get_resolved_personalization().show_icon_titles;
         let pages: Vec<(String, i32, i32, i32, i32)> = self
             .grid_pages
             .iter()
@@ -138,7 +139,12 @@ impl DesktopApp {
                     .clamp(0, (*rows - item.grid_span.rows).max(0));
             }
             item.slot = slot_from_cell(&self.grid_pages, &item.grid_cell);
-            item.bounds = get_grid_rect(&self.grid_pages, &item.grid_cell, item.grid_span);
+            item.bounds = crate::app::grid_geometry::get_item_grid_rect(
+                &self.grid_pages,
+                &item.grid_cell,
+                item.grid_span,
+                compact_item_grid,
+            );
         }
 
         let grouped: Vec<bool> = self

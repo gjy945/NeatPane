@@ -1250,6 +1250,9 @@ impl WidgetContainer {
 
         let selected = data.selected;
         let hovered = self.widget.is_preview_interactive() && pt_in_rect(&frame, mouse_pt);
+        let personalization = app.resolved_personalization();
+        let title_opacity = personalization.icon_opacity.clamp(0.0, 1.0)
+            * personalization.title_opacity.clamp(0.0, 1.0);
         let fixed_guide_appearance = data.widget_type == DesktopWidgetType::Guide;
         let light_theme = if fixed_guide_appearance {
             true
@@ -1491,10 +1494,11 @@ impl WidgetContainer {
                                 )
                             };
                             if let Ok(layout) = layout {
-                                if !light_theme {
-                                    if let Some(brush) =
-                                        app.solid_brush(&target, color(0.0, 0.0, 0.0, 0.72))
-                                    {
+                                if !light_theme && title_opacity > 0.001 {
+                                    if let Some(brush) = app.solid_brush(
+                                        &target,
+                                        color(0.0, 0.0, 0.0, 0.72 * title_opacity),
+                                    ) {
                                         // SAFETY: plain D2D text drawing.
                                         unsafe {
                                             target.DrawTextLayout(
@@ -1512,23 +1516,25 @@ impl WidgetContainer {
                                     }
                                 }
                                 let text_color = if light_theme {
-                                    color(0.11, 0.13, 0.17, 0.82)
+                                    color(0.11, 0.13, 0.17, 0.82 * title_opacity)
                                 } else {
-                                    color(1.0, 1.0, 1.0, 0.96)
+                                    color(1.0, 1.0, 1.0, 0.96 * title_opacity)
                                 };
-                                if let Some(brush) = app.solid_brush(&target, text_color) {
-                                    // SAFETY: plain D2D text drawing.
-                                    unsafe {
-                                        target.DrawTextLayout(
-                                            Vector2 {
-                                                X: title_rect.left as f32,
-                                                Y: title_rect.top as f32,
-                                            },
-                                            &layout,
-                                            &brush,
-                                            D2D1_DRAW_TEXT_OPTIONS_CLIP,
-                                        )
-                                    };
+                                if title_opacity > 0.001 {
+                                    if let Some(brush) = app.solid_brush(&target, text_color) {
+                                        // SAFETY: plain D2D text drawing.
+                                        unsafe {
+                                            target.DrawTextLayout(
+                                                Vector2 {
+                                                    X: title_rect.left as f32,
+                                                    Y: title_rect.top as f32,
+                                                },
+                                                &layout,
+                                                &brush,
+                                                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                                            )
+                                        };
+                                    }
                                 }
                             }
                         }
@@ -2920,6 +2926,9 @@ impl ScrollingItemWidget {
         if title.is_empty() {
             return;
         }
+        if !app.resolved_personalization().show_icon_titles {
+            return;
+        }
         let text_rect = make_rect(
             icon_rect.right + self.container.widget.cu(6.0),
             cell.top + self.container.widget.cu(2.0),
@@ -2971,6 +2980,9 @@ impl ScrollingItemWidget {
             let Ok(target) = context.cast::<ID2D1RenderTarget>() else {
                 return;
             };
+            let personalization = app.resolved_personalization();
+            let title_opacity = personalization.icon_opacity.clamp(0.0, 1.0)
+                * personalization.title_opacity.clamp(0.0, 1.0);
             app.draw_styled_item_text_layout(
                 &target,
                 &layout,
@@ -2978,7 +2990,7 @@ impl ScrollingItemWidget {
                 (text_rect.left as f32, text_rect.top as f32),
                 (width, height),
                 layout_scale,
-                app.resolved_personalization().title_opacity.clamp(0.0, 1.0),
+                title_opacity,
                 app.is_light_content_theme(),
             );
         }

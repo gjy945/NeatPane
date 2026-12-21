@@ -167,6 +167,18 @@ impl DesktopApp {
                 (*app_ptr).refresh_system_taskbar_appearance(false, false);
             }
         }));
+        window.set_personalization_preview_changed_callback(Box::new(move |settings| unsafe {
+            if !app_ptr.is_null() {
+                let app = &mut *app_ptr;
+                let icon_titles_changed = app.get_resolved_personalization().show_icon_titles
+                    != settings.show_icon_titles;
+                *app.resolved_personalization_cache.borrow_mut() = Some(settings.clone());
+                if icon_titles_changed {
+                    app.relayout_items_for_icon_titles();
+                }
+                app.on_settings_invalidate();
+            }
+        }));
         window.set_display_settings_changed_callback(Box::new(move || unsafe {
             if app_ptr.is_null() || settings_ptr.is_null() {
                 return;
@@ -273,6 +285,15 @@ impl DesktopApp {
         self.reload_items();
         if let Some(window) = self.settings_window.as_mut() {
             window.sync_dock_enabled(self.general_settings.dock_enabled);
+        }
+    }
+
+    fn relayout_items_for_icon_titles(&mut self) {
+        self.layout_items();
+        if !self.hwnd.0.is_null() {
+            unsafe {
+                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, true);
+            }
         }
     }
 

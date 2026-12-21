@@ -685,12 +685,13 @@ let rect = island_window_rect_docked(&monitor, max_width, edge, offset);
 - 设置项 `gameMode` 默认开启（JSON `gameMode`，设置页“游戏模式”开关）。进入游戏模式时清空瞬态事件、唤醒/保持灵动岛可见、重启遥测租约；退出时恢复常规租约。游戏期间全屏避让让位于游戏（`avoid = fullscreen_cover && !game_active`），非游戏全屏仍按原逻辑隐藏。
 
 **HUD 与遥测**
-- 游戏模式隐藏天气、时钟与常驻媒体事件，不轮询天气/剪贴板/媒体/按键，自动隐藏关闭；常态胶囊固定绘制 `眼睛 | CPU / GPU / 内存 / 帧率` 四列指标。
-- 遥测租约：CPU 1000ms、内存 1500ms、GPU 1000ms、帧率 600ms；媒体禁用。帧率由 `telemetry/providers/fps.rs` 的 DXGI Desktop Duplication 采样：按前台窗口所在显示器创建 `IDXGIOutput1::DuplicateOutput`，250ms 采样窗内累计 `AccumulatedFrames`，仅统计包含 NeatPane 灵动岛窗口矩形之外像素的脏矩形帧；`GetFrameDirtyRects` 以 `TotalMetadataBufferSize` 预分配（零长度探测在部分 Windows 版本返回 `E_INVALIDARG`）。独占全屏/捕获被占用导致复制不可用时帧率显示 `—` 并自动退避重试，不注入游戏。
+- 游戏模式隐藏天气、时钟与常驻媒体事件，不轮询天气/剪贴板/媒体/按键，自动隐藏关闭；常态胶囊固定绘制 `眼睛 | 内存 / GPU / CPU 温度 / GPU 温度 / 帧率` 五列指标（不再显示 CPU 占用率）。
+- 遥测租约：内存 1500ms、GPU 1000ms、温度 1000ms、帧率 600ms；CPU 占用率与媒体禁用。温度由 `telemetry/providers/temperature.rs` 采集：CPU 读取 PDH `\Thermal Zone Information(*)\Temperature`（筛选合理开尔文值并取最热温区后换算摄氏度），GPU 动态加载 `nvml.dll` 调用 `nvmlDeviceGetTemperature`；任一来源不可用时对应指标显示 `—`。帧率由 `telemetry/providers/fps.rs` 的 DXGI Desktop Duplication 采样：按前台窗口所在显示器创建 `IDXGIOutput1::DuplicateOutput`；每个 250ms 采样窗开始前先丢弃空闲间隔里合并的待取帧，避免把 600ms 周期内累计的桌面合成帧都算进 250ms 窗口而虚高；窗内只统计位于灵动岛排除矩形之外、且面积达到前台游戏窗口 1/32（至少 64×64）并与之相交的脏矩形帧，过滤任务栏/托盘/光标等小范围系统动画；`GetFrameDirtyRects` 以 `TotalMetadataBufferSize` 预分配（零长度探测在部分 Windows 版本返回 `E_INVALIDARG`）。独占全屏/捕获被占用导致复制不可用时帧率显示 `—` 并自动退避重试，不注入游戏。
+- 游戏模式拖拽：全屏游戏常持有鼠标捕获或吞掉顶层窗口的旧式鼠标消息，`island_tick` 在游戏模式下额外轮询全局左键与光标位置，复用同一套 `drag_pending -> island_begin_drag -> island_update_drag -> island_finish_drag` 状态机；点击隐藏条同样可由轮询唤醒。
 
 **固定宽度、居中与内边距**
-- `GameHudLayout` 四列宽度固定：数值列 34 DIP（三位 `999` 列 26 DIP）、标签列 22 DIP、数值-标签间距 4.5 DIP、列间距 6 DIP、左起 42 DIP、右边距 6.5 DIP，总宽 300.5 DIP（小于默认 380 DIP 上限）。数值使用等宽数字右对齐到固定数值列，标签左对齐固定列；胶囊宽度只由 `game_hud_layout().total_width_dip` 决定，数值变化不会引起长度抖动，也不会产生省略号。
+- `GameHudLayout` 五列宽度固定：占比数值列（内存、GPU）34 DIP、温度数值列（CPU、GPU）38 DIP、帧率数值列 26 DIP、标签列 22 DIP、数值-标签间距 4.5 DIP、列间距 6 DIP、左起 42 DIP、右边距 6.5 DIP，总宽 375 DIP（小于默认 380 DIP 上限）。数值使用等宽数字右对齐到固定数值列，标签（`内存`、`GPU`、`CPU`、`GPU`、`帧率`）左对齐固定列；胶囊宽度只由 `game_hud_layout().total_width_dip` 决定，数值变化不会引起长度抖动，也不会产生省略号。
 - 左缘眼睛中心 21 DIP、分隔线 36 DIP，右侧标签视觉外缘与左侧眼点墨迹留白对称（实测约 12–13 px @125% DPI）；整个 HUD 在外层固定宿主窗口内水平居中，屏幕锚点保持不动。
 - 拖拽改为相对起点偏移：`IslandHost.drag_start_offset` 记录开始拖拽时的 `dockOffset`，同边拖动以光标位移/宿主可移动跨度累加，向外拖拽折叠隐藏时若光标没有水平位移则 `dockOffset` 保持不变，避免拖上隐藏把居中位置带偏；默认与“重置到顶部居中”均为 `dockOffset=0.5`。
 
-**回归测试**：`island::game_mode::tests`（浏览器/媒体/截图工具排除、已知游戏与引擎、未知全屏与最大化桌面区分）、`island::widgets::tests::game_hud_formats_values_placeholders_and_fits_capsule`（占位符/格式化/固定列宽/总宽约束）、`telemetry::providers::fps::tests::containment_rejects_partial_dirty_rects`、`app::app_island::tests::island_telemetry_config_only_enables_media`（游戏租约与常规租约）。真机验证：伪全屏游戏进程触发 `Island game mode active`、HUD 完整显示 `17% CPU / 14% GPU / 69% 内存 / 362 帧率` 且胶囊中心与屏幕中心一致（1920×1080，中心 960），关闭后恢复常规胶囊并写 `Island game mode exited`。
+**回归测试**：`island::game_mode::tests`（浏览器/媒体/截图工具排除、已知游戏与引擎、未知全屏与最大化桌面区分）、`island::widgets::tests::game_hud_formats_values_placeholders_and_fits_capsule`（占位符/格式化/固定列宽/总宽约束）、`telemetry::providers::fps::tests`（岛外/任务栏小矩形过滤、前台游戏窗口显著脏矩形判定）、`telemetry::providers::temperature::tests`（CPU 温区筛选与开尔文换算）、`app::app_island::tests::drag_threshold_requires_press_travel_at_current_dpi`、`app::app_island::tests::island_telemetry_config_only_enables_media`（游戏租约与常规租约）。真机验证：前台 60 FPS 游戏触发 `Island game mode active`，HUD 显示 `60 帧率`，胶囊中心与屏幕中心一致（1920×1080，中心 960），关闭后恢复常规胶囊并写 `Island game mode exited`。

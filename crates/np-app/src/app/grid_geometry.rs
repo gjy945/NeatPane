@@ -56,6 +56,54 @@ pub fn get_grid_axis_offset(page: &GridPage, index: i32, horizontal: bool) -> i3
 }
 
 pub fn get_grid_rect(pages: &[GridPage], cell: &GridCell, span: GridSpan) -> RECT {
+    get_item_grid_rect(pages, cell, span, false)
+}
+
+/// Vertical cell extent and gap used by desktop items.
+///
+/// When icon names are hidden the item grid ignores the reserved label area
+/// and packs icons into roughly square cells, while the widget grid keeps its
+/// original cell geometry.
+#[must_use]
+pub fn item_grid_metrics(page: &GridPage, compact: bool) -> (i32, i32) {
+    if !compact {
+        return (page.cell_height, page.gap_y);
+    }
+    let mut cell_height = page.cell_width.min(page.cell_height).max(1);
+    let mut gap = page.gap_x.min(page.gap_y.max(0)).max(8);
+    let rows = page.rows.max(1);
+    let available = (page.work_area.bottom - page.work_area.top - page.margin_y * 2).max(rows);
+    let max_pitch = (available / rows).max(1);
+    if cell_height + gap > max_pitch {
+        gap = gap.min(max_pitch / 4);
+        cell_height = (max_pitch - gap).max(1);
+    }
+    (cell_height, gap)
+}
+
+/// Offset in pixels of a desktop-item grid axis index.
+#[must_use]
+pub fn get_item_grid_axis_offset(
+    page: &GridPage,
+    index: i32,
+    horizontal: bool,
+    compact: bool,
+) -> i32 {
+    if horizontal || !compact {
+        return get_grid_axis_offset(page, index, horizontal);
+    }
+    let (cell_height, gap) = item_grid_metrics(page, true);
+    index.max(0) * (cell_height + gap)
+}
+
+/// Desktop item bounds, optionally using the compact icon-only row grid.
+#[must_use]
+pub fn get_item_grid_rect(
+    pages: &[GridPage],
+    cell: &GridCell,
+    span: GridSpan,
+    compact: bool,
+) -> RECT {
     let Some(page) = find_grid_page(pages, &cell.page_id) else {
         return RECT {
             left: 0,
@@ -68,16 +116,18 @@ pub fn get_grid_rect(pages: &[GridPage], cell: &GridCell, span: GridSpan) -> REC
     let row = cell.row.clamp(0, (page.rows - 1).max(0));
     let sc = span.columns.clamp(1, (page.columns - col).max(1));
     let sr = span.rows.clamp(1, (page.rows - row).max(1));
+    let (cell_height, _) = item_grid_metrics(page, compact);
     let x = page.work_area.left + page.margin_x + get_grid_axis_offset(page, col, true);
-    let y = page.work_area.top + page.margin_y + get_grid_axis_offset(page, row, false);
+    let y =
+        page.work_area.top + page.margin_y + get_item_grid_axis_offset(page, row, false, compact);
     let r = page.work_area.left
         + page.margin_x
         + get_grid_axis_offset(page, col + sc - 1, true)
         + page.cell_width;
     let b = page.work_area.top
         + page.margin_y
-        + get_grid_axis_offset(page, row + sr - 1, false)
-        + page.cell_height;
+        + get_item_grid_axis_offset(page, row + sr - 1, false, compact)
+        + cell_height;
     RECT {
         left: x,
         top: y,
@@ -217,5 +267,36 @@ mod tests {
             get_grid_rect(&pages, &missing, GridSpan::default()).right,
             0
         );
+    }
+
+    #[test]
+    fn compact_item_grid_tightens_only_the_vertical_axis() {
+        let page = page();
+        let pages = vec![page.clone()];
+        let cell = cell(1, 1);
+        let span = GridSpan {
+            columns: 1,
+            rows: 1,
+        };
+        let normal = get_grid_rect(&pages, &cell, span);
+        let compact = get_item_grid_rect(&pages, &cell, span, true);
+        // Horizontal placement never changes.
+        assert_eq!(compact.left, normal.left);
+        assert_eq!(compact.right, normal.right);
+        // The 100×80 cell becomes an 80px icon row with an 8px minimum gap.
+        assert_eq!(item_grid_metrics(&page, true), (80, 8));
+        assert_eq!(compact.top, 40 + 88);
+        assert_eq!(compact.bottom, compact.top + 80);
+        assert!(compact.top < normal.top);
+        let multi = get_item_grid_rect(
+            &pages,
+            &cell,
+            GridSpan {
+                columns: 1,
+                rows: 2,
+            },
+            true,
+        );
+        assert_eq!(multi.bottom, compact.top + 80 * 2 + 8);
     }
 }

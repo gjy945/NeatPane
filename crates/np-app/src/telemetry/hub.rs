@@ -13,6 +13,7 @@ use crate::telemetry::providers::ime::{ImeSample, ImeSampler};
 use crate::telemetry::providers::media::{MediaSample, MediaSampler};
 use crate::telemetry::providers::memory::{MemorySample, MemorySampler};
 use crate::telemetry::providers::network::{NetworkSample, NetworkSampler};
+use crate::telemetry::providers::temperature::{TemperatureSample, TemperatureSampler};
 use crate::telemetry::providers::volume::{VolumeSample, VolumeSampler};
 use crate::telemetry::{read_fresh, ProviderCell, ProviderControl};
 
@@ -27,6 +28,8 @@ pub struct TelemetryConfig {
     pub gpu_interval_ms: u64,
     pub fps_enabled: bool,
     pub fps_interval_ms: u64,
+    pub temperature_enabled: bool,
+    pub temperature_interval_ms: u64,
     pub network_enabled: bool,
     pub network_interval_ms: u64,
     pub volume_enabled: bool,
@@ -53,6 +56,8 @@ impl TelemetryConfig {
             memory_enabled: false,
             gpu_enabled: false,
             fps_enabled: false,
+            temperature_enabled: false,
+            temperature_interval_ms: 1500,
             network_enabled: false,
             volume_enabled: false,
             battery_enabled: false,
@@ -77,6 +82,8 @@ impl Default for TelemetryConfig {
             gpu_interval_ms: 2000,
             fps_enabled: true,
             fps_interval_ms: 600,
+            temperature_enabled: false,
+            temperature_interval_ms: 1500,
             network_enabled: true,
             network_interval_ms: 1000,
             volume_enabled: true,
@@ -102,6 +109,7 @@ pub struct TelemetrySnapshot {
     pub memory: Option<MemorySample>,
     pub gpu: Option<GpuSample>,
     pub fps: Option<FpsSample>,
+    pub temperature: Option<TemperatureSample>,
     pub network: Option<NetworkSample>,
     pub volume: Option<VolumeSample>,
     pub battery: Option<BatterySample>,
@@ -116,6 +124,7 @@ pub struct TelemetryHub {
     memory_cell: Arc<ProviderCell<MemorySample>>,
     gpu_cell: Arc<ProviderCell<GpuSample>>,
     fps_cell: Arc<ProviderCell<FpsSample>>,
+    temperature_cell: Arc<ProviderCell<TemperatureSample>>,
     network_cell: Arc<ProviderCell<NetworkSample>>,
     volume_cell: Arc<ProviderCell<VolumeSample>>,
     battery_cell: Arc<ProviderCell<BatterySample>>,
@@ -127,6 +136,7 @@ pub struct TelemetryHub {
     memory_control: Option<ProviderControl>,
     gpu_control: Option<ProviderControl>,
     fps_control: Option<ProviderControl>,
+    temperature_control: Option<ProviderControl>,
     network_control: Option<ProviderControl>,
     volume_control: Option<ProviderControl>,
     battery_control: Option<ProviderControl>,
@@ -138,6 +148,7 @@ pub struct TelemetryHub {
     memory_interval_ms: u64,
     gpu_interval_ms: u64,
     fps_interval_ms: u64,
+    temperature_interval_ms: u64,
     network_interval_ms: u64,
     volume_interval_ms: u64,
     battery_interval_ms: u64,
@@ -153,6 +164,7 @@ impl TelemetryHub {
         let memory_cell = Arc::new(ProviderCell::new(Arc::clone(&on_dirty)));
         let gpu_cell = Arc::new(ProviderCell::new(Arc::clone(&on_dirty)));
         let fps_cell = Arc::new(ProviderCell::new(Arc::clone(&on_dirty)));
+        let temperature_cell = Arc::new(ProviderCell::new(Arc::clone(&on_dirty)));
         let network_cell = Arc::new(ProviderCell::new(Arc::clone(&on_dirty)));
         let volume_cell = Arc::new(ProviderCell::new(Arc::clone(&on_dirty)));
         let battery_cell = Arc::new(ProviderCell::new(Arc::clone(&on_dirty)));
@@ -194,6 +206,15 @@ impl TelemetryHub {
                 "fps",
                 config.fps_interval_ms,
                 Arc::clone(&fps_cell),
+                move || sampler.sample(),
+            )
+        });
+        let temperature_control = config.temperature_enabled.then(|| {
+            let mut sampler = TemperatureSampler::new();
+            crate::telemetry::spawn_provider(
+                "temperature",
+                config.temperature_interval_ms,
+                Arc::clone(&temperature_cell),
                 move || sampler.sample(),
             )
         });
@@ -260,6 +281,7 @@ impl TelemetryHub {
             memory_cell,
             gpu_cell,
             fps_cell,
+            temperature_cell,
             network_cell,
             volume_cell,
             battery_cell,
@@ -271,6 +293,7 @@ impl TelemetryHub {
             memory_control,
             gpu_control,
             fps_control,
+            temperature_control,
             network_control,
             volume_control,
             battery_control,
@@ -282,6 +305,7 @@ impl TelemetryHub {
             memory_interval_ms: config.memory_interval_ms,
             gpu_interval_ms: config.gpu_interval_ms,
             fps_interval_ms: config.fps_interval_ms,
+            temperature_interval_ms: config.temperature_interval_ms,
             network_interval_ms: config.network_interval_ms,
             volume_interval_ms: config.volume_interval_ms,
             battery_interval_ms: config.battery_interval_ms,
@@ -310,6 +334,10 @@ impl TelemetryHub {
                 .fps_control
                 .as_ref()
                 .and_then(|_| read_fresh(&self.fps_cell, self.fps_interval_ms)),
+            temperature: self
+                .temperature_control
+                .as_ref()
+                .and_then(|_| read_fresh(&self.temperature_cell, self.temperature_interval_ms)),
             network: self
                 .network_control
                 .as_ref()
@@ -350,6 +378,7 @@ impl TelemetryHub {
         memory_ms: u64,
         gpu_ms: u64,
         fps_ms: u64,
+        temperature_ms: u64,
         network_ms: u64,
         volume_ms: u64,
         battery_ms: u64,
@@ -362,6 +391,7 @@ impl TelemetryHub {
         self.memory_interval_ms = memory_ms;
         self.gpu_interval_ms = gpu_ms;
         self.fps_interval_ms = fps_ms;
+        self.temperature_interval_ms = temperature_ms;
         self.network_interval_ms = network_ms;
         self.volume_interval_ms = volume_ms;
         self.battery_interval_ms = battery_ms;
@@ -380,6 +410,9 @@ impl TelemetryHub {
         }
         if let Some(control) = self.fps_control.as_ref() {
             control.set_interval_ms(fps_ms);
+        }
+        if let Some(control) = self.temperature_control.as_ref() {
+            control.set_interval_ms(temperature_ms);
         }
         if let Some(control) = self.network_control.as_ref() {
             control.set_interval_ms(network_ms);
@@ -415,6 +448,9 @@ impl TelemetryHub {
             control.stop();
         }
         if let Some(mut control) = self.fps_control.take() {
+            control.stop();
+        }
+        if let Some(mut control) = self.temperature_control.take() {
             control.stop();
         }
         if let Some(mut control) = self.network_control.take() {
