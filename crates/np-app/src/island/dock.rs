@@ -122,6 +122,54 @@ pub fn edge_offset(monitor: &MonitorRect, edge: DockEdge, point: POINT, half_spa
     }
 }
 
+/// Perpendicular displacement pulled outward from the docked edge:
+/// up for Top, down for Bottom, left for Left, right for Right.
+pub fn drag_outward_px(drag_start: POINT, cursor: POINT, edge: DockEdge) -> i32 {
+    match edge {
+        DockEdge::Top => drag_start.y - cursor.y,
+        DockEdge::Bottom => cursor.y - drag_start.y,
+        DockEdge::Left => drag_start.x - cursor.x,
+        DockEdge::Right => cursor.x - drag_start.x,
+    }
+}
+
+/// True when a drag has been pulled outward past the docked edge far enough
+/// to force the island into its hidden strip.
+pub fn drag_outward_hidden(
+    drag_start: POINT,
+    cursor: POINT,
+    edge: DockEdge,
+    threshold_px: i32,
+) -> bool {
+    drag_outward_px(drag_start, cursor, edge) >= threshold_px.max(1)
+}
+
+/// Stateful fold decision for an in-flight edge drag. Outward-fold only
+/// applies while the capsule still belongs to the edge where the drag began:
+/// dragging from the top center to a side edge crosses a large distance, and
+/// measuring that travel as "outward" relative to the newly snapped side edge
+/// would fold the island accidentally mid-drag. Once the edge changes the
+/// drag only repositions; a fresh drag from the new edge can still fold.
+pub fn outward_drag_folds(
+    start_edge: DockEdge,
+    edge: DockEdge,
+    drag_start: POINT,
+    cursor: POINT,
+    threshold_px: i32,
+    already_folded: bool,
+) -> bool {
+    if start_edge != edge {
+        return false;
+    }
+    let threshold = threshold_px.max(1);
+    let outward_px = drag_outward_px(drag_start, cursor, edge);
+    if already_folded {
+        outward_px >= (threshold / 2).max(1)
+    } else {
+        outward_px >= threshold
+    }
+}
+
 /// Host-window rect for an edge placement. `host_w`/`host_h` are physical
 /// pixels; `offset` is normalized along the edge. The host is clamped inside
 /// the monitor work area for every DPI and monitor layout.
@@ -318,6 +366,89 @@ mod tests {
         let right = docked_window_rect(&mon, 400, 160, DockEdge::Right, 0.5, 3);
         assert_eq!(right.right, 997);
         assert_eq!(right.top + right.bottom, 800);
+    }
+
+    #[test]
+    fn drag_outward_past_each_edge_forces_hidden() {
+        let start = POINT { x: 500, y: 300 };
+        // Top: up. Bottom: down. Left: left. Right: right.
+        assert!(drag_outward_hidden(start, POINT { x: 500, y: 280 }, DockEdge::Top, 16));
+        assert!(!drag_outward_hidden(start, POINT { x: 500, y: 290 }, DockEdge::Top, 16));
+        assert!(drag_outward_hidden(start, POINT { x: 500, y: 320 }, DockEdge::Bottom, 16));
+        assert!(!drag_outward_hidden(start, POINT { x: 500, y: 290 }, DockEdge::Bottom, 16));
+        assert!(drag_outward_hidden(start, POINT { x: 480, y: 300 }, DockEdge::Left, 16));
+        assert!(!drag_outward_hidden(start, POINT { x: 490, y: 300 }, DockEdge::Left, 16));
+        assert!(drag_outward_hidden(start, POINT { x: 520, y: 300 }, DockEdge::Right, 16));
+        // Movement along the edge never triggers hide.
+        assert!(!drag_outward_hidden(start, POINT { x: 800, y: 300 }, DockEdge::Top, 16));
+        assert!(!drag_outward_hidden(start, POINT { x: 500, y: 900 }, DockEdge::Left, 16));
+    }
+
+    #[test]
+    fn outward_drag_folds_only_on_the_edge_where_the_drag_started() {
+        let start = POINT { x: 500, y: 300 };
+        // Same edge: normal outward fold with hysteresis.
+        assert!(outward_drag_folds(
+            DockEdge::Top,
+            DockEdge::Top,
+            start,
+            POINT { x: 500, y: 280 },
+            16,
+            false
+        ));
+        assert!(outward_drag_folds(
+            DockEdge::Top,
+            DockEdge::Top,
+            start,
+            POINT { x: 500, y: 288 },
+            16,
+            true
+        ));
+        assert!(!outward_drag_folds(
+            DockEdge::Top,
+            DockEdge::Top,
+            start,
+            POINT { x: 500, y: 288 },
+            16,
+            false
+        ));
+        // Crossing from top to right must never count the horizontal travel
+        // from the top-center as outward relative to the right edge.
+        let side_cursor = POINT { x: 900, y: 400 };
+        assert!(drag_outward_px(start, side_cursor, DockEdge::Right) >= 16);
+        assert!(!outward_drag_folds(
+            DockEdge::Top,
+            DockEdge::Right,
+            start,
+            side_cursor,
+            16,
+            false
+        ));
+        assert!(!outward_drag_folds(
+            DockEdge::Top,
+            DockEdge::Right,
+            start,
+            side_cursor,
+            16,
+            true
+        ));
+        // Bottom/left symmetric.
+        assert!(!outward_drag_folds(
+            DockEdge::Top,
+            DockEdge::Bottom,
+            start,
+            POINT { x: 500, y: 900 },
+            16,
+            false
+        ));
+        assert!(!outward_drag_folds(
+            DockEdge::Top,
+            DockEdge::Left,
+            start,
+            POINT { x: 20, y: 300 },
+            16,
+            false
+        ));
     }
 
     #[test]

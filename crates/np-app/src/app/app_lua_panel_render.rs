@@ -11,6 +11,7 @@ use windows::Win32::Graphics::Direct2D::{
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
 };
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_numerics::{Matrix3x2, Vector2};
 
 use crate::app::desktop_app::DesktopApp;
@@ -74,7 +75,36 @@ impl DesktopApp {
             work.top + 12,
             (work.bottom - height - 12).max(work.top + 12),
         );
-        make_rect(left, top, left + width, top + height)
+        let desired = make_rect(left, top, left + width, top + height);
+        // Edge-snap the panel against nearby widget frames with 8 DIP spacing
+        // and 12 px release hysteresis; viewport keeps the existing 12 DIP
+        // work-area inset.
+        let viewport = make_rect(
+            work.left + 12,
+            work.top + 12,
+            work.right - 12,
+            work.bottom - 12,
+        );
+        if viewport.right <= viewport.left || viewport.bottom <= viewport.top {
+            return desired;
+        }
+        let targets: Vec<RECT> = self
+            .widgets
+            .iter()
+            .filter(|widget| !widget.id.is_empty())
+            .map(|widget| self.get_standalone_widget_frame_rect(widget))
+            .filter(|rect| rect.right > rect.left && rect.bottom > rect.top)
+            .collect();
+        if targets.is_empty() {
+            return desired;
+        }
+        // SAFETY: plain DPI query; zero falls back to 96 DPI.
+        let dpi = unsafe { GetDpiForWindow(self.hwnd) };
+        let scale = if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 };
+        self.lua_widget_panel_snap
+            .borrow_mut()
+            .resolve(desired, &targets, viewport, scale)
+            .rect
     }
 
     /// Legacy `GetLuaWidgetPanelContentRect`.

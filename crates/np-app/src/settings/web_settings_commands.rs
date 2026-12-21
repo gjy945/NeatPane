@@ -260,17 +260,28 @@ pub(crate) fn bool_str(value: bool) -> &'static str {
 
 fn topbar_settings_json(settings: &IslandSettings) -> String {
     format!(
-        "{{\"enabled\":{},\"monitor\":{},\"theme\":{},\"showMediaCenter\":{},\"showClipboard\":{},\"showScreenshot\":{},\"hoverExpand\":{},\"lowPowerMode\":{},\"edgeEcho\":{},\"mute\":{},\"maxWidthDip\":{}}}",
+        "{{\"enabled\":{},\"monitor\":{},\"theme\":{},\"material\":{},\"showMediaCenter\":{},\"showClipboard\":{},\"showScreenshot\":{},\"hoverExpand\":{},\"lowPowerMode\":{},\"reducedMotion\":{},\"autoPopup\":{},\"gameMode\":{},\"leftCompactWidget\":{},\"rightCompactWidget\":{},\"edgeEcho\":{},\"mute\":{},\"easterEggs\":{},\"dodgePointer\":{},\"autoHideIdle\":{},\"hiddenHoverWake\":{},\"showWeather\":{},\"maxWidthDip\":{}}}",
         bool_str(settings.enabled),
         json_str(&settings.monitor),
         json_str(&settings.theme),
+        json_str(&settings.material),
         bool_str(settings.show_media),
         bool_str(settings.show_clipboard),
         bool_str(settings.show_screenshot),
         bool_str(settings.hover_expand),
         bool_str(settings.low_power),
+        bool_str(settings.reduced_motion),
+        bool_str(settings.auto_popup),
+        bool_str(settings.game_mode),
+        json_str(&settings.left_compact_widget),
+        json_str(&settings.right_compact_widget),
         bool_str(settings.edge_echo),
         bool_str(settings.mute),
+        bool_str(settings.easter_eggs),
+        bool_str(settings.dodge_pointer),
+        bool_str(settings.auto_hide_idle),
+        bool_str(settings.hidden_hover_wake),
+        bool_str(settings.show_weather),
         settings.max_width_dip,
     )
 }
@@ -508,6 +519,12 @@ impl SettingsWindow {
                 );
                 let topbar = IslandSettings::load();
                 let _ = write!(os, "\"topbar\":{},", topbar_settings_json(&topbar));
+                let history = crate::island::model::load_history_file();
+                let history_json = serde_json::to_string(
+                    &crate::island::model::history_to_json(&history),
+                )
+                .unwrap_or_else(|_| "[]".to_owned());
+                let _ = write!(os, "\"islandHistory\":{},", history_json);
                 os.push_str("\"category\":{\"tabFontSize\":");
                 let _ = write!(
                     os,
@@ -571,6 +588,11 @@ impl SettingsWindow {
                             top.monitor = v.string.clone();
                         }
                     }
+                    if let Some(v) = data.find("material") {
+                        if v.is_string() {
+                            top.material = v.string.clone();
+                        }
+                    }
                     if let Some(v) = data.find("showMediaCenter") {
                         if v.is_boolean() {
                             top.show_media = v.boolean;
@@ -596,6 +618,31 @@ impl SettingsWindow {
                             top.low_power = v.boolean;
                         }
                     }
+                    if let Some(v) = data.find("reducedMotion") {
+                        if v.is_boolean() {
+                            top.reduced_motion = v.boolean;
+                        }
+                    }
+                    if let Some(v) = data.find("autoPopup") {
+                        if v.is_boolean() {
+                            top.auto_popup = v.boolean;
+                        }
+                    }
+                    if let Some(v) = data.find("gameMode") {
+                        if v.is_boolean() {
+                            top.game_mode = v.boolean;
+                        }
+                    }
+                    if let Some(v) = data.find("leftCompactWidget") {
+                        if v.is_string() {
+                            top.left_compact_widget = v.string.clone();
+                        }
+                    }
+                    if let Some(v) = data.find("rightCompactWidget") {
+                        if v.is_string() {
+                            top.right_compact_widget = v.string.clone();
+                        }
+                    }
                     if let Some(v) = data.find("edgeEcho") {
                         if v.is_boolean() {
                             top.edge_echo = v.boolean;
@@ -604,6 +651,38 @@ impl SettingsWindow {
                     if let Some(v) = data.find("mute") {
                         if v.is_boolean() {
                             top.mute = v.boolean;
+                        }
+                    }
+                    if let Some(v) = data.find("easterEggs") {
+                        if v.is_boolean() {
+                            top.easter_eggs = v.boolean;
+                        }
+                    }
+                    if let Some(v) = data.find("dodgePointer") {
+                        if v.is_boolean() {
+                            top.dodge_pointer = v.boolean;
+                        }
+                    }
+                    if let Some(v) = data.find("autoHideIdle") {
+                        if v.is_boolean() {
+                            top.auto_hide_idle = v.boolean;
+                        }
+                    }
+                    if let Some(v) = data.find("hiddenHoverWake") {
+                        if v.is_boolean() {
+                            top.hidden_hover_wake = v.boolean;
+                        }
+                    }
+                    if let Some(v) = data.find("showWeather") {
+                        if v.is_boolean() {
+                            top.show_weather = v.boolean;
+                            if v.boolean {
+                                if top.right_compact_widget == "none" {
+                                    top.right_compact_widget = "weather".to_string();
+                                }
+                            } else if top.right_compact_widget == "weather" {
+                                top.right_compact_widget = "none".to_string();
+                            }
                         }
                     }
                     if let Some(v) = data.find("maxWidthDip") {
@@ -1980,5 +2059,54 @@ mod tests {
     fn truncation_respects_utf8_boundaries() {
         assert_eq!(truncate_bytes_utf8("zh-CN", 84), "zh-CN");
         assert_eq!(truncate_bytes_utf8("a中文", 4), "a中");
+    }
+
+    #[test]
+    fn topbar_snapshot_exposes_every_switch_and_select() {
+        let mut settings = IslandSettings::default();
+        settings.material = "frosted".into();
+        settings.auto_hide_idle = true;
+        settings.hidden_hover_wake = true;
+        settings.show_weather = false;
+        settings.easter_eggs = false;
+        settings.dodge_pointer = true;
+        let json = topbar_settings_json(&settings);
+        for key in [
+            "enabled",
+            "monitor",
+            "theme",
+            "material",
+            "showMediaCenter",
+            "showClipboard",
+            "showScreenshot",
+            "hoverExpand",
+            "lowPowerMode",
+            "reducedMotion",
+            "autoPopup",
+            "gameMode",
+            "leftCompactWidget",
+            "rightCompactWidget",
+            "edgeEcho",
+            "mute",
+            "easterEggs",
+            "dodgePointer",
+            "autoHideIdle",
+            "hiddenHoverWake",
+            "showWeather",
+            "maxWidthDip",
+        ] {
+            assert!(json.contains(&format!("\"{key}\":")), "missing {key}: {json}");
+        }
+        assert!(json.contains("\"material\":\"frosted\""));
+        assert!(json.contains("\"autoHideIdle\":true"));
+        assert!(json.contains("\"hiddenHoverWake\":true"));
+        assert!(json.contains("\"showWeather\":false"));
+        assert!(json.contains("\"easterEggs\":false"));
+        assert!(json.contains("\"dodgePointer\":true"));
+        assert!(json.contains("\"reducedMotion\":"));
+        assert!(json.contains("\"autoPopup\":"));
+        assert!(json.contains("\"gameMode\":"));
+        assert!(json.contains("\"leftCompactWidget\":"));
+        assert!(json.contains("\"rightCompactWidget\":"));
     }
 }

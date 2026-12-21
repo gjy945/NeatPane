@@ -10,17 +10,27 @@ pub mod backdrop;
 pub mod dock;
 pub mod expression;
 pub mod face;
+pub mod frame_clock;
+pub mod game_mode;
 pub mod geometry;
+pub mod material;
 pub mod media;
+pub mod motion;
 pub mod model;
 pub mod settings;
+pub mod slots;
 pub mod spectrum;
 pub mod theme;
+pub mod typography;
 pub mod wallpaper;
+pub mod weather;
+pub mod widgets;
 
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
+
+use self::frame_clock::FrameClock;
 
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HWND, POINT, RECT};
@@ -29,13 +39,16 @@ use windows::Win32::Graphics::DirectComposition::{
     IDCompositionSurface, IDCompositionTarget, IDCompositionVisual2,
 };
 use windows::Win32::Graphics::DirectWrite::{
-    IDWriteFactory, IDWriteTextFormat, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-    DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_WORD_WRAPPING_NO_WRAP,
+    IDWriteFactory, IDWriteRenderingParams, IDWriteTextFormat, DWRITE_FONT_STRETCH_NORMAL,
+    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_NORMAL,
+    DWRITE_PIXEL_GEOMETRY_FLAT, DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC,
+    DWRITE_WORD_WRAPPING_NO_WRAP,
 };
 use windows::Win32::System::SystemInformation::GetTickCount64;
 
 use crate::telemetry::hub::TelemetryHub;
 
+use self::dock::DockEdge;
 use self::geometry::MonitorRect;
 use self::media::MediaGate;
 use self::model::{BaseSession, CollapseReason, IslandModel};
@@ -82,25 +95,73 @@ pub(crate) struct IslandTextFormats {
     pub glyph: IDWriteTextFormat,
     pub value: IDWriteTextFormat,
     pub action: IDWriteTextFormat,
+    /// Symmetric grayscale rendering parameters (gamma 1.8, natural symmetric
+    /// outlines) keep small white text crisp on translucent glass without
+    /// ClearType color fringes.
+    pub rendering_params: Option<IDWriteRenderingParams>,
 }
 
 impl IslandTextFormats {
     pub fn create(factory: &IDWriteFactory, dpi: u32) -> Option<Self> {
+        use self::typography::{
+            resolve_font_family, ACTION_SIZE_DIP, DETAIL_SIZE_DIP, DISPLAY_FONT_FAMILIES,
+            GLYPH_FONT_FAMILIES, GLYPH_SIZE_DIP, TITLE_LARGE_SIZE_DIP, TITLE_SIZE_DIP,
+            UI_FONT_FAMILIES, VALUE_SIZE_DIP,
+        };
         let scale = dpi.max(96) as f32 / 96.0;
-        let family = wide_z("Segoe UI");
-        let glyph_family = wide_z("Segoe MDL2 Assets");
+        let display_family = wide_z(resolve_font_family(factory, DISPLAY_FONT_FAMILIES));
+        let ui_family = wide_z(resolve_font_family(factory, UI_FONT_FAMILIES));
+        let glyph_family = wide_z(resolve_font_family(factory, GLYPH_FONT_FAMILIES));
+        // SAFETY: COM call on a live factory; failure simply keeps defaults.
+        let rendering_params = unsafe {
+            factory
+                .CreateCustomRenderingParams(
+                    1.8,
+                    0.0,
+                    0.0,
+                    DWRITE_PIXEL_GEOMETRY_FLAT,
+                    DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC,
+                )
+                .ok()
+        };
         Some(Self {
-            title: create_format(factory, &family, DWRITE_FONT_WEIGHT(600), 13.0 * scale)?,
-            title_large: create_format(factory, &family, DWRITE_FONT_WEIGHT(600), 14.0 * scale)?,
-            detail: create_format(factory, &family, DWRITE_FONT_WEIGHT_NORMAL, 10.0 * scale)?,
+            title: create_format(
+                factory,
+                &display_family,
+                DWRITE_FONT_WEIGHT(600),
+                TITLE_SIZE_DIP * scale,
+            )?,
+            title_large: create_format(
+                factory,
+                &display_family,
+                DWRITE_FONT_WEIGHT(600),
+                TITLE_LARGE_SIZE_DIP * scale,
+            )?,
+            detail: create_format(
+                factory,
+                &ui_family,
+                DWRITE_FONT_WEIGHT_NORMAL,
+                DETAIL_SIZE_DIP * scale,
+            )?,
             glyph: create_format(
                 factory,
                 &glyph_family,
                 DWRITE_FONT_WEIGHT_NORMAL,
-                14.0 * scale,
+                GLYPH_SIZE_DIP * scale,
             )?,
-            value: create_format(factory, &family, DWRITE_FONT_WEIGHT(600), 12.0 * scale)?,
-            action: create_format(factory, &family, DWRITE_FONT_WEIGHT(600), 11.0 * scale)?,
+            value: create_format(
+                factory,
+                &ui_family,
+                DWRITE_FONT_WEIGHT(600),
+                VALUE_SIZE_DIP * scale,
+            )?,
+            action: create_format(
+                factory,
+                &ui_family,
+                DWRITE_FONT_WEIGHT(600),
+                ACTION_SIZE_DIP * scale,
+            )?,
+            rendering_params,
         })
     }
 }
@@ -131,6 +192,20 @@ pub(crate) struct IslandFrameMetrics {
     pub max_frame_gap_ms: u64,
     pub max_draw_ms: f32,
     pub max_present_ms: f32,
+    /// Measured hover debounce elapsed when the hover pose engaged (ms).
+    pub hover_enter_delay_ms: u32,
+    /// Effective eye-slot press compression scale (1.0 resting).
+    pub press_scale: f32,
+    /// Number of focus/lock/cancel pointer-clears.
+    pub focus_clears: u64,
+    /// Frames where every shell/eye spring was settled.
+    pub spring_settled_frames: u64,
+    /// Expression state transitions observed by the signature.
+    pub expression_transitions: u64,
+    /// Largest parametric delta across the latest expression switch.
+    pub crossfade_max_delta: f32,
+    /// True when the composition blur backdrop fell back to opaque glass.
+    pub compositor_fallback_active: bool,
 }
 
 /// Interaction diagnostics (media chain + right-click / collapse arbitration),
@@ -232,8 +307,24 @@ pub(crate) struct IslandHost {
     /// `drag_active` means the capsule is sliding along a docked edge.
     pub drag_pending: bool,
     pub drag_active: bool,
+    /// True while the current press only woke a hidden strip; its release is
+    /// consumed as the wake gesture instead of triggering an event click.
+    pub hidden_wake_click: bool,
+    /// Pointer is hovering the hidden strip (visual <= 0.5 DIP feedback only;
+    /// may also wake when `hiddenHoverWake` is enabled).
+    pub hidden_strip_hover: bool,
     pub drag_start_cursor: POINT,
     pub drag_start_window: RECT,
+    /// Docked offset at the moment the drag began; movement is applied as a
+    /// delta so a straight outward drag (to hide) never drifts horizontally
+    /// and the capsule stays centered.
+    pub drag_start_offset: f32,
+    /// Dock edge at the moment the active drag began; outward-fold only stays
+    /// armed while the drag has not crossed to another edge.
+    pub drag_start_edge: DockEdge,
+    /// Becomes true after the pointer has been seen outside the hidden strip;
+    /// prevents an immediate hover-wake while releasing an outward drag.
+    pub hidden_hover_armed: bool,
     /// Last time the pinned expanded card had the pointer outside it.
     pub expanded_away_since_ms: u64,
     pub spectrum: Option<crate::island::spectrum::SpectrumTap>,
@@ -258,6 +349,12 @@ pub(crate) struct IslandHost {
     pub last_wallpaper_probe: Option<Instant>,
     pub last_light_theme_poll_ms: u64,
     pub last_secondary_poll_ms: u64,
+    /// Latest Windows taskbar weather snapshot shown in the idle capsule.
+    pub weather: Option<crate::island::weather::IslandWeather>,
+    pub last_weather_poll_ms: u64,
+    /// Smooth 0..1 blend from live-blur glass base to opaque fallback; avoids
+    /// a brightness step when blur availability or low-power changes.
+    pub shell_fallback_mix: f32,
     pub timer_interval_ms: u32,
     /// Last visible island body rectangles applied to the host window region.
     pub input_region_main: RECT,
@@ -271,6 +368,24 @@ pub(crate) struct IslandHost {
     pub expand_requested_at: Option<Instant>,
     /// Throttle for snapshotting telemetry media on every tick.
     pub last_media_poll_ms: u64,
+    /// Per-monitor VBlank pacer for high-rate animation frames.
+    pub frame_clock: FrameClock,
+    /// Whether the island last requested high-rate VBlank frames.
+    pub frame_clock_active: bool,
+    /// Timestamp when the VBlank frame request was armed.
+    pub frame_clock_armed_ms: u64,
+    /// Timestamp of the last consumed VBlank frame message.
+    pub last_frame_message_ms: u64,
+    /// Last persisted notification-history revision.
+    pub history_revision_saved: u64,
+    /// Idle left/right compact widget views resolved for the current tick.
+    pub compact_widgets: crate::island::widgets::CompactWidgets,
+    pub last_compact_widget_poll_ms: u64,
+    /// True while a foreground game is detected and game mode is enabled.
+    pub game_mode_active: bool,
+    /// Resolved CPU/GPU/memory/FPS HUD values shown in game mode.
+    pub game_hud: crate::island::widgets::GameHudView,
+    pub last_game_hud_poll_ms: u64,
     pub spring: IslandSpringsShim,
 }
 
@@ -315,8 +430,13 @@ impl Default for IslandHost {
             last_warning_ms: 0,
             drag_pending: false,
             drag_active: false,
+            hidden_wake_click: false,
+            hidden_strip_hover: false,
             drag_start_cursor: POINT::default(),
             drag_start_window: RECT::default(),
+            drag_start_offset: 0.5,
+            drag_start_edge: DockEdge::Top,
+            hidden_hover_armed: false,
             expanded_away_since_ms: 0,
             spectrum: None,
             media: MediaGate::default(),
@@ -338,6 +458,9 @@ impl Default for IslandHost {
             last_wallpaper_probe: None,
             last_light_theme_poll_ms: 0,
             last_secondary_poll_ms: 0,
+            weather: None,
+            last_weather_poll_ms: 0,
+            shell_fallback_mix: 1.0,
             timer_interval_ms: 0,
             input_region_main: RECT::default(),
             input_region_second: RECT::default(),
@@ -346,6 +469,18 @@ impl Default for IslandHost {
             frame_metrics: IslandFrameMetrics::default(),
             expand_requested_at: None,
             last_media_poll_ms: 0,
+            frame_clock: FrameClock::default(),
+            frame_clock_active: false,
+            frame_clock_armed_ms: 0,
+            last_frame_message_ms: 0,
+            history_revision_saved: 0,
+            compact_widgets: crate::island::widgets::CompactWidgets::default(),
+            last_compact_widget_poll_ms: 0,
+            game_mode_active: false,
+            game_hud: crate::island::widgets::resolve_game_hud(
+                &crate::island::widgets::CompactWidgetInputs::default(),
+            ),
+            last_game_hud_poll_ms: 0,
             spring: IslandSpringsShim::default(),
         }
     }
@@ -353,8 +488,16 @@ impl Default for IslandHost {
 
 impl IslandHost {
     pub fn now_ms() -> u64 {
-        // SAFETY: monotonic tick query with no pointer arguments.
-        unsafe { GetTickCount64() }
+        // QPC keeps animation timestamps free of the 15.6 ms `GetTickCount64`
+        // tick quantisation; the shared helper falls back to tick count only
+        // if the performance counter is unavailable.
+        let milliseconds = crate::dock_launch_animation::monotonic_time_milliseconds();
+        if milliseconds.is_finite() && milliseconds >= 0.0 {
+            milliseconds.floor() as u64
+        } else {
+            // SAFETY: monotonic tick query with no pointer arguments.
+            unsafe { GetTickCount64() }
+        }
     }
 
     pub fn model_mut(&mut self) -> &mut IslandModel {

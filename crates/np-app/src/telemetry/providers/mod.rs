@@ -3,6 +3,7 @@
 pub mod active_window;
 pub mod battery;
 pub mod clock;
+pub mod fps;
 pub mod gpu;
 pub mod ime;
 pub mod media;

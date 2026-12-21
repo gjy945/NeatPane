@@ -50,8 +50,10 @@ pub const ISLAND_SIDE_DOCK_EXPAND_INSET_DIP: f32 = 18.0;
 
 /// Expanded-Dual header/footer slot tokens (DIP), shared by the renderer and
 /// geometry tests so eye slot / title gap / right spectrum inset stay in sync.
-pub const EXPANDED_EYE_SLOT_DIP: f32 = 20.0;
-pub const EXPANDED_EYE_TITLE_GAP_DIP: f32 = 8.0;
+/// The eye slot is 24 DIP with a 6 DIP title gap (sum stays 30 DIP) so the
+/// eye pair keeps a generous corner clearance on every dock edge.
+pub const EXPANDED_EYE_SLOT_DIP: f32 = 24.0;
+pub const EXPANDED_EYE_TITLE_GAP_DIP: f32 = 6.0;
 pub const EXPANDED_DUAL_HEADER_DIP: f32 = 24.0;
 pub const EXPANDED_DUAL_SIDE_PAD_DIP: i32 = 10;
 pub const EXPANDED_DUAL_VERT_PAD_DIP: i32 = 8;
@@ -151,6 +153,41 @@ pub fn offset_rect(rect: RECT, dx: i32, dy: i32) -> RECT {
 /// DIP padding added around the visible capsule for the native window region
 /// (keeps the 1px echo/shadow visible without a drag dead zone).
 pub const ISLAND_REGION_PAD_DIP: i32 = 3;
+
+/// Which shell edges are flush against the monitor work-area boundary.
+/// A flush edge drops the corner radius on its two corners so the capsule
+/// reads as growing out of the screen edge instead of floating beside it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct IslandFlushEdges {
+    pub top: bool,
+    pub bottom: bool,
+    pub left: bool,
+    pub right: bool,
+}
+
+impl IslandFlushEdges {
+    #[must_use]
+    pub fn any(&self) -> bool {
+        self.top || self.bottom || self.left || self.right
+    }
+}
+
+/// Resolves flush edges from the shell rect and monitor work area in the same
+/// coordinate space. `tolerance_px` absorbs DPI rounding at the boundary.
+#[must_use]
+pub fn island_flush_edges(
+    shell: RECT,
+    work_area: RECT,
+    tolerance_px: i32,
+) -> IslandFlushEdges {
+    let tolerance = tolerance_px.max(0);
+    IslandFlushEdges {
+        top: (shell.top - work_area.top).abs() <= tolerance,
+        bottom: (shell.bottom - work_area.bottom).abs() <= tolerance,
+        left: (shell.left - work_area.left).abs() <= tolerance,
+        right: (shell.right - work_area.right).abs() <= tolerance,
+    }
+}
 
 /// Shared shell geometry (client physical px) consumed by every silhouette
 /// producer: DComp/D2D shell, native backdrop panel, GDI `SetWindowRgn` and
@@ -462,4 +499,33 @@ mod tests {
         assert_eq!(rect.right - rect.left, 300);
         assert_eq!(rect.left, 0);
     }
+    #[test]
+    fn flush_edges_follow_only_touched_work_area_boundaries() {
+        let work = RECT {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1040,
+        };
+        let top = RECT { left: 860, top: 0, right: 1060, bottom: 76 };
+        assert_eq!(
+            island_flush_edges(top, work, 1),
+            IslandFlushEdges {
+                top: true,
+                ..IslandFlushEdges::default()
+            }
+        );
+        let corner = RECT { left: 1820, top: 0, right: 1920, bottom: 76 };
+        assert_eq!(
+            island_flush_edges(corner, work, 1),
+            IslandFlushEdges {
+                top: true,
+                right: true,
+                ..IslandFlushEdges::default()
+            }
+        );
+        let floating = RECT { left: 860, top: 6, right: 1060, bottom: 82 };
+        assert!(!island_flush_edges(floating, work, 1).any());
+    }
+
 }

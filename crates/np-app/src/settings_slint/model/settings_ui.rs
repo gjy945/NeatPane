@@ -298,18 +298,45 @@ fn build_general(
             "dark" => 3.0,
             _ => 0.0,
         };
+        let material_index = match tstr("material").as_str() {
+            "frosted" => 1.0,
+            "solid" => 2.0,
+            _ => 0.0,
+        };
         let monitor_index = match tstr("monitor").as_str() {
             "primary" => 1.0,
             "cursor" => 2.0,
             _ => 0.0,
         };
+        let widget_options: Vec<SharedString> = crate::island::widgets::COMPACT_WIDGETS
+            .iter()
+            .map(|(_, label)| SharedString::from(*label))
+            .collect();
+        let widget_index = |id: &str| {
+            crate::island::widgets::COMPACT_WIDGETS
+                .iter()
+                .position(|(canonical, _)| *canonical == id)
+                .unwrap_or(0) as f32
+        };
+        let left_widget_index = widget_index(crate::island::widgets::normalize_widget_id(&tstr(
+            "leftCompactWidget",
+        )));
+        let right_widget_index = widget_index(crate::island::widgets::normalize_widget_id(&tstr(
+            "rightCompactWidget",
+        )));
         let mut topbar_items = vec![
             switch("topbar.enabled", "启用灵动岛（独立悬浮，不替换原生任务栏）", enabled),
             select(
                 "topbar.theme",
-                "灵动岛材质",
+                "灵动岛明暗主题",
                 theme_index,
                 &["自动（壁纸 + 系统）", "跟随系统", "浅色", "深色"],
+            ),
+            select(
+                "topbar.material",
+                "灵动岛表面材质",
+                material_index,
+                &["液态玻璃", "磨砂玻璃", "纯黑"],
             ),
             select(
                 "topbar.monitor",
@@ -317,20 +344,80 @@ fn build_general(
                 monitor_index,
                 &["活动窗口所在屏", "主屏", "鼠标所在屏"],
             ),
+            select_owned(
+                "topbar.leftCompactWidget",
+                "空载左侧小组件（眼部左侧）",
+                left_widget_index,
+                &widget_options,
+            ),
+            select_owned(
+                "topbar.rightCompactWidget",
+                "空载右侧小组件（眼部右侧）",
+                right_widget_index,
+                &widget_options,
+            ),
             switch("topbar.showMediaCenter", "媒体卡片（切歌 / 频谱 / 快捷控制）", tbool("showMediaCenter")),
             switch("topbar.showClipboard", "剪贴板复制提示", tbool("showClipboard")),
             switch("topbar.showScreenshot", "截图保存提示", tbool("showScreenshot")),
             switch("topbar.hoverExpand", "空载悬停微扩与视线跟随（不展开大卡片）", tbool("hoverExpand")),
             switch("topbar.edgeEcho", "触发瞬间边缘回波高光", tbool("edgeEcho")),
+            switch("topbar.autoHideIdle", "空闲收拢为贴边细条（向外拖拽可强制收拢）", tbool("autoHideIdle")),
+            switch("topbar.hiddenHoverWake", "收起后悬浮细条自动展开（关闭时仅点击或事件唤醒）", tbool("hiddenHoverWake")),
+            switch("topbar.showWeather", "空载右侧显示天气（快捷同步 Windows 任务栏天气）", tbool("showWeather")),
             switch("topbar.mute", "免打扰（收拢为低亮度微光）", tbool("mute")),
             switch("topbar.easterEggs", "性格彩蛋（Peek / Dizzy / Smug / Pocket）", tbool("easterEggs")),
             switch("topbar.dodgePointer", "空载微闪避（默认关闭，光标逼近时侧滑让路）", tbool("dodgePointer")),
             switch("topbar.lowPowerMode", "低功耗 / 无模糊降级模式", tbool("lowPowerMode")),
+            switch("topbar.reducedMotion", "减少动态效果（立即切换，关闭弹性/回波/视线跟随）", tbool("reducedMotion")),
+            switch("topbar.autoPopup", "新通知自动弹出卡片（关闭时仅在胶囊驻留并记录历史）", tbool("autoPopup")),
+            switch("topbar.gameMode", "游戏模式（识别到全屏游戏时显示 CPU / GPU / 内存 / 帧率）", tbool("gameMode")),
         ];
         for item in topbar_items.iter_mut().skip(1) {
             item.enabled = enabled;
         }
         cards.push(push_setting_card(registry, "顶部灵动岛（Dynamic Island）", "", topbar_items));
+    }
+
+    if let Some(history) = settings.find("islandHistory") {
+        let mut items: Vec<SettingItem> = history
+            .array
+            .iter()
+            .rev()
+            .take(8)
+            .enumerate()
+            .map(|(index, entry)| {
+                let title = entry
+                    .find("title")
+                    .map(|value| value.string.clone())
+                    .unwrap_or_default();
+                let detail = entry
+                    .find("detail")
+                    .map(|value| value.string.clone())
+                    .unwrap_or_default();
+                let read = entry
+                    .find("read")
+                    .is_some_and(|value| value.boolean);
+                let kind = entry
+                    .find("kind")
+                    .map(|value| value.string.clone())
+                    .unwrap_or_default();
+                let marker = if read { "  " } else { "● " };
+                value(
+                    &format!("topbar.history.{index}"),
+                    &format!("{marker}{title}"),
+                    &format!("{kind} · {detail}"),
+                )
+            })
+            .collect();
+        if items.is_empty() {
+            items.push(note("暂无灵动岛通知历史。"));
+        }
+        cards.push(push_setting_card(
+            registry,
+            "灵动岛通知历史（最近 8 条）",
+            "",
+            items,
+        ));
     }
     cards
 }
@@ -981,6 +1068,14 @@ pub(crate) fn handle_item_action(
                 };
                 (format!("{{\"monitor\":\"{monitor}\"}}"), false)
             }
+            "material" => {
+                let material = match value.round() as i32 {
+                    1 => "frosted",
+                    2 => "solid",
+                    _ => "glass",
+                };
+                (format!("{{\"material\":\"{material}\"}}"), false)
+            }
             "enabled" => (
                 format!("{{\"enabled\":{}}}", bool_str(value > 0.5)),
                 true,
@@ -999,6 +1094,18 @@ pub(crate) fn handle_item_action(
             ),
             "hoverExpand" => (
                 format!("{{\"hoverExpand\":{}}}", bool_str(value > 0.5)),
+                false,
+            ),
+            "autoHideIdle" => (
+                format!("{{\"autoHideIdle\":{}}}", bool_str(value > 0.5)),
+                false,
+            ),
+            "hiddenHoverWake" => (
+                format!("{{\"hiddenHoverWake\":{}}}", bool_str(value > 0.5)),
+                false,
+            ),
+            "showWeather" => (
+                format!("{{\"showWeather\":{}}}", bool_str(value > 0.5)),
                 false,
             ),
             "edgeEcho" => (
@@ -1021,6 +1128,36 @@ pub(crate) fn handle_item_action(
                 format!("{{\"lowPowerMode\":{}}}", bool_str(value > 0.5)),
                 false,
             ),
+            "reducedMotion" => (
+                format!("{{\"reducedMotion\":{}}}", bool_str(value > 0.5)),
+                false,
+            ),
+            "autoPopup" => (
+                format!("{{\"autoPopup\":{}}}", bool_str(value > 0.5)),
+                false,
+            ),
+            "gameMode" => (
+                format!("{{\"gameMode\":{}}}", bool_str(value > 0.5)),
+                false,
+            ),
+            "leftCompactWidget" | "rightCompactWidget" => {
+                let index = value.round().max(0.0) as usize;
+                let id = crate::island::widgets::COMPACT_WIDGETS
+                    .get(index)
+                    .map(|(canonical, _)| *canonical)
+                    .unwrap_or("none");
+                if rest == "leftCompactWidget" {
+                    (format!("{{\"leftCompactWidget\":\"{id}\"}}"), false)
+                } else {
+                    (
+                        format!(
+                            "{{\"rightCompactWidget\":\"{id}\",\"showWeather\":{}}}",
+                            bool_str(id == "weather")
+                        ),
+                        false,
+                    )
+                }
+            }
             _ => return,
         };
         write_group(ui, ctx, "topbar", &payload, reload);

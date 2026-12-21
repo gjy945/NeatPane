@@ -28,6 +28,7 @@ use crate::core::drop_model::{DragSourceList, DropPreviewList, DropTargetKind};
 use crate::core::slot::HitRegion;
 use crate::types::{DesktopWidget, DesktopWidgetType};
 use crate::ui_animation_scheduler::UiAnimationSurface;
+use crate::island::motion::{drag_companion_offsets, hover_influence_smoothstep};
 use crate::widgets::widget_drop_feedback::{
     WidgetDropSettleSeed, WidgetDropVisual, ACCENT_DARK, ACCENT_LIGHT,
 };
@@ -132,9 +133,33 @@ impl DesktopApp {
     pub(crate) fn sync_widget_drop_feedback_target(&mut self) {
         let target_id = self.current_widget_drop_target_id();
         let now = widget_drop_now_ms();
+        // Smoothstep proximity influence (150 DIP organizer grid radius): the
+        // glow eases in as the drag approaches the target center instead of
+        // snapping at the hit-test boundary.
+        let influence = if self.drag_session.is_active() {
+            target_id
+                .as_deref()
+                .and_then(|id| self.find_widget_index_by_id(id))
+                .map(|index| {
+                    let frame = self.get_standalone_widget_frame_rect(&self.widgets[index]);
+                    let cx = (frame.left + frame.right) as f32 * 0.5;
+                    let cy = (frame.top + frame.bottom) as f32 * 0.5;
+                    let point = self.drag_session.current_point();
+                    let dx = point.x as f32 - cx;
+                    let dy = point.y as f32 - cy;
+                    let scale = self.widgets[index].cell_scale.max(0.5);
+                    hover_influence_smoothstep((dx * dx + dy * dy).sqrt(), 150.0 * scale)
+                })
+                .unwrap_or(1.0)
+        } else {
+            1.0
+        };
         let changed = {
             let mut state = self.widget_drop_feedback.borrow_mut();
-            state.set_target(target_id.as_deref(), now)
+            state.set_reduced_motion(
+                !crate::dock_launch_animation::system_animations_enabled(),
+            );
+            state.set_target_with_influence(target_id.as_deref(), now, influence)
         };
         if changed {
             self.ensure_widget_drop_feedback_animation_frame();
@@ -470,15 +495,40 @@ impl DesktopApp {
                 .map(|index| self.get_standalone_widget_frame_rect(&self.widgets[index]));
 
             if frame.glide_alpha > 0.001 {
-                let (sx, sy) = (frame.drop_point.x as f32, frame.drop_point.y as f32);
-                let (tx, ty) = rect_center(&frame.target_rect);
-                let cx = sx + (tx - sx) * frame.glide_progress;
-                let cy = sy + (ty - sy) * frame.glide_progress;
+                // Closed-form spring position (0,0 is a valid drop point, so
+                // the frame always carries the sampled coordinates).
+                let cx = frame.glide_x;
+                let cy = frame.glide_y;
                 let size = ((frame.icon_size as f32) * (0.88 + 0.12 * frame.glide_progress))
                     .round()
                     .clamp(16.0, 96.0) as i32;
-                let draw_rect = centered_square_rect(cx, cy, size);
                 let alpha = frame.glide_alpha.clamp(0.0, 1.0);
+                // Trailing companion chips (max 2) at 8/6 DIP offsets.
+                for (index, (dx, dy)) in drag_companion_offsets(frame.companion_count as usize)
+                    .into_iter()
+                    .enumerate()
+                {
+                    let companion_size = ((size as f32) * (0.82 - 0.08 * index as f32))
+                        .round()
+                        .max(12.0) as i32;
+                    let companion_rect =
+                        centered_square_rect(cx + dx, cy + dy, companion_size);
+                    let companion_alpha = alpha * (0.58 - 0.16 * index as f32);
+                    self.draw_d2d_rounded_rectangle_stroke_impl(
+                        &target,
+                        companion_rect,
+                        (companion_size as f32 * 0.22).min(10.0),
+                        color(
+                            accent[0],
+                            accent[1],
+                            accent[2],
+                            companion_alpha.clamp(0.0, 1.0),
+                        ),
+                        color(0.0, 0.0, 0.0, 0.0),
+                        0.0,
+                    );
+                }
+                let draw_rect = centered_square_rect(cx, cy, size);
                 let radius = (size as f32 * 0.22).min(10.0);
                 if let Some(icon) = frame.icon {
                     if let Some(bitmap) = self.get_or_create_d2d_bitmap_for_target(&target, icon) {

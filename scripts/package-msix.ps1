@@ -14,11 +14,17 @@
 
 .PARAMETER SkipBuild
     Reuses an existing release build.
+
+.PARAMETER CertificateThumbprint
+    Optional SHA-1 thumbprint of a code-signing certificate in
+    Cert:\CurrentUser\My. When supplied, the packed MSIX is signed with
+    signtool and the SHA-256 file is generated after signing.
 #>
 [CmdletBinding()]
 param(
     [string]$Version,
-    [switch]$SkipBuild
+    [switch]$SkipBuild,
+    [string]$CertificateThumbprint
 )
 
 $ErrorActionPreference = "Stop"
@@ -66,7 +72,10 @@ try {
         New-Item -ItemType Directory -Force -Path $webSettingsStage | Out-Null
         Copy-Item (Join-Path $root "assets\web-settings\*") $webSettingsStage -Recurse
     }
-    $manifest = Get-Content (Join-Path $root "packaging\AppxManifest.xml") -Raw
+    # Read the UTF-8 manifest explicitly: Windows PowerShell 5.1 otherwise
+    # decodes it with the ANSI/GBK code page and double-encodes the Chinese
+    # display name into mojibake.
+    $manifest = Get-Content -LiteralPath (Join-Path $root "packaging\AppxManifest.xml") -Encoding UTF8 -Raw
     $manifest = $manifest -replace 'Version="0\.1\.0\.0"', "Version=`"$Version`""
     [IO.File]::WriteAllText((Join-Path $stage "AppxManifest.xml"), $manifest, (New-Object System.Text.UTF8Encoding($false)))
 
@@ -129,6 +138,17 @@ try {
     }
     & $makeappx.FullName pack /d $stage /p $msix /o
     if ($LASTEXITCODE -ne 0) { throw "MakeAppx failed" }
+    if ($CertificateThumbprint) {
+        $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue |
+            Sort-Object FullName -Descending | Select-Object -First 1
+        if (-not $signtool) {
+            throw "signtool.exe was not found; install the Windows SDK or omit -CertificateThumbprint"
+        }
+        $thumb = ($CertificateThumbprint -replace '\s', '').ToUpperInvariant()
+        & $signtool.FullName sign /fd SHA256 /sha1 $thumb $msix
+        if ($LASTEXITCODE -ne 0) { throw "signtool sign failed" }
+        Write-Host "signed: certificate $thumb"
+    }
     $hash = (Get-FileHash $msix -Algorithm SHA256).Hash.ToLowerInvariant()
     [IO.File]::WriteAllText("$msix.sha256", "$hash  $(Split-Path -Leaf $msix)", (New-Object System.Text.UTF8Encoding($false)))
     Remove-Item -LiteralPath $staging -Recurse -Force

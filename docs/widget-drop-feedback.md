@@ -25,7 +25,7 @@ Dock 与集合弹窗属于独立交互面，继续使用各自的投放提示；
 | Idle | 无内部/外部拖拽 | 组件保持原样，无额外描边或缩放 |
 | Candidate | 拖拽传输激活，且 `DragTargetResolver::accepts_*` 判定该组件可接收 | 1.5px accent 描边，alpha 0.42；不改变尺寸、布局或内容透明度 |
 | Target | 会话解析到该组件且 `target_region` 不是 `None` / `Blocked` | 2px accent 描边 alpha 0.86（120ms ease-out 渐入）；组件内 6–10% 低饱和 tint；原有槽位指示线/占位槽继续由 `draw_drop_preview` 绘制 |
-| Settle | 目标组件投放执行成功（含外部文件、壳层文件操作完成） | 210ms 确认光晕向内收拢；140ms 新条目图标从落点滑向目标槽；320ms `+N` 数量变更徽标淡入淡出 |
+| Settle | 目标组件投放执行成功（含外部文件、壳层文件操作完成） | 210ms 确认光晕向内收拢；180ms 闭式弹簧（ω=30、ζ=0.78）将新条目图标从落点滑向目标槽，同组件重复投放保速重定向；320ms `+N` 数量变更徽标淡入淡出；多条目投放最多 2 个拖尾伴随图标（8/4、6/-4 DIP） |
 | Cancel / Leave | 拖出目标、拖到空白、OLE Leave/取消、投放失败 | 目标 100ms 淡出回候选态；拖拽结束后所有候选描边立即消失，调度器最终按受影响区域重绘清除，无残留边框或脏区 |
 
 ### 视觉参数
@@ -34,11 +34,11 @@ Dock 与集合弹窗属于独立交互面，继续使用各自的投放提示；
 | --- | --- |
 | 候选描边宽度 / alpha | `1.5px` / `0.42` |
 | 其他组件成为目标时，候选描边 alpha | `0.28` |
-| 目标描边宽度 / alpha | `2.0px` / `0.86` |
+| 目标描边宽度 / alpha | `2.0px` / `0.86 × hover_influence`；影响系数按到目标中心 150 DIP 的 smoothstep 距离连续渐入 |
 | 目标 tint alpha（浅色 / 深色） | `0.075` / `0.10`（上限 0.12） |
 | Accent RGB（浅色 / 深色） | `(0.20, 0.47, 0.96)` / `(0.47, 0.68, 1.0)` |
 | 目标渐入 / 淡出 | `120ms` / `100ms`，ease-out cubic |
-| 落点图标滑行 | `140ms`，ease-out cubic，尺寸 36cu（24–64px），末段 36% 淡出 |
+| 落点图标滑行 | `180ms` 闭式欠阻尼弹簧（`SETTLE_OMEGA=30`、`SETTLE_ZETA=0.78`），可保速重定向；尺寸 36cu（24–64px），末段 36% 淡出；最多 2 个伴随图标偏移 `(8,4)/(6,-4)` DIP |
 | 确认光晕收拢 | `210ms`，smoothstep 淡出；内环从 3cu 内缩至 0，alpha 0.32 |
 | 数量徽标 | `320ms`；0–18% 淡入，18–62% 保持，62–100% 淡出；scale 0.92→1.0 |
 | 紧凑组件接收区 | `grid_span <= 1x1` 时内层接收垫从 4cu 向外展开到 1cu，随目标强度渐显 |
@@ -81,7 +81,10 @@ Dock 与集合弹窗属于独立交互面，继续使用各自的投放提示；
   负责 `set_target`、`start_settle`、按时间采样、动画结束清理与脏区查询。
 - `WidgetDropSettleSeed` / `WidgetSettleFrame` / `WidgetSettleSnapshot`：
   落点、目标槽/主体矩形、图标句柄、数量增量与各阶段进度。
-- 纯函数 `ease_out_cubic` / `smoothstep` 与统一时间常量。
+- 纯函数 `ease_out_cubic` / `smoothstep` 与统一时间常量；滑行/邻近影响/伴随偏移来自 `island/motion.rs`（闭式弹簧、`hover_influence_smoothstep`、`drag_companion_offsets`）。
+- `set_reduced_motion(true)`（系统关闭动画）时滑行与悬停轨道立即落位、跳过过渡，仅保留确认光晕/徽标静态状态。
+
+浮动 Lua 面板的定位另由 `widgets/snap_geometry.rs::SnapResolver` 做 8 种边关系吸附：8 DIP 间距、8 DIP 吸附半径、12 px 脱离滞回，视口保持工作区内缩 12 DIP，面板打开/关闭时清空粘滞状态。
 
 `app/app_widget_drop_feedback.rs`：
 

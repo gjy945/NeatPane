@@ -297,15 +297,8 @@ impl DesktopApp {
             return None;
         }
 
-        let data_ptr: *mut crate::types::DesktopWidget =
-            &self.widgets[self.popup_widget_index] as *const crate::types::DesktopWidget
-                as *mut crate::types::DesktopWidget;
-        let popup_container = self.widget_container_ptrs.iter().copied().find(|&container| {
-            self.container_widget_data
-                .get(&((container as *mut ()) as usize))
-                .is_some_and(|&data| std::ptr::addr_eq(data, data_ptr))
-        });
-        let popup_container = popup_container?;
+        let popup_container =
+            self.widget_container_ptr_for_widget_index(self.popup_widget_index)?;
 
         let popup_keys = Self::get_popup_item_keys(&self.widgets[self.popup_widget_index]);
         let content = Self::get_collection_popup_content_rect(popup);

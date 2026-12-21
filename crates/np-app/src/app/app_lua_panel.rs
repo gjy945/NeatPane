@@ -68,6 +68,7 @@ impl DesktopApp {
                 };
             }
         }
+        self.lua_widget_panel_snap.borrow_mut().reset();
         self.lua_widget_panel_rect = self.get_lua_widget_panel_rect();
         self.lua_widget_panel_mouse_down = false;
         self.lua_widget_panel_animation.reset_hidden();
@@ -109,6 +110,7 @@ impl DesktopApp {
         self.reset_lua_widget_panel_animation_cache();
         self.lua_widget_panel_request = LuaWidgetPanelRequest::default();
         self.lua_widget_panel_rect = windows::Win32::Foundation::RECT::default();
+        self.lua_widget_panel_snap.borrow_mut().reset();
         self.lua_widget_panel_anchor_point = POINT::default();
         self.lua_widget_panel_mouse_down = false;
         // SAFETY: releases any mouse capture held by the panel drag.

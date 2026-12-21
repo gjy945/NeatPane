@@ -28,6 +28,23 @@ impl DesktopApp {
         }
     }
 
+    /// Runtime container pointer that owns `widgets[widget_index]`.
+    #[must_use]
+    pub(crate) fn widget_container_ptr_for_widget_index(
+        &self,
+        widget_index: usize,
+    ) -> Option<crate::core::container::ContainerPtr> {
+        let widget = self.widgets.get(widget_index)?;
+        let data_ptr = widget as *const DesktopWidget as *mut DesktopWidget;
+        self.widget_container_ptrs.iter().copied().find(|&container| {
+            !container.is_null()
+                && self
+                    .container_widget_data
+                    .get(&((container as *mut ()) as usize))
+                    .is_some_and(|&data| std::ptr::addr_eq(data, data_ptr))
+        })
+    }
+
     /// Legacy `GetOpenPopupWidget`.
     #[must_use]
     pub(crate) fn get_open_popup_widget(&self) -> Option<&DesktopWidget> {

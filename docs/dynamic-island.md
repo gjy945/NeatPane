@@ -650,3 +650,47 @@ let rect = island_window_rect_docked(&monitor, max_width, edge, offset);
 - **切边滞回**：`dock::snap_edge_hysteretic(monitor, point, current, hysteresis_px)` 在角部不再用裸最近边判定——新边必须比当前边近超过 `hysteresis_px` 才允许切换，否则保持当前 `DockEdge`。`island_update_drag` 以当前 `settings.dock_edge` 为基准，滞回量 `ISLAND_EDGE_SNAP_HYSTERESIS_DIP=24 DIP × max(dpi,96)/96`，光标在顶边/侧边角部来回抖动时不会逐帧翻转 `dock_vertical`、`vertical_mix` 与展开内收方向；明确拖入另一条边后才切边并重置 Region 缓存。零/负滞回等价于原 `snap_edge`。
 - **高频诊断日志可开关**：`island_diag_log_enabled()` 用 `OnceLock` 缓存判定，debug 构建默认开启；release 构建默认关闭，设置环境变量 `NEATPANE_ISLAND_DIAG=1`（或 `true/on/yes`，大小写不敏感）后启用 `Island perf ...`、`Island media tick ...`、`Island right-click outcome ...`、`Island collapse arbitration ...` 等逐帧/逐次明细。`Island media promoted/re-promoted ...`、右键动作、拖拽开始/停靠落盘等稀疏状态日志保持常开，正式版默认日志量受控。
 - **回归测试**：`drag_hysteresis_keeps_current_edge_near_corners_until_clearly_closer`、`hysteresis_works_on_bottom_left_corner_and_negative_margins`、`island_diag_flag_accepts_explicit_boolean_values`（`cargo test -p np-app --lib` 585 项通过）。
+
+
+### 10.9 帧时钟、紧凑组件、贴边形变、通知历史与整理器吸附
+
+**时间与帧节奏**
+- 统一时间源改为 QPC：`IslandHost::now_ms()` 复用 `dock_launch_animation::monotonic_time_milliseconds()`（不可用时回落 `GetTickCount64`），所有 Stage 1 截止、悬浮/按压、表情叠层与历史时间戳共用一个单调毫秒时钟。
+- 按显示器 VBlank 帧时钟 `island/frame_clock.rs::FrameClock`：后台线程按 `DXGI_OUTPUT_DESC.Monitor` 匹配当前显示器 `IDXGIOutput`，在 `WaitForVBlank()` 上等待并 `PostMessage(ISLAND_FRAME_MESSAGE)` 唤醒宿主；虚拟显示等无法解析输出时依次回落 `DwmFlush()`、`Sleep(8)`。无动画时线程停在 Condvar 上零轮询；`pending` 闩锁合并重复帧；UI 侧 200ms 定时器作为看门狗，帧消息超过 120ms 未到自动回到 16ms 定时器。拖拽、全屏避让、低功耗、reduced motion 均停用帧时钟。
+- Reduced motion：设置项 `reducedMotion` 或系统关闭动画（`system_animations_enabled()`）时，`IslandModel::set_reduced_motion` 立即将所有壳体/眼部/姿态/附件弹簧与视线吸附到目标并清零速度，禁用回波、闪避与视线跟随，`needs_high_rate` 返回 false，帧时钟停用；关闭后恢复平滑动画。
+
+**Idle 左右紧凑组件**
+- 稳定组件 ID 与本地化标签集中在 `island/widgets.rs::COMPACT_WIDGETS`：`none / clock / date / weekday / dayProgress / weekProgress / monthProgress / quarterProgress / yearProgress / weather / temperature / condition / city / feelsLike / humidity / wind / uv / pressure / sunriseSunset / battery / cpu / memory / disk / network`；兼容旧别名（`time`、`batteryPercent`、`ram` 等）并归一化。
+- 设置项 `leftCompactWidget` / `rightCompactWidget`（默认 `none` / `weather`）；旧配置缺少右侧字段时继续由 `showWeather` 映射到 `weather` 或 `none`，右侧显式选择优先于旧开关。`showWeather` 与右侧是否为天气保持一致。Idle 胶囊宽度由 `idle_compact_layout` 按内容实际宽度计算：仅天气时完全保留旧几何（眼心 21 DIP、分隔线/图标/温度坐标不变），同时选择左右组件时左侧让位并保持组件、分隔线与眼部槽位不重叠；侧边停靠竖向胶囊只显示眼睛，组件随 `orientation_clarity` 淡出。
+- 按需资源采集：`telemetry_config_for_island` 仅在选中 CPU/内存/电池/网络组件时启用对应 provider（1500/2000/2000/1000ms），媒体 provider 仍由 `showMediaCenter` 控制；磁盘占用仅在选中磁盘组件时按需调用 `GetDiskFreeSpaceExW`；天气轮询只在任一侧选中天气类组件时运行，取消后释放。时钟/进度类组件零后台线程；遥测尚未产生首帧时显示 `—` 占位，避免胶囊宽度跳动。
+- 天气解析补充体感温度、湿度、风速、UV、气压、日出/日落字段（`IslandWeather` 可选字段），供对应紧凑组件显示。
+
+**通知合并、历史与自动弹出**
+- 既有同源 key 合并逻辑保留；`IslandEvent::is_immediate` 将 Alert/TaskComplete 或显式 `with_immediate(true)` 标记为即时事件，可抢占同级非即时会话。
+- 有界历史 `history`（最多 32 条，按 coalesce key 合并刷新时间与未读）随事件完整字段 JSON 持久化到 `data/NeatPane.island-history.json`（`history_to_json/history_from_json/load_history_file/save_history_file`），宿主在 revision 变化及退出时原子写入；`clear_events` 只清当前/队列，不清历史；会话被推进、清除或右键关闭时对应历史标记已读。设置页新增只读“灵动岛通知历史（最近 8 条）”卡片并显示未读圆点。
+- `autoPopup` 默认开启：关闭后非即时事件不再进入 Stage 1 展开，而是停留在 Resident 胶囊并写入历史；即时事件仍照常弹出。恢复挂起底盘时由 `autoPopup` 决定是否展开，旧测试语义保留。
+
+**整理器拖动弹性与组件吸附**
+- 新增 `island/motion.rs` 解析弹簧工具：`spring_step_axis` 覆盖欠阻尼/临界/过阻尼闭式解，无子步积分误差；`SpringVec2` 支持任意时刻采样和保速重定向。拖入归位图标滑行由 140ms ease-out-cubic 改为闭式弹簧（`SETTLE_OMEGA=30`、`SETTLE_ZETA=0.78`、总时长 180ms），同一组件重复投放时保留当前位置/速度重定向。
+- 分组拖动在宿主图标外绘制最多 2 个拖尾伴随图标（偏移 8/4 与 6/-4 DIP，随 `cell_scale` 缩放）；整理器目标亮灯按到目标中心的 150 DIP smoothstep 距离衰减（`hover_influence_smoothstep`），`WidgetDropFeedbackState::set_target_with_influence` 将影响系数乘入目标强度，接近过程连续渐亮；系统关闭动画时同样走 reduced motion 立即落位/跳过悬停轨道。脏区计算覆盖落点、目标槽与伴随图标包围盒。
+- `widgets/snap_geometry.rs::SnapResolver` 实现 8 种对齐关系（左/右/上/下同边对齐与 8 DIP 间距相邻吸附），吸附半径 8 DIP、脱离滞回 12 DIP、每轴独立粘滞关系，并进行视口钳制；已接入 Lua 浮动面板 `get_lua_widget_panel_rect`：以其它可见组件 frame 为目标、工作区 12 DIP 内缩为视口、按窗口 DPI 缩放，面板打开/关闭时重置粘滞状态。
+
+**回归测试**：`island::frame_clock::tests`、`island::motion::tests`、`island::widgets::tests`、`island::settings::tests::compact_widgets_reduced_motion_and_auto_popup_roundtrip`、`island::model::tests::auto_popup_off_keeps_non_immediate_resident_but_immediate_still_pops`、`island::model::tests::history_is_bounded_and_roundtrips_json`、`island::model::tests::reduced_motion_snaps_springs_and_disables_echo`、`widgets::snap_geometry::tests`、`widgets::widget_drop_feedback::tests`（闭式弹簧重定向、邻近影响、reduced motion、伴随脏区）。
+
+### 10.10 游戏模式 HUD 与居中布局
+
+**前台游戏识别**
+- `island/game_mode.rs::detect_foreground_game(monitor)` 只读取前台窗口句柄、窗口类名、窗口矩形与进程镜像路径（`OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` + `QueryFullProcessImageNameW`，不注入、不 Hook 游戏进程）。
+- 识别优先级：已知游戏窗口类（Unity/Unreal/SDL/GLFW/Riot 等）或已知游戏安装路径（Steam/Epic/Battle.net/Xbox/EA/Ubisoft/GOG/WeGame 等）或已知游戏可执行名，需覆盖显示器 60% 以上；未知可执行仅在接受真正铺满显示器的全屏窗口时启用（`IsZoomed` 的桌面最大化窗口排除）。浏览器、媒体播放器、文档/办公、IDE/终端、聊天、OBS、资源管理器及 Snipaste/PixPin/ShareX/截图工具类全屏遮罩明确排除，避免截图/录屏误触发。
+- 设置项 `gameMode` 默认开启（JSON `gameMode`，设置页“游戏模式”开关）。进入游戏模式时清空瞬态事件、唤醒/保持灵动岛可见、重启遥测租约；退出时恢复常规租约。游戏期间全屏避让让位于游戏（`avoid = fullscreen_cover && !game_active`），非游戏全屏仍按原逻辑隐藏。
+
+**HUD 与遥测**
+- 游戏模式隐藏天气、时钟与常驻媒体事件，不轮询天气/剪贴板/媒体/按键，自动隐藏关闭；常态胶囊固定绘制 `眼睛 | CPU / GPU / 内存 / 帧率` 四列指标。
+- 遥测租约：CPU 1000ms、内存 1500ms、GPU 1000ms、帧率 600ms；媒体禁用。帧率由 `telemetry/providers/fps.rs` 的 DXGI Desktop Duplication 采样：按前台窗口所在显示器创建 `IDXGIOutput1::DuplicateOutput`，250ms 采样窗内累计 `AccumulatedFrames`，仅统计包含 NeatPane 灵动岛窗口矩形之外像素的脏矩形帧；`GetFrameDirtyRects` 以 `TotalMetadataBufferSize` 预分配（零长度探测在部分 Windows 版本返回 `E_INVALIDARG`）。独占全屏/捕获被占用导致复制不可用时帧率显示 `—` 并自动退避重试，不注入游戏。
+
+**固定宽度、居中与内边距**
+- `GameHudLayout` 四列宽度固定：数值列 34 DIP（三位 `999` 列 26 DIP）、标签列 22 DIP、数值-标签间距 4.5 DIP、列间距 6 DIP、左起 42 DIP、右边距 6.5 DIP，总宽 300.5 DIP（小于默认 380 DIP 上限）。数值使用等宽数字右对齐到固定数值列，标签左对齐固定列；胶囊宽度只由 `game_hud_layout().total_width_dip` 决定，数值变化不会引起长度抖动，也不会产生省略号。
+- 左缘眼睛中心 21 DIP、分隔线 36 DIP，右侧标签视觉外缘与左侧眼点墨迹留白对称（实测约 12–13 px @125% DPI）；整个 HUD 在外层固定宿主窗口内水平居中，屏幕锚点保持不动。
+- 拖拽改为相对起点偏移：`IslandHost.drag_start_offset` 记录开始拖拽时的 `dockOffset`，同边拖动以光标位移/宿主可移动跨度累加，向外拖拽折叠隐藏时若光标没有水平位移则 `dockOffset` 保持不变，避免拖上隐藏把居中位置带偏；默认与“重置到顶部居中”均为 `dockOffset=0.5`。
+
+**回归测试**：`island::game_mode::tests`（浏览器/媒体/截图工具排除、已知游戏与引擎、未知全屏与最大化桌面区分）、`island::widgets::tests::game_hud_formats_values_placeholders_and_fits_capsule`（占位符/格式化/固定列宽/总宽约束）、`telemetry::providers::fps::tests::containment_rejects_partial_dirty_rects`、`app::app_island::tests::island_telemetry_config_only_enables_media`（游戏租约与常规租约）。真机验证：伪全屏游戏进程触发 `Island game mode active`、HUD 完整显示 `17% CPU / 14% GPU / 69% 内存 / 362 帧率` 且胶囊中心与屏幕中心一致（1920×1080，中心 960），关闭后恢复常规胶囊并写 `Island game mode exited`。

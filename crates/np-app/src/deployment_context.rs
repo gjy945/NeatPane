@@ -27,7 +27,7 @@ use windows::Win32::UI::Shell::{SHGetKnownFolderPath, FOLDERID_LocalAppData, KF_
 use crate::data_paths::get_executable_directory_path;
 
 /// Mirrors `NEATPANE_VERSION` from the legacy CMake build.
-pub const VERSION: &str = "1.3.13.0";
+pub const VERSION: &str = "1.3.14.0";
 /// Mirrors `NEATPANE_STORE_ID` from `packaging/store-identity.json`.
 pub const STORE_ID: &str = "9PLLGJVL4LC3";
 /// Mirrors `NEATPANE_PACKAGE_FAMILY_NAME` from `packaging/store-identity.json`.

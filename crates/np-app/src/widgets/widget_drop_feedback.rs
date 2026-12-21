@@ -8,6 +8,10 @@
 use windows::Win32::Foundation::{POINT, RECT};
 use windows::Win32::Graphics::Gdi::HBITMAP;
 
+use crate::island::motion::{
+    drag_companion_offsets, SpringVec2, SETTLE_OMEGA, SETTLE_ZETA,
+};
+
 /// Candidate widget border width in device-independent pixels.
 pub const CANDIDATE_STROKE_WIDTH: f32 = 1.5;
 /// Hovered target border width in device-independent pixels.
@@ -27,7 +31,7 @@ pub const HOVER_IN_MS: u32 = 120;
 /// Target leave / crossfade-out transition in milliseconds.
 pub const HOVER_OUT_MS: u32 = 100;
 /// Newly landed icon glide duration in milliseconds.
-pub const SETTLE_GLIDE_MS: u32 = 140;
+pub const SETTLE_GLIDE_MS: u32 = 180;
 /// Confirmation glow collapse duration in milliseconds.
 pub const SETTLE_GLOW_MS: u32 = 210;
 /// Count-change badge feedback duration in milliseconds.
@@ -134,8 +138,16 @@ pub struct WidgetSettleFrame {
     pub icon_size: i32,
     /// Number of newly landed entries.
     pub added_count: u32,
-    /// Eased glide progress `0..=1`.
+    /// Normalized closed-form spring progress `0..=1` (for sizing/alpha).
     pub glide_progress: f32,
+    /// Closed-form spring position in client pixels.
+    pub glide_x: f32,
+    pub glide_y: f32,
+    /// Closed-form spring velocity in px/s (exposed for retarget tests).
+    pub glide_vx: f32,
+    pub glide_vy: f32,
+    /// Number of trailing companion chips (0..=2) for a grouped drop.
+    pub companion_count: u32,
     /// Glide opacity.
     pub glide_alpha: f32,
     /// Count badge fade envelope `0..=1`.
@@ -161,6 +173,8 @@ struct HoverTrack {
     to: f32,
     started_ms: u64,
     duration_ms: u32,
+    /// Smoothstep proximity influence to the pointer in `0..=1`.
+    influence: f32,
 }
 
 impl HoverTrack {
@@ -181,6 +195,31 @@ impl HoverTrack {
 struct SettleAnimation {
     seed: WidgetDropSettleSeed,
     started_ms: u64,
+    target_x: f32,
+    target_y: f32,
+    origin: SpringVec2,
+    initial_distance: f32,
+    companion_count: u32,
+}
+
+impl SettleAnimation {
+    /// Samples the closed-form glide at `now`, returning
+    /// `(position, velocity, progress, distance_to_target)`.
+    fn sample(&self, now: u64) -> (SpringVec2, f32, f32) {
+        let dt = now.saturating_sub(self.started_ms) as f32 / 1000.0;
+        let state = self
+            .origin
+            .sample(self.target_x, self.target_y, SETTLE_OMEGA, SETTLE_ZETA, dt);
+        let dx = self.target_x - state.x;
+        let dy = self.target_y - state.y;
+        let distance = (dx * dx + dy * dy).sqrt();
+        let progress = if self.initial_distance <= 0.001 {
+            1.0
+        } else {
+            (1.0 - distance / self.initial_distance).clamp(0.0, 1.0)
+        };
+        (state, progress, distance)
+    }
 }
 
 /// Mutable presentation state owned by the app and read by widget chrome.
@@ -189,6 +228,7 @@ pub struct WidgetDropFeedbackState {
     target_id: String,
     tracks: Vec<HoverTrack>,
     settles: Vec<SettleAnimation>,
+    reduced_motion: bool,
 }
 
 impl WidgetDropFeedbackState {
@@ -196,14 +236,40 @@ impl WidgetDropFeedbackState {
     ///
     /// Returns whether the target identity changed.
     pub fn set_target(&mut self, target: Option<&str>, now: u64) -> bool {
+        self.set_target_with_influence(target, now, 1.0)
+    }
+
+    /// Updates the resolved target plus the smoothstep proximity influence
+    /// (`0..=1`) that scales the highlighted border/tint. Same-id influence
+    /// changes return true so the animation frame keeps tracking the cursor.
+    pub fn set_target_with_influence(
+        &mut self,
+        target: Option<&str>,
+        now: u64,
+        influence: f32,
+    ) -> bool {
         let desired = target.unwrap_or_default();
+        let influence = influence.clamp(0.0, 1.0);
         if desired == self.target_id {
-            return false;
+            let mut changed = false;
+            for track in &mut self.tracks {
+                if track.active
+                    && track.widget_id == desired
+                    && (track.influence - influence).abs() > 0.0005
+                {
+                    track.influence = influence;
+                    changed = true;
+                }
+            }
+            return changed;
         }
         self.target_id = desired.to_owned();
         for track in &mut self.tracks {
             let active = !desired.is_empty() && track.widget_id == desired;
             if track.active == active {
+                if active {
+                    track.influence = influence;
+                }
                 continue;
             }
             track.from = track.amount(now);
@@ -211,6 +277,9 @@ impl WidgetDropFeedbackState {
             track.active = active;
             track.started_ms = now;
             track.duration_ms = if active { HOVER_IN_MS } else { HOVER_OUT_MS };
+            if active {
+                track.influence = influence;
+            }
         }
         if !desired.is_empty() && !self.tracks.iter().any(|track| track.widget_id == desired) {
             self.tracks.push(HoverTrack {
@@ -220,9 +289,16 @@ impl WidgetDropFeedbackState {
                 to: 1.0,
                 started_ms: now,
                 duration_ms: HOVER_IN_MS,
+                influence,
             });
         }
         true
+    }
+
+    /// Enables reduced motion: settle glides and hover crossfades land
+    /// immediately and only the badge envelope remains.
+    pub fn set_reduced_motion(&mut self, reduced: bool) {
+        self.reduced_motion = reduced;
     }
 
     /// Current target widget id, if any.
@@ -234,26 +310,58 @@ impl WidgetDropFeedbackState {
     /// Target hover intensity for one widget.
     #[must_use]
     pub fn target_amount(&self, widget_id: &str, now: u64) -> f32 {
+        if self.reduced_motion {
+            return if self.target_id == widget_id { 1.0 } else { 0.0 };
+        }
         self.tracks
             .iter()
             .find(|track| track.widget_id == widget_id)
-            .map_or(0.0, |track| track.amount(now).clamp(0.0, 1.0))
+            .map_or(0.0, |track| {
+                (track.amount(now) * track.influence).clamp(0.0, 1.0)
+            })
     }
 
     /// Whether any target highlight or fade is visible.
     #[must_use]
     pub fn has_target_activity(&self, now: u64) -> bool {
+        if self.reduced_motion {
+            return !self.target_id.is_empty();
+        }
         !self.target_id.is_empty() || self.tracks.iter().any(|track| track.amount(now) > 0.001)
     }
 
     /// Starts (or restarts) the settle feedback for one widget.
     pub fn start_settle(&mut self, seed: WidgetDropSettleSeed, now: u64) {
+        let target_x = (seed.target_rect.left + seed.target_rect.right) as f32 * 0.5;
+        let target_y = (seed.target_rect.top + seed.target_rect.bottom) as f32 * 0.5;
+        // A repeated/updated drop on the same widget retargets the in-flight
+        // spring while preserving its current position and velocity.
+        let previous = self
+            .settles
+            .iter()
+            .find(|settle| settle.seed.widget_id == seed.widget_id)
+            .map(|settle| settle.sample(now).0);
         self.prune(now);
         self.settles
             .retain(|settle| settle.seed.widget_id != seed.widget_id);
+        let origin = if let Some(previous) = previous {
+            previous
+        } else if self.reduced_motion {
+            SpringVec2::at_rest(target_x, target_y)
+        } else {
+            SpringVec2::at_rest(seed.drop_point.x as f32, seed.drop_point.y as f32)
+        };
+        let initial_distance =
+            ((target_x - origin.x).powi(2) + (target_y - origin.y).powi(2)).sqrt();
+        let companion_count = seed.added_count.saturating_sub(1).min(2);
         self.settles.push(SettleAnimation {
             seed,
             started_ms: now,
+            target_x,
+            target_y,
+            origin,
+            initial_distance,
+            companion_count,
         });
     }
 
@@ -267,6 +375,10 @@ impl WidgetDropFeedbackState {
             }
             let elapsed = now.saturating_sub(settle.started_ms);
             if elapsed >= u64::from(SETTLE_GLOW_MS) {
+                continue;
+            }
+            if self.reduced_motion {
+                glow = 1.0;
                 continue;
             }
             let progress = elapsed as f32 / SETTLE_GLOW_MS as f32;
@@ -285,15 +397,19 @@ impl WidgetDropFeedbackState {
                 continue;
             }
             let glide_linear = (elapsed as f32 / SETTLE_GLIDE_MS as f32).clamp(0.0, 1.0);
-            let glide_progress = ease_out_cubic(glide_linear);
-            let glide_alpha = if glide_linear >= 1.0 {
+            let (motion, glide_progress, _) = settle.sample(now);
+            let glide_alpha = if self.reduced_motion || glide_linear >= 1.0 {
                 0.0
             } else {
                 0.94 * (1.0 - smoothstep(((glide_linear - 0.64) / 0.36).clamp(0.0, 1.0)))
             };
             let badge_linear = (elapsed as f32 / SETTLE_BADGE_MS as f32).clamp(0.0, 1.0);
             let badge_alpha = badge_envelope(badge_linear);
-            let badge_scale = 0.92 + 0.08 * ease_out_cubic((badge_linear / 0.22).clamp(0.0, 1.0));
+            let badge_scale = if self.reduced_motion {
+                1.0
+            } else {
+                0.92 + 0.08 * ease_out_cubic((badge_linear / 0.22).clamp(0.0, 1.0))
+            };
             snapshots.push(WidgetSettleSnapshot {
                 widget_id: settle.seed.widget_id.clone(),
                 frame: WidgetSettleFrame {
@@ -303,6 +419,11 @@ impl WidgetDropFeedbackState {
                     icon_size: settle.seed.icon_size,
                     added_count: settle.seed.added_count,
                     glide_progress,
+                    glide_x: motion.x,
+                    glide_y: motion.y,
+                    glide_vx: motion.vx,
+                    glide_vy: motion.vy,
+                    companion_count: settle.companion_count,
                     glide_alpha,
                     badge_alpha,
                     badge_scale,
@@ -349,6 +470,16 @@ impl WidgetDropFeedbackState {
                 bounds.top = bounds.top.min(point_rect.top);
                 bounds.right = bounds.right.max(point_rect.right);
                 bounds.bottom = bounds.bottom.max(point_rect.bottom);
+                let center_x = (settle.seed.target_rect.left + settle.seed.target_rect.right) / 2;
+                let center_y = (settle.seed.target_rect.top + settle.seed.target_rect.bottom) / 2;
+                for (dx, dy) in drag_companion_offsets(settle.companion_count as usize) {
+                    let cx = center_x + dx.round() as i32;
+                    let cy = center_y + dy.round() as i32;
+                    bounds.left = bounds.left.min(cx - size);
+                    bounds.right = bounds.right.max(cx + size);
+                    bounds.top = bounds.top.min(cy - size);
+                    bounds.bottom = bounds.bottom.max(cy + size);
+                }
                 bounds.left -= 4;
                 bounds.top -= 4;
                 bounds.right += 4;
@@ -360,8 +491,12 @@ impl WidgetDropFeedbackState {
 
     /// Removes finished fades and expired settle animations.
     pub fn prune(&mut self, now: u64) {
-        self.tracks
-            .retain(|track| track.active || !track.settled(now));
+        if self.reduced_motion {
+            self.tracks.clear();
+        } else {
+            self.tracks
+                .retain(|track| track.active || !track.settled(now));
+        }
         self.settles
             .retain(|settle| now.saturating_sub(settle.started_ms) < u64::from(SETTLE_TOTAL_MS));
     }
@@ -369,6 +504,12 @@ impl WidgetDropFeedbackState {
     /// Whether any hover transition or settle animation still needs frames.
     #[must_use]
     pub fn is_animating(&self, now: u64) -> bool {
+        if self.reduced_motion {
+            return self
+                .settles
+                .iter()
+                .any(|settle| now.saturating_sub(settle.started_ms) < u64::from(SETTLE_BADGE_MS));
+        }
         self.tracks.iter().any(|track| !track.settled(now))
             || self
                 .settles
@@ -532,6 +673,53 @@ mod tests {
         let rect = rects[0];
         assert!(rect.left <= 10 && rect.top <= 20);
         assert!(rect.right >= 140 && rect.bottom >= 140);
+    }
+
+    #[test]
+    fn retargeting_same_widget_preserves_glide_position_and_velocity() {
+        let mut state = WidgetDropFeedbackState::default();
+        state.start_settle(seed("w"), 0);
+        let mid = 45;
+        let before = state.settle_snapshots(mid)[0].frame;
+        assert!(before.glide_vx > 0.0 && before.glide_vy > 0.0);
+        let mut moved = seed("w");
+        moved.target_rect = RECT {
+            left: 260,
+            top: 220,
+            right: 300,
+            bottom: 260,
+        };
+        state.start_settle(moved, mid);
+        let after = state.settle_snapshots(mid)[0].frame;
+        assert!((after.glide_x - before.glide_x).abs() < 1e-3);
+        assert!((after.glide_y - before.glide_y).abs() < 1e-3);
+        assert!((after.glide_vx - before.glide_vx).abs() < 1e-3);
+        assert!((after.glide_vy - before.glide_vy).abs() < 1e-3);
+        assert_eq!(after.glide_progress, 0.0);
+    }
+
+    #[test]
+    fn hover_influence_scales_target_glow_smoothly() {
+        let mut state = WidgetDropFeedbackState::default();
+        state.set_target_with_influence(Some("a"), 0, 0.25);
+        assert!((state.target_amount("a", HOVER_IN_MS as u64) - 0.25).abs() < 1e-3);
+        assert!(state.set_target_with_influence(Some("a"), HOVER_IN_MS as u64 + 1, 1.0));
+        assert!((state.target_amount("a", 1000) - 1.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn reduced_motion_snaps_glides_and_skips_hover_tracks() {
+        let mut state = WidgetDropFeedbackState::default();
+        state.set_reduced_motion(true);
+        state.start_settle(seed("w"), 0);
+        let frame = state.settle_snapshots(0)[0].frame;
+        assert_eq!(frame.glide_progress, 1.0);
+        assert_eq!(frame.glide_alpha, 0.0);
+        state.set_target(Some("a"), 0);
+        assert_eq!(state.target_amount("a", 0), 1.0);
+        for track in &state.tracks {
+            let _ = track.influence;
+        }
     }
 
     #[test]

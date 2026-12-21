@@ -386,6 +386,8 @@ impl DesktopApp {
             let popup = self.get_collection_popup_rect(&popup_widget);
             let popup_keys = Self::get_popup_item_keys(&popup_widget);
             let content = Self::get_collection_popup_content_rect(popup);
+            let popup_container =
+                self.widget_container_ptr_for_widget_index(self.popup_widget_index);
             let mut clicked_popup_item = false;
             for (linear_index, key) in popup_keys.iter().enumerate() {
                 let mut item_rect = self.get_collection_popup_item_rect(popup, linear_index);
@@ -409,13 +411,13 @@ impl DesktopApp {
                     let data = &mut self.items[item_index] as *mut crate::types::DesktopItem;
                     let mut icon = Box::new(crate::core::item::DesktopIcon::new(
                         data,
-                        None,
+                        popup_container,
                         Some(host),
                     ));
                     icon.set_bounds(item_rect);
                     self.mouse_down_hit =
                         Some(&mut *icon as *mut crate::core::item::DesktopIcon as *mut dyn Item);
-                    self.mouse_down_hit_container = None;
+                    self.mouse_down_hit_container = popup_container;
                     self.popup_mouse_down_item = Some(icon);
                     clicked_popup_item = true;
                 }
@@ -1314,5 +1316,108 @@ impl DesktopApp {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::desktop_app::DesktopApp;
+    use crate::types::{DesktopItem, DesktopWidget, GridPage};
+    use crate::widgets::widget_base::{create_widget, WidgetApp, WidgetAppPtr};
+
+    fn rect(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
+        RECT {
+            left,
+            top,
+            right,
+            bottom,
+        }
+    }
+
+    fn lparam_for_point(point: POINT) -> LPARAM {
+        LPARAM(
+            (((point.y as u32 & 0xFFFF) << 16) | (point.x as u32 & 0xFFFF)) as isize,
+        )
+    }
+
+    #[test]
+    fn collection_popup_item_press_pins_owning_widget_container_as_drag_source() {
+        let mut app = Box::new(DesktopApp::new());
+        let app_ptr: *mut DesktopApp = &mut *app;
+        app.self_ptr.set(app_ptr);
+
+        let mut widget = DesktopWidget::new();
+        widget.id = "collection-1".to_owned();
+        widget.widget_type = DesktopWidgetType::Collection;
+        widget.item_keys = vec!["ITEM_A".to_owned()];
+        widget.grid_cell.page_id = "page-1".to_owned();
+        widget.bounds = rect(800, 400, 900, 500);
+        app.widgets.push(widget);
+
+        let mut page = GridPage::new();
+        page.id = "page-1".to_owned();
+        page.bounds = rect(0, 0, 1920, 1080);
+        page.work_area = rect(0, 0, 1920, 1040);
+        page.columns = 8;
+        page.rows = 6;
+        page.cell_width = 92;
+        page.cell_height = 112;
+        page.gap_x = 16;
+        page.gap_y = 16;
+        app.grid_pages.push(page);
+        app.layout_work_area = rect(0, 0, 1920, 1040);
+        app.popup_widget_index = 0;
+        app.popup_page_id = "page-1".to_owned();
+        app.popup_animation.show_immediately();
+
+        let mut item = DesktopItem::default();
+        item.name = "A".to_owned();
+        item.parsing_name = "C:\\A.lnk".to_owned();
+        item.layout_key = "ITEM_A".to_owned();
+        app.items.push(item);
+
+        let data_ptr = &mut app.widgets[0] as *mut DesktopWidget;
+        let widget_app_ptr: Option<WidgetAppPtr> = Some(app_ptr as *mut dyn WidgetApp);
+        let mut instance = create_widget(Some(data_ptr), widget_app_ptr).expect("collection");
+        let container = instance.container_ptr().expect("collection container");
+        app.widget_container_ptrs.push(container);
+        app.container_widget_data
+            .insert((container as *mut ()) as usize, data_ptr);
+        app.widget_instances.push(instance);
+
+        let widget_clone = app.widgets[0].clone();
+        let popup = app.get_collection_popup_rect(&widget_clone);
+        let item_rect = app.get_collection_popup_item_rect(popup, 0);
+        let point = POINT {
+            x: (item_rect.left + item_rect.right) / 2,
+            y: (item_rect.top + item_rect.bottom) / 2,
+        };
+
+        unsafe { app.on_left_button_down(WPARAM(0), lparam_for_point(point)) };
+
+        assert!(app.items[0].selected, "pressing the popup item selects it");
+        assert_eq!(
+            app.mouse_down_hit_container,
+            Some(container),
+            "popup item drag must use the owning widget container as its source"
+        );
+        let hit = app.mouse_down_hit.expect("popup item hit");
+        assert_eq!(unsafe { (*hit).container() }, Some(container));
+        let selected = unsafe { (*container).selected_items() };
+        assert_eq!(selected.len(), 1, "selected popup item is drag source material");
+        assert!(!selected[0].is_null());
+
+        let moved = POINT {
+            x: point.x + 10,
+            y: point.y,
+        };
+        unsafe { app.on_mouse_move(WPARAM(0), lparam_for_point(moved)) };
+        assert!(
+            app.drag_session.is_active(),
+            "moving past the drag threshold starts a popup drag"
+        );
+        assert_eq!(app.drag_session.source(), Some(container));
+        assert_eq!(app.drag_session.items().len(), 1);
     }
 }

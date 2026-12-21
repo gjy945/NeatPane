@@ -629,6 +629,9 @@ pub struct DesktopApp {
     pub(crate) lua_widget_panel_rect: RECT,
     pub(crate) lua_widget_panel_anchor_point: POINT,
     pub(crate) lua_widget_panel_mouse_down: bool,
+    /// Sticky 8-edge snap state for the floating Lua panel placement.
+    pub(crate) lua_widget_panel_snap:
+        std::cell::RefCell<crate::widgets::snap_geometry::SnapResolver>,
     pub(crate) popup_dwell_controller: crate::app::popup_dwell_controller::PopupDwellController,
     pub(crate) collection_group_tab_dwell_widget_index: usize,
     pub(crate) collection_group_tab_dwell_id: String,
@@ -1176,6 +1179,9 @@ impl DesktopApp {
             lua_widget_panel_rect: RECT::default(),
             lua_widget_panel_anchor_point: POINT { x: 0, y: 0 },
             lua_widget_panel_mouse_down: false,
+            lua_widget_panel_snap: std::cell::RefCell::new(
+                crate::widgets::snap_geometry::SnapResolver::new(),
+            ),
             popup_dwell_controller: crate::app::popup_dwell_controller::PopupDwellController::new(),
             collection_group_tab_dwell_widget_index: usize::MAX,
             collection_group_tab_dwell_id: String::new(),

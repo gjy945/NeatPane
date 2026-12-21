@@ -9,6 +9,7 @@ pub mod folder_mapping;
 pub mod guide_widget;
 pub mod guide_widget_rules;
 pub mod lua_script;
+pub mod snap_geometry;
 pub mod widget_base;
 pub mod widget_chrome_rules;
 pub mod widget_drop_feedback;
