@@ -530,7 +530,16 @@ impl CollectionGroup {
         None
     }
 
+    fn compact_grid_metrics(&self) -> Option<(i32, i32)> {
+        let data = self.data()?;
+        let app = self.app()?;
+        super::widget_base::widget_compact_grid_metrics(app, data)
+    }
+
     fn cell_height(&self) -> i32 {
+        if let Some((height, _)) = self.compact_grid_metrics() {
+            return height;
+        }
         let Some(data) = self.data() else {
             return self.widget().cu(MIN_CELL_HEIGHT as f32);
         };
@@ -540,6 +549,12 @@ impl CollectionGroup {
             }
         }
         self.widget().cu(MIN_CELL_HEIGHT as f32)
+    }
+
+    /// Vertical gap between item rows: 「隐藏名称时的行间距」 when the widget
+    /// hides item names, otherwise the rows are contiguous.
+    fn row_gap_y(&self) -> i32 {
+        self.compact_grid_metrics().map_or(0, |(_, gap)| gap)
     }
 
     /// Legacy `CollectionGroupItemRect`.
@@ -566,15 +581,16 @@ impl CollectionGroup {
         let row = (index as i32) / columns;
         let item_width = ((content.right - content.left) / columns).max(1);
         let cell_height = self.cell_height();
+        let row_step = cell_height + self.row_gap_y();
         make_rect(
             content.left + column * item_width,
-            content.top + row * cell_height - scroll,
+            content.top + row * row_step - scroll,
             if column + 1 == columns {
                 content.right
             } else {
                 content.left + (column + 1) * item_width
             },
-            content.top + (row + 1) * cell_height - scroll,
+            content.top + row * row_step + cell_height - scroll,
         )
     }
 
@@ -587,7 +603,10 @@ impl CollectionGroup {
         }
         let columns = data.grid_span.columns.max(1);
         let rows = item_count.div_ceil(columns as usize) as i32;
-        rows * self.cell_height()
+        if rows <= 0 {
+            return 0;
+        }
+        rows * self.cell_height() + (rows - 1) * self.row_gap_y()
     }
 
     fn list_toggle_rect(&self) -> RECT {

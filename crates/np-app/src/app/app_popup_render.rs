@@ -287,6 +287,9 @@ impl DesktopApp {
         }
         let last_mouse_point = self.last_mouse_point;
         let interactive = self.popup_animation.is_interactive();
+        // The expanded popup always shows item names; the desktop hide-names
+        // setting does not apply inside it.
+        self.item_titles_override.set(Some(true));
         for linear_index in 0..popup_item_count {
             let item_rect = self.get_collection_popup_item_rect(self.popup_rect, linear_index);
             if item_rect.bottom <= content.top || item_rect.top >= content.bottom {
@@ -350,6 +353,7 @@ impl DesktopApp {
             };
             icon.draw(context, item_rect, state);
         }
+        self.item_titles_override.set(None);
         // SAFETY: matches the push above.
         unsafe { context.PopAxisAlignedClip() };
 

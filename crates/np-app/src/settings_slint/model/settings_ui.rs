@@ -4,11 +4,11 @@ use std::rc::Rc;
 
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
-use super::super::ui::{MainWindow, UiContext};
+use super::super::ui::{ColorPicker, ColorSwatchItem, MainWindow, UiContext};
 use super::super::{CategoryRule, SettingCard, SettingItem};
 use super::{
-    bool_str, jnum, jstr, push_setting_card, request, strings, update_item_view, CardModels,
-    Registry, UiState, FPS_LIMIT_LABELS, FPS_LIMIT_VALUES, RULE_KEYS,
+    bool_str, jstr, push_setting_card, request, strings, update_item_view, CardModels, Registry,
+    UiState, FPS_LIMIT_LABELS, FPS_LIMIT_VALUES, RULE_KEYS,
 };
 use crate::json_value::JsonValue;
 use crate::personalization::{
@@ -38,6 +38,39 @@ const APPEARANCE_PRESET_LABELS: [&str; 8] = [
     "浅色亚克力",
     "自定义",
 ];
+
+/// Presets selectable on one widget (per-widget scope), in dropdown order.
+const SCOPED_PRESET_IDS: [i32; 7] = [
+    APPEARANCE_PRESET_DARK,
+    APPEARANCE_PRESET_LIGHT,
+    APPEARANCE_PRESET_TRANSPARENT,
+    APPEARANCE_PRESET_GLASS_DARK,
+    APPEARANCE_PRESET_GLASS_LIGHT,
+    APPEARANCE_PRESET_ACRYLIC_DARK,
+    APPEARANCE_PRESET_ACRYLIC_LIGHT,
+];
+/// Per-widget background dropdown: follow-global + 7 presets + custom.
+const SCOPED_PRESET_LABELS: [&str; 9] = [
+    "跟随全局",
+    "深色",
+    "浅色",
+    "透明（无背景）",
+    "深色毛玻璃",
+    "浅色毛玻璃",
+    "深色亚克力",
+    "浅色亚克力",
+    "自定义",
+];
+
+/// Write group for personalization edits: global or the scoped widget.
+fn personalization_write_group(ctx: &Rc<UiContext>) -> String {
+    let state = ctx.state.borrow();
+    if state.style_scope.is_empty() {
+        "personalization".to_owned()
+    } else {
+        format!("widget:{}", state.style_scope)
+    }
+}
 
 fn appearance_preset_index(preset: i32) -> usize {
     let normalized = normalize_appearance_preset_id(preset);
@@ -70,6 +103,22 @@ pub(crate) fn rebuild_settings(ui: &MainWindow, ctx: &Rc<UiContext>) {
         debug,
         category_rules,
     ) = {
+        {
+            let mut state = ctx.state.borrow_mut();
+            // Drop a stale scope if the widget no longer exists (deleted / restored backup).
+            if !state.style_scope.is_empty() {
+                let still_exists = state.settings.as_ref().is_some_and(|settings| {
+                    settings.find("widgetStyles").is_some_and(|list| {
+                        list.array
+                            .iter()
+                            .any(|target| jstr(target, "id") == state.style_scope)
+                    })
+                });
+                if !still_exists {
+                    state.style_scope.clear();
+                }
+            }
+        }
         let state = ctx.state.borrow();
         let Some(settings) = state.settings.as_ref() else {
             return;
@@ -524,10 +573,26 @@ fn build_general(
 
 fn build_personalization(
     settings: &JsonValue,
-    _state: &UiState,
+    state: &UiState,
     registry: &mut Registry,
 ) -> Vec<SettingCard> {
-    let p = settings.find("personalization");
+    let scope = state.style_scope.as_str();
+    let widget_styles = settings.find("widgetStyles");
+    let scoped_entry = if scope.is_empty() {
+        None
+    } else {
+        widget_styles.and_then(|list| list.array.iter().find(|target| jstr(target, "id") == scope))
+    };
+    let scoped = scoped_entry.is_some();
+    let scoped_style = scoped_entry
+        .and_then(|target| target.find("style"))
+        .cloned()
+        .unwrap_or_default();
+    let p = if scoped {
+        scoped_entry.and_then(|target| target.find("resolved"))
+    } else {
+        settings.find("personalization")
+    };
     let display = settings.find("display");
     let pn = |key: &str| p.and_then(|v| v.find(key)).map(|v| v.number).unwrap_or(0.0);
     let dn = |key: &str| {
@@ -560,13 +625,89 @@ fn build_personalization(
     let title_alpha = pn("titleOpacity").clamp(0.0, 1.0);
     let show_icon_titles = pb("showIconTitles");
 
-    let mut background_items = vec![
+    // ── 作用范围 ────────────────────────────────────────────────────────
+    let mut scope_options: Vec<SharedString> = vec![SharedString::from("全局默认（所有组件）")];
+    let mut scope_index = 0.0f32;
+    if let Some(list) = widget_styles {
+        for target in &list.array {
+            let id = jstr(target, "id");
+            if id.is_empty() {
+                continue;
+            }
+            scope_options.push(SharedString::from(jstr(target, "name")));
+            if id == scope {
+                scope_index = (scope_options.len() - 1) as f32;
+            }
+        }
+    }
+    let mut scope_items = vec![select_owned(
+        "scope.styleTarget",
+        "作用范围",
+        scope_index,
+        &scope_options,
+    )];
+    if scoped {
+        let widget_name = scoped_entry
+            .map(|target| jstr(target, "name"))
+            .unwrap_or_default();
+        scope_items.push(note(&format!(
+            "正在编辑：{widget_name}。这里的修改只作用于这个组件，未修改的项目继续跟随全局。"
+        )));
+        let mut copy_options: Vec<SharedString> = vec![
+            SharedString::from("选择来源…"),
+            SharedString::from("全局默认样式"),
+        ];
+        if let Some(list) = widget_styles {
+            for target in &list.array {
+                let id = jstr(target, "id");
+                if id.is_empty() || id == scope {
+                    continue;
+                }
+                copy_options.push(SharedString::from(jstr(target, "name")));
+            }
+        }
+        scope_items.push(select_owned(
+            "scope.copyFrom",
+            "从其他组件复制样式",
+            0.0,
+            &copy_options,
+        ));
+        let mut reset = button("scope.resetStyle", "独立样式", "恢复跟随全局", false);
+        reset.label = SharedString::from("");
+        scope_items.push(reset);
+    } else {
+        scope_items.push(note(
+            "选择一个组件即可为它单独设置卡片背景、圆角、不透明度与名称显示；未单独设置时跟随这里的全局样式。",
+        ));
+    }
+
+    // ── 桌面卡片背景 ────────────────────────────────────────────────────
+    let preset_item = if scoped {
+        let preset = scoped_style.find("preset").map(|v| v.number as i32);
+        let index = match preset {
+            None => 0,
+            Some(id) if normalize_appearance_preset_id(id) == APPEARANCE_PRESET_CUSTOM => 8,
+            Some(id) => SCOPED_PRESET_IDS
+                .iter()
+                .position(|candidate| *candidate == normalize_appearance_preset_id(id))
+                .map_or(8, |position| position + 1),
+        };
+        select(
+            "p.backgroundPreset",
+            "背景样式",
+            index as f32,
+            &SCOPED_PRESET_LABELS,
+        )
+    } else {
         select(
             "p.backgroundPreset",
             "背景样式",
             appearance_preset_index(pn("backgroundPreset") as i32) as f32,
             &APPEARANCE_PRESET_LABELS,
-        ),
+        )
+    };
+    let mut background_items = vec![
+        preset_item,
         slider_with_reset(
             "p.widgetAlpha",
             "背景不透明度",
@@ -597,13 +738,12 @@ fn build_personalization(
             &percent_text(pn("gradientEndA")),
             "p.reset.gradientEndA",
         ),
-        button(
+        color_button(
             "p.color.widgetBg",
             "组件背景色",
             &hex_color(pn("widgetBgR"), pn("widgetBgG"), pn("widgetBgB")),
-            false,
         ),
-        button(
+        color_button(
             "p.color.widgetBorder",
             "组件边框色",
             &hex_color(
@@ -611,7 +751,6 @@ fn build_personalization(
                 pn("widgetBorderG"),
                 pn("widgetBorderB"),
             ),
-            false,
         ),
         switch("p.glassEnabled", "毛玻璃模糊背景", glass_enabled),
     ];
@@ -638,118 +777,219 @@ fn build_personalization(
         pn("contentTheme").round() as f32,
         &["浅色文字", "深色文字"],
     ));
-    background_items.push(note(
-        "背景样式作用于全部桌面卡片（集合、文件组、分类、文件夹映射、集合分组及跟随全局的组件）。修改颜色、透明度等会自动切换为「自定义」；将不透明度与渐变设为 0，或选择「透明（无背景）」，即可完全透出壁纸。",
-    ));
+    background_items.push(note(if scoped {
+        "以上修改只作用于当前组件；背景样式选「跟随全局」会清除该组件的背景覆盖。"
+    } else {
+        "背景样式作用于所有跟随全局的桌面卡片（集合、文件组、分类、文件夹映射、集合分组）。单个组件可在桌面右键「外观样式」中单独设置，或在上方「作用范围」里选择后编辑。修改颜色、透明度等会自动切换为「自定义」；将不透明度与渐变设为 0，或选择「透明（无背景）」，即可完全透出壁纸。"
+    }));
 
-    vec![
-        push_setting_card(
+    let mut cards = vec![push_setting_card(registry, "作用范围", "", scope_items)];
+
+    if scoped {
+        cards.push(push_setting_card(
             registry,
-            "主题与外观",
+            "桌面卡片背景",
             "",
-            vec![
-                select(
-                    "p.themeMode",
-                    "全局主题",
-                    theme_mode as f32,
-                    &["跟随系统", "浅色", "深色"],
-                ),
-                select(
-                    "p.contextMenuStyle",
-                    "右键菜单样式",
-                    menu_index as f32,
-                    &["跟随系统", "现代圆角", "经典样式"],
-                ),
-            ],
-        ),
-        push_setting_card(registry, "桌面卡片背景", "", background_items),
-        push_setting_card(
+            background_items,
+        ));
+        let mut layout_items = vec![
+            slider_with_reset(
+                "p.cornerRadius",
+                "圆角半径",
+                pn("cornerRadius"),
+                4.0,
+                28.0,
+                1.0,
+                &px_text(pn("cornerRadius") as f32),
+                "p.reset.cornerRadius",
+            ),
+            slider_with_reset(
+                "p.barHeight",
+                "底栏高度",
+                pn("barHeight"),
+                16.0,
+                48.0,
+                1.0,
+                &px_text(pn("barHeight") as f32),
+                "p.reset.barHeight",
+            ),
+            slider_with_reset(
+                "p.iconOpacity",
+                "图标与名称不透明度",
+                alpha_pct(icon_alpha),
+                0.0,
+                100.0,
+                1.0,
+                &percent_text(icon_alpha),
+                "p.reset.iconOpacity",
+            ),
+            slider_with_reset(
+                "p.titleOpacity",
+                "名称额外不透明度",
+                alpha_pct(title_alpha),
+                0.0,
+                100.0,
+                1.0,
+                &percent_text(title_alpha),
+                "p.reset.titleOpacity",
+            ),
+            switch("p.showIconTitles", "显示图标名称", show_icon_titles),
+        ];
+        if !show_icon_titles {
+            let compact_gap_pct = (pn("compactRowGap") * 100.0).clamp(0.0, 300.0) as f32;
+            layout_items.push(slider_with_reset(
+                "d.compactRowGapPct",
+                "隐藏名称时的行间距",
+                compact_gap_pct,
+                0.0,
+                300.0,
+                5.0,
+                &format!("{compact_gap_pct:.0}%"),
+                "d.reset.compactRowGap",
+            ));
+        }
+        layout_items.push(note(
+            "「显示图标名称」只影响该组件内部的图标与名称；它默认开启，与全局桌面图标设置互不影响。隐藏名称后可用「隐藏名称时的行间距」调整该组件内图标的上下间距。",
+        ));
+        cards.push(push_setting_card(
             registry,
-            "组件布局",
+            "该组件布局与内容",
             "",
-            vec![
-                slider_with_reset(
-                    "p.componentSpacingPct",
-                    "组件间距",
-                    pn("componentSpacingPct"),
-                    50.0,
-                    component_spacing_max,
-                    1.0,
-                    &format!("{:.0}%", pn("componentSpacingPct")),
-                    "p.reset.spacing",
-                ),
-                slider_with_reset(
-                    "p.cornerRadius",
-                    "圆角半径",
-                    pn("cornerRadius"),
-                    4.0,
-                    28.0,
-                    1.0,
-                    &px_text(pn("cornerRadius") as f32),
-                    "p.reset.cornerRadius",
-                ),
-                slider_with_reset(
-                    "p.barHeight",
-                    "底栏高度",
-                    pn("barHeight"),
-                    16.0,
-                    48.0,
-                    1.0,
-                    &px_text(pn("barHeight") as f32),
-                    "p.reset.barHeight",
-                ),
-                slider_with_reset(
-                    "d.itemFontSize",
-                    "标题字号",
-                    dn("itemFontSize"),
-                    10.0,
-                    22.0,
-                    1.0,
-                    &px_text(dn("itemFontSize") as f32),
-                    "d.reset.itemFontSize",
-                ),
-            ],
+            layout_items,
+        ));
+        return cards;
+    }
+
+    cards.push(push_setting_card(
+        registry,
+        "主题与外观",
+        "",
+        vec![
+            select(
+                "p.themeMode",
+                "全局主题",
+                theme_mode as f32,
+                &["跟随系统", "浅色", "深色"],
+            ),
+            select(
+                "p.contextMenuStyle",
+                "右键菜单样式",
+                menu_index as f32,
+                &["跟随系统", "现代圆角", "经典样式"],
+            ),
+        ],
+    ));
+    cards.push(push_setting_card(
+        registry,
+        "桌面卡片背景",
+        "",
+        background_items,
+    ));
+    cards.push(push_setting_card(
+        registry,
+        "组件布局",
+        "",
+        vec![
+            slider_with_reset(
+                "p.componentSpacingPct",
+                "组件间距",
+                pn("componentSpacingPct"),
+                50.0,
+                component_spacing_max,
+                1.0,
+                &format!("{:.0}%", pn("componentSpacingPct")),
+                "p.reset.spacing",
+            ),
+            slider_with_reset(
+                "p.cornerRadius",
+                "圆角半径",
+                pn("cornerRadius"),
+                4.0,
+                28.0,
+                1.0,
+                &px_text(pn("cornerRadius") as f32),
+                "p.reset.cornerRadius",
+            ),
+            slider_with_reset(
+                "p.barHeight",
+                "底栏高度",
+                pn("barHeight"),
+                16.0,
+                48.0,
+                1.0,
+                &px_text(pn("barHeight") as f32),
+                "p.reset.barHeight",
+            ),
+            slider_with_reset(
+                "d.itemFontSize",
+                "标题字号",
+                dn("itemFontSize"),
+                10.0,
+                22.0,
+                1.0,
+                &px_text(dn("itemFontSize") as f32),
+                "d.reset.itemFontSize",
+            ),
+        ],
+    ));
+    let mut content_items = vec![switch(
+        "p.showIconTitles",
+        "桌面图标显示名称",
+        show_icon_titles,
+    )];
+    if !show_icon_titles {
+        let compact_gap_pct = (pn("compactRowGap") * 100.0).clamp(0.0, 300.0) as f32;
+        content_items.push(slider_with_reset(
+            "d.compactRowGapPct",
+            "隐藏名称时的行间距",
+            compact_gap_pct,
+            0.0,
+            300.0,
+            5.0,
+            &format!("{compact_gap_pct:.0}%"),
+            "d.reset.compactRowGap",
+        ));
+    }
+    content_items.extend(vec![
+        slider_with_reset(
+            "d.iconSpacingPct",
+            "图标间距",
+            dn("iconSpacingPct"),
+            50.0,
+            200.0,
+            1.0,
+            &format!("{:.0}%", dn("iconSpacingPct")),
+            "d.reset.iconSpacing",
         ),
-        push_setting_card(
-            registry,
-            "桌面图标与卡片内容",
-            "",
-            vec![
-                switch("p.showIconTitles", "显示图标名称", show_icon_titles),
-                slider_with_reset(
-                    "d.iconSpacingPct",
-                    "图标间距",
-                    dn("iconSpacingPct"),
-                    50.0,
-                    200.0,
-                    1.0,
-                    &format!("{:.0}%", dn("iconSpacingPct")),
-                    "d.reset.iconSpacing",
-                ),
-                slider_with_reset(
-                    "p.iconOpacity",
-                    "图标与名称不透明度",
-                    alpha_pct(icon_alpha),
-                    0.0,
-                    100.0,
-                    1.0,
-                    &percent_text(icon_alpha),
-                    "p.reset.iconOpacity",
-                ),
-                slider_with_reset(
-                    "p.titleOpacity",
-                    "名称额外不透明度",
-                    alpha_pct(title_alpha),
-                    0.0,
-                    100.0,
-                    1.0,
-                    &percent_text(title_alpha),
-                    "p.reset.titleOpacity",
-                ),
-                note("图标与名称不透明度同时作用于桌面图标及所有桌面卡片（集合、文件组、分类、文件夹映射、集合分组）内的图标与名称；名称额外不透明度在图标不透明度基础上叠加（100% 表示随图标同步）。关闭「显示图标名称」后，桌面图标与卡片内名称会隐藏，桌面图标纵向排列也会自动收紧。Dock 可在「Dock 栏」中单独调整。"),
-            ],
+        slider_with_reset(
+            "p.iconOpacity",
+            "图标与名称不透明度",
+            alpha_pct(icon_alpha),
+            0.0,
+            100.0,
+            1.0,
+            &percent_text(icon_alpha),
+            "p.reset.iconOpacity",
         ),
-    ]
+        slider_with_reset(
+            "p.titleOpacity",
+            "名称额外不透明度",
+            alpha_pct(title_alpha),
+            0.0,
+            100.0,
+            1.0,
+            &percent_text(title_alpha),
+            "p.reset.titleOpacity",
+        ),
+        note("「桌面图标显示名称」只控制桌面上未归入组件的图标；卡片内名称默认显示，可在桌面右键各组件单独开关。隐藏桌面图标名称后可用「隐藏名称时的行间距」调整上下间距。图标与名称不透明度同时作用于桌面图标及所有桌面卡片（集合、文件组、分类、文件夹映射、集合分组）内的图标与名称；名称额外不透明度在图标不透明度基础上叠加（100% 表示随图标同步）。Dock 可在「Dock 栏」中单独调整。"),
+    ]);
+    cards.push(push_setting_card(
+        registry,
+        "桌面图标与卡片内容",
+        "",
+        content_items,
+    ));
+    cards
 }
 
 fn build_category(settings: &JsonValue, registry: &mut Registry) -> Vec<SettingCard> {
@@ -958,7 +1198,18 @@ fn base(id: &str, kind: i32, label: &str) -> SettingItem {
         secondary: false,
         reset_id: SharedString::default(),
         control_width: 0.0,
+        swatch: slint::Color::default(),
     }
+}
+
+/// 颜色设置行（kind 10）：左侧色块 + Hex 文本，点击展开内嵌取色浮层。
+pub(crate) fn color_button(id: &str, label: &str, hex: &str) -> SettingItem {
+    let mut item = base(id, 10, label);
+    item.text = SharedString::from(hex);
+    if let Some((r, g, b)) = parse_hex_color(hex) {
+        item.swatch = slint::Color::from_rgb_u8(r, g, b);
+    }
+    item
 }
 
 pub(crate) fn switch(id: &str, label: &str, on: bool) -> SettingItem {
@@ -1051,19 +1302,53 @@ pub(crate) fn note(text: &str) -> SettingItem {
 // ── 设置刷新 ─────────────────────────────────────────────────────────────
 
 pub(crate) fn refresh_settings(ui: &MainWindow, ctx: &Rc<UiContext>) {
-    request(ui, ctx, "settings.read", "{}", |ui, ctx, result| {
-        if let Ok(data) = result {
-            let theme_mode = data
-                .find("general")
-                .and_then(|general| general.find("themeMode"))
-                .map(|mode| mode.number as i32)
-                .unwrap_or(0)
-                .clamp(0, 2);
-            ui.set_theme_mode(theme_mode);
-            ctx.state.borrow_mut().settings = Some(data);
-            rebuild_settings(ui, ctx);
-        }
-    });
+    request_settings(ui, ctx);
+}
+
+/// 读取设置并重建卡片。失败时退避重试若干次；成功则清零重试与空白看门狗计数。
+pub(super) fn request_settings(ui: &MainWindow, ctx: &Rc<UiContext>) {
+    request(
+        ui,
+        ctx,
+        "settings.read",
+        "{}",
+        |ui, ctx, result| match result {
+            Ok(data) => {
+                let theme_mode = data
+                    .find("general")
+                    .and_then(|general| general.find("themeMode"))
+                    .map(|mode| mode.number as i32)
+                    .unwrap_or(0)
+                    .clamp(0, 2);
+                ui.set_theme_mode(theme_mode);
+                {
+                    let mut state = ctx.state.borrow_mut();
+                    state.settings = Some(data);
+                    state.settings_read_retries = 0;
+                    state.content_watchdog_attempts = 0;
+                }
+                rebuild_settings(ui, ctx);
+            }
+            Err(error) => {
+                let attempt = {
+                    let mut state = ctx.state.borrow_mut();
+                    state.settings_read_retries = state.settings_read_retries.saturating_add(1);
+                    state.settings_read_retries
+                };
+                if attempt <= 6 {
+                    let weak = ui.as_weak();
+                    let ctx = ctx.clone();
+                    slint::Timer::single_shot(std::time::Duration::from_millis(300), move || {
+                        if let Some(ui) = weak.upgrade() {
+                            request_settings(&ui, &ctx);
+                        }
+                    });
+                } else {
+                    super::toast(ui, &format!("⚠ 加载设置失败：{error}"));
+                }
+            }
+        },
+    );
 }
 
 pub(crate) fn refresh_wallpaper_state(ui: &MainWindow, ctx: &Rc<UiContext>) {
@@ -1429,6 +1714,71 @@ pub(crate) fn handle_item_action(
         );
         return;
     }
+    if id == "scope.styleTarget" {
+        let ids: Vec<String> = {
+            let state = ctx.state.borrow();
+            state
+                .settings
+                .as_ref()
+                .and_then(|settings| settings.find("widgetStyles"))
+                .map(|list| {
+                    list.array
+                        .iter()
+                        .map(|target| jstr(target, "id"))
+                        .filter(|target_id| !target_id.is_empty())
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let index = value.round().max(0.0) as usize;
+        let new_scope = if index == 0 {
+            String::new()
+        } else {
+            ids.get(index - 1).cloned().unwrap_or_default()
+        };
+        ctx.state.borrow_mut().style_scope = new_scope;
+        rebuild_settings(ui, ctx);
+        return;
+    }
+    if id == "scope.copyFrom" {
+        let index = value.round().max(0.0) as usize;
+        if index == 0 {
+            return;
+        }
+        let scope = ctx.state.borrow().style_scope.clone();
+        if scope.is_empty() {
+            return;
+        }
+        let source = if index == 1 {
+            "global".to_owned()
+        } else {
+            let ids: Vec<String> = {
+                let state = ctx.state.borrow();
+                state
+                    .settings
+                    .as_ref()
+                    .and_then(|settings| settings.find("widgetStyles"))
+                    .map(|list| {
+                        list.array
+                            .iter()
+                            .map(|target| jstr(target, "id"))
+                            .filter(|target_id| !target_id.is_empty() && target_id != &scope)
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            };
+            match ids.get(index - 2) {
+                Some(target_id) => target_id.clone(),
+                None => return,
+            }
+        };
+        let payload = format!(
+            "{{\"copyFrom\":\"{}\"}}",
+            crate::utils::json_escape_utf8(&source)
+        );
+        write_group(ui, ctx, &format!("widget:{scope}"), &payload, true);
+        return;
+    }
     if let Some(rest) = id.strip_prefix("p.") {
         let (payload, reload) = match rest {
             "contextMenuStyle" => {
@@ -1453,15 +1803,21 @@ pub(crate) fn handle_item_action(
                 (format!("{{\"contextMenuStyle\":{style}}}"), false)
             }
             "backgroundPreset" => {
-                let index =
-                    (value.round().max(0.0) as usize).min(APPEARANCE_PRESET_ORDER.len() - 1);
-                (
-                    format!(
-                        "{{\"backgroundPreset\":{}}}",
-                        APPEARANCE_PRESET_ORDER[index]
-                    ),
-                    true,
-                )
+                let scoped = !ctx.state.borrow().style_scope.is_empty();
+                let preset = if scoped {
+                    let index =
+                        (value.round().max(0.0) as usize).min(SCOPED_PRESET_LABELS.len() - 1);
+                    match index {
+                        0 => -1,
+                        1..=7 => SCOPED_PRESET_IDS[index - 1],
+                        _ => APPEARANCE_PRESET_CUSTOM,
+                    }
+                } else {
+                    let index =
+                        (value.round().max(0.0) as usize).min(APPEARANCE_PRESET_ORDER.len() - 1);
+                    APPEARANCE_PRESET_ORDER[index]
+                };
+                (format!("{{\"backgroundPreset\":{preset}}}"), true)
             }
             "gradientEnabled" => (
                 format!(
@@ -1484,11 +1840,13 @@ pub(crate) fn handle_item_action(
             ),
             "showIconTitles" => (
                 format!("{{\"showIconTitles\":{}}}", bool_str(value > 0.5)),
-                false,
+                // Rebuild so the compact row-gap slider (global) appears/disappears.
+                true,
             ),
             _ => return,
         };
-        write_group(ui, ctx, "personalization", &payload, reload);
+        let group = personalization_write_group(ctx);
+        write_group(ui, ctx, &group, &payload, reload);
         return;
     }
     if let Some(rest) = id.strip_prefix("d.") {
@@ -1692,6 +2050,7 @@ fn is_percent_slider(id: &str) -> bool {
             | "p.titleOpacity"
             | "p.dockIconOpacity"
             | "p.dockTitleOpacity"
+            | "d.compactRowGapPct"
             | "dock.thickness"
     )
 }
@@ -1787,18 +2146,27 @@ pub(crate) fn apply_slider_value(ui: &MainWindow, ctx: &Rc<UiContext>, id: &str,
                 "p.dockTitleOpacity" => ("personalization", "dockTitleOpacity"),
                 "p.componentSpacingPct" => ("personalization", "componentSpacingPct"),
                 "d.iconSpacingPct" => ("display", "iconSpacingPct"),
+                "d.compactRowGapPct" => ("personalization", "compactRowGapPct"),
                 "d.iconBeautifyBgOpacity" => ("display", "iconBeautifyBgOpacity"),
                 "dock.thickness" => ("dock", "thicknessScale"),
                 "tb.appearanceAlpha" => ("taskbar", "appearanceAlpha"),
                 "tb.appearanceBorderAlpha" => ("taskbar", "appearanceBorderAlpha"),
                 _ => return,
             };
-            let payload = if matches!(id, "p.componentSpacingPct" | "d.iconSpacingPct") {
+            let payload = if matches!(
+                id,
+                "p.componentSpacingPct" | "d.iconSpacingPct" | "d.compactRowGapPct"
+            ) {
                 format!("{{\"{field}\":{}}}", value.round() as i32)
             } else {
                 format!("{{\"{field}\":{fraction}}}")
             };
-            write_group(ui, ctx, group, &payload, false);
+            let group = if group == "personalization" {
+                personalization_write_group(ctx)
+            } else {
+                group.to_owned()
+            };
+            write_group(ui, ctx, &group, &payload, false);
         }
         "dock.frequentItemCount" => {
             write_group(
@@ -1825,7 +2193,12 @@ pub(crate) fn apply_slider_value(ui: &MainWindow, ctx: &Rc<UiContext>, id: &str,
             } else {
                 format!("{{\"{field}\":{value}}}")
             };
-            write_group(ui, ctx, group, &payload, false);
+            let group = if group == "personalization" {
+                personalization_write_group(ctx)
+            } else {
+                group.to_owned()
+            };
+            write_group(ui, ctx, &group, &payload, false);
         }
         "cat.tabFontSize" => {
             write_group(
@@ -1861,6 +2234,48 @@ fn write_group(ui: &MainWindow, ctx: &Rc<UiContext>, group: &str, payload: &str,
 // ── 按钮 / 颜色 ─────────────────────────────────────────────────────────
 
 pub(crate) fn handle_item_click(ui: &MainWindow, ctx: &Rc<UiContext>, id: &str) {
+    if let Some(field) = id.strip_prefix("p.reset.") {
+        let field_name = match field {
+            "cornerRadius" | "barHeight" | "widgetAlpha" | "widgetBorderAlpha" | "gradientEndA"
+            | "glassBlurRadius" | "iconOpacity" | "titleOpacity" => field,
+            _ => "",
+        };
+        let scoped = !ctx.state.borrow().style_scope.is_empty();
+        if scoped && !field_name.is_empty() {
+            let group = personalization_write_group(ctx);
+            write_group(
+                ui,
+                ctx,
+                &group,
+                &format!("{{\"reset\":\"{field_name}\"}}"),
+                true,
+            );
+            return;
+        }
+    }
+    if id == "scope.resetStyle" {
+        let group = personalization_write_group(ctx);
+        if !group.starts_with("widget:") {
+            return;
+        }
+        write_group(ui, ctx, &group, "{\"clearAll\":true}", true);
+        return;
+    }
+    if id == "d.reset.compactRowGap" {
+        if ctx.state.borrow().style_scope.is_empty() {
+            write_group(
+                ui,
+                ctx,
+                "personalization",
+                "{\"compactRowGapPct\":100}",
+                true,
+            );
+        } else {
+            let group = personalization_write_group(ctx);
+            write_group(ui, ctx, &group, "{\"reset\":\"compactRowGap\"}", true);
+        }
+        return;
+    }
     match id {
         "wp.stop" => {
             request(ui, ctx, "wallpaper.stop", "{}", |ui, ctx, _| {
@@ -1873,7 +2288,7 @@ pub(crate) fn handle_item_click(ui: &MainWindow, ctx: &Rc<UiContext>, id: &str) 
         | "d.color.beautifyEnd"
         | "tb.color.bg"
         | "tb.color.border" => {
-            pick_color(ui, ctx, id);
+            open_color_picker(ui, ctx, id);
         }
         "cat.reset.tabFontSize" => write_group(ui, ctx, "category", "{\"tabFontSize\":15}", true),
         "about.open.changelog" => open_url(ui, ctx, "https://github.com/gjy945/NeatPane/releases"),
@@ -1966,53 +2381,218 @@ fn open_url(ui: &MainWindow, ctx: &Rc<UiContext>, url: &str) {
     request(ui, ctx, "settings.action", &args, |_ui, _ctx, _| {});
 }
 
-fn pick_color(ui: &MainWindow, ctx: &Rc<UiContext>, id: &str) {
-    let (r, g, b) = {
-        let state = ctx.state.borrow();
-        let settings = state.settings.as_ref();
-        let source = match id {
-            "tb.color.bg" | "tb.color.border" => settings.and_then(|s| s.find("taskbar")).cloned(),
-            "d.color.beautifyStart" | "d.color.beautifyEnd" => {
-                settings.and_then(|s| s.find("display")).cloned()
-            }
-            _ => settings.and_then(|s| s.find("personalization")).cloned(),
-        }
-        .unwrap_or_default();
-        let prefix = match id {
-            "p.color.widgetBg" => "widgetBg",
-            "p.color.widgetBorder" => "widgetBorder",
-            "d.color.beautifyStart" => "iconBeautifyBgStart",
-            "d.color.beautifyEnd" => "iconBeautifyBgEnd",
-            "tb.color.bg" => "appearanceBg",
-            "tb.color.border" => "appearanceBorder",
-            _ => "",
-        };
-        (
-            jnum(&source, &format!("{prefix}R")),
-            jnum(&source, &format!("{prefix}G")),
-            jnum(&source, &format!("{prefix}B")),
-        )
+/// 颜色设置项 → (写入分组, RGB 字段前缀)。
+fn color_setting_target(id: &str) -> Option<(&'static str, &'static str)> {
+    match id {
+        "p.color.widgetBg" => Some(("personalization", "widgetBg")),
+        "p.color.widgetBorder" => Some(("personalization", "widgetBorder")),
+        "d.color.beautifyStart" => Some(("display", "iconBeautifyBgStart")),
+        "d.color.beautifyEnd" => Some(("display", "iconBeautifyBgEnd")),
+        "tb.color.bg" => Some(("taskbar", "appearanceBg")),
+        "tb.color.border" => Some(("taskbar", "appearanceBorder")),
+        _ => None,
+    }
+}
+
+fn parse_hex_color(text: &str) -> Option<(u8, u8, u8)> {
+    let trimmed = text.trim();
+    let trimmed = trimmed.strip_prefix('#').unwrap_or(trimmed);
+    if trimmed.len() != 6 || !trimmed.chars().all(|ch| ch.is_ascii_hexdigit()) {
+        return None;
+    }
+    let r = u8::from_str_radix(&trimmed[0..2], 16).ok()?;
+    let g = u8::from_str_radix(&trimmed[2..4], 16).ok()?;
+    let b = u8::from_str_radix(&trimmed[4..6], 16).ok()?;
+    Some((r, g, b))
+}
+
+fn hex_from_rgb(r: u8, g: u8, b: u8) -> String {
+    format!("#{r:02X}{g:02X}{b:02X}")
+}
+
+fn rgb_to_hsv(r: u8, g: u8, b: u8) -> (f32, f32, f32) {
+    let rf = f64::from(r) / 255.0;
+    let gf = f64::from(g) / 255.0;
+    let bf = f64::from(b) / 255.0;
+    let max = rf.max(gf).max(bf);
+    let min = rf.min(gf).min(bf);
+    let delta = max - min;
+    let mut hue = if delta <= f64::EPSILON {
+        0.0
+    } else if (max - rf).abs() <= f64::EPSILON {
+        60.0 * (((gf - bf) / delta) % 6.0)
+    } else if (max - gf).abs() <= f64::EPSILON {
+        60.0 * ((bf - rf) / delta + 2.0)
+    } else {
+        60.0 * ((rf - gf) / delta + 4.0)
     };
-    let args = format!("{{\"r\":{r},\"g\":{g},\"b\":{b}}}");
-    let id = id.to_owned();
-    request(ui, ctx, "ui.pickColor", &args, move |ui, ctx, result| {
-        let Ok(data) = result else { return };
-        let r = jnum(&data, "r");
-        let g = jnum(&data, "g");
-        let b = jnum(&data, "b");
-        let (group, prefix) = match id.as_str() {
-            "p.color.widgetBg" => ("personalization", "widgetBg"),
-            "p.color.widgetBorder" => ("personalization", "widgetBorder"),
-            "d.color.beautifyStart" => ("display", "iconBeautifyBgStart"),
-            "d.color.beautifyEnd" => ("display", "iconBeautifyBgEnd"),
-            "tb.color.bg" => ("taskbar", "appearanceBg"),
-            "tb.color.border" => ("taskbar", "appearanceBorder"),
-            _ => return,
-        };
-        let payload = format!("{{\"{prefix}R\":{r},\"{prefix}G\":{g},\"{prefix}B\":{b}}}");
-        let reload = group == "personalization";
-        write_group(ui, ctx, group, &payload, reload);
-    });
+    if hue < 0.0 {
+        hue += 360.0;
+    }
+    let sat = if max <= f64::EPSILON {
+        0.0
+    } else {
+        delta / max
+    };
+    (hue as f32, sat as f32, max as f32)
+}
+
+fn hsv_to_rgb(hue: f32, sat: f32, val: f32) -> (u8, u8, u8) {
+    let hue = (f64::from(hue) % 360.0 + 360.0) % 360.0;
+    let sat = f64::from(sat).clamp(0.0, 1.0);
+    let val = f64::from(val).clamp(0.0, 1.0);
+    let c = val * sat;
+    let x = c * (1.0 - ((hue / 60.0) % 2.0 - 1.0).abs());
+    let m = val - c;
+    let (r1, g1, b1) = match (hue / 60.0).floor() as i32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let channel = |value: f64| ((value + m).clamp(0.0, 1.0) * 255.0).round() as u8;
+    (channel(r1), channel(g1), channel(b1))
+}
+
+const COLOR_PRESETS: [&str; 12] = [
+    "#FFFFFF", "#C8CED8", "#7A8494", "#3A4356", "#141A21", "#000000", "#0284C7", "#16A34A",
+    "#D97706", "#DC2626", "#7C3AED", "#EC4899",
+];
+
+fn color_swatch_models(colors: &[String]) -> Vec<ColorSwatchItem> {
+    colors
+        .iter()
+        .filter_map(|hex| {
+            let (r, g, b) = parse_hex_color(hex)?;
+            Some(ColorSwatchItem {
+                swatch: slint::Color::from_rgb_u8(r, g, b),
+                hex: SharedString::from(hex.as_str()),
+                r: i32::from(r),
+                g: i32::from(g),
+                b: i32::from(b),
+            })
+        })
+        .collect()
+}
+
+/// 打开内嵌颜色选择器：以当前颜色初始化 HSV 与 Hex，并记录最近使用色。
+pub(crate) fn open_color_picker(ui: &MainWindow, ctx: &Rc<UiContext>, id: &str) {
+    if color_setting_target(id).is_none() {
+        return;
+    }
+    let current_hex = {
+        let state = ctx.state.borrow();
+        state
+            .cards
+            .as_ref()
+            .and_then(|cards| {
+                let loc = cards.locs.get(id)?;
+                let item = loc.items.row_data(loc.index)?;
+                Some(item.text.to_string())
+            })
+            .unwrap_or_default()
+    };
+    let (r, g, b) = parse_hex_color(&current_hex).unwrap_or((0, 0, 0));
+    let (hue, sat, val) = rgb_to_hsv(r, g, b);
+    ctx.state.borrow_mut().color_pick_id = id.to_owned();
+
+    let recent = ctx.state.borrow().color_pick_recent.clone();
+    let presets: Vec<String> = COLOR_PRESETS.iter().map(|hex| (*hex).to_owned()).collect();
+    let picker = ui.global::<ColorPicker>();
+    picker.set_source(SharedString::from(id));
+    picker.set_hue(hue);
+    picker.set_sat(sat);
+    picker.set_val(val);
+    picker.set_hex(SharedString::from(hex_from_rgb(r, g, b)));
+    picker.set_presets(ModelRc::new(VecModel::from(color_swatch_models(&presets))));
+    picker.set_recent(ModelRc::new(VecModel::from(color_swatch_models(&recent))));
+    picker.set_open(true);
+}
+
+/// 实时写入颜色（拖动为预览，松手/确认时落盘并记录最近使用色）。
+fn apply_picked_color(ui: &MainWindow, ctx: &Rc<UiContext>, r: u8, g: u8, b: u8, commit: bool) {
+    let id = ctx.state.borrow().color_pick_id.clone();
+    let Some((group, prefix)) = color_setting_target(&id) else {
+        return;
+    };
+    let group = if group == "personalization" {
+        personalization_write_group(ctx)
+    } else {
+        group.to_owned()
+    };
+    let hex = hex_from_rgb(r, g, b);
+    update_item_view(ctx, &id, None, &hex);
+    let payload = format!(
+        "{{\"{prefix}R\":{},\"{prefix}G\":{},\"{prefix}B\":{}}}",
+        f64::from(r) / 255.0,
+        f64::from(g) / 255.0,
+        f64::from(b) / 255.0,
+    );
+    write_group(ui, ctx, &group, &payload, commit);
+    let picker = ui.global::<ColorPicker>();
+    picker.set_hex(SharedString::from(hex.as_str()));
+    if commit {
+        let mut recent = ctx.state.borrow().color_pick_recent.clone();
+        recent.retain(|existing| existing != &hex);
+        recent.insert(0, hex);
+        recent.truncate(8);
+        ctx.state.borrow_mut().color_pick_recent = recent.clone();
+        picker.set_recent(ModelRc::new(VecModel::from(color_swatch_models(&recent))));
+    }
+}
+
+pub(crate) fn handle_color_drag(
+    ui: &MainWindow,
+    ctx: &Rc<UiContext>,
+    hue: f32,
+    sat: f32,
+    val: f32,
+    commit: bool,
+) {
+    let (r, g, b) = hsv_to_rgb(hue, sat, val);
+    apply_picked_color(ui, ctx, r, g, b, commit);
+}
+
+pub(crate) fn handle_color_apply(
+    ui: &MainWindow,
+    ctx: &Rc<UiContext>,
+    r: i32,
+    g: i32,
+    b: i32,
+    commit: bool,
+) {
+    let r = r.clamp(0, 255) as u8;
+    let g = g.clamp(0, 255) as u8;
+    let b = b.clamp(0, 255) as u8;
+    let (hue, sat, val) = rgb_to_hsv(r, g, b);
+    {
+        let picker = ui.global::<ColorPicker>();
+        picker.set_hue(hue);
+        picker.set_sat(sat);
+        picker.set_val(val);
+    }
+    apply_picked_color(ui, ctx, r, g, b, commit);
+}
+
+pub(crate) fn handle_color_hex(ui: &MainWindow, ctx: &Rc<UiContext>, text: &str) {
+    let Some((r, g, b)) = parse_hex_color(text) else {
+        super::toast(ui, "颜色格式应为 #RRGGBB");
+        return;
+    };
+    let (hue, sat, val) = rgb_to_hsv(r, g, b);
+    {
+        let picker = ui.global::<ColorPicker>();
+        picker.set_hue(hue);
+        picker.set_sat(sat);
+        picker.set_val(val);
+    }
+    apply_picked_color(ui, ctx, r, g, b, true);
+}
+
+pub(crate) fn handle_color_close(ui: &MainWindow, _ctx: &Rc<UiContext>) {
+    ui.global::<ColorPicker>().set_open(false);
 }
 
 // ── 分类规则 ─────────────────────────────────────────────────────────────
@@ -2177,5 +2757,22 @@ mod tests {
         assert_eq!(hex_color(1.0, 1.0, 1.0), "#FFFFFF");
         assert_eq!(percent_text(0.36), "36%");
         assert_eq!(percent_text(1.5), "100%");
+    }
+
+    #[test]
+    fn color_helpers_round_trip_and_validate_hex() {
+        assert_eq!(parse_hex_color("#FFFFFF"), Some((255, 255, 255)));
+        assert_eq!(parse_hex_color("0a1b2c"), Some((0x0a, 0x1b, 0x2c)));
+        assert_eq!(parse_hex_color("#12345"), None);
+        assert_eq!(parse_hex_color("#GGGGGG"), None);
+        assert_eq!(hex_from_rgb(8, 10, 13), "#080A0D");
+        for (r, g, b) in [(255, 0, 0), (0, 128, 64), (51, 20, 2), (255, 255, 255)] {
+            let (h, s, v) = rgb_to_hsv(r, g, b);
+            assert_eq!(hsv_to_rgb(h, s, v), (r, g, b));
+        }
+        assert_eq!(hsv_to_rgb(0.0, 1.0, 1.0), (255, 0, 0));
+        assert_eq!(hsv_to_rgb(120.0, 1.0, 1.0), (0, 255, 0));
+        assert_eq!(hsv_to_rgb(240.0, 1.0, 1.0), (0, 0, 255));
+        assert_eq!(hsv_to_rgb(360.0, 0.0, 1.0), (255, 255, 255));
     }
 }

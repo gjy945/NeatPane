@@ -305,7 +305,13 @@ impl DesktopApp {
                 crate::app::grid_geometry::find_grid_page(&self.grid_pages, &page_id).cloned()
             {
                 let step_x = (page.cell_width + page.gap_x).max(1);
-                let step_y = (page.cell_height + page.gap_y).max(1);
+                let step_y = if self.compact_item_grid_active() {
+                    let (cell_height, gap) =
+                        crate::app::grid_geometry::item_grid_metrics_scaled(&page, true, 1.0);
+                    (cell_height + gap).max(1)
+                } else {
+                    (page.cell_height + page.gap_y).max(1)
+                };
                 let delta_columns =
                     ((current.x - self.mouse_down_point.x) as f64 / step_x as f64).round() as i32;
                 let delta_rows =

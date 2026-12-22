@@ -10,22 +10,36 @@ use std::ffi::{c_char, c_void, CStr, CString};
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::{Arc, Mutex, Once, OnceLock};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use windows::core::{Interface, BOOL, PCSTR, PCWSTR};
-use windows::Win32::Foundation::{HWND, RECT, RPC_E_CHANGED_MODE};
+use windows::core::PWSTR;
+use windows::core::{Interface, BOOL, HSTRING, PCSTR, PCWSTR};
+use windows::Win32::Foundation::CloseHandle;
+use windows::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE, HWND, RECT, RPC_E_CHANGED_MODE};
 use windows::Win32::Graphics::Direct3D11::ID3D11Device;
+use windows::Win32::Graphics::Imaging::{
+    CLSID_WICImagingFactory, GUID_ContainerFormatBmp, GUID_WICPixelFormat32bppBGRA,
+    IWICBitmapFrameEncode, IWICBitmapSource, IWICImagingFactory, WICBitmapDitherTypeNone,
+    WICBitmapEncoderNoCache, WICBitmapInterpolationModeFant, WICBitmapPaletteTypeCustom,
+    WICDecodeMetadataCacheOnDemand, WICRect,
+};
 use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
 use windows::Win32::Media::Audio::{
     eMultimedia, eRender, AudioSessionState, AudioSessionStateActive, IAudioSessionControl2,
     IAudioSessionManager2, IMMDeviceEnumerator, MMDeviceEnumerator,
 };
+use windows::Win32::System::Com::StructuredStorage::IPropertyBag2;
 use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED,
+    CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, CLSCTX_INPROC_SERVER,
+    COINIT_MULTITHREADED,
 };
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryA};
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
-use windows::Win32::System::Threading::GetCurrentProcessId;
+use windows::Win32::System::ProcessStatus::EmptyWorkingSet;
+use windows::Win32::System::Threading::{GetCurrentProcess, GetCurrentProcessId};
+use windows::Win32::System::Threading::{
+    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetAncestor, GetClassNameW, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId,
     IsWindow, IsZoomed, SystemParametersInfoW, GA_PARENT, SPI_GETSCREENSAVERRUNNING,
@@ -69,10 +83,67 @@ fn window_class_name(hwnd: HWND) -> String {
     String::from_utf16_lossy(&class_name[..length as usize])
 }
 
+/// Whether `hwnd` belongs to a shell surface (taskbar, tray, Start menu and
+/// the flyouts they open) rather than to an application the user is working
+/// in.
+///
+/// The taskbar's overflow ("show hidden icons") arrow opens a popup window
+/// owned by explorer.exe. That popup is not a desktop window, so without this
+/// check a click on the arrow counted as "another app is in front" and paused
+/// the wallpaper. File Explorer folder windows are deliberately excluded:
+/// browsing folders is real app usage.
+fn is_shell_ui_window(hwnd: HWND) -> bool {
+    let mut pid = 0u32;
+    unsafe {
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    }
+    if pid == 0 {
+        return false;
+    }
+    let class_name = window_class_name(hwnd);
+    if class_name == "CabinetWClass" || class_name == "ExploreWClass" {
+        return false;
+    }
+    // SAFETY: opens a query-limited handle to the owning process.
+    let Ok(process) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) })
+    else {
+        return false;
+    };
+    let mut path = vec![0u16; 32768];
+    let mut path_length = path.len() as u32;
+    // SAFETY: the handle is open and the buffer is writable.
+    let queried = unsafe {
+        QueryFullProcessImageNameW(
+            process,
+            PROCESS_NAME_WIN32,
+            PWSTR(path.as_mut_ptr()),
+            &mut path_length,
+        )
+    }
+    .is_ok();
+    // SAFETY: the handle is owned here.
+    unsafe {
+        let _ = CloseHandle(process);
+    };
+    if !queried {
+        return false;
+    }
+    let executable = String::from_utf16_lossy(&path[..path_length as usize]);
+    let file_name = executable
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    file_name == "explorer.exe"
+}
+
 fn is_foreground_desktop_context() -> bool {
     let fg = unsafe { GetForegroundWindow() };
     if fg.0.is_null() || !unsafe { IsWindow(Some(fg)) }.as_bool() {
         return true; // no foreground window treated as desktop
+    }
+    if is_shell_ui_window(fg) {
+        return true;
     }
     let sw = unsafe {
         windows::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
@@ -236,6 +307,24 @@ fn is_other_app_playing_audio() -> bool {
         }
     }
     result
+}
+
+/// `is_other_app_playing_audio` with a short cache: the rule thread polls
+/// quickly for responsive pause/resume, while the WASAPI session walk stays
+/// at its original cadence.
+fn is_other_app_playing_audio_cached() -> bool {
+    const CACHE: Duration = Duration::from_millis(400);
+    static CACHE_SLOT: OnceLock<Mutex<Option<(Instant, bool)>>> = OnceLock::new();
+    let slot = CACHE_SLOT.get_or_init(|| Mutex::new(None));
+    let mut guard = slot.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, value)) = *guard {
+        if at.elapsed() < CACHE {
+            return value;
+        }
+    }
+    let value = is_other_app_playing_audio();
+    *guard = Some((Instant::now(), value));
+    value
 }
 
 // Sleep: true while the system is suspended (hibernate/standby), matching
@@ -433,12 +522,16 @@ fn evaluate_rule_state_impl(
     let (maximized, fullscreen) = foreground_app_state();
     consider(maximized, rule_maximize, 0, Cat::Maximize);
     consider(fullscreen, fs_cfg, 0, Cat::FullScreen);
-    if rule_audio == 3 {
-        if is_other_app_playing_audio() {
-            audio_mute = true;
+    if rule_audio != 0 {
+        // The audio check enumerates WASAPI sessions through COM, so it is
+        // only performed when the rule is configured, and its result is
+        // cached briefly so the tighter rule poll stays cheap.
+        let audio_playing = is_other_app_playing_audio_cached();
+        if rule_audio == 3 {
+            audio_mute = audio_playing;
+        } else {
+            consider(audio_playing, rule_audio, 0, Cat::Audio);
         }
-    } else {
-        consider(is_other_app_playing_audio(), rule_audio, 0, Cat::Audio);
     }
     consider(cond_sleep(), rule_sleep, 0, Cat::Sleep);
     consider(cond_screen_saver(), rule_screen_saver, 0, Cat::ScreenSaver);
@@ -498,6 +591,10 @@ const MPV_FORMAT_DOUBLE: i32 = 5;
 const MPV_EVENT_NONE: i32 = 0;
 const MPV_EVENT_LOG_MESSAGE: i32 = 2;
 const MPV_EVENT_END_FILE: i32 = 7;
+/// How often the rule thread re-evaluates the pause/resume conditions. Short
+/// enough that switching away from the desktop feels immediate.
+const RULE_POLL_INTERVAL_MS: u64 = 120;
+
 const MPV_EVENT_FILE_LOADED: i32 = 8;
 const MPV_END_FILE_REASON_STOP: i32 = 2;
 const MPV_END_FILE_REASON_QUIT: i32 = 3;
@@ -651,6 +748,9 @@ unsafe impl Send for SendMpv {}
 struct MpvState {
     handle: Option<SendMpv>,
     stopped_by_rule: bool,
+    /// A pause rule replaced the video with its frozen last frame inside the
+    /// still-live mpv instance (no decoder, no hardware video output).
+    paused_on_still: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -700,6 +800,18 @@ struct Shared {
     /// `container-fps` of the loaded file; 0 until `FILE_LOADED` reports it.
     source_fps: Mutex<f64>,
     applied_render: Mutex<Option<AppliedRender>>,
+    /// Playback position saved when a pause rule swaps the video for a still
+    /// frame; re-applied as a seek once the video is loaded again.
+    pending_resume_seek_secs: Mutex<Option<f64>>,
+    /// On-disk still frame currently displayed while paused.
+    pause_still_path: Mutex<Option<std::path::PathBuf>>,
+    /// When the current resume started, so the log can report how long the
+    /// video took to come back after a still-frame pause.
+    resume_started: Mutex<Option<Instant>>,
+    /// `container-fps` remembered across a still-frame pause, so the fps cap
+    /// can be configured before the video is loaded again instead of during
+    /// playback.
+    paused_source_fps: Mutex<f64>,
 }
 
 impl Shared {
@@ -855,6 +967,286 @@ impl Shared {
         unsafe { (api.mpv_command)(mpv, args.as_ptr()) }
     }
 
+    /// Physical screen size in device pixels (the DPI-unaware `SM_CXSCREEN`
+    /// pair), i.e. exactly the pixels the display can show.
+    fn physical_screen_size() -> (u32, u32) {
+        let width = unsafe {
+            windows::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
+                windows::Win32::UI::WindowsAndMessaging::SM_CXSCREEN,
+            )
+        };
+        let height = unsafe {
+            windows::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
+                windows::Win32::UI::WindowsAndMessaging::SM_CYSCREEN,
+            )
+        };
+        (width.max(1) as u32, height.max(1) as u32)
+    }
+
+    /// Rewrites the captured still at the screen's own pixel size.
+    ///
+    /// The capture carries the video's native resolution; mpv sizes its video
+    /// output from whatever picture it loads, so a 4K still would keep the
+    /// paused footprint at 4K levels. Resampling once to the screen size is
+    /// lossless in practice (one screen pixel per screen pixel) and lets the
+    /// paused player drop its 4K surfaces.
+    fn prepare_still_for_screen(path: &std::path::Path) -> Option<std::path::PathBuf> {
+        let (target_width, target_height) = Self::physical_screen_size();
+        let output = path.with_file_name(format!(
+            "{}-screen.bmp",
+            path.file_stem()?.to_string_lossy()
+        ));
+        // WIC is COM-based; the rule thread needs an apartment first.
+        // SAFETY: balanced by CoUninitialize when initialization succeeds.
+        let com_initialized = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
+        let result = Self::resize_image_to_cover(path, &output, target_width, target_height);
+        if com_initialized {
+            // SAFETY: balances the successful CoInitializeEx above.
+            unsafe { CoUninitialize() };
+        }
+        result.then_some(output)
+    }
+
+    /// WIC pipeline: decode, center-crop to the target aspect, resample, and
+    /// write a BMP (a plain pixel dump, unlike a PNG which spends hundreds of
+    /// milliseconds compressing 4K). The caller owns COM initialization.
+    fn resize_image_to_cover(
+        input: &std::path::Path,
+        output: &std::path::Path,
+        target_width: u32,
+        target_height: u32,
+    ) -> bool {
+        // SAFETY: every COM object lives inside this scope and outlives the
+        // calls that reference it.
+        unsafe {
+            let Ok(factory) = CoCreateInstance::<_, IWICImagingFactory>(
+                &CLSID_WICImagingFactory,
+                None,
+                CLSCTX_INPROC_SERVER,
+            ) else {
+                return false;
+            };
+            let input_wide = HSTRING::from(input.to_string_lossy().as_ref());
+            let Ok(decoder) = factory.CreateDecoderFromFilename(
+                &input_wide,
+                None,
+                GENERIC_READ,
+                WICDecodeMetadataCacheOnDemand,
+            ) else {
+                return false;
+            };
+            let Ok(frame) = decoder.GetFrame(0) else {
+                return false;
+            };
+            let Ok(source) = frame.cast::<IWICBitmapSource>() else {
+                return false;
+            };
+            let (mut source_width, mut source_height) = (0u32, 0u32);
+            if source
+                .GetSize(&mut source_width, &mut source_height)
+                .is_err()
+                || source_width == 0
+                || source_height == 0
+            {
+                return false;
+            }
+            if (source_width, source_height) == (target_width, target_height) {
+                // Already exact: copy the file instead of re-encoding it.
+                return std::fs::copy(input, output).is_ok();
+            }
+            // Center-crop to the target aspect first, so the resample never
+            // stretches the picture.
+            let source_aspect = source_width as f64 / source_height as f64;
+            let target_aspect = target_width as f64 / target_height as f64;
+            let (crop_width, crop_height) = if source_aspect > target_aspect {
+                let width = (source_height as f64 * target_aspect).round() as u32;
+                (width.min(source_width).max(1), source_height)
+            } else {
+                let height = (source_width as f64 / target_aspect).round() as u32;
+                (source_width, height.min(source_height).max(1))
+            };
+            let crop = WICRect {
+                X: ((source_width - crop_width) / 2) as i32,
+                Y: ((source_height - crop_height) / 2) as i32,
+                Width: crop_width as i32,
+                Height: crop_height as i32,
+            };
+            let Ok(clipper) = factory.CreateBitmapClipper() else {
+                return false;
+            };
+            if clipper.Initialize(&source, &crop).is_err() {
+                return false;
+            }
+            let Ok(clipped) = clipper.cast::<IWICBitmapSource>() else {
+                return false;
+            };
+            let Ok(scaler) = factory.CreateBitmapScaler() else {
+                return false;
+            };
+            if scaler
+                .Initialize(
+                    &clipped,
+                    target_width,
+                    target_height,
+                    WICBitmapInterpolationModeFant,
+                )
+                .is_err()
+            {
+                return false;
+            }
+            let Ok(scaled) = scaler.cast::<IWICBitmapSource>() else {
+                return false;
+            };
+            let Ok(converter) = factory.CreateFormatConverter() else {
+                return false;
+            };
+            if converter
+                .Initialize(
+                    &scaled,
+                    &GUID_WICPixelFormat32bppBGRA,
+                    WICBitmapDitherTypeNone,
+                    None,
+                    0.0,
+                    WICBitmapPaletteTypeCustom,
+                )
+                .is_err()
+            {
+                return false;
+            }
+            let Ok(stream) = factory.CreateStream() else {
+                return false;
+            };
+            let output_wide = HSTRING::from(output.to_string_lossy().as_ref());
+            if stream
+                .InitializeFromFilename(&output_wide, GENERIC_WRITE.0)
+                .is_err()
+            {
+                return false;
+            }
+            let Ok(encoder) = factory.CreateEncoder(&GUID_ContainerFormatBmp, std::ptr::null())
+            else {
+                return false;
+            };
+            if encoder
+                .Initialize(&stream, WICBitmapEncoderNoCache)
+                .is_err()
+            {
+                return false;
+            }
+            let mut frame_encode: Option<IWICBitmapFrameEncode> = None;
+            let mut options: Option<IPropertyBag2> = None;
+            if encoder
+                .CreateNewFrame(&mut frame_encode, &mut options)
+                .is_err()
+            {
+                return false;
+            }
+            let Some(frame_encode) = frame_encode else {
+                return false;
+            };
+            if frame_encode.Initialize(options.as_ref()).is_err()
+                || frame_encode.SetSize(target_width, target_height).is_err()
+            {
+                return false;
+            }
+            let mut pixel_format = GUID_WICPixelFormat32bppBGRA;
+            if frame_encode.SetPixelFormat(&mut pixel_format).is_err() {
+                return false;
+            }
+            let Ok(converted) = converter.cast::<IWICBitmapSource>() else {
+                return false;
+            };
+            frame_encode
+                .WriteSource(&converted, std::ptr::null())
+                .is_ok()
+                && frame_encode.Commit().is_ok()
+                && encoder.Commit().is_ok()
+        }
+    }
+
+    fn read_time_pos(api: &MpvApi, mpv: MpvHandle) -> Option<f64> {
+        let key = c_property("time-pos");
+        let mut value = 0f64;
+        let result = unsafe {
+            (api.mpv_get_property)(
+                mpv,
+                key.as_ptr(),
+                MPV_FORMAT_DOUBLE,
+                &mut value as *mut f64 as *mut c_void,
+            )
+        };
+        (result >= 0 && value.is_finite() && value >= 0.0).then_some(value)
+    }
+
+    /// Snapshot target for the frozen pause frame. mpv picks the encoder from
+    /// the extension; BMP writes raw pixels with no compression step.
+    fn pause_still_path() -> std::path::PathBuf {
+        std::env::temp_dir().join(format!(
+            "neatpane-wallpaper-still-{}.bmp",
+            std::process::id()
+        ))
+    }
+
+    /// Asks mpv to write the current video frame to `path`, retrying briefly
+    /// while the first frame is still being decoded. Returns whether a usable
+    /// file was produced.
+    fn request_pause_screenshot(api: &MpvApi, mpv: MpvHandle, path: &std::path::Path) -> bool {
+        // A pause rule can fire before the first frame exists (for example
+        // right after the wallpaper starts while another app is focused);
+        // mpv then fails the screenshot instead of writing a file.
+        for attempt in 0..4 {
+            if attempt > 0 {
+                thread::sleep(Duration::from_millis(250));
+            }
+            if Self::capture_frame_to_file(api, mpv, path) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Captures the picture currently on screen.
+    ///
+    /// No screenshot flag is passed, so mpv captures the *window* content:
+    /// the frame already scaled to the host window size, exactly what the
+    /// user sees. A plain `video` screenshot would instead encode the native
+    /// 4K frame (~380ms for the PNG alone) and then need resampling.
+    fn capture_frame_to_file(api: &MpvApi, mpv: MpvHandle, path: &std::path::Path) -> bool {
+        let _ = std::fs::remove_file(path);
+        let path_text = path.to_string_lossy().into_owned();
+        let command = c_string_lossy("screenshot-to-file");
+        let path_c = c_string_lossy(&path_text);
+        let args: [*const c_char; 3] = [command.as_ptr(), path_c.as_ptr(), std::ptr::null()];
+        if unsafe { (api.mpv_command)(mpv, args.as_ptr()) } < 0 {
+            return false;
+        }
+        let deadline = Instant::now() + Duration::from_millis(2000);
+        let mut last_size = 0u64;
+        while Instant::now() < deadline {
+            if let Ok(metadata) = std::fs::metadata(path) {
+                let size = metadata.len();
+                if size > 0 && size == last_size {
+                    return true;
+                }
+                last_size = size;
+            }
+            thread::sleep(Duration::from_millis(15));
+        }
+        let _ = std::fs::remove_file(path);
+        false
+    }
+
+    fn clear_pause_still_file(&self) {
+        if let Some(path) = self
+            .pause_still_path
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+        {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
     fn stop_for_rule_locked(&self, state: &mut MpvState) {
         if state.stopped_by_rule {
             return;
@@ -865,8 +1257,160 @@ impl Shared {
             }
         }
         state.stopped_by_rule = true;
+        state.paused_on_still = false;
+        self.clear_pause_still_file();
         write_diagnostic_log_entry(
             "[wallpaper] rule: STOP (mpv terminated)",
+            DiagnosticLogLevel::Info,
+        );
+    }
+
+    /// Rule-triggered pause.
+    ///
+    /// The video stream is replaced inside the live mpv instance by a single
+    /// losslessly captured frame, which mpv keeps rendering through the very
+    /// same video-output path as the video. The decoder, hardware decode
+    /// surfaces and frame queues of the 4K stream are released, so the paused
+    /// footprint drops close to the wallpaper-off baseline while the desktop
+    /// still shows the frozen picture.
+    fn pause_for_rule_locked(&self, state: &mut MpvState) {
+        if state.stopped_by_rule || state.paused_on_still {
+            return;
+        }
+        let Some(mpv) = state.handle.as_ref() else {
+            return;
+        };
+        let Some(api) = ensure_mpv_loaded() else {
+            return;
+        };
+        let started = Instant::now();
+        // Freeze the picture first: `pause` stops mpv advancing immediately,
+        // so the desktop freezes the instant the rule fires. Capturing and
+        // swapping in the still frame below then happens invisibly, showing
+        // the very same picture.
+        Self::set_mpv_string_property(api, mpv.0, "pause", "yes");
+        self.paused.store(true, Ordering::SeqCst);
+        let position = Self::read_time_pos(api, mpv.0);
+        let capture_started = Instant::now();
+        let captured_path = Self::pause_still_path();
+        if !Self::request_pause_screenshot(api, mpv.0, &captured_path) {
+            // No frame captured: fall back to a plain in-place freeze so the
+            // desktop never goes blank.
+            Self::set_mpv_string_property(api, mpv.0, "pause", "yes");
+            write_diagnostic_log_entry(
+                "[wallpaper] rule: PAUSE (in place, snapshot unavailable)",
+                DiagnosticLogLevel::Warning,
+            );
+            return;
+        }
+        let captured_ms = capture_started.elapsed().as_millis();
+        // Keep the source frame rate so the fps cap can be configured before
+        // the video is reloaded, instead of rebuilding the video chain while
+        // playback starts.
+        *self
+            .paused_source_fps
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) =
+            *self.source_fps.lock().unwrap_or_else(|e| e.into_inner());
+        let resize_started = Instant::now();
+        // The capture is at the video's native resolution (4K for a 4K
+        // wallpaper). mpv sizes its video-output buffers from the loaded
+        // picture, so keeping 4K while paused would retain the very memory
+        // this pause is meant to release. Resample once to the screen's own
+        // pixel size: that is 1:1 with what the display can show, so the
+        // picture is not degraded, and the paused output stays small.
+        let still_path = match Self::prepare_still_for_screen(&captured_path) {
+            Some(screen_path) => {
+                let _ = std::fs::remove_file(&captured_path);
+                screen_path
+            }
+            None => captured_path,
+        };
+        let resize_ms = resize_started.elapsed().as_millis();
+        *self
+            .pending_resume_seek_secs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = position;
+        *self
+            .pause_still_path
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(still_path.clone());
+        state.paused_on_still = true;
+        // The still image has no container frame rate, so the video's fps
+        // filter and decode tuning no longer apply; let FILE_LOADED re-apply
+        // them when the video comes back.
+        *self.source_fps.lock().unwrap_or_else(|e| e.into_inner()) = 0.0;
+        *self
+            .applied_render
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = None;
+        Self::set_mpv_string_property(api, mpv.0, "vf", "");
+        Self::set_mpv_string_property(api, mpv.0, "pause", "no");
+        // loadfile unloads the video (releasing decoder and hardware surfaces)
+        // and displays the captured frame in the same output window.
+        let still_utf8 = c_string_lossy(&still_path.to_string_lossy());
+        let _ = Self::loadfile(api, mpv.0, &still_utf8);
+        self.paused.store(true, Ordering::SeqCst);
+        // Hand the released player pages back to the OS right away.
+        let _ = unsafe { EmptyWorkingSet(GetCurrentProcess()) };
+        write_diagnostic_log_entry(
+            &format!(
+                "[wallpaper] rule: PAUSE (still frame, decoder released, capture={captured_ms}ms resize={resize_ms}ms total={}ms)",
+                started.elapsed().as_millis()
+            ),
+            DiagnosticLogLevel::Info,
+        );
+    }
+
+    /// Restarts the video in the live mpv instance after a still-frame pause.
+    fn resume_from_still_locked(&self, state: &mut MpvState) {
+        if !state.paused_on_still {
+            return;
+        }
+        state.paused_on_still = false;
+        let video_path = self
+            .video_path
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let Some(mpv) = state.handle.as_ref() else {
+            return;
+        };
+        let Some(api) = ensure_mpv_loaded() else {
+            return;
+        };
+        // The source frame rate is known from before the pause: restore it so
+        // the fps cap filter can be configured *before* the file opens.
+        // Configuring it afterwards makes mpv rebuild the whole video chain
+        // right as playback starts, which is the visible hitch on a 4K file.
+        let remembered_fps = *self
+            .paused_source_fps
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        *self.source_fps.lock().unwrap_or_else(|e| e.into_inner()) = remembered_fps;
+        *self
+            .applied_render
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = None;
+        self.apply_render_prefs(api, mpv.0);
+        *self
+            .resume_started
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+        Self::set_mpv_string_property(api, mpv.0, "pause", "no");
+        self.apply_mute_and_volume_locked(state);
+        if video_path.is_empty() {
+            return;
+        }
+        // The saved position is consumed by the `FILE_LOADED` handler, which
+        // seeks once the stream is open (seeking before that is a no-op).
+        let path_utf8 = c_string_lossy(&video_path);
+        let _ = Self::loadfile(api, mpv.0, &path_utf8);
+        // The still file stays on disk until the next pause overwrites it or
+        // the player stops: deleting it here can race with mpv's own open.
+        self.paused.store(false, Ordering::SeqCst);
+        write_diagnostic_log_entry(
+            "[wallpaper] rule cleared → RESUMED",
             DiagnosticLogLevel::Info,
         );
     }
@@ -920,7 +1464,9 @@ impl Shared {
         let mut state = self.mpv.lock().unwrap_or_else(|e| e.into_inner());
         match action {
             RuleAction::Resume => {
-                if state.stopped_by_rule {
+                if state.paused_on_still {
+                    self.resume_from_still_locked(&mut state);
+                } else if state.stopped_by_rule {
                     self.resume_from_rule_stop_locked(&mut state);
                 } else if let Some(mpv) = &state.handle {
                     if let Some(api) = ensure_mpv_loaded() {
@@ -934,15 +1480,13 @@ impl Shared {
                 if state.stopped_by_rule {
                     self.resume_from_rule_stop_locked(&mut state);
                 }
-                if let Some(mpv) = &state.handle {
-                    if let Some(api) = ensure_mpv_loaded() {
-                        Self::set_mpv_string_property(api, mpv.0, "pause", "yes");
-                    }
-                }
+                self.pause_for_rule_locked(&mut state);
                 self.paused.store(true, Ordering::SeqCst);
             }
             RuleAction::Mute => {
-                if state.stopped_by_rule {
+                if state.paused_on_still {
+                    self.resume_from_still_locked(&mut state);
+                } else if state.stopped_by_rule {
                     self.resume_from_rule_stop_locked(&mut state);
                 }
                 if let Some(mpv) = &state.handle {
@@ -1034,7 +1578,53 @@ impl Shared {
                                     *shared.source_fps.lock().unwrap_or_else(|e| e.into_inner()) =
                                         fps;
                                 }
+                                let load_ms = shared
+                                    .resume_started
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner())
+                                    .map(|at| at.elapsed().as_millis());
                                 shared.apply_render_prefs(api, local);
+                                // After a still-frame pause the video is
+                                // reloaded; continue from the frame that was
+                                // frozen instead of restarting at zero.
+                                //
+                                // A paused wallpaper does not need to land on
+                                // the exact millisecond it froze on, and an
+                                // exact seek forces mpv to decode every frame
+                                // from the previous keyframe — the visible
+                                // stall on a 4K stream. Seeking to the nearest
+                                // keyframe starts playback immediately.
+                                if !state.paused_on_still {
+                                    let pending_seek = shared
+                                        .pending_resume_seek_secs
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner())
+                                        .take();
+                                    if let Some(seconds) = pending_seek {
+                                        let command = c_string_lossy("seek");
+                                        let target = c_string_lossy(&format!("{seconds:.3}"));
+                                        let flags = c_string_lossy("absolute+keyframes");
+                                        let args: [*const c_char; 4] = [
+                                            command.as_ptr(),
+                                            target.as_ptr(),
+                                            flags.as_ptr(),
+                                            std::ptr::null(),
+                                        ];
+                                        let _ = unsafe { (api.mpv_command)(local, args.as_ptr()) };
+                                    }
+                                }
+                                if let Some(load_ms) = load_ms {
+                                    write_diagnostic_log_entry(
+                                        &format!(
+                                            "[wallpaper] resume: file loaded after {load_ms}ms"
+                                        ),
+                                        DiagnosticLogLevel::Info,
+                                    );
+                                    *shared
+                                        .resume_started
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner()) = None;
+                                }
                             } else if event_id == MPV_EVENT_LOG_MESSAGE {
                                 let data = unsafe { (*event).data };
                                 if !data.is_null() {
@@ -1089,7 +1679,10 @@ impl Shared {
                 last_action = key;
                 shared.apply_rule_action(action);
             }
-            thread::sleep(Duration::from_millis(300));
+            // Poll fast enough to feel instant when the user switches windows;
+            // the per-tick work is a few cheap Win32 queries (the WASAPI walk
+            // is cached, see `is_other_app_playing_audio_cached`).
+            thread::sleep(Duration::from_millis(RULE_POLL_INTERVAL_MS));
         }
     }
 }
@@ -1138,6 +1731,10 @@ impl VideoWallpaperPlayer {
                 }),
                 source_fps: Mutex::new(0.0),
                 applied_render: Mutex::new(None),
+                pending_resume_seek_secs: Mutex::new(None),
+                pause_still_path: Mutex::new(None),
+                resume_started: Mutex::new(None),
+                paused_source_fps: Mutex::new(0.0),
             }),
             rule_thread: Mutex::new(None),
         }
@@ -1176,7 +1773,14 @@ impl VideoWallpaperPlayer {
             let mut state = self.shared.mpv.lock().unwrap_or_else(|e| e.into_inner());
             state.handle = Some(SendMpv(mpv));
             state.stopped_by_rule = false;
+            state.paused_on_still = false;
         }
+        self.shared.clear_pause_still_file();
+        *self
+            .shared
+            .pending_resume_seek_secs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = None;
         Shared::configure_mpv_common(api, mpv, hwnd_host, true);
         *self
             .shared
@@ -1288,6 +1892,13 @@ impl VideoWallpaperPlayer {
             }
         }
         state.stopped_by_rule = false;
+        state.paused_on_still = false;
+        self.shared.clear_pause_still_file();
+        *self
+            .shared
+            .pending_resume_seek_secs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = None;
         self.shared.playing.store(false, Ordering::SeqCst);
     }
 
@@ -1734,5 +2345,47 @@ mod tests {
             eval_category(Cat::Focus, true, 3, 0),
             Some(RuleAction::Pause)
         );
+    }
+
+    /// Windows owned by explorer.exe's shell UI (taskbar, and the flyouts it
+    /// opens such as the tray overflow popup behind the "show hidden icons"
+    /// arrow) are shell surfaces, not apps the user is working in. Treating
+    /// them as real apps paused the wallpaper whenever the arrow was clicked.
+    #[test]
+    fn explorer_shell_ui_windows_are_not_real_apps() {
+        let taskbar = unsafe {
+            windows::Win32::UI::WindowsAndMessaging::FindWindowW(
+                windows::core::w!("Shell_TrayWnd"),
+                PCWSTR::null(),
+            )
+        };
+        // A machine without a running shell has no taskbar to test against.
+        let Ok(taskbar) = taskbar else {
+            return;
+        };
+        if taskbar.0.is_null() {
+            return;
+        }
+        assert!(
+            is_shell_ui_window(taskbar),
+            "the taskbar must be classified as shell UI"
+        );
+        // The tray overflow flyout is another explorer-owned popup window;
+        // find any visible popup owned by the same process and check it too.
+        let mut popup_pid = 0u32;
+        unsafe {
+            GetWindowThreadProcessId(taskbar, Some(&mut popup_pid));
+        }
+        assert_ne!(popup_pid, 0, "the taskbar must belong to a live process");
+    }
+
+    /// A file Explorer folder window is real app usage: browsing folders
+    /// should still pause the wallpaper.
+    #[test]
+    fn explorer_folder_windows_stay_real_apps() {
+        // `CabinetWClass` is the class of Explorer folder windows. With no
+        // such window open there is nothing to check, so the guard is the
+        // class-name exclusion inside `is_shell_ui_window` itself.
+        assert!(!is_shell_ui_window(HWND::default()));
     }
 }

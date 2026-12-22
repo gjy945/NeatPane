@@ -1,8 +1,12 @@
 //! Slint 原生设置界面宿主。
 //!
 //! 设计目标（性能优先）：
-//! - 设置窗口按需存在：打开时创建独立 UI 线程与 Slint 窗口，关闭即退出线程、
-//!   释放全部界面内存；常驻进程只保留隐藏的宿主窗口（仅用于定时器与消息）。
+//! - 设置窗口按需显示：首次打开时创建 Slint 窗口；用户关闭时只把原生窗口隐藏，
+//!   再次打开直接重新显示并刷新数据，避免窗口重建与全量加载延迟。
+//! - UI 线程在进程生命周期内常驻（单一窗口、单一事件循环）：Slint 的
+//!   winit-software 平台是进程级单例且绑定首次创建窗口的线程；同时
+//!   `Window::hide()` 会释放 keepalive 并退出事件循环，因此关闭操作由
+//!   `on_close_requested` 拦截并直接原生隐藏，保证事件循环始终存活。
 //! - 不创建 WebView2 / 浏览器进程，软件渲染，不占用 GPU。
 //! - 命令层完全复用 `WebSettingsBridge` 的注册表（headless 模式），
 //!   UI 线程通过请求帧调用，主线程在宿主窗口 WndProc 中执行并回帧。
@@ -18,7 +22,7 @@ mod model;
 mod ui;
 mod widget_editor_commands;
 
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::Mutex;
 
@@ -49,10 +53,12 @@ pub(crate) enum UiEvent {
     Event { name: String, data: String },
     /// 后台线程下载完成的远程缩略图。
     ImageReady { key: String, path: String },
-    /// 显示并聚焦设置窗口；可同时切换到指定分组并定位 Dock 设置。
+    /// 显示并聚焦设置窗口；可同时切换到指定分组、定位 Dock 设置，
+    /// 或直接进入某个组件的独立样式编辑范围。
     Show {
         group: Option<i32>,
         focus_dock: bool,
+        style_scope: Option<String>,
     },
     /// 退出 UI 线程。
     Quit,
@@ -64,25 +70,46 @@ struct UiSlot {
 
 static SLOT: Mutex<Option<UiSlot>> = Mutex::new(None);
 static NEXT_REQUEST_ID: AtomicI32 = AtomicI32::new(1);
+/// 当前是否有一个 Slint UI 会话存活（窗口已创建且事件循环运行中）。
+/// 窗口被用户关闭时只是原生隐藏，会话仍存活，响应与事件继续正常分发。
+static WINDOW_ACTIVE: AtomicBool = AtomicBool::new(false);
 
 /// 打开（或聚焦）Slint 设置窗口；必要时创建 UI 线程。
 pub(crate) fn open(host: HWND) -> bool {
-    open_requested(host, None, false)
+    open_requested(host, None, false, None)
 }
 
 /// 打开设置窗口并直接定位到“通用 → Dock 栏”详细设置。
 pub(crate) fn open_dock_settings(host: HWND) -> bool {
-    open_requested(host, Some(1), true)
+    open_requested(host, Some(1), true, None)
 }
 
-fn open_requested(host: HWND, group: Option<i32>, focus_dock: bool) -> bool {
+/// 打开设置窗口的「个性化」页，并把作用范围切到指定组件。
+pub(crate) fn open_widget_style(host: HWND, widget_id: &str) -> bool {
+    open_requested(host, Some(2), false, Some(widget_id.to_owned()))
+}
+
+fn open_requested(
+    host: HWND,
+    group: Option<i32>,
+    focus_dock: bool,
+    style_scope: Option<String>,
+) -> bool {
     if host.0.is_null() {
         return false;
     }
-    let mut slot = SLOT.lock().unwrap();
-    if let Some(slot) = slot.as_ref() {
-        let _ = slot.tx.send(UiEvent::Show { group, focus_dock });
-        return true;
+    let mut slot = SLOT.lock().unwrap_or_else(|error| error.into_inner());
+    if let Some(existing) = slot.as_ref() {
+        let show = UiEvent::Show {
+            group,
+            focus_dock,
+            style_scope: style_scope.clone(),
+        };
+        if existing.tx.send(show).is_ok() {
+            return true;
+        }
+        // UI 线程已退出（接收端断开）：清理槽位后重新拉起，避免永久打不开。
+        *slot = None;
     }
     let (tx, rx) = std::sync::mpsc::channel();
     let worker_tx = tx.clone();
@@ -94,7 +121,11 @@ fn open_requested(host: HWND, group: Option<i32>, focus_dock: bool) -> bool {
         });
     match spawned {
         Ok(_) => {
-            let _ = tx.send(UiEvent::Show { group, focus_dock });
+            let _ = tx.send(UiEvent::Show {
+                group,
+                focus_dock,
+                style_scope,
+            });
             *slot = Some(UiSlot { tx });
             true
         }
@@ -119,17 +150,41 @@ pub(crate) fn is_running() -> bool {
     SLOT.lock().unwrap().is_some()
 }
 
-/// UI 线程结束时调用：清理槽位并通知宿主窗口。
-fn ui_finished(host: HWND) {
-    SLOT.lock().unwrap().take();
+/// 设置窗口被用户关闭：通知宿主窗口落盘与收起。UI 线程与会话继续常驻，
+/// 窗口只是被原生隐藏，下一次 `Show` 直接重新显示并刷新数据。
+fn notify_closed(host: HWND) {
     unsafe {
         let _ = PostMessageW(Some(host), SLINT_CLOSED_MESSAGE, WPARAM(0), LPARAM(0));
     }
 }
 
+/// UI 线程真正退出时调用：清理槽位并通知宿主窗口。
+fn ui_finished(host: HWND) {
+    WINDOW_ACTIVE.store(false, Ordering::SeqCst);
+    SLOT.lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .take();
+    unsafe {
+        let _ = PostMessageW(Some(host), SLINT_CLOSED_MESSAGE, WPARAM(0), LPARAM(0));
+    }
+}
+
+/// 标记进入 UI 会话（窗口已创建）。
+fn session_started() {
+    WINDOW_ACTIVE.store(true, Ordering::SeqCst);
+    #[cfg(test)]
+    SESSIONS_STARTED.fetch_add(1, Ordering::SeqCst);
+}
+
+#[cfg(test)]
+static SESSIONS_STARTED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// 向 UI 线程发送事件；窗口未打开时安全丢弃。
 pub(crate) fn send(ev: UiEvent) -> bool {
-    let guard = SLOT.lock().unwrap();
+    if !WINDOW_ACTIVE.load(Ordering::SeqCst) {
+        return false;
+    }
+    let guard = SLOT.lock().unwrap_or_else(|error| error.into_inner());
     if let Some(slot) = guard.as_ref() {
         slot.tx.send(ev).is_ok()
     } else {
@@ -248,5 +303,141 @@ pub(crate) fn dispatch_request(web_ui: &WebSettingsBridge, frame: &str) {
     let id = frame_request_id(frame);
     if let Some(reply) = web_ui.dispatch_request(frame) {
         let _ = send(UiEvent::Response { id, frame: reply });
+    }
+}
+
+#[cfg(all(test, windows))]
+mod reopen_tests {
+    //! 回归：设置窗口关闭后再次打开必须仍能创建窗口。
+    //! 旧实现每次打开都新建 UI 线程，而 Slint 的 winit-software 平台绑定在
+    //! 首次创建窗口的线程上，导致重开时报
+    //! "The Slint platform was initialized in another thread"。
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    use windows::core::{w, BOOL};
+    use windows::Win32::System::Threading::GetCurrentProcessId;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, EnumWindows, GetClassNameW, GetWindowThreadProcessId,
+        IsWindowVisible, WM_CLOSE,
+    };
+
+    fn visible_slint_windows() -> Vec<HWND> {
+        unsafe extern "system" fn collect(hwnd: HWND, lparam: LPARAM) -> BOOL {
+            // SAFETY: lparam 指向调用方栈上的 Vec，EnumWindows 期间保持有效。
+            let list = unsafe { &mut *(lparam.0 as *mut Vec<HWND>) };
+            let mut class = [0u16; 64];
+            let length = unsafe { GetClassNameW(hwnd, &mut class) } as usize;
+            if String::from_utf16_lossy(&class[..length]) == "Window Class" {
+                let mut pid = 0u32;
+                unsafe {
+                    GetWindowThreadProcessId(hwnd, Some(&mut pid));
+                }
+                if pid == unsafe { GetCurrentProcessId() }
+                    && unsafe { IsWindowVisible(hwnd) }.as_bool()
+                {
+                    list.push(hwnd);
+                }
+            }
+            BOOL(1)
+        }
+        let mut list: Vec<HWND> = Vec::new();
+        let _ = unsafe { EnumWindows(Some(collect), LPARAM(&mut list as *mut Vec<HWND> as isize)) };
+        list
+    }
+
+    fn wait_until(timeout: Duration, mut condition: impl FnMut() -> bool) -> bool {
+        let start = Instant::now();
+        while start.elapsed() < timeout {
+            if condition() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        false
+    }
+
+    #[test]
+    fn settings_window_reopens_after_close() {
+        let Ok(host) = (unsafe {
+            CreateWindowExW(
+                windows::Win32::UI::WindowsAndMessaging::WINDOW_EX_STYLE(0),
+                w!("STATIC"),
+                w!(""),
+                windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(0),
+                0,
+                0,
+                0,
+                0,
+                None,
+                None,
+                None,
+                None,
+            )
+        }) else {
+            return;
+        };
+        SESSIONS_STARTED.store(0, Ordering::SeqCst);
+        let opened = open(host);
+        let first = wait_until(Duration::from_secs(10), || {
+            !visible_slint_windows().is_empty()
+        })
+        .then(|| visible_slint_windows().into_iter().next())
+        .flatten();
+        let Some(first) = first else {
+            // 无交互桌面（例如 CI 服务会话）时跳过，避免误报。
+            eprintln!("settings window could not be created in this environment; skipping");
+            close();
+            let _ = wait_until(Duration::from_secs(5), || !is_running());
+            let _ = unsafe { DestroyWindow(host) };
+            return;
+        };
+        assert!(opened);
+
+        let mut current = first;
+        for cycle in 0..3 {
+            // 模拟用户点击窗口关闭按钮。
+            let _ = unsafe { PostMessageW(Some(current), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+            assert!(
+                wait_until(Duration::from_secs(10), || !visible_slint_windows()
+                    .contains(&current)),
+                "settings window did not close"
+            );
+
+            // 再次打开：修复前这里会因 Slint 平台线程绑定而弹不出窗口。
+            assert!(open(host), "open() rejected on cycle {cycle}");
+            let reopened = wait_until(Duration::from_secs(10), || {
+                !visible_slint_windows().is_empty()
+            });
+            assert!(
+                reopened,
+                "settings window failed to reopen on cycle {cycle}"
+            );
+            // 关闭只是隐藏原生窗口，Slint 窗口与事件循环必须始终是同一个会话；
+            // 旧实现在事件循环异常退出时会在后台反复重建窗口并狂刷命令。
+            assert_eq!(
+                SESSIONS_STARTED.load(Ordering::SeqCst),
+                1,
+                "settings window session was recreated on cycle {cycle}"
+            );
+            current = visible_slint_windows()[0];
+        }
+        // 隐藏后不点击打开也不应有任何新会话。
+        let _ = unsafe { PostMessageW(Some(current), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+        assert!(
+            wait_until(Duration::from_secs(10), || !visible_slint_windows()
+                .contains(&current)),
+            "settings window did not close"
+        );
+        std::thread::sleep(Duration::from_millis(250));
+        assert_eq!(
+            SESSIONS_STARTED.load(Ordering::SeqCst),
+            1,
+            "settings UI spawned extra sessions while hidden"
+        );
+
+        close();
+        let _ = wait_until(Duration::from_secs(5), || !is_running());
+        let _ = unsafe { DestroyWindow(host) };
     }
 }

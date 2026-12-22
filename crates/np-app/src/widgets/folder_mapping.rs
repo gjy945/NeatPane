@@ -635,7 +635,16 @@ impl FolderMapping {
         }
     }
 
+    fn compact_grid_metrics(&self) -> Option<(i32, i32)> {
+        let data = self.data()?;
+        let app = self.app()?;
+        super::widget_base::widget_compact_grid_metrics(app, data)
+    }
+
     fn cell_height(&self) -> i32 {
+        if let Some((height, _)) = self.compact_grid_metrics() {
+            return height;
+        }
         let Some(data) = self.data() else {
             return MIN_CELL_HEIGHT;
         };
@@ -645,6 +654,15 @@ impl FolderMapping {
             }
         }
         MIN_CELL_HEIGHT
+    }
+
+    /// Vertical gap between item rows: the compact 「隐藏名称时的行间距」 when
+    /// the widget hides item names, otherwise the adaptive gap.
+    fn row_gap_y(&self) -> i32 {
+        if let Some((_, gap)) = self.compact_grid_metrics() {
+            return gap;
+        }
+        self.adaptive_gap_y()
     }
 
     fn adaptive_gap_y(&self) -> i32 {
@@ -716,6 +734,7 @@ impl FolderMapping {
         } else {
             self.cell_height()
         };
+        let row_gap = if data.list_mode { 0 } else { self.row_gap_y() };
         let columns = if data.list_mode {
             1
         } else {
@@ -750,7 +769,8 @@ impl FolderMapping {
                     let height = if data.list_mode {
                         group_count as i32 * item_height
                     } else {
-                        group_count.div_ceil(columns as usize) as i32 * item_height
+                        let rows = group_count.div_ceil(columns as usize) as i32;
+                        rows * item_height + (rows - 1).max(0) * row_gap
                     };
                     segments.push(DateLayoutSegment {
                         is_header: false,
@@ -797,7 +817,7 @@ impl FolderMapping {
             return 0;
         }
         let cell_height = self.cell_height();
-        let gap_y = self.adaptive_gap_y();
+        let gap_y = self.row_gap_y();
         rows * cell_height + (rows - 1) * gap_y
     }
 
@@ -851,15 +871,16 @@ impl FolderMapping {
                 let row = (local_index as i32) / columns;
                 let item_width = ((content.right - content.left) / columns).max(1);
                 let cell_height = self.cell_height();
+                let row_step = cell_height + self.row_gap_y();
                 return make_rect(
                     content.left + column * item_width,
-                    content.top + segment.y + row * cell_height - scroll,
+                    content.top + segment.y + row * row_step - scroll,
                     if column + 1 == columns {
                         content.right
                     } else {
                         content.left + (column + 1) * item_width
                     },
-                    content.top + segment.y + (row + 1) * cell_height - scroll,
+                    content.top + segment.y + row * row_step + cell_height - scroll,
                 );
             }
         }
@@ -879,7 +900,7 @@ impl FolderMapping {
         let row = (linear_index as i32) / columns;
         let item_width = ((content.right - content.left) / columns).max(1);
         let cell_height = self.cell_height();
-        let gap_y = self.adaptive_gap_y();
+        let gap_y = self.row_gap_y();
         let row_step = cell_height + gap_y;
         make_rect(
             content.left + column * item_width,
@@ -954,6 +975,11 @@ impl FolderMapping {
             } else {
                 self.cell_height().max(1)
             };
+            let row_step = if data.list_mode {
+                item_height
+            } else {
+                (self.cell_height() + self.row_gap_y()).max(1)
+            };
             let segments = self.date_layout_cache.borrow().clone();
             for segment in &segments {
                 if segment.is_header
@@ -971,9 +997,9 @@ impl FolderMapping {
                             as usize,
                     );
                 } else {
-                    let first_row = (0.max(visible_top - segment.y) / item_height) as usize;
+                    let first_row = (0.max(visible_top - segment.y) / row_step) as usize;
                     let last_row = ((segment.item_count.div_ceil(columns as usize)) as i32)
-                        .min(1.max((visible_bottom - segment.y + item_height - 1) / item_height))
+                        .min(1.max((visible_bottom - segment.y + row_step - 1) / row_step))
                         as usize;
                     first_in_segment = segment.item_count.min(first_row * columns as usize);
                     last_in_segment = segment.item_count.min(last_row * columns as usize);
@@ -1007,7 +1033,7 @@ impl FolderMapping {
                 last_index = total.min(first_row.max(last_row) as usize);
             } else {
                 let columns = data.grid_span.columns.max(1);
-                let row_step = (self.cell_height() + self.adaptive_gap_y()).max(1);
+                let row_step = (self.cell_height() + self.row_gap_y()).max(1);
                 let first_row = (scroll / row_step - 1).max(0);
                 let last_row = (scroll + visible_height + row_step - 1) / row_step + 1;
                 first_index = total.min(first_row as usize * columns as usize);

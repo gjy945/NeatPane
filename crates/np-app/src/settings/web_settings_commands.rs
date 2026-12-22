@@ -27,7 +27,9 @@ use crate::full_data_backup::FullDataBackupManager;
 use crate::island::settings::IslandSettings;
 use crate::json_value::{parse_json, JsonValue};
 use crate::l10n;
-use crate::personalization::{make_appearance_preset, APPEARANCE_PRESET_CUSTOM};
+use crate::personalization::{
+    make_appearance_preset, normalize_appearance_preset_id, WidgetStyle, APPEARANCE_PRESET_CUSTOM,
+};
 use crate::portable_data_migration::copy_data_tree;
 use crate::settings_window::SettingsWindow;
 use crate::utils::{json_escape_utf8, write_diagnostic_log_entry, DiagnosticLogLevel};
@@ -286,6 +288,94 @@ fn topbar_settings_json(settings: &IslandSettings) -> String {
     )
 }
 
+/// Applies a sparse per-widget style patch (`group = "widget:<id>"`).
+fn write_widget_style(settings: &mut SettingsWindow, widget_id: &str, data: &JsonValue) -> String {
+    let global = settings.personalization_.clone();
+    let mut style = settings
+        .widget_style_targets_provider_
+        .as_mut()
+        .and_then(|provider| provider().into_iter().find(|t| t.id == widget_id))
+        .map(|target| target.style)
+        .unwrap_or_default();
+    let mut changed = false;
+
+    if let Some(v) = data.find("backgroundPreset") {
+        if v.is_number() {
+            let preset = v.number as i32;
+            if preset < 0 {
+                style.clear_palette();
+            } else if normalize_appearance_preset_id(preset) == APPEARANCE_PRESET_CUSTOM {
+                style.begin_custom_palette(&global);
+            } else {
+                style.apply_palette_preset(preset);
+            }
+            changed = true;
+        }
+    }
+    if let Some(v) = data.find("reset") {
+        if v.is_string() && style.clear_field(&v.string) {
+            changed = true;
+        }
+    }
+    if let Some(v) = data.find("clearAll") {
+        if v.is_boolean() && v.boolean {
+            style = WidgetStyle::default();
+            changed = true;
+        }
+    }
+    if let Some(v) = data.find("copyFrom") {
+        if v.is_string() {
+            let source = v.string.as_str();
+            if source == "global" {
+                let mut copied = WidgetStyle::from_resolved(&global);
+                copied.show_item_titles = None;
+                style = copied;
+                changed = true;
+            } else if let Some(from) = settings
+                .widget_style_targets_provider_
+                .as_mut()
+                .and_then(|provider| provider().into_iter().find(|t| t.id == source))
+            {
+                style = WidgetStyle::from_resolved(&from.resolved);
+                changed = true;
+            }
+        }
+    }
+    for key in [
+        "widgetBgR",
+        "widgetBgG",
+        "widgetBgB",
+        "widgetAlpha",
+        "widgetBorderR",
+        "widgetBorderG",
+        "widgetBorderB",
+        "widgetBorderAlpha",
+        "gradientEndA",
+        "glassEnabled",
+        "glassBlurRadius",
+        "acrylicEnabled",
+        "contentTheme",
+        "cornerRadius",
+        "barHeight",
+        "iconOpacity",
+        "titleOpacity",
+        "showIconTitles",
+        "compactRowGapPct",
+    ] {
+        if let Some(v) = data.find(key) {
+            if style.apply_patch(key, v) {
+                changed = true;
+            }
+        }
+    }
+    if changed {
+        if let Some(callback) = settings.widget_style_edit_callback_.as_mut() {
+            callback(widget_id, &style);
+        }
+    }
+    "{\"ok\":true}".to_owned()
+}
+
 fn mark_personalization(settings: &mut SettingsWindow) {
     settings.personalization_dirty_ = true;
     settings.personalization_preview_dirty_ = true;
@@ -418,7 +508,7 @@ impl SettingsWindow {
                 let p = &settings.personalization_;
                 let _ = write!(
                     os,
-                    "\"personalization\":{{\"backgroundPreset\":{},\"widgetBgR\":{},\"widgetBgG\":{},\"widgetBgB\":{},\"widgetAlpha\":{},\"widgetBorderR\":{},\"widgetBorderG\":{},\"widgetBorderB\":{},\"widgetBorderAlpha\":{},\"gradientEnabled\":{},\"gradientEndA\":{},\"glassEnabled\":{},\"glassBlurRadius\":{},\"acrylicEnabled\":{},\"contentTheme\":{},\"contextMenuStyle\":{},\"cornerRadius\":{},\"barHeight\":{},\"categorizedTabFontSize\":{},\"componentSpacingPct\":{},\"componentSpacingMax\":{},\"iconOpacity\":{},\"titleOpacity\":{},\"dockIconOpacity\":{},\"dockTitleOpacity\":{},\"showIconTitles\":{}}},",
+                    "\"personalization\":{{\"backgroundPreset\":{},\"widgetBgR\":{},\"widgetBgG\":{},\"widgetBgB\":{},\"widgetAlpha\":{},\"widgetBorderR\":{},\"widgetBorderG\":{},\"widgetBorderB\":{},\"widgetBorderAlpha\":{},\"gradientEnabled\":{},\"gradientEndA\":{},\"glassEnabled\":{},\"glassBlurRadius\":{},\"acrylicEnabled\":{},\"contentTheme\":{},\"contextMenuStyle\":{},\"cornerRadius\":{},\"barHeight\":{},\"categorizedTabFontSize\":{},\"componentSpacingPct\":{},\"componentSpacingMax\":{},\"iconOpacity\":{},\"titleOpacity\":{},\"dockIconOpacity\":{},\"dockTitleOpacity\":{},\"showIconTitles\":{},\"compactRowGap\":{}}},",
                     p.background_preset,
                     json_f32(p.widget_bg_r),
                     json_f32(p.widget_bg_g),
@@ -445,7 +535,56 @@ impl SettingsWindow {
                     json_f32(p.dock_icon_opacity),
                     json_f32(p.dock_title_opacity),
                     bool_str(p.show_icon_titles),
+                    json_f32(p.compact_row_gap),
                 );
+                let targets = settings
+                    .widget_style_targets_provider_
+                    .as_mut()
+                    .map(|provider| provider())
+                    .unwrap_or_default();
+                let mut widget_styles = String::from("[");
+                for (index, target) in targets.iter().enumerate() {
+                    if index > 0 {
+                        widget_styles.push(',');
+                    }
+                    let _ = write!(
+                        widget_styles,
+                        "{{\"id\":{},\"name\":{},\"kind\":{},\"style\":{{",
+                        json_str(&target.id),
+                        json_str(&target.name),
+                        json_str(&target.kind),
+                    );
+                    target.style.write_json_fields(&mut widget_styles);
+                    let r = &target.resolved;
+                    let _ = write!(
+                        widget_styles,
+                        "}},\"resolved\":{{\"backgroundPreset\":{},\"widgetBgR\":{},\"widgetBgG\":{},\"widgetBgB\":{},\"widgetAlpha\":{},\"widgetBorderR\":{},\"widgetBorderG\":{},\"widgetBorderB\":{},\"widgetBorderAlpha\":{},\"gradientEndA\":{},\"glassEnabled\":{},\"glassBlurRadius\":{},\"acrylicEnabled\":{},\"contentTheme\":{},\"cornerRadius\":{},\"barHeight\":{},\"iconOpacity\":{},\"titleOpacity\":{},\"showIconTitles\":{},\"compactRowGap\":{}}}}}",
+                        r.background_preset,
+                        json_f32(r.widget_bg_r),
+                        json_f32(r.widget_bg_g),
+                        json_f32(r.widget_bg_b),
+                        json_f32(r.widget_alpha),
+                        json_f32(r.widget_border_r),
+                        json_f32(r.widget_border_g),
+                        json_f32(r.widget_border_b),
+                        json_f32(r.widget_border_alpha),
+                        json_f32(r.gradient_end_a),
+                        bool_str(r.glass_enabled),
+                        json_f32(r.glass_blur_radius),
+                        bool_str(r.acrylic_enabled),
+                        r.content_theme,
+                        json_f32(r.corner_radius),
+                        json_f32(r.bar_height),
+                        json_f32(r.icon_opacity),
+                        json_f32(r.title_opacity),
+                        bool_str(r.show_icon_titles),
+                        json_f32(r.compact_row_gap),
+                    );
+                }
+                widget_styles.push(']');
+                let _ = write!(os, "\"widgetStyles\":{widget_styles},");
+                // compactRowGap is emitted as part of the personalization
+                // object below via a dedicated field appended there.
                 let d = &settings.dock_settings_;
                 let _ = write!(
                     os,
@@ -736,11 +875,19 @@ impl SettingsWindow {
                     return "{\"ok\":true}".to_owned();
                 }
 
+                if let Some(widget_id) = g.strip_prefix("widget:") {
+                    return write_widget_style(settings, widget_id, data);
+                }
+
                 if g == "personalization" {
                     if let Some(v) = data.find("backgroundPreset") {
                         if v.is_number() {
-                            let preset = v.number as i32;
+                            let preset = normalize_appearance_preset_id(v.number as i32);
+                            let current = settings.personalization_.background_preset;
                             if preset != APPEARANCE_PRESET_CUSTOM {
+                                if current == APPEARANCE_PRESET_CUSTOM {
+                                    settings.personalization_.remember_custom_snapshot();
+                                }
                                 let corner_radius = settings.personalization_.corner_radius;
                                 let bar_height = settings.personalization_.bar_height;
                                 let categorized_tab_font_size =
@@ -753,6 +900,8 @@ impl SettingsWindow {
                                 let dock_title_opacity =
                                     settings.personalization_.dock_title_opacity;
                                 let show_icon_titles = settings.personalization_.show_icon_titles;
+                                let compact_row_gap = settings.personalization_.compact_row_gap;
+                                let snapshot = settings.personalization_.custom_snapshot.take();
                                 settings.personalization_ = make_appearance_preset(preset);
                                 settings.personalization_.corner_radius = corner_radius;
                                 settings.personalization_.bar_height = bar_height;
@@ -764,6 +913,20 @@ impl SettingsWindow {
                                 settings.personalization_.dock_icon_opacity = dock_icon_opacity;
                                 settings.personalization_.dock_title_opacity = dock_title_opacity;
                                 settings.personalization_.show_icon_titles = show_icon_titles;
+                                settings.personalization_.compact_row_gap = compact_row_gap;
+                                settings.personalization_.custom_snapshot = snapshot;
+                            } else if current != APPEARANCE_PRESET_CUSTOM {
+                                // Switching back to 「自定义」 restores the
+                                // values edited last time instead of defaults.
+                                let snapshot = settings.personalization_.custom_snapshot.clone();
+                                if let Some(snapshot) = snapshot {
+                                    settings.personalization_.restore_custom_snapshot(&snapshot);
+                                } else {
+                                    let fresh = make_appearance_preset(APPEARANCE_PRESET_CUSTOM);
+                                    settings.personalization_.copy_palette_from(&fresh);
+                                }
+                                settings.personalization_.background_preset =
+                                    APPEARANCE_PRESET_CUSTOM;
                             }
                             mark_personalization(settings);
                         }
@@ -842,6 +1005,18 @@ impl SettingsWindow {
                     apply_float!("dockIconOpacity", dock_icon_opacity);
                     apply_float!("dockTitleOpacity", dock_title_opacity);
                     apply_bool!("showIconTitles", show_icon_titles);
+                    if let Some(v) = data.find("compactRowGapPct") {
+                        if v.is_number() {
+                            settings.personalization_.compact_row_gap =
+                                ((v.number as f32) / 100.0).clamp(0.0, 3.0);
+                            mark_personalization(settings);
+                        }
+                    }
+                    if settings.personalization_dirty_
+                        && settings.personalization_.background_preset == APPEARANCE_PRESET_CUSTOM
+                    {
+                        settings.personalization_.remember_custom_snapshot();
+                    }
 
                     if let Some(v) = data.find("componentSpacingPct") {
                         if v.is_number() {

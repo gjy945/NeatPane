@@ -169,11 +169,12 @@ impl DesktopApp {
                 columns: landing.span.columns.max(1),
                 rows: landing.span.rows.max(1),
             };
-            let target_rect = crate::app::grid_geometry::get_item_grid_rect(
+            let target_rect = crate::app::grid_geometry::get_item_grid_rect_scaled(
                 &self.grid_pages,
                 &landing.cell,
                 span,
                 self.compact_item_grid_active(),
+                1.0,
             );
             self.draw_d2d_rounded_rectangle_stroke_impl(
                 &target,

@@ -190,16 +190,21 @@ impl SettingsWindow {
 
     /// Legacy `SettingsWindow::Show`.
     pub(crate) fn show(&mut self) {
-        self.show_with(false);
+        self.show_with(false, None);
     }
 
     /// Opens the settings window directly on the General page, scrolled to the
     /// detailed Dock section (`ShowDockSettings`).
     pub(crate) fn show_dock_settings(&mut self) {
-        self.show_with(true);
+        self.show_with(true, None);
     }
 
-    fn show_with(&mut self, focus_dock: bool) {
+    /// Opens the settings window on the appearance page scoped to one widget.
+    pub(crate) fn show_widget_style(&mut self, widget_id: &str) {
+        self.show_with(false, Some(widget_id));
+    }
+
+    fn show_with(&mut self, focus_dock: bool, style_scope: Option<&str>) {
         if is_packaged() {
             self.packaged_auto_start_state_known_.set(false);
         }
@@ -243,7 +248,9 @@ impl SettingsWindow {
                 None,
             );
         }
-        let opened = if focus_dock {
+        let opened = if let Some(widget_id) = style_scope {
+            crate::settings_slint::open_widget_style(self.hwnd_, widget_id)
+        } else if focus_dock {
             crate::settings_slint::open_dock_settings(self.hwnd_)
         } else {
             crate::settings_slint::open(self.hwnd_)

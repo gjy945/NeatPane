@@ -73,6 +73,7 @@ pub struct WidgetRecord {
     pub show_title: Option<bool>,
     pub bottom_bar_hover: Option<bool>,
     pub user_renamed: Option<bool>,
+    pub style: crate::personalization::WidgetStyle,
     pub items: Vec<String>,
     pub child_widgets: Vec<String>,
 }
@@ -111,6 +112,7 @@ impl Default for WidgetRecord {
             show_title: None,
             bottom_bar_hover: None,
             user_renamed: None,
+            style: crate::personalization::WidgetStyle::default(),
             items: Vec::new(),
             child_widgets: Vec::new(),
         }
@@ -631,6 +633,9 @@ fn decode_widgets(root: &JsonValue, document: &mut Document) -> Result<(), Strin
             &format!("{path}.userRenamed"),
             &mut record.user_renamed,
         )?;
+        if let Some(style) = object.find("style") {
+            record.style = crate::personalization::WidgetStyle::from_json(style);
+        }
         read_string_array(object, "items", &format!("{path}.items"), &mut record.items)?;
         read_string_array(
             object,
@@ -991,6 +996,23 @@ mod tests {
         assert_eq!(document.widgets[0].show_title, Some(false));
         assert_eq!(document.dock_entries[0].reference, "k1");
         assert_eq!(document.nav_tab_order, vec!["A", "B"]);
+    }
+
+    #[test]
+    fn decodes_widget_style_override() {
+        let document = parse_document(
+            r#"{"widgets": [{"id": "w1", "page": "p1", "x": 0, "y": 0, "type": "collection",
+                             "style": {"preset": 9, "widgetAlpha": 0.25, "showItemTitles": false}}]}"#,
+        )
+        .expect("valid layout");
+        let style = &document.widgets[0].style;
+        assert_eq!(style.preset, Some(9));
+        assert_eq!(style.widget_alpha, Some(0.25));
+        assert_eq!(style.show_item_titles, Some(false));
+        assert!(style.widget_bg_r.is_none());
+        // Widgets without a style keep the empty (follow-global) override.
+        let plain = parse_document(VALID).expect("valid layout");
+        assert!(plain.widgets[0].style.is_empty());
     }
 
     #[test]

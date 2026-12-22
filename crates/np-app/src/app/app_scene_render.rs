@@ -192,6 +192,10 @@ impl DesktopApp {
         let data_ptr = &mut self.widgets[index] as *mut DesktopWidget;
         let state = self.widgets[index].selected as i32 * 2;
         let bounds = self.widgets[index].bounds;
+        let widget_id = self.widgets[index].id.clone();
+        // Expose this widget's resolved appearance to every `resolved_personalization`
+        // / `is_light_content_theme` call made while its content is painted.
+        *self.active_style_widget.borrow_mut() = Some(widget_id);
         for instance in &mut self.widget_instances {
             if instance.widget_data() != Some(data_ptr) {
                 continue;
@@ -208,8 +212,9 @@ impl DesktopApp {
                 // SAFETY: drawing into the frame's device context.
                 Item::draw(&mut **instance, context, bounds, state);
             }
-            return;
+            break;
         }
+        *self.active_style_widget.borrow_mut() = None;
     }
 
     /// Legacy `IsPointOverWidgetChrome` for the ported widget chrome.
@@ -493,8 +498,16 @@ impl DesktopApp {
             } else {
                 let cell = self.widget_preview_cell.clone();
                 let span = self.widget_preview_span;
-                let preview_bounds =
-                    crate::app::grid_geometry::get_grid_rect(&self.grid_pages, &cell, span);
+                let preview_bounds = if self.compact_item_grid_active() {
+                    crate::app::grid_geometry::get_compact_widget_grid_rect(
+                        &self.grid_pages,
+                        &cell,
+                        span,
+                        1.0,
+                    )
+                } else {
+                    crate::app::grid_geometry::get_grid_rect(&self.grid_pages, &cell, span)
+                };
 
                 let mut widget_conflict = false;
                 for (index, widget) in self.widgets.iter().enumerate() {

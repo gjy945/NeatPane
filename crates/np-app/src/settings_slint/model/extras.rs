@@ -413,6 +413,11 @@ thread_local! {
     static PENDING_BACKUP_ACTION: RefCell<Option<PendingBackupAction>> = const { RefCell::new(None) };
 }
 
+/// 窗口关闭会话时清掉遗留的待确认备份动作。
+pub(super) fn reset_pending_action() {
+    PENDING_BACKUP_ACTION.with(|slot| *slot.borrow_mut() = None);
+}
+
 fn show_backup_confirm(
     ui: &MainWindow,
     pending: PendingBackupAction,

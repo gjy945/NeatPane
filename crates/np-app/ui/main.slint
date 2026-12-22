@@ -8,7 +8,9 @@ import {
     SettingCard, CategoryRule, WidgetEntry, WidgetTab, BackupEntry, FolderEntry, LocalFileEntry,
     WallpaperItem, WidgetEditorRow
 } from "models.slint";
-import { AppButton, ToastView, ConfirmOverlay, SelectOverlay, Dropdown } from "components.slint";
+import { AppButton, ToastView, ConfirmOverlay, SelectOverlay, ColorOverlay, Dropdown, ColorPicker } from "components.slint";
+export { ColorSwatchItem } from "models.slint";
+export { ColorPicker }
 
 import { WallpaperSettingsPage } from "pages/wallpaper_settings.slint";
 import { GeneralSettingsPage } from "pages/general_settings.slint";
@@ -227,6 +229,10 @@ export component MainWindow inherits Window {
     callback item-action(string, float, string);
     callback item-released(string, float);
     callback item-click(string);
+    callback color-drag(float, float, float, bool);
+    callback color-apply(int, int, int, bool);
+    callback color-hex(string);
+    callback color-close();
     callback theme-mode-changed(int);
 
     // ── 壁纸库事件 ──────────────────────────────────────────────────────
@@ -677,6 +683,14 @@ export component MainWindow inherits Window {
                 root.item-action(source, index * 1.0, "");
             }
         }
+    }
+
+    // ── 内嵌颜色选择器浮层 ──────────────────────────────────────────────
+    if ColorPicker.open : ColorOverlay {
+        drag(h, s, v, commit) => { root.color-drag(h, s, v, commit); }
+        apply(r, g, b, commit) => { root.color-apply(r, g, b, commit); }
+        hex-submit(text) => { root.color-hex(text); }
+        dismissed => { root.color-close(); }
     }
 
     // ── 卡片右键菜单 ────────────────────────────────────────────────────

@@ -162,7 +162,7 @@ impl DesktopApp {
         opacity: f32,
         light_theme: bool,
     ) {
-        if !self.get_resolved_personalization().show_icon_titles {
+        if !self.item_titles_visible() {
             return;
         }
         let (Some(factory), Some(item_format)) =

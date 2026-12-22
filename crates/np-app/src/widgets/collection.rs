@@ -108,7 +108,16 @@ impl Collection {
         body
     }
 
+    fn compact_grid_metrics(&self) -> Option<(i32, i32)> {
+        let data = self.data()?;
+        let app = self.app()?;
+        super::widget_base::widget_compact_grid_metrics(app, data)
+    }
+
     fn cell_height(&self) -> i32 {
+        if let Some((height, _)) = self.compact_grid_metrics() {
+            return height;
+        }
         let Some(data) = self.data() else {
             return MIN_CELL_HEIGHT;
         };
@@ -118,6 +127,15 @@ impl Collection {
             }
         }
         MIN_CELL_HEIGHT
+    }
+
+    /// Vertical gap between item rows: the compact 「隐藏名称时的行间距」 when
+    /// the widget hides item names, otherwise the adaptive gap.
+    fn row_gap_y(&self) -> i32 {
+        if let Some((_, gap)) = self.compact_grid_metrics() {
+            return gap;
+        }
+        self.adaptive_gap_y()
     }
 
     fn adaptive_gap_y(&self) -> i32 {
@@ -168,7 +186,7 @@ impl Collection {
             return 0;
         }
         let cell_height = self.cell_height();
-        let gap_y = self.adaptive_gap_y();
+        let gap_y = self.row_gap_y();
         rows * cell_height + (rows - 1) * gap_y
     }
 
@@ -213,7 +231,7 @@ impl Collection {
         let row = (linear_index as i32) / columns;
         let item_width = ((content.right - content.left) / columns).max(1);
         let cell_height = self.cell_height();
-        let gap_y = self.adaptive_gap_y();
+        let gap_y = self.row_gap_y();
         let row_step = cell_height + gap_y;
         make_rect(
             content.left + column * item_width,
@@ -249,7 +267,7 @@ impl Collection {
         }
 
         let columns = data.grid_span.columns.max(1);
-        let row_step = (self.cell_height() + self.adaptive_gap_y()).max(1);
+        let row_step = (self.cell_height() + self.row_gap_y()).max(1);
         let first_row = (scroll / row_step - 1).max(0);
         let last_row = (scroll + visible_height + row_step - 1) / row_step + 1;
         (
@@ -270,6 +288,53 @@ impl Collection {
             return None;
         }
         Some((data.grid_span.columns.max(1) * data.grid_span.rows.max(1) - 1) as usize)
+    }
+
+    /// Rows that fit into the collection body with the compact pitch. The
+    /// collection height stays fixed; changing 「隐藏名称时的行间距」 changes
+    /// how many rows (and therefore how many icons) are shown before the
+    /// remaining ones fold into the overflow tile.
+    fn compact_visible_rows(&self, body: RECT) -> i32 {
+        let Some((cell_height, gap)) = self.compact_grid_metrics() else {
+            return 0;
+        };
+        let mut inner = body;
+        inflate(&mut inner, -self.widget().cu(4.0), -self.widget().cu(4.0));
+        let start_y = inner.top + gap / 2 - self.widget().cu(8.0);
+        let usable = inner.bottom - start_y;
+        if usable < cell_height {
+            return 1;
+        }
+        let pitch = (cell_height + gap).max(1);
+        ((usable - cell_height) / pitch) + 1
+    }
+
+    fn inline_capacity_for(&self, data: &DesktopWidget) -> usize {
+        if data.grid_span.columns <= 1 && data.grid_span.rows <= 1 {
+            return 4;
+        }
+        if data.scroll_container_mode {
+            return Self::inline_capacity(data);
+        }
+        if self.compact_grid_metrics().is_some() {
+            let columns = i64::from(data.grid_span.columns.max(1));
+            let rows = i64::from(
+                self.compact_visible_rows(self.scrolling.container.body_rect())
+                    .max(1),
+            );
+            return usize::try_from((columns * rows - 1).max(1)).unwrap_or(1);
+        }
+        Self::inline_capacity(data)
+    }
+
+    fn all_button_slot_for(&self, data: &DesktopWidget) -> Option<usize> {
+        if data.grid_span.columns <= 1 && data.grid_span.rows <= 1 {
+            return None;
+        }
+        if !data.scroll_container_mode && self.compact_grid_metrics().is_some() {
+            return Some(self.inline_capacity_for(data));
+        }
+        Self::all_button_slot(data)
     }
 
     fn compact_slot_rect(&self, slot: usize, body: RECT, padding: i32) -> RECT {
@@ -339,17 +404,28 @@ impl Collection {
             .pages()
             .into_iter()
             .find(|page| page.id == data.grid_cell.page_id);
-        let cell_height = page.as_ref().map_or(96, |page| page.cell_height);
-        let gap_y = page.as_ref().map_or(0, |page| page.gap_y);
+        let compact_metrics = self.compact_grid_metrics();
+        let (cell_height, gap_y) = compact_metrics
+            .or_else(|| page.as_ref().map(|page| (page.cell_height, page.gap_y)))
+            .unwrap_or((96, 0));
         let columns = data.grid_span.columns.max(1);
-        let rows = data.grid_span.rows.max(1);
+        let start_y = body.top + gap_y / 2 - self.widget().cu(8.0);
+        let rows = if compact_metrics.is_some() {
+            let usable = body.bottom - start_y;
+            if usable < cell_height {
+                1
+            } else {
+                ((usable - cell_height) / (cell_height + gap_y).max(1)) + 1
+            }
+        } else {
+            data.grid_span.rows.max(1)
+        };
         let column = (slot as i32) % columns;
         let row_index = (slot as i32) / columns;
         if row_index >= rows {
             return RECT::default();
         }
         let width = ((body.right - body.left) / columns).max(1);
-        let start_y = body.top + gap_y / 2 - self.widget().cu(8.0);
         let row_step = cell_height + gap_y;
         let row_offset = collection_row_offset_for_component_spacing(
             row_index,
@@ -555,9 +631,10 @@ impl Collection {
         }
 
         let compact = data.grid_span.columns <= 1 && data.grid_span.rows <= 1;
-        let inline_capacity = Self::inline_capacity(data).min(data.item_keys.len());
+        let inline_capacity = self.inline_capacity_for(data);
+        let visible_count = inline_capacity.min(data.item_keys.len());
         let body_rect = self.scrolling.container.body_rect();
-        for index in 0..inline_capacity {
+        for index in 0..visible_count {
             let Some(slot) = self.scrolling.container.cached_slots().get(index) else {
                 continue;
             };
@@ -606,7 +683,7 @@ impl Collection {
             }
         }
 
-        let Some(all_slot) = Self::all_button_slot(data) else {
+        let Some(all_slot) = self.all_button_slot_for(data) else {
             return;
         };
         if compact {
@@ -752,7 +829,7 @@ impl Collection {
             inflate(&mut body, -self.widget().cu(6.0), -self.widget().cu(6.0));
             return body;
         }
-        match Self::all_button_slot(data) {
+        match self.all_button_slot_for(data) {
             Some(slot) => self.slot_rect(slot, body),
             None => RECT::default(),
         }
@@ -805,7 +882,7 @@ impl Collection {
                 base
             };
         }
-        if let Some(all_slot) = Self::all_button_slot(data) {
+        if let Some(all_slot) = self.all_button_slot_for(data) {
             let all_rect = self.slot_rect(all_slot, self.scrolling.container.body_rect());
             if pt_in_rect(&all_rect, pt) {
                 return WidgetHit::CollectionOpenBtn;
@@ -1024,7 +1101,7 @@ impl Collection {
             return slots;
         }
 
-        let inline_capacity = Self::inline_capacity(&data);
+        let inline_capacity = self.inline_capacity_for(&data);
         let visible = inline_capacity.min(data.item_keys.len());
         let body = self.scrolling.container.body_rect();
         for index in 0..visible {
@@ -1049,7 +1126,7 @@ impl Collection {
         if index >= data.item_keys.len() || self.app().is_none() {
             return None;
         }
-        if !data.scroll_container_mode && index >= Self::inline_capacity(data) {
+        if !data.scroll_container_mode && index >= self.inline_capacity_for(data) {
             return None;
         }
         let item_ptr = self.resolve_item(&data.item_keys[index])?;
@@ -1066,7 +1143,7 @@ impl Collection {
         if data.scroll_container_mode {
             return data.item_keys.len();
         }
-        Self::inline_capacity(data).min(data.item_keys.len())
+        self.inline_capacity_for(data).min(data.item_keys.len())
     }
 
     fn insertion_style_value(&self) -> BarStyle {

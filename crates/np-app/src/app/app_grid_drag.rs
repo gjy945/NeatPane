@@ -314,11 +314,16 @@ impl DesktopApp {
         };
         cell.page_id = page.id.clone();
         cell.column = Self::get_grid_axis_index_from_point(page, point.x, true);
-        cell.row = Self::item_row_index_from_point(page, point.y, compact_items);
+        cell.row = Self::item_row_index_from_point(page, point.y, compact_items, 1.0);
         cell
     }
 
-    fn item_row_index_from_point(page: &GridPage, coordinate: i32, compact: bool) -> i32 {
+    fn item_row_index_from_point(
+        page: &GridPage,
+        coordinate: i32,
+        compact: bool,
+        gap_scale: f32,
+    ) -> i32 {
         if !compact {
             return Self::get_grid_axis_index_from_point(page, coordinate, false);
         }
@@ -326,11 +331,15 @@ impl DesktopApp {
         if count <= 1 {
             return 0;
         }
-        let (cell_height, gap) = crate::app::grid_geometry::item_grid_metrics(page, true);
+        let (cell_height, _) =
+            crate::app::grid_geometry::item_grid_metrics_scaled(page, true, gap_scale);
         let origin = page.work_area.top + page.margin_y;
-        let pitch = (cell_height + gap).max(1);
         for index in 0..count {
-            if coordinate < origin + index * pitch + cell_height {
+            let top = origin
+                + crate::app::grid_geometry::get_item_grid_axis_offset_scaled(
+                    page, index, false, true, gap_scale,
+                );
+            if coordinate < top + cell_height {
                 return index;
             }
         }
@@ -348,7 +357,7 @@ impl DesktopApp {
         cell.page_id = page.id.clone();
         let axis_index_for_drag = |horizontal: bool| -> i32 {
             if !horizontal && compact_items {
-                return Self::item_row_index_from_point(page, point.y, true);
+                return Self::item_row_index_from_point(page, point.y, true, 1.0);
             }
             let count = if horizontal { page.columns } else { page.rows };
             let coordinate = if horizontal { point.x } else { point.y };
@@ -654,11 +663,12 @@ impl DesktopApp {
             },
             row: if min_row != i32::MAX { min_row } else { 0 },
         };
-        let group_rect = crate::app::grid_geometry::get_item_grid_rect(
+        let group_rect = crate::app::grid_geometry::get_item_grid_rect_scaled(
             &self.grid_pages,
             &group_origin,
             crate::types::GridSpan::default(),
             self.compact_item_grid_active(),
+            1.0,
         );
         self.drag_group_origin_x = group_rect.left;
         self.drag_group_origin_y = group_rect.top;

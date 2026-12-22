@@ -638,6 +638,7 @@ impl FileCategories {
         } else {
             self.cell_height()
         };
+        let row_gap = if data.list_mode { 0 } else { self.row_gap_y() };
         let columns = if data.list_mode {
             1
         } else {
@@ -705,7 +706,8 @@ impl FileCategories {
                         height: if data.list_mode {
                             group_count as i32 * item_height
                         } else {
-                            group_count.div_ceil(columns as usize) as i32 * item_height
+                            let rows = group_count.div_ceil(columns as usize) as i32;
+                            rows * item_height + (rows - 1).max(0) * row_gap
                         },
                     });
                     let height = segments.last().map_or(0, |segment| segment.height);
@@ -990,8 +992,17 @@ impl FileCategories {
         }
     }
 
+    fn compact_grid_metrics(&self) -> Option<(i32, i32)> {
+        let data = self.data()?;
+        let app = self.app()?;
+        super::widget_base::widget_compact_grid_metrics(app, data)
+    }
+
     /// Legacy `FileCategoryCellHeight`.
     fn cell_height(&self) -> i32 {
+        if let Some((height, _)) = self.compact_grid_metrics() {
+            return height;
+        }
         let Some(data) = self.data() else {
             return MIN_CELL_HEIGHT;
         };
@@ -1001,6 +1012,12 @@ impl FileCategories {
             }
         }
         MIN_CELL_HEIGHT
+    }
+
+    /// Vertical gap between grid rows: 「隐藏名称时的行间距」 when the widget
+    /// hides item names, otherwise the rows are contiguous.
+    fn row_gap_y(&self) -> i32 {
+        self.compact_grid_metrics().map_or(0, |(_, gap)| gap)
     }
 
     /// Legacy `FileCategoryContentHeight`.
@@ -1020,7 +1037,10 @@ impl FileCategories {
         }
         let columns = data.grid_span.columns.max(1);
         let rows = item_count.div_ceil(columns as usize) as i32;
-        rows * self.cell_height()
+        if rows <= 0 {
+            return 0;
+        }
+        rows * self.cell_height() + (rows - 1) * self.row_gap_y()
     }
 
     /// Legacy `FileCategoryMaxScrollOffset`.
@@ -1072,7 +1092,7 @@ impl FileCategories {
                     let column = (relative % columns as usize) as i32;
                     let item_width = ((content.right - content.left) / columns).max(1);
                     let cell_height = self.cell_height();
-                    let y = segment.y + row * cell_height;
+                    let y = segment.y + row * (cell_height + self.row_gap_y());
                     return make_rect(
                         content.left + column * item_width,
                         content.top + y - scroll,
@@ -1105,15 +1125,16 @@ impl FileCategories {
         let row = (linear_index as i32) / columns;
         let item_width = ((content.right - content.left) / columns).max(1);
         let cell_height = self.cell_height();
+        let row_step = cell_height + self.row_gap_y();
         make_rect(
             content.left + column * item_width,
-            content.top + row * cell_height - scroll,
+            content.top + row * row_step - scroll,
             if column + 1 == columns {
                 content.right
             } else {
                 content.left + (column + 1) * item_width
             },
-            content.top + (row + 1) * cell_height - scroll,
+            content.top + row * row_step + cell_height - scroll,
         )
     }
 
@@ -1464,10 +1485,10 @@ impl FileCategories {
                                 as usize,
                         );
                 } else {
-                    let cell_height = self.cell_height().max(1);
-                    let first_row = (0.max(visible_top - segment_top) / cell_height) as usize;
+                    let row_step = (self.cell_height() + self.row_gap_y()).max(1);
+                    let first_row = (0.max(visible_top - segment_top) / row_step) as usize;
                     let last_row = ((segment.item_count.div_ceil(columns as usize)) as i32)
-                        .min(1.max((visible_bottom - segment_top + cell_height - 1) / cell_height))
+                        .min(1.max((visible_bottom - segment_top + row_step - 1) / row_step))
                         as usize;
                     first_in_segment = segment.first_item_index
                         + segment
@@ -1512,9 +1533,9 @@ impl FileCategories {
             last_index = keys.len().min(last_row.max(first_row) as usize);
         } else {
             let columns = data.grid_span.columns.max(1);
-            let cell_height = self.cell_height().max(1);
-            let first_row = 0.max(scroll / cell_height - 1);
-            let last_row = (scroll + visible_height + cell_height - 1) / cell_height + 1;
+            let row_step = (self.cell_height() + self.row_gap_y()).max(1);
+            let first_row = 0.max(scroll / row_step - 1);
+            let last_row = (scroll + visible_height + row_step - 1) / row_step + 1;
             first_index = keys.len().min((first_row * columns) as usize);
             last_index = keys.len().min((last_row.max(first_row) * columns) as usize);
         }

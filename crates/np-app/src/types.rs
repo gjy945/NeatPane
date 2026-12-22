@@ -472,6 +472,8 @@ pub struct DesktopWidget {
     pub child_widget_ids: Vec<String>,
     /// Folder mapping entries.
     pub folder_entries: Vec<FolderEntry>,
+    /// Per-widget appearance override; empty fields follow the global style.
+    pub style: crate::personalization::WidgetStyle,
 }
 
 impl DesktopWidget {

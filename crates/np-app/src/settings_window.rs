@@ -59,7 +59,7 @@ use crate::dock_settings::DockSettings;
 use crate::full_data_backup::{BackupInfo, FullDataBackupManager};
 use crate::general_settings::GeneralSettings;
 use crate::l10n;
-use crate::personalization::PersonalizationSettings;
+use crate::personalization::{PersonalizationSettings, WidgetStyle};
 use crate::portable_data_migration::{copy_data_tree, queue};
 use crate::settings::web_settings_bridge::WebSettingsBridge;
 use crate::wallpaper::sucrose_store_wallpaper_source::SucroseStoreWallpaperSource;
@@ -466,6 +466,18 @@ pub type FloatProvider = Box<dyn FnMut() -> f32>;
 pub type DockPreviewCallback = Box<dyn FnMut(&DockSettings)>;
 pub type PersonalizationPreviewCallback = Box<dyn FnMut(&PersonalizationSettings)>;
 
+/// One styleable widget exposed to the settings window's per-widget scope.
+#[derive(Clone, Debug)]
+pub struct WidgetStyleTarget {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+    pub style: WidgetStyle,
+    pub resolved: PersonalizationSettings,
+}
+pub type WidgetStyleTargetsProvider = Box<dyn FnMut() -> Vec<WidgetStyleTarget>>;
+pub type WidgetStyleEditCallback = Box<dyn FnMut(&str, &WidgetStyle)>;
+
 /// The settings window state and services.
 pub struct SettingsWindow {
     pub(crate) hwnd_: HWND,
@@ -537,6 +549,8 @@ pub struct SettingsWindow {
     pub(crate) dock_settings_preview_changed_callback_: Option<DockPreviewCallback>,
     pub(crate) personalization_changed_callback_: Option<VoidCallback>,
     pub(crate) personalization_preview_changed_callback_: Option<PersonalizationPreviewCallback>,
+    pub(crate) widget_style_targets_provider_: Option<WidgetStyleTargetsProvider>,
+    pub(crate) widget_style_edit_callback_: Option<WidgetStyleEditCallback>,
     pub(crate) display_settings_changed_callback_: Option<VoidCallback>,
     pub(crate) component_spacing_maximum_provider_: Option<FloatProvider>,
     pub(crate) category_settings_changed_callback_: Option<VoidCallback>,
@@ -639,6 +653,8 @@ impl SettingsWindow {
             component_spacing_maximum_provider_: None,
             category_settings_changed_callback_: None,
             glass_status_provider_: None,
+            widget_style_targets_provider_: None,
+            widget_style_edit_callback_: None,
             wallpaper_folders_: WallpaperFolderSettings::default(),
             wallpaper_folders_loaded_: false,
             wallpaper_items_: Arc::new(Mutex::new(Vec::new())),
@@ -731,6 +747,14 @@ impl SettingsWindow {
 
     pub fn set_glass_status_provider(&mut self, provider: StringProvider) {
         self.glass_status_provider_ = Some(provider);
+    }
+
+    pub fn set_widget_style_targets_provider(&mut self, provider: WidgetStyleTargetsProvider) {
+        self.widget_style_targets_provider_ = Some(provider);
+    }
+
+    pub fn set_widget_style_edit_callback(&mut self, callback: WidgetStyleEditCallback) {
+        self.widget_style_edit_callback_ = Some(callback);
     }
 
     pub fn set_animation_diagnostics_provider(&mut self, provider: StringProvider) {

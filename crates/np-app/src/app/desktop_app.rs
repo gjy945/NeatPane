@@ -337,6 +337,11 @@ pub struct DesktopApp {
     /// Cached resolved personalization; invalidated when the settings host saves.
     pub(crate) resolved_personalization_cache:
         RefCell<Option<crate::personalization::PersonalizationSettings>>,
+    /// Per-widget resolved personalization (global merged with `WidgetStyle`).
+    pub(crate) widget_personalization_cache:
+        RefCell<HashMap<String, crate::personalization::PersonalizationSettings>>,
+    /// Widget id whose per-widget style is currently being rendered.
+    pub(crate) active_style_widget: RefCell<Option<String>>,
     pub(crate) acrylic_noise_brush_cache: RefCell<HashMap<usize, ID2D1BitmapBrush1>>,
     pub(crate) rendering_floating_dock: bool,
     pub(crate) floating_dock_source_rect: RECT,
@@ -429,6 +434,9 @@ pub struct DesktopApp {
         RefCell<HashMap<usize, windows::Win32::Graphics::Direct2D::ID2D1Bitmap1>>,
     pub(crate) item_text_layout_cache:
         RefCell<HashMap<String, windows::Win32::Graphics::DirectWrite::IDWriteTextLayout>>,
+    /// Temporary override for item title visibility while drawing surfaces
+    /// that always show names, such as the expanded collection popup.
+    pub(crate) item_titles_override: std::cell::Cell<Option<bool>>,
     pub(crate) placeholder_icon_cache:
         RefCell<HashMap<u64, windows::Win32::Graphics::Direct2D::ID2D1Bitmap>>,
     pub(crate) shortcut_arrow_bitmap:
@@ -905,6 +913,8 @@ impl DesktopApp {
             brush_cache_context: Cell::new(0),
             item_lookup_cache: RefCell::new(None),
             resolved_personalization_cache: RefCell::new(None),
+            widget_personalization_cache: RefCell::new(HashMap::new()),
+            active_style_widget: RefCell::new(None),
             acrylic_noise_brush_cache: RefCell::new(HashMap::new()),
             rendering_floating_dock: false,
             floating_dock_source_rect: RECT::default(),
@@ -992,6 +1002,7 @@ impl DesktopApp {
             icon_load_serial: 0,
             d2d_icon_cache: RefCell::new(HashMap::new()),
             item_text_layout_cache: RefCell::new(HashMap::new()),
+            item_titles_override: std::cell::Cell::new(None),
             placeholder_icon_cache: RefCell::new(HashMap::new()),
             shortcut_arrow_bitmap: RefCell::new(None),
             privacy_folder_icon_bitmap: RefCell::new(None),

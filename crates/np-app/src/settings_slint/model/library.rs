@@ -18,6 +18,12 @@ thread_local! {
     static SEARCH_TIMER: RefCell<Option<Timer>> = const { RefCell::new(None) };
 }
 
+/// 窗口关闭会话时丢弃搜索与缩略图定时器（其闭包持有上一会话的界面上下文）。
+pub(super) fn reset_session_timers() {
+    SEARCH_TIMER.with(|slot| *slot.borrow_mut() = None);
+    CACHED_THUMB_TIMER.with(|slot| *slot.borrow_mut() = None);
+}
+
 fn online_page_size(provider: &str) -> i32 {
     match provider {
         "wallhaven" => 24,

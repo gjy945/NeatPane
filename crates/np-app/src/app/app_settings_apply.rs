@@ -19,9 +19,9 @@ use crate::dock_settings::{
 use crate::general_settings::{get_general_settings_path, load_general_settings, GeneralSettings};
 use crate::l10n;
 use crate::personalization::{
-    get_personalization_path, load_personalization, PersonalizationSettings,
+    get_personalization_path, load_personalization, PersonalizationSettings, WidgetStyle,
 };
-use crate::settings_window::SettingsWindow;
+use crate::settings_window::{SettingsWindow, WidgetStyleTarget};
 use crate::types::DesktopWidgetType;
 use crate::utils::{write_diagnostic_log_entry, DiagnosticLogLevel};
 
@@ -31,6 +31,16 @@ impl DesktopApp {
         if let Some(window) = self.settings_window.as_mut() {
             self.show_settings_pending = false;
             window.show();
+        } else {
+            self.show_settings_pending = true;
+        }
+    }
+
+    /// Opens the settings window on the appearance page scoped to one widget.
+    pub(crate) fn show_widget_style_settings(&mut self, widget_id: &str) {
+        if let Some(window) = self.settings_window.as_mut() {
+            self.show_settings_pending = false;
+            window.show_widget_style(widget_id);
         } else {
             self.show_settings_pending = true;
         }
@@ -170,14 +180,36 @@ impl DesktopApp {
         window.set_personalization_preview_changed_callback(Box::new(move |settings| unsafe {
             if !app_ptr.is_null() {
                 let app = &mut *app_ptr;
-                let icon_titles_changed = app.get_resolved_personalization().show_icon_titles
-                    != settings.show_icon_titles;
+                let previous = app.get_resolved_personalization();
+                let icon_titles_changed = previous.show_icon_titles != settings.show_icon_titles;
+                let compact_gap_changed =
+                    (previous.compact_row_gap - settings.compact_row_gap).abs() > 1.0e-6;
                 *app.resolved_personalization_cache.borrow_mut() = Some(settings.clone());
-                if icon_titles_changed {
+                app.widget_personalization_cache.borrow_mut().clear();
+                if icon_titles_changed || (compact_gap_changed && !settings.show_icon_titles) {
                     app.relayout_items_for_icon_titles();
                 }
                 app.on_settings_invalidate();
             }
+        }));
+        let style_targets_app = app_ptr;
+        window.set_widget_style_targets_provider(Box::new(move || {
+            if style_targets_app.is_null() {
+                return Vec::new();
+            }
+            // SAFETY: the settings window and the desktop app live on the same
+            // UI thread; the desktop app outlives the settings window.
+            let app = unsafe { &*style_targets_app };
+            app.widget_style_targets()
+        }));
+        let style_edit_app = app_ptr;
+        window.set_widget_style_edit_callback(Box::new(move |widget_id, style| {
+            if style_edit_app.is_null() {
+                return;
+            }
+            // SAFETY: same-thread callback into the desktop app.
+            let app = unsafe { &mut *style_edit_app };
+            app.apply_widget_style(widget_id, style);
         }));
         window.set_display_settings_changed_callback(Box::new(move || unsafe {
             if app_ptr.is_null() || settings_ptr.is_null() {
@@ -323,6 +355,34 @@ impl DesktopApp {
     fn invalidate_all_widget_slots(&mut self) {
         for container in &mut self.containers {
             container.slot_cache().invalidate();
+        }
+    }
+
+    /// Rebuilds the cached slots of every widget instance (used after a
+    /// per-widget style edit that changes item-grid metrics).
+    pub(crate) fn invalidate_all_widget_instances_slots(&mut self) {
+        for instance in &mut self.widget_instances {
+            match &mut **instance {
+                crate::widgets::widget_base::WidgetInstance::FileGroup(group) => {
+                    group.invalidate_hosted_view();
+                }
+                crate::widgets::widget_base::WidgetInstance::CollectionGroup(group) => {
+                    group.scrolling.container.invalidate_slots();
+                }
+                crate::widgets::widget_base::WidgetInstance::Collection(collection) => {
+                    collection.scrolling.container.invalidate_slots();
+                }
+                crate::widgets::widget_base::WidgetInstance::FileCategories(categories) => {
+                    categories.scrolling.container.invalidate_slots();
+                }
+                crate::widgets::widget_base::WidgetInstance::FolderMapping(mapping) => {
+                    mapping.scrolling.container.invalidate_slots();
+                }
+                crate::widgets::widget_base::WidgetInstance::Guide(guide) => {
+                    guide.container.invalidate_slots();
+                }
+                crate::widgets::widget_base::WidgetInstance::LuaScript(_) => {}
+            }
         }
     }
 
@@ -557,6 +617,98 @@ impl DesktopApp {
         self.reload_items_with_layout(true);
     }
 
+    /// Whether a widget kind supports a per-widget style override.
+    pub(crate) fn widget_supports_style(widget_type: DesktopWidgetType) -> bool {
+        matches!(
+            widget_type,
+            DesktopWidgetType::Collection
+                | DesktopWidgetType::FileGroup
+                | DesktopWidgetType::FileCategories
+                | DesktopWidgetType::FolderMapping
+                | DesktopWidgetType::CollectionGroup
+        )
+    }
+
+    /// Localized widget kind name used by the per-widget style scope UI.
+    #[must_use]
+    pub(crate) fn widget_kind_display_name(widget_type: DesktopWidgetType) -> String {
+        match widget_type {
+            DesktopWidgetType::Collection => l10n::tr("widget.collection"),
+            DesktopWidgetType::CollectionGroup => l10n::tr("widget.collection_group"),
+            DesktopWidgetType::FileGroup => l10n::tr("widget.file_group"),
+            DesktopWidgetType::FileCategories => l10n::tr("widget.desktop_files"),
+            DesktopWidgetType::FolderMapping => l10n::tr("widget.folder_mapping"),
+            DesktopWidgetType::LuaScript => l10n::tr("widget.lua_script"),
+            DesktopWidgetType::Guide | DesktopWidgetType::Count => String::new(),
+        }
+    }
+
+    /// Display name of one widget for the style scope dropdown.
+    #[must_use]
+    pub(crate) fn widget_style_display_name(&self, index: usize) -> String {
+        let Some(widget) = self.widgets.get(index) else {
+            return String::new();
+        };
+        let title = if !widget.custom_title.is_empty() {
+            widget.custom_title.as_str()
+        } else {
+            widget.title.as_str()
+        };
+        if title.is_empty() {
+            return Self::widget_kind_display_name(widget.widget_type);
+        }
+        let kind = Self::widget_kind_display_name(widget.widget_type);
+        format!("{kind} · {title}")
+    }
+
+    /// Styleable widgets exposed to the settings window per-widget scope.
+    #[must_use]
+    pub(crate) fn widget_style_targets(&self) -> Vec<WidgetStyleTarget> {
+        let global = self.global_resolved_personalization();
+        let mut targets = Vec::new();
+        for (index, widget) in self.widgets.iter().enumerate() {
+            if !Self::widget_supports_style(widget.widget_type) {
+                continue;
+            }
+            let mut resolved = global.clone();
+            widget.style.apply_to(&mut resolved);
+            targets.push(WidgetStyleTarget {
+                id: widget.id.clone(),
+                name: self.widget_style_display_name(index),
+                kind: Self::widget_kind_display_name(widget.widget_type),
+                style: widget.style.clone(),
+                resolved,
+            });
+        }
+        targets
+    }
+
+    /// Applies a per-widget style edited in the settings window and persists it.
+    pub(crate) fn apply_widget_style(&mut self, widget_id: &str, style: &WidgetStyle) {
+        let Some(index) = self
+            .widgets
+            .iter()
+            .position(|widget| widget.id == widget_id)
+        else {
+            return;
+        };
+        if self.widgets[index].style == *style {
+            return;
+        }
+        self.widgets[index].style = style.clone();
+        self.invalidate_resolved_personalization_cache();
+        // Widget item grids may switch between named and compact rows (and
+        // their 「隐藏名称时的行间距」), so cached slots must be rebuilt.
+        self.invalidate_all_widget_instances_slots();
+        self.save_layout_slots();
+        if !self.hwnd.0.is_null() {
+            // SAFETY: plain invalidation of the app-owned overlay window.
+            unsafe {
+                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);
+            }
+        }
+    }
+
     /// Legacy `LoadCategorySettingsAndApply`.
     pub(crate) fn load_category_settings_and_apply(&mut self) {
         let mut settings = CategorySettings::defaults();
@@ -572,11 +724,11 @@ impl DesktopApp {
     /// Clears the cached resolved personalization after a settings save.
     pub(crate) fn invalidate_resolved_personalization_cache(&self) {
         self.resolved_personalization_cache.borrow_mut().take();
+        self.widget_personalization_cache.borrow_mut().clear();
     }
 
-    /// Legacy `GetResolvedPersonalization`.
-    #[must_use]
-    pub(crate) fn get_resolved_personalization(&self) -> PersonalizationSettings {
+    /// Global personalization, ignoring any active per-widget render context.
+    fn global_resolved_personalization(&self) -> PersonalizationSettings {
         if let Some(cached) = self.resolved_personalization_cache.borrow().as_ref() {
             return cached.clone();
         }
@@ -584,6 +736,41 @@ impl DesktopApp {
         load_personalization(&get_personalization_path(), &mut personalization, None);
         *self.resolved_personalization_cache.borrow_mut() = Some(personalization.clone());
         personalization
+    }
+
+    /// Resolved personalization for one widget (global merged with its style).
+    #[must_use]
+    pub(crate) fn get_widget_personalization(&self, widget_id: &str) -> PersonalizationSettings {
+        if let Some(cached) = self
+            .widget_personalization_cache
+            .borrow()
+            .get(widget_id)
+            .cloned()
+        {
+            return cached;
+        }
+        let mut settings = self.global_resolved_personalization();
+        if let Some(widget) = self.widgets.iter().find(|widget| widget.id == widget_id) {
+            if Self::widget_supports_style(widget.widget_type) {
+                widget.style.apply_to(&mut settings);
+            }
+        }
+        self.widget_personalization_cache
+            .borrow_mut()
+            .insert(widget_id.to_owned(), settings.clone());
+        settings
+    }
+
+    /// Legacy `GetResolvedPersonalization`.
+    ///
+    /// While a widget is being painted this returns that widget's resolved
+    /// appearance so its panel, icons and labels all follow its own style.
+    #[must_use]
+    pub(crate) fn get_resolved_personalization(&self) -> PersonalizationSettings {
+        if let Some(widget_id) = self.active_style_widget.borrow().clone() {
+            return self.get_widget_personalization(&widget_id);
+        }
+        self.global_resolved_personalization()
     }
 
     /// Legacy `IsLightContentTheme`.

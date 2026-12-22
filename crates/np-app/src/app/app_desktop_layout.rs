@@ -99,7 +99,12 @@ impl DesktopApp {
         self.remove_redundant_guide_widgets();
 
         let first_page_id = self.get_first_page_grid_page().map(|page| page.id.clone());
-        let compact_item_grid = !self.get_resolved_personalization().show_icon_titles;
+        let resolved_personalization = self.get_resolved_personalization();
+        let compact_item_grid = !resolved_personalization.show_icon_titles;
+        // Widget frames and desktop rows are laid out on a fixed compact grid:
+        // changing 「隐藏名称时的行间距」 only affects icon spacing inside
+        // widgets, never widget heights or desktop row positions.
+        let compact_gap_scale = 1.0;
         let pages: Vec<(String, i32, i32, i32, i32)> = self
             .grid_pages
             .iter()
@@ -139,11 +144,12 @@ impl DesktopApp {
                     .clamp(0, (*rows - item.grid_span.rows).max(0));
             }
             item.slot = slot_from_cell(&self.grid_pages, &item.grid_cell);
-            item.bounds = crate::app::grid_geometry::get_item_grid_rect(
+            item.bounds = crate::app::grid_geometry::get_item_grid_rect_scaled(
                 &self.grid_pages,
                 &item.grid_cell,
                 item.grid_span,
                 compact_item_grid,
+                compact_gap_scale,
             );
         }
 
@@ -181,7 +187,16 @@ impl DesktopApp {
             } else {
                 widget.cell_scale = 1.0;
             }
-            widget.bounds = get_grid_rect(&self.grid_pages, &widget.grid_cell, widget.grid_span);
+            widget.bounds = if compact_item_grid {
+                crate::app::grid_geometry::get_compact_widget_grid_rect(
+                    &self.grid_pages,
+                    &widget.grid_cell,
+                    widget.grid_span,
+                    compact_gap_scale,
+                )
+            } else {
+                get_grid_rect(&self.grid_pages, &widget.grid_cell, widget.grid_span)
+            };
         }
 
         self.rebuild_containers_and_items();

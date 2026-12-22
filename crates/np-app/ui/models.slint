@@ -3,7 +3,7 @@
 // 这些结构由 Rust 侧填充；字段命名与 `settings_slint` 中的 setter 一一对应。
 
 // kind:
-//   0 开关 / 1 滑块 / 2 下拉 / 3 按钮行 / 5 提示框 / 8 键值行
+//   0 开关 / 1 滑块 / 2 下拉 / 3 按钮行 / 5 提示框 / 8 键值行 / 10 颜色按钮
 export struct SettingItem {
     id: string,
     kind: int,
@@ -22,6 +22,16 @@ export struct SettingItem {
     secondary: bool,
     reset-id: string,
     control-width: float,
+    swatch: color,
+}
+
+// 内嵌颜色选择器色块（预设与最近使用）。
+export struct ColorSwatchItem {
+    swatch: color,
+    hex: string,
+    r: int,
+    g: int,
+    b: int,
 }
 
 export struct SettingCard {

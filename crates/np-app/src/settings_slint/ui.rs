@@ -3,7 +3,7 @@
 //! `run_ui` 在独立线程创建 Slint 窗口并运行事件循环；窗口关闭后线程退出。
 //! 所有业务数据都在 `model` 模块中组装，交互回调统一转发到 `model::handle_*`。
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::Duration;
@@ -24,12 +24,27 @@ pub(super) struct UiContext {
     pub state: RefCell<model::UiState>,
 }
 
+/// Slint 设置界面线程：在同一线程上创建一次窗口并运行一次事件循环，直到宿主
+/// 请求退出。窗口“关闭”不销毁 Slint 窗口，而是由原生 `ShowWindow(SW_HIDE)`
+/// 隐藏（见 `on_close_requested`），再次打开时直接重新显示并刷新数据。
+///
+/// 不再销毁/重建窗口或重复调用 `run_event_loop`：Slint 的 winit 后端在事件
+/// 循环返回后复用同一个 winit `EventLoop` 实例，任何一次异常退出都会让后续
+/// `run_event_loop` 立刻失败；同时 `Window::hide()` 会释放 keepalive 并退出
+/// 事件循环。常驻单会话彻底避开了这两条脆弱路径，也让重新打开设置窗口没有
+/// 窗口重建与全量加载延迟。
 pub(super) fn run_ui(host: HWND, rx: Receiver<UiEvent>, tx: Sender<UiEvent>) {
     // 软件渲染：设置窗口不占用 GPU / 显存，空闲时不重绘。
     static BACKEND_INIT: std::sync::Once = std::sync::Once::new();
     BACKEND_INIT.call_once(|| {
         std::env::set_var("SLINT_BACKEND", "winit-software");
     });
+    let rx = Rc::new(rx);
+    run_window_session(host, rx, tx);
+    super::ui_finished(host);
+}
+
+fn run_window_session(host: HWND, rx: Rc<Receiver<UiEvent>>, tx: Sender<UiEvent>) {
     let ui = match MainWindow::new() {
         Ok(ui) => ui,
         Err(error) => {
@@ -37,10 +52,10 @@ pub(super) fn run_ui(host: HWND, rx: Receiver<UiEvent>, tx: Sender<UiEvent>) {
                 &format!("[settings] slint window create failed: {error}"),
                 DiagnosticLogLevel::Error,
             );
-            super::ui_finished(host);
             return;
         }
     };
+    super::session_started();
 
     let ctx = Rc::new(UiContext {
         host,
@@ -49,8 +64,11 @@ pub(super) fn run_ui(host: HWND, rx: Receiver<UiEvent>, tx: Sender<UiEvent>) {
     });
 
     wire_callbacks(&ui, &ctx);
+    install_close_handler(&ui, &ctx);
     model::boot(&ui, &ctx);
 
+    let host_quit = Rc::new(Cell::new(false));
+    let quit_timer = host_quit.clone();
     let timer = Timer::default();
     let weak_timer = ui.as_weak();
     let ctx_timer = ctx.clone();
@@ -70,13 +88,39 @@ pub(super) fn run_ui(host: HWND, rx: Receiver<UiEvent>, tx: Sender<UiEvent>) {
                         model::on_image_ready(&ui, &ctx_timer, &key, &path);
                     }
                 }
-                Ok(UiEvent::Show { group, focus_dock }) => {
+                Ok(UiEvent::Show {
+                    group,
+                    focus_dock,
+                    style_scope,
+                }) => {
                     if let Some(ui) = weak_timer.upgrade() {
                         if let Some(group) = group {
                             ui.set_page(1);
                             ui.set_settings_group(group);
                         }
-                        let cards_ready = ctx_timer.state.borrow().cards.is_some();
+                        let mut scope_changed = false;
+                        {
+                            let mut state = ctx_timer.state.borrow_mut();
+                            match &style_scope {
+                                Some(scope) => {
+                                    if state.style_scope != *scope {
+                                        state.style_scope = scope.clone();
+                                        scope_changed = true;
+                                    }
+                                }
+                                None => {
+                                    scope_changed = !state.style_scope.is_empty();
+                                    state.style_scope.clear();
+                                }
+                            }
+                        }
+                        let (cards_ready, was_hidden, first_show) = {
+                            let mut state = ctx_timer.state.borrow_mut();
+                            let was_hidden = std::mem::replace(&mut state.window_hidden, false);
+                            let first_show = !state.window_shown_once;
+                            state.window_shown_once = true;
+                            (state.cards.is_some(), was_hidden, first_show)
+                        };
                         ctx_timer.state.borrow_mut().focus_dock_pending =
                             focus_dock && !cards_ready;
                         if focus_dock {
@@ -92,15 +136,24 @@ pub(super) fn run_ui(host: HWND, rx: Receiver<UiEvent>, tx: Sender<UiEvent>) {
                             }
                         }
                         let _ = ui.show();
-                        center_window(&ui);
+                        if first_show || was_hidden {
+                            center_window(&ui);
+                        }
                         activate(&ui);
                         #[cfg(windows)]
                         apply_native_window_icon();
                         #[cfg(windows)]
                         install_activation_hook(&ui);
+                        if was_hidden {
+                            model::refresh_on_show(&ui, &ctx_timer);
+                        } else if scope_changed {
+                            model::refresh_settings(&ui, &ctx_timer);
+                        }
+                        model::ensure_content_loaded(&ui, &ctx_timer);
                     }
                 }
                 Ok(UiEvent::Quit) => {
+                    quit_timer.set(true);
                     if let Some(ui) = weak_timer.upgrade() {
                         let _ = ui.hide();
                     }
@@ -109,6 +162,7 @@ pub(super) fn run_ui(host: HWND, rx: Receiver<UiEvent>, tx: Sender<UiEvent>) {
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => break,
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    quit_timer.set(true);
                     let _ = slint::quit_event_loop();
                     return;
                 }
@@ -139,9 +193,70 @@ pub(super) fn run_ui(host: HWND, rx: Receiver<UiEvent>, tx: Sender<UiEvent>) {
             center_window(&ui);
         }
     });
-    let _ = slint::run_event_loop();
+    let loop_result = slint::run_event_loop();
+    if let Err(error) = &loop_result {
+        write_diagnostic_log_entry(
+            &format!("[settings] slint event loop failed: {error}"),
+            DiagnosticLogLevel::Error,
+        );
+    } else if !host_quit.get() {
+        write_diagnostic_log_entry(
+            "[settings] slint event loop exited unexpectedly",
+            DiagnosticLogLevel::Error,
+        );
+    }
+    // 事件循环已退出：先释放定时器与界面状态，再丢弃窗口本身。
     drop(timer);
-    super::ui_finished(host);
+    model::unboot();
+}
+
+/// 拦截 Slint 窗口关闭：保留 Slint 窗口与事件循环，只把原生窗口隐藏并向宿主
+/// 通知落盘。Slint 默认关闭路径会调用 `Window::hide()`，它会释放窗口 keepalive
+/// 并让 `run_event_loop` 退出。
+#[cfg(windows)]
+fn install_close_handler(ui: &MainWindow, ctx: &Rc<UiContext>) {
+    let weak = ui.as_weak();
+    let ctx = ctx.clone();
+    ui.window().on_close_requested(move || {
+        if let Some(ui) = weak.upgrade() {
+            if let Some(hwnd) = slint_hwnd(&ui) {
+                unsafe {
+                    let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindow(
+                        hwnd,
+                        windows::Win32::UI::WindowsAndMessaging::SW_HIDE,
+                    );
+                }
+            }
+        }
+        ctx.state.borrow_mut().window_hidden = true;
+        crate::settings_slint::notify_closed(ctx.host);
+        slint::CloseRequestResponse::KeepWindowShown
+    });
+}
+
+#[cfg(not(windows))]
+fn install_close_handler(ui: &MainWindow, ctx: &Rc<UiContext>) {
+    let ctx = ctx.clone();
+    ui.window().on_close_requested(move || {
+        ctx.state.borrow_mut().window_hidden = true;
+        crate::settings_slint::notify_closed(ctx.host);
+        slint::CloseRequestResponse::KeepWindowShown
+    });
+}
+
+#[cfg(windows)]
+fn slint_hwnd(ui: &MainWindow) -> Option<HWND> {
+    use raw_window_handle::HasWindowHandle;
+    let handle = ui.window().window_handle();
+    let Ok(handle) = handle.window_handle() else {
+        return None;
+    };
+    match handle.as_raw() {
+        raw_window_handle::RawWindowHandle::Win32(win32) => {
+            Some(HWND(win32.hwnd.get() as *mut std::ffi::c_void))
+        }
+        _ => None,
+    }
 }
 
 /// The Slint winit backend creates a plain "Window Class" window without an
@@ -478,6 +593,42 @@ fn wire_callbacks(ui: &MainWindow, ctx: &Rc<UiContext>) {
         ui.on_item_click(move |id| {
             if let Some(ui) = weak.upgrade() {
                 model::handle_item_click(&ui, &ctx, &id);
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let ctx = ctx.clone();
+        ui.on_color_drag(move |hue, sat, val, commit| {
+            if let Some(ui) = weak.upgrade() {
+                model::handle_color_drag(&ui, &ctx, hue, sat, val, commit);
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let ctx = ctx.clone();
+        ui.on_color_apply(move |r, g, b, commit| {
+            if let Some(ui) = weak.upgrade() {
+                model::handle_color_apply(&ui, &ctx, r, g, b, commit);
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let ctx = ctx.clone();
+        ui.on_color_hex(move |text| {
+            if let Some(ui) = weak.upgrade() {
+                model::handle_color_hex(&ui, &ctx, &text);
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let ctx = ctx.clone();
+        ui.on_color_close(move || {
+            if let Some(ui) = weak.upgrade() {
+                model::handle_color_close(&ui, &ctx);
             }
         });
     }

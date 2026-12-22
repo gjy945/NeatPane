@@ -30,6 +30,17 @@ impl DesktopApp {
         1.0
     }
 
+    /// Whether desktop item names should be drawn for the current surface.
+    ///
+    /// The expanded collection popup forces names on regardless of the
+    /// desktop 「桌面图标显示名称」 setting.
+    #[must_use]
+    pub(crate) fn item_titles_visible(&self) -> bool {
+        self.item_titles_override
+            .get()
+            .unwrap_or_else(|| self.get_resolved_personalization().show_icon_titles)
+    }
+
     /// Legacy `GetItemIconRect`.
     #[must_use]
     pub(crate) fn get_item_icon_rect(&self, bounds: RECT) -> RECT {
@@ -45,7 +56,7 @@ impl DesktopApp {
         let line_height = self.item_font_size * 7.0 / 6.0 * layout_scale;
         let text_height = collapsed_text_height(line_height);
         let gap = title_gap(layout_scale);
-        if !self.get_resolved_personalization().show_icon_titles {
+        if !self.item_titles_visible() {
             // Hiding labels compacts the row grid, but icons should keep the
             // same visual size they had with labels instead of inflating to
             // fill the now-unused label space.
@@ -111,7 +122,7 @@ impl DesktopApp {
     pub(crate) fn get_item_selection_rect(&self, bounds: RECT, expanded: bool) -> RECT {
         let layout_scale = self.get_item_layout_scale(bounds);
         let icon_rect = self.get_item_icon_rect(bounds);
-        let show_titles = self.get_resolved_personalization().show_icon_titles;
+        let show_titles = self.item_titles_visible();
         let text_rect = if show_titles {
             self.get_item_text_rect(bounds, expanded)
         } else {

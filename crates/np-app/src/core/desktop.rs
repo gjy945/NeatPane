@@ -127,6 +127,10 @@ pub trait DesktopHost {
     fn item_icon_rect(&self, bounds: RECT) -> RECT;
     /// Snaps a requested cell to the best free placement.
     fn find_best_drop_cell(&self, requested: GridCell) -> GridCell;
+    /// Screen bounds of a widget grid area for drag previews (compact-aware).
+    fn widget_grid_bounds(&self, pages: &[GridPage], cell: &GridCell, span: GridSpan) -> RECT {
+        get_grid_rect(pages, cell, span)
+    }
     /// Whether a grid area is occupied by unselected items.
     fn is_grid_area_occupied_by_unselected(&self, cell: GridCell, span: GridSpan) -> bool;
     /// Whether the current selection can be moved to `cell`.
@@ -752,7 +756,7 @@ impl DesktopGrid {
             ) {
                 continue;
             }
-            let bounds = get_grid_rect(pages, &landing, span);
+            let bounds = host.widget_grid_bounds(pages, &landing, span);
             host.draw_d2d_rounded_rectangle_stroke(
                 context,
                 bounds,
@@ -805,7 +809,7 @@ impl DesktopGrid {
                 any_failed = true;
                 continue;
             };
-            let bounds = get_grid_rect(pages, &landing, span);
+            let bounds = host.widget_grid_bounds(pages, &landing, span);
             host.draw_d2d_rounded_rectangle_stroke(
                 context,
                 bounds,
@@ -834,7 +838,7 @@ impl DesktopGrid {
                     span.rows = span.rows.min(page.rows);
                     cell.column = cell.column.clamp(0, page.columns - span.columns);
                     cell.row = cell.row.clamp(0, page.rows - span.rows);
-                    let bounds = get_grid_rect(pages, &cell, span);
+                    let bounds = host.widget_grid_bounds(pages, &cell, span);
                     host.draw_d2d_rounded_rectangle_stroke(
                         context,
                         bounds,
@@ -873,7 +877,7 @@ impl DesktopGrid {
             span.rows = span.rows.min(page.rows);
             cell.column = cell.column.clamp(0, page.columns - span.columns);
             cell.row = cell.row.clamp(0, page.rows - span.rows);
-            let bounds = get_grid_rect(pages, &cell, span);
+            let bounds = host.widget_grid_bounds(pages, &cell, span);
             host.draw_d2d_rounded_rectangle_stroke(
                 context,
                 bounds,

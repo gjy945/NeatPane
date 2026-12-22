@@ -137,6 +137,10 @@ impl WidgetApp for DesktopApp {
             .map(|window| window.personalization_.clone())
     }
 
+    fn widget_personalization(&self, widget_id: &str) -> PersonalizationSettings {
+        DesktopApp::get_widget_personalization(self, widget_id)
+    }
+
     fn component_spacing_scale(&self) -> f32 {
         self.component_spacing_scale
     }
@@ -574,6 +578,19 @@ impl DesktopHost for DesktopApp {
 
     fn cell_from_point_for_drag(&self, pt: POINT) -> GridCell {
         DesktopApp::cell_from_point_for_drag(self, pt)
+    }
+
+    fn widget_grid_bounds(
+        &self,
+        pages: &[GridPage],
+        cell: &GridCell,
+        span: GridSpan,
+    ) -> windows::Win32::Foundation::RECT {
+        if self.compact_item_grid_active() {
+            crate::app::grid_geometry::get_compact_widget_grid_rect(pages, cell, span, 1.0)
+        } else {
+            crate::app::grid_geometry::get_grid_rect(pages, cell, span)
+        }
     }
 
     fn move_dock_items_to_desktop(&self, items: &[*mut dyn Item], target: GridCell) {

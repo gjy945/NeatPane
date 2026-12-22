@@ -539,6 +539,7 @@ impl DesktopApp {
             }
             widget.show_on_hover_only = saved.show_on_hover_only;
             widget.privacy_mode = saved.privacy_mode;
+            widget.style = saved.style.clone();
             widget.scroll_container_mode = saved.scroll_container_mode;
             widget.keep_when_desktop_hidden = saved.keep_when_desktop_hidden;
             widget.show_title = saved
@@ -1083,7 +1084,13 @@ impl DesktopApp {
                     file.push_str(", ");
                 }
             }
-            file.push_str("] }");
+            file.push(']');
+            if !widget.style.is_empty() {
+                let mut style_json = String::new();
+                widget.style.write_json_fields(&mut style_json);
+                let _ = write!(file, ", \"style\": {{{style_json}}}");
+            }
+            file.push_str(" }");
             file.push_str(if index + 1 == self.widgets.len() {
                 "\n"
             } else {

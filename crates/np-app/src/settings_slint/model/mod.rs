@@ -98,9 +98,27 @@ pub(super) struct UiState {
     pub(super) pending_slider: Option<(String, f32)>,
     pub(super) focus_dock_pending: bool,
     pub(super) cards: Option<CardModels>,
+    /// 设置窗口当前是否被用户关闭（原生隐藏）；再次 Show 时需要刷新数据。
+    pub(super) window_hidden: bool,
+    /// 窗口是否已经完成过首次显示（用于仅在首次/重新打开时居中）。
+    pub(super) window_shown_once: bool,
+    /// settings.read 连续失败次数（用于退避重试，成功后清零）。
+    pub(super) settings_read_retries: u32,
+    /// 内容加载看门狗：已排队的检查与剩余检查次数，防止响应丢失后永久空白。
+    pub(super) content_watchdog_pending: bool,
+    pub(super) content_watchdog_attempts: u32,
     pub(super) install_pending: Option<(String, String)>,
     pub(super) ctx_menu: Option<ContextMenuState>,
     pub(super) pending_delete: Option<PendingDelete>,
+    /// Per-widget style scope selected on the appearance page ("" = global).
+    pub(super) style_scope: String,
+    /// Target list mirrored from `widgetStyles` for the scope dropdown.
+    pub(super) style_targets: Vec<(String, String)>,
+    /// Options of the 「从其他组件复制样式」 dropdown: target ids ("" = global).
+    pub(super) style_copy_sources: Vec<String>,
+    /// Selected color picker setting id while the inline picker is open.
+    pub(super) color_pick_id: String,
+    pub(super) color_pick_recent: Vec<String>,
 }
 
 pub(super) struct LibraryState {
@@ -287,6 +305,16 @@ fn current() -> Option<(MainWindow, Rc<UiContext>)> {
 
 // ── 生命周期与刷新 ───────────────────────────────────────────────────────
 
+/// 设置窗口关闭后清理线程本地状态：UI 线程常驻，不能让上一会话的界面状态、
+/// 未决回调与定时器（捕获了 `Rc<UiContext>`）跨会话滞留。
+pub(super) fn unboot() {
+    CURRENT.with(|slot| *slot.borrow_mut() = None);
+    TOAST_TIMER.with(|slot| *slot.borrow_mut() = None);
+    PENDING.with(|pending| pending.borrow_mut().clear());
+    library::reset_session_timers();
+    extras::reset_pending_action();
+}
+
 pub(super) fn boot(ui: &MainWindow, ctx: &Rc<UiContext>) {
     CURRENT.with(|slot| *slot.borrow_mut() = Some((ui.as_weak(), ctx.clone())));
 
@@ -321,21 +349,7 @@ pub(super) fn boot(ui: &MainWindow, ctx: &Rc<UiContext>) {
         rebuild_settings(ui, ctx);
     });
 
-    request(ui, ctx, "settings.read", "{}", |ui, ctx, result| {
-        if let Ok(data) = result {
-            let theme_mode = data
-                .find("general")
-                .and_then(|general| general.find("themeMode"))
-                .map(|mode| mode.number as i32)
-                .unwrap_or(0)
-                .clamp(0, 2);
-            ui.set_theme_mode(theme_mode);
-            ctx.state.borrow_mut().settings = Some(data);
-            rebuild_settings(ui, ctx);
-        } else {
-            ui.set_grid_state(SharedString::from("⚠ 加载设置失败"));
-        }
-    });
+    request_settings(ui, ctx);
     request(ui, ctx, "online.config", "{}", |ui, ctx, result| {
         if let Ok(data) = result {
             {
@@ -352,6 +366,58 @@ pub(super) fn boot(ui: &MainWindow, ctx: &Rc<UiContext>) {
     refresh_widgets(ui, ctx);
     refresh_backups(ui, ctx);
     load_initial_library(ui, ctx);
+}
+
+/// 设置窗口从隐藏状态重新打开时刷新模型数据，避免展示上次关闭时的陈旧内容。
+pub(super) fn refresh_on_show(ui: &MainWindow, ctx: &Rc<UiContext>) {
+    refresh_settings(ui, ctx);
+    refresh_wallpaper_state(ui, ctx);
+    refresh_folders(ui, ctx);
+    refresh_widgets(ui, ctx);
+    refresh_backups(ui, ctx);
+    load_initial_library(ui, ctx);
+    load_online_meta(ui, ctx);
+}
+
+/// 窗口显示后确认设置内容确实已加载；若 settings.read 响应丢失导致卡片模型
+/// 一直为空，则延时重发请求，保证设置页不会永久空白。多次仍失败后放弃，
+/// 避免宿主异常时无限发请求。
+pub(super) fn ensure_content_loaded(ui: &MainWindow, ctx: &Rc<UiContext>) {
+    let should_arm = {
+        let mut state = ctx.state.borrow_mut();
+        let missing = state.settings.is_none() || state.cards.is_none();
+        if !missing || state.window_hidden {
+            state.content_watchdog_pending = false;
+            state.content_watchdog_attempts = 0;
+            false
+        } else if state.content_watchdog_pending || state.content_watchdog_attempts >= 8 {
+            false
+        } else {
+            state.content_watchdog_pending = true;
+            state.content_watchdog_attempts += 1;
+            true
+        }
+    };
+    if !should_arm {
+        return;
+    }
+    let weak = ui.as_weak();
+    let ctx = ctx.clone();
+    slint::Timer::single_shot(Duration::from_millis(800), move || {
+        let Some(ui) = weak.upgrade() else { return };
+        {
+            let mut state = ctx.state.borrow_mut();
+            state.content_watchdog_pending = false;
+            if state.window_hidden {
+                return;
+            }
+        }
+        // 回调里请求成功会重建卡片并重置计数；否则继续守候。
+        if ctx.state.borrow().settings.is_none() || ctx.state.borrow().cards.is_none() {
+            request_settings(&ui, &ctx);
+            ensure_content_loaded(&ui, &ctx);
+        }
+    });
 }
 
 pub(super) fn on_image_ready(_ui: &MainWindow, ctx: &Rc<UiContext>, key: &str, path: &str) {

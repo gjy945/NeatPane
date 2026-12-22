@@ -9,21 +9,29 @@ use windows::Win32::UI::WindowsAndMessaging::MB_ICONINFORMATION;
 
 use crate::app::app_context_commands::{
     menu_row, menu_separator, CONTEXT_LUA_WIDGET_MENU_FIRST, CONTEXT_LUA_WIDGET_MENU_LAST,
-    CONTEXT_MORE_COMMAND, CONTEXT_NEW_MENU, CONTEXT_PASTE_COMMAND, CONTEXT_WIDGET_DELETE,
-    CONTEXT_WIDGET_EDIT, CONTEXT_WIDGET_KEEP_WHEN_HIDDEN_OFF, CONTEXT_WIDGET_KEEP_WHEN_HIDDEN_ON,
+    CONTEXT_MORE_COMMAND, CONTEXT_NEW_MENU, CONTEXT_PASTE_COMMAND, CONTEXT_WIDGET_COPY_STYLE_FIRST,
+    CONTEXT_WIDGET_COPY_STYLE_LAST, CONTEXT_WIDGET_DELETE, CONTEXT_WIDGET_EDIT,
+    CONTEXT_WIDGET_KEEP_WHEN_HIDDEN_OFF, CONTEXT_WIDGET_KEEP_WHEN_HIDDEN_ON,
     CONTEXT_WIDGET_MANUAL_COLLECT, CONTEXT_WIDGET_OPEN, CONTEXT_WIDGET_OPEN_FOLDER,
     CONTEXT_WIDGET_PRIVACY_MODE_OFF, CONTEXT_WIDGET_PRIVACY_MODE_ON, CONTEXT_WIDGET_RENAME,
     CONTEXT_WIDGET_SHOW_ON_HOVER_OFF, CONTEXT_WIDGET_SHOW_ON_HOVER_ON, CONTEXT_WIDGET_SORT_BY_DATE,
     CONTEXT_WIDGET_SORT_BY_DATE_DESC, CONTEXT_WIDGET_SORT_BY_NAME,
     CONTEXT_WIDGET_SORT_BY_NAME_DESC, CONTEXT_WIDGET_SORT_BY_TYPE,
-    CONTEXT_WIDGET_SORT_BY_TYPE_DESC, CONTEXT_WIDGET_TOGGLE_AUTO_COLLECT,
+    CONTEXT_WIDGET_SORT_BY_TYPE_DESC, CONTEXT_WIDGET_STYLE_CUSTOMIZE,
+    CONTEXT_WIDGET_STYLE_FOLLOW_GLOBAL, CONTEXT_WIDGET_STYLE_PRESET_FIRST,
+    CONTEXT_WIDGET_STYLE_PRESET_LAST, CONTEXT_WIDGET_TOGGLE_AUTO_COLLECT,
     CONTEXT_WIDGET_TOGGLE_COLLECTION_MODE, CONTEXT_WIDGET_TOGGLE_DATE_GROUP,
-    CONTEXT_WIDGET_TOGGLE_FILE_CATEGORIES, CONTEXT_WIDGET_TOGGLE_LIST_MODE,
-    CONTEXT_WIDGET_TOGGLE_SEARCH_BOX, CONTEXT_WIDGET_TOGGLE_TITLE,
+    CONTEXT_WIDGET_TOGGLE_FILE_CATEGORIES, CONTEXT_WIDGET_TOGGLE_ITEM_TITLES,
+    CONTEXT_WIDGET_TOGGLE_LIST_MODE, CONTEXT_WIDGET_TOGGLE_SEARCH_BOX, CONTEXT_WIDGET_TOGGLE_TITLE,
 };
 use crate::app::desktop_app::DesktopApp;
 use crate::menu_fluent_glyphs;
 use crate::modern_menu::{self, Appearance, IconFont, MenuItem, MenuOptions};
+use crate::personalization::{
+    WidgetStyle, APPEARANCE_PRESET_ACRYLIC_DARK, APPEARANCE_PRESET_ACRYLIC_LIGHT,
+    APPEARANCE_PRESET_DARK, APPEARANCE_PRESET_GLASS_DARK, APPEARANCE_PRESET_GLASS_LIGHT,
+    APPEARANCE_PRESET_LIGHT, APPEARANCE_PRESET_TRANSPARENT,
+};
 use crate::types::DesktopWidgetType;
 use crate::widgets::widget_base::WidgetInstance;
 
@@ -38,6 +46,23 @@ const GLYPH_HOVER: &str = "\u{E5F2}";
 const GLYPH_KEEP: &str = "\u{F359}";
 const GLYPH_PRIVACY_ON: &str = "\u{E78F}";
 const GLYPH_PRIVACY_OFF: &str = "\u{E795}";
+
+/// Ordered presets offered by the widget 「外观样式」 submenu.
+const STYLE_PRESET_MENU: [(i32, &str); 7] = [
+    (APPEARANCE_PRESET_DARK, "app.settings.dark"),
+    (APPEARANCE_PRESET_LIGHT, "app.settings.light"),
+    (
+        APPEARANCE_PRESET_TRANSPARENT,
+        "app.interact.style_transparent",
+    ),
+    (APPEARANCE_PRESET_GLASS_DARK, "app.settings.dark_glass"),
+    (APPEARANCE_PRESET_GLASS_LIGHT, "app.settings.light_glass"),
+    (APPEARANCE_PRESET_ACRYLIC_DARK, "app.settings.dark_acrylic"),
+    (
+        APPEARANCE_PRESET_ACRYLIC_LIGHT,
+        "app.settings.light_acrylic",
+    ),
+];
 
 /// Legacy `statusLabel`: title, tab, status.
 fn status_label(title: &str, status: &str) -> String {
@@ -752,6 +777,90 @@ impl DesktopApp {
                 IconFont::FluentRegular,
             ));
         }
+        if Self::widget_supports_style(widget.widget_type) {
+            let show_item_names = widget.style.show_item_titles.unwrap_or(true);
+            items.push(menu_row(
+                CONTEXT_WIDGET_TOGGLE_ITEM_TITLES,
+                &toggle_label(
+                    &crate::l10n::tr("app.interact.show_item_titles"),
+                    show_item_names,
+                ),
+                true,
+                if show_item_names {
+                    menu_fluent_glyphs::K_SHOW_WIDGET_TITLE
+                } else {
+                    menu_fluent_glyphs::K_HIDE_WIDGET_TITLE
+                },
+                IconFont::FluentRegular,
+            ));
+            let mut style_children = Vec::new();
+            let mut follow_row = menu_row(
+                CONTEXT_WIDGET_STYLE_FOLLOW_GLOBAL,
+                &crate::l10n::tr("app.interact.style_follow_global"),
+                true,
+                "",
+                IconFont::FluentRegular,
+            );
+            follow_row.checked = widget.style.is_empty();
+            style_children.push(follow_row);
+            style_children.push(menu_separator());
+            for (offset, (preset, label_key)) in STYLE_PRESET_MENU.iter().enumerate() {
+                let mut row = menu_row(
+                    CONTEXT_WIDGET_STYLE_PRESET_FIRST + offset as u32,
+                    &crate::l10n::tr(label_key),
+                    true,
+                    "",
+                    IconFont::FluentRegular,
+                );
+                row.checked = widget.style.preset == Some(*preset);
+                style_children.push(row);
+            }
+            style_children.push(menu_separator());
+            style_children.push(menu_row(
+                CONTEXT_WIDGET_STYLE_CUSTOMIZE,
+                &crate::l10n::tr("app.interact.style_customize"),
+                true,
+                GLYPH_EDIT,
+                IconFont::FluentRegular,
+            ));
+            let mut copy_children = Vec::new();
+            for (offset, target) in self
+                .widget_style_copy_targets(widget_index)
+                .iter()
+                .enumerate()
+            {
+                let label = match target {
+                    None => crate::l10n::tr("app.interact.copy_style_global"),
+                    Some(target_id) => self
+                        .widgets
+                        .iter()
+                        .position(|candidate| &candidate.id == target_id)
+                        .map(|index| self.widget_style_display_name(index))
+                        .unwrap_or_default(),
+                };
+                copy_children.push(menu_row(
+                    CONTEXT_WIDGET_COPY_STYLE_FIRST + offset as u32,
+                    &label,
+                    true,
+                    "",
+                    IconFont::FluentRegular,
+                ));
+            }
+            style_children.push(MenuItem {
+                command: 0,
+                label: crate::l10n::tr("app.interact.copy_style_from"),
+                glyph: menu_fluent_glyphs::K_COPY.to_owned(),
+                children: copy_children,
+                ..Default::default()
+            });
+            items.push(MenuItem {
+                command: 0,
+                label: crate::l10n::tr("app.interact.appearance_style"),
+                glyph: menu_fluent_glyphs::K_CONTENT_LAYOUT.to_owned(),
+                children: style_children,
+                ..Default::default()
+            });
+        }
         items.push(menu_row(
             CONTEXT_WIDGET_DELETE,
             &crate::l10n::tr("app.interact.delete_widget"),
@@ -1092,8 +1201,99 @@ impl DesktopApp {
                 self.save_layout_slots();
                 self.invalidate_widget_menu_window();
             }
+            CONTEXT_WIDGET_TOGGLE_ITEM_TITLES => {
+                if !Self::widget_supports_style(self.widgets[widget_index].widget_type) {
+                    return;
+                }
+                let style = &mut self.widgets[widget_index].style;
+                let current = style.show_item_titles.unwrap_or(true);
+                style.show_item_titles = Some(!current);
+                self.commit_widget_style_change();
+            }
+            CONTEXT_WIDGET_STYLE_FOLLOW_GLOBAL => {
+                if !Self::widget_supports_style(self.widgets[widget_index].widget_type) {
+                    return;
+                }
+                self.widgets[widget_index].style = WidgetStyle::default();
+                self.commit_widget_style_change();
+            }
+            command
+                if (CONTEXT_WIDGET_STYLE_PRESET_FIRST..=CONTEXT_WIDGET_STYLE_PRESET_LAST)
+                    .contains(&command) =>
+            {
+                let offset = (command - CONTEXT_WIDGET_STYLE_PRESET_FIRST) as usize;
+                let Some((preset, _)) = STYLE_PRESET_MENU.get(offset) else {
+                    return;
+                };
+                if !Self::widget_supports_style(self.widgets[widget_index].widget_type) {
+                    return;
+                }
+                self.widgets[widget_index]
+                    .style
+                    .apply_palette_preset(*preset);
+                self.commit_widget_style_change();
+            }
+            CONTEXT_WIDGET_STYLE_CUSTOMIZE => {
+                if !Self::widget_supports_style(self.widgets[widget_index].widget_type) {
+                    return;
+                }
+                let widget_id = self.widgets[widget_index].id.clone();
+                self.show_widget_style_settings(&widget_id);
+            }
+            command
+                if (CONTEXT_WIDGET_COPY_STYLE_FIRST..=CONTEXT_WIDGET_COPY_STYLE_LAST)
+                    .contains(&command) =>
+            {
+                let offset = (command - CONTEXT_WIDGET_COPY_STYLE_FIRST) as usize;
+                let Some(target) = self
+                    .widget_style_copy_targets(widget_index)
+                    .get(offset)
+                    .cloned()
+                else {
+                    return;
+                };
+                let copied = match target {
+                    None => {
+                        let global = self.get_resolved_personalization();
+                        let mut copied = WidgetStyle::from_resolved(&global);
+                        copied.show_item_titles = None;
+                        copied
+                    }
+                    Some(target_id) => {
+                        WidgetStyle::from_resolved(&self.get_widget_personalization(&target_id))
+                    }
+                };
+                self.widgets[widget_index].style = copied;
+                self.commit_widget_style_change();
+            }
             _ => {}
         }
+    }
+
+    /// Copy-style targets offered by the widget style submenu: global first,
+    /// then every other styleable widget in layout order.
+    pub(crate) fn widget_style_copy_targets(&self, exclude_index: usize) -> Vec<Option<String>> {
+        let capacity =
+            (CONTEXT_WIDGET_COPY_STYLE_LAST - CONTEXT_WIDGET_COPY_STYLE_FIRST + 1) as usize;
+        let mut targets = vec![None];
+        for (index, widget) in self.widgets.iter().enumerate() {
+            if index == exclude_index || !Self::widget_supports_style(widget.widget_type) {
+                continue;
+            }
+            if targets.len() >= capacity {
+                break;
+            }
+            targets.push(Some(widget.id.clone()));
+        }
+        targets
+    }
+
+    /// Invalidates caches and persists after a widget style change.
+    fn commit_widget_style_change(&mut self) {
+        self.invalidate_resolved_personalization_cache();
+        self.invalidate_all_widget_instances_slots();
+        self.save_layout_slots();
+        self.invalidate_widget_menu_window();
     }
 
     /// Legacy widget deletion (`kContextWidgetDelete`).

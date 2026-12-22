@@ -102,6 +102,40 @@ pub enum WidgetHit {
 /// code reached through `DesktopApp*` lives here. Concrete widgets hold a
 /// raw pointer to an implementor so the app translation unit owns the
 /// lifetime, exactly like the legacy non-owning `app_` field.
+/// Compact icon-only row metrics `(cell_height, row_gap)` for a widget's own
+/// item grid when that widget hides item names (「显示图标名称」 off).
+///
+/// Mirrors the original compact layout: square icon cells with a row gap
+/// scaled by the widget's resolved 「隐藏名称时的行间距」. The widget frame
+/// keeps its grid height; widgets with a fixed visible grid (collections)
+/// derive how many rows fit from this pitch and fold the rest.
+/// Returns `None` while the widget shows item names so the regular page cell
+/// geometry applies.
+pub(crate) fn widget_compact_grid_metrics(
+    app: &dyn WidgetApp,
+    data: &DesktopWidget,
+) -> Option<(i32, i32)> {
+    let personalization = app.widget_personalization(&data.id);
+    if personalization.show_icon_titles {
+        return None;
+    }
+    let page = app
+        .desktop_grid_pages()
+        .into_iter()
+        .find(|page| page.id == data.grid_cell.page_id)?;
+    let cell_height = page.cell_width.min(page.cell_height).max(1);
+    let base_gap = page.gap_x.min(page.gap_y.max(0)).max(8);
+    let gap = ((base_gap as f32) * personalization.compact_row_gap.clamp(0.0, 3.0)).round() as i32;
+    let rows = data.grid_span.rows.max(1);
+    let available = (page.work_area.bottom - page.work_area.top - page.margin_y * 2).max(rows);
+    let max_pitch = available / rows;
+    if cell_height + gap > max_pitch {
+        // Keep at least one full square icon row inside the page pitch.
+        return Some((cell_height, (max_pitch - cell_height).max(0)));
+    }
+    Some((cell_height, gap.max(0)))
+}
+
 pub trait WidgetApp: ItemRenderHost {
     /// DWrite factory used for text layouts.
     fn dwrite_factory(&self) -> Option<IDWriteFactory>;
@@ -109,6 +143,11 @@ pub trait WidgetApp: ItemRenderHost {
     fn d2d_factory(&self) -> Option<ID2D1Factory1>;
     /// Personalization of the settings window, when it exists.
     fn personalization(&self) -> Option<PersonalizationSettings>;
+    /// Personalization resolved for one widget (global merged with its own style).
+    fn widget_personalization(&self, widget_id: &str) -> PersonalizationSettings {
+        let _ = widget_id;
+        self.resolved_personalization()
+    }
     /// Component spacing scale from personalization.
     fn component_spacing_scale(&self) -> f32;
     /// Font size used by categorized tabs.
@@ -1260,44 +1299,46 @@ impl WidgetContainer {
             app.is_light_content_theme()
         };
 
-        let mut fill_color = color(0.08, 0.10, 0.13, 0.36);
-        let mut border_color = color(1.0, 1.0, 1.0, 0.40);
-        let mut gradient_end_a = 0.65f32;
-        let mut corner_radius_cu = 12.0f32;
         let mut guide_appearance: Option<PersonalizationSettings> = None;
-        if fixed_guide_appearance {
+        let (fill_color, border_color, gradient_end_a, corner_radius_cu) = if fixed_guide_appearance
+        {
             let guide = PersonalizationSettings::acrylic_light_preset();
-            fill_color = color(
-                guide.widget_bg_r,
-                guide.widget_bg_g,
-                guide.widget_bg_b,
-                guide.widget_alpha,
+            let colors = (
+                color(
+                    guide.widget_bg_r,
+                    guide.widget_bg_g,
+                    guide.widget_bg_b,
+                    guide.widget_alpha,
+                ),
+                color(
+                    guide.widget_border_r,
+                    guide.widget_border_g,
+                    guide.widget_border_b,
+                    guide.widget_border_alpha,
+                ),
+                guide.gradient_end_a,
+                guide.corner_radius,
             );
-            border_color = color(
-                guide.widget_border_r,
-                guide.widget_border_g,
-                guide.widget_border_b,
-                guide.widget_border_alpha,
-            );
-            gradient_end_a = guide.gradient_end_a;
-            corner_radius_cu = guide.corner_radius;
             guide_appearance = Some(guide);
-        } else if let Some(personalization) = app.personalization() {
-            fill_color = color(
-                personalization.widget_bg_r,
-                personalization.widget_bg_g,
-                personalization.widget_bg_b,
-                personalization.widget_alpha,
-            );
-            border_color = color(
-                personalization.widget_border_r,
-                personalization.widget_border_g,
-                personalization.widget_border_b,
-                personalization.widget_border_alpha,
-            );
-            gradient_end_a = personalization.gradient_end_a;
-            corner_radius_cu = personalization.corner_radius;
-        }
+            colors
+        } else {
+            (
+                color(
+                    personalization.widget_bg_r,
+                    personalization.widget_bg_g,
+                    personalization.widget_bg_b,
+                    personalization.widget_alpha,
+                ),
+                color(
+                    personalization.widget_border_r,
+                    personalization.widget_border_g,
+                    personalization.widget_border_b,
+                    personalization.widget_border_alpha,
+                ),
+                personalization.gradient_end_a,
+                personalization.corner_radius,
+            )
+        };
 
         let radius = self.widget.cu(corner_radius_cu) as f32;
         let stroke_width = if selected { 1.6 } else { 1.0 };

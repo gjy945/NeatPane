@@ -1219,7 +1219,16 @@ impl FileGroup {
         result
     }
 
+    fn compact_grid_metrics(&self) -> Option<(i32, i32)> {
+        let data = self.data()?;
+        let app = self.app()?;
+        super::widget_base::widget_compact_grid_metrics(app, data)
+    }
+
     fn search_cell_height(&self) -> i32 {
+        if let Some((height, _)) = self.compact_grid_metrics() {
+            return height;
+        }
         let Some(data) = self.data() else {
             return MIN_CELL_HEIGHT;
         };
@@ -1231,6 +1240,11 @@ impl FileGroup {
         MIN_CELL_HEIGHT
     }
 
+    /// Vertical gap between grid rows of the group search results.
+    fn search_row_gap_y(&self) -> i32 {
+        self.compact_grid_metrics().map_or(0, |(_, gap)| gap)
+    }
+
     fn search_content_height(&self, count: usize) -> i32 {
         let Some(data) = self.data() else {
             return 0;
@@ -1240,7 +1254,10 @@ impl FileGroup {
         }
         let columns = data.grid_span.columns.max(1);
         let rows = count.div_ceil(columns as usize) as i32;
-        rows * self.search_cell_height()
+        if rows <= 0 {
+            return 0;
+        }
+        rows * self.search_cell_height() + (rows - 1) * self.search_row_gap_y()
     }
 
     fn search_item_rect(&self, index: usize) -> RECT {
@@ -1265,15 +1282,16 @@ impl FileGroup {
         let row = (index as i32) / columns;
         let width = ((content.right - content.left) / columns).max(1);
         let height = self.search_cell_height();
+        let row_step = height + self.search_row_gap_y();
         make_rect(
             content.left + column * width,
-            content.top + row * height - scroll,
+            content.top + row * row_step - scroll,
             if column + 1 == columns {
                 content.right
             } else {
                 content.left + (column + 1) * width
             },
-            content.top + (row + 1) * height - scroll,
+            content.top + row * row_step + height - scroll,
         )
     }
 
@@ -1814,9 +1832,9 @@ impl FileGroup {
                 last = results.len().min(last_row as usize);
             } else {
                 let columns = data.grid_span.columns.max(1);
-                let height = self.search_cell_height().max(1);
-                let first_row = 0.max(scroll / height - 1);
-                let last_row = (scroll + visible_height + height - 1) / height + 1;
+                let row_step = (self.search_cell_height() + self.search_row_gap_y()).max(1);
+                let first_row = 0.max(scroll / row_step - 1);
+                let last_row = (scroll + visible_height + row_step - 1) / row_step + 1;
                 first = results.len().min((first_row * columns) as usize);
                 last = results.len().min((last_row * columns) as usize);
             }

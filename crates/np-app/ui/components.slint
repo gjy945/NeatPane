@@ -4,7 +4,7 @@
 // 保证 32px 控件高度、8px 圆角与右对齐控件列完全一致。
 
 import { Theme } from "theme.slint";
-import { SettingItem, SettingCard } from "models.slint";
+import { SettingItem, SettingCard, ColorSwatchItem } from "models.slint";
 import { Slider, ScrollView } from "std-widgets.slint";
 
 // ── 全局下拉状态（顶层弹层，避免 ScrollView / 重复项内弹层失效） ─────────
@@ -17,6 +17,34 @@ export global Dropdown {
     in-out property <length> anchor-x: 0px;
     in-out property <length> anchor-y: 0px;
     in-out property <length> anchor-w: 150px;
+}
+
+// ── 全局内嵌颜色选择器状态（顶层浮层，锚定到颜色按钮下方） ────────────────
+
+export global ColorPicker {
+    in-out property <bool> open: false;
+    in-out property <string> source: "";
+    in-out property <length> anchor-x: 0px;
+    in-out property <length> anchor-y: 0px;
+    in-out property <float> hue: 0; // 0..360
+    in-out property <float> sat: 0; // 0..1
+    in-out property <float> val: 0; // 0..1
+    in-out property <string> hex: "#000000";
+    in-out property <[ColorSwatchItem]> presets: [];
+    in-out property <[ColorSwatchItem]> recent: [];
+
+    // HSV → RGB 预览色（与 Rust 侧写入的颜色算法一致）。
+    public pure function hsv-color(h: float, s: float, v: float) -> color {
+        let c = v * s;
+        let hh = Math.mod(Math.mod(h, 360) + 360, 360) / 60;
+        let x = c * (1 - Math.abs(Math.mod(hh, 2) - 1));
+        let m = v - c;
+        let sector = Math.floor(hh);
+        let r1 = (sector == 0 || sector == 5) ? c : ((sector == 1 || sector == 4) ? x : 0);
+        let g1 = (sector == 1 || sector == 2) ? c : ((sector == 0 || sector == 3) ? x : 0);
+        let b1 = (sector == 2 || sector == 3) ? c : ((sector == 1 || sector == 4) ? x : 0);
+        return rgb((r1 + m) * 255, (g1 + m) * 255, (b1 + m) * 255);
+    }
 }
 
 // ── 按钮 ─────────────────────────────────────────────────────────────────
@@ -297,6 +325,209 @@ export component TextField inherits Rectangle {
     }
 }
 
+// ── 顶层内嵌颜色选择器浮层 ───────────────────────────────────────────────
+
+export component ColorOverlay inherits Rectangle {
+    callback drag(float, float, float, bool);
+    callback apply(int, int, int, bool);
+    callback hex-submit(string);
+    callback dismissed();
+
+    width: 100%;
+    height: 100%;
+
+    dismiss := TouchArea {
+        clicked => { ColorPicker.open = false; root.dismissed(); }
+    }
+
+    panel := Rectangle {
+        x: min(max(8px, ColorPicker.anchor-x - self.width + 150px), root.width - self.width - 8px);
+        y: min(max(8px, ColorPicker.anchor-y), max(8px, root.height - self.height - 8px));
+        width: 268px;
+        height: content.preferred-height + 28px;
+        background: Theme.card;
+        border-radius: 10px;
+        border-width: 1px;
+        border-color: Theme.border;
+        drop-shadow-color: Theme.shadow;
+        drop-shadow-blur: 16px;
+        drop-shadow-offset-y: 6px;
+
+        // 吞掉面板内部的点击，避免触发遮罩关闭。
+        sw := TouchArea { }
+
+        content := VerticalLayout {
+            x: 14px;
+            y: 14px;
+            width: parent.width - 28px;
+            spacing: 10px;
+
+            HorizontalLayout {
+                spacing: 8px;
+                cross-axis-alignment: center;
+
+                Rectangle {
+                    width: 36px;
+                    height: 32px;
+                    border-radius: 8px;
+                    background: ColorPicker.hsv-color(ColorPicker.hue, ColorPicker.sat, ColorPicker.val);
+                    border-width: 1px;
+                    border-color: Theme.border-strong;
+                }
+                hex-field := TextField {
+                    horizontal-stretch: 1;
+                    min-field-width: 100px;
+                    text: ColorPicker.hex;
+                    placeholder: "#RRGGBB";
+                    accepted(v) => { root.hex-submit(v); }
+                }
+                AppButton {
+                    text: "应用";
+                    variant: "secondary";
+                    compact: true;
+                    clicked => { root.hex-submit(hex-field.text); }
+                }
+            }
+
+            // 饱和度 / 明度区域
+            sv := Rectangle {
+                width: 100%;
+                height: 132px;
+                border-radius: 8px;
+                clip: true;
+                background: ColorPicker.hsv-color(ColorPicker.hue, 1, 1);
+
+                Rectangle {
+                    width: 100%;
+                    height: 100%;
+                    background: @linear-gradient(90deg, #FFFFFF 0%, #FFFFFF00 100%);
+                }
+                Rectangle {
+                    width: 100%;
+                    height: 100%;
+                    background: @linear-gradient(0deg, #000000 0%, #00000000 100%);
+                }
+                Rectangle {
+                    x: ColorPicker.sat * parent.width - self.width / 2;
+                    y: (1 - ColorPicker.val) * parent.height - self.height / 2;
+                    width: 14px;
+                    height: 14px;
+                    border-radius: 7px;
+                    background: transparent;
+                    border-width: 2px;
+                    border-color: #FFFFFF;
+                    drop-shadow-blur: 3px;
+                    drop-shadow-color: #00000080;
+                }
+                sv-ta := TouchArea {
+                    pointer-event(event) => {
+                        if (event.button != PointerEventButton.left) {
+                            return;
+                        }
+                        if (event.kind == PointerEventKind.down) {
+                            ColorPicker.sat = Math.max(0, Math.min(1, self.mouse-x / self.width));
+                            ColorPicker.val = Math.max(0, Math.min(1, 1 - self.mouse-y / self.height));
+                            root.drag(ColorPicker.hue, ColorPicker.sat, ColorPicker.val, false);
+                        } else if (event.kind == PointerEventKind.up) {
+                            root.drag(ColorPicker.hue, ColorPicker.sat, ColorPicker.val, true);
+                        }
+                    }
+                    moved => {
+                        if (self.pressed) {
+                            ColorPicker.sat = Math.max(0, Math.min(1, self.mouse-x / self.width));
+                            ColorPicker.val = Math.max(0, Math.min(1, 1 - self.mouse-y / self.height));
+                            root.drag(ColorPicker.hue, ColorPicker.sat, ColorPicker.val, false);
+                        }
+                    }
+                }
+            }
+
+            // 色相条
+            hue-bar := Rectangle {
+                width: 100%;
+                height: 14px;
+                border-radius: 7px;
+                clip: true;
+                background: @linear-gradient(90deg, #FF0000 0%, #FFFF00 16.6%, #00FF00 33.3%, #00FFFF 50%, #0000FF 66.6%, #FF00FF 83.3%, #FF0000 100%);
+
+                Rectangle {
+                    x: ColorPicker.hue / 360 * parent.width - self.width / 2;
+                    y: 1px;
+                    width: 12px;
+                    height: parent.height - 2px;
+                    border-radius: 6px;
+                    background: transparent;
+                    border-width: 2px;
+                    border-color: #FFFFFF;
+                    drop-shadow-blur: 3px;
+                    drop-shadow-color: #00000080;
+                }
+                hue-ta := TouchArea {
+                    pointer-event(event) => {
+                        if (event.button != PointerEventButton.left) {
+                            return;
+                        }
+                        if (event.kind == PointerEventKind.down) {
+                            ColorPicker.hue = Math.max(0, Math.min(359.9, self.mouse-x / self.width * 360));
+                            root.drag(ColorPicker.hue, ColorPicker.sat, ColorPicker.val, false);
+                        } else if (event.kind == PointerEventKind.up) {
+                            root.drag(ColorPicker.hue, ColorPicker.sat, ColorPicker.val, true);
+                        }
+                    }
+                    moved => {
+                        if (self.pressed) {
+                            ColorPicker.hue = Math.max(0, Math.min(359.9, self.mouse-x / self.width * 360));
+                            root.drag(ColorPicker.hue, ColorPicker.sat, ColorPicker.val, false);
+                        }
+                    }
+                }
+            }
+
+            Text {
+                text: "预设色";
+                color: Theme.text-2;
+                font-size: 11px;
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                for item[index] in ColorPicker.presets : Rectangle {
+                    width: 22px;
+                    height: 22px;
+                    border-radius: 6px;
+                    background: item.swatch;
+                    border-width: 1px;
+                    border-color: Theme.border-strong;
+                    preset-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.apply(item.r, item.g, item.b, true); }
+                    }
+                }
+            }
+
+            if ColorPicker.recent.length > 0 : Text {
+                text: "最近使用";
+                color: Theme.text-2;
+                font-size: 11px;
+            }
+            if ColorPicker.recent.length > 0 : HorizontalLayout {
+                spacing: 6px;
+                for item[index] in ColorPicker.recent : Rectangle {
+                    width: 22px;
+                    height: 22px;
+                    border-radius: 6px;
+                    background: item.swatch;
+                    border-width: 1px;
+                    border-color: Theme.border-strong;
+                    recent-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.apply(item.r, item.g, item.b, true); }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // ── 卡片容器 ─────────────────────────────────────────────────────────────
 
 export component Card inherits Rectangle {
@@ -500,6 +731,52 @@ export component SettingItemView inherits Rectangle {
             placeholder: "未配置";
             enabled: item.enabled;
             edited(v) => { root.changed(root.item.id, 0.0, v); }
+        }
+
+        if item.kind == 10 : Rectangle {
+            width: 150px;
+            height: 32px;
+            border-radius: Theme.radius-control;
+            background: color-ta.has-hover ? Theme.secondary-hover : Theme.secondary;
+            border-width: 1px;
+            border-color: ColorPicker.open && ColorPicker.source == root.item.id
+                ? Theme.accent
+                : (color-ta.has-hover ? Theme.border-strong : Theme.border);
+            opacity: item.enabled ? 1.0 : 0.45;
+
+            HorizontalLayout {
+                x: 6px;
+                y: 0;
+                width: parent.width - 12px;
+                height: parent.height;
+                spacing: 8px;
+                cross-axis-alignment: center;
+
+                Rectangle {
+                    width: 18px;
+                    height: 18px;
+                    border-radius: 5px;
+                    background: root.item.swatch;
+                    border-width: 1px;
+                    border-color: Theme.border-strong;
+                }
+                Text {
+                    text: root.item.text;
+                    color: Theme.text;
+                    font-size: 13px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+            color-ta := TouchArea {
+                enabled: root.item.enabled;
+                mouse-cursor: pointer;
+                clicked => {
+                    ColorPicker.anchor-x = root.absolute-position.x + root.width;
+                    ColorPicker.anchor-y = root.absolute-position.y + root.height + 6px;
+                    root.clicked(root.item.id);
+                }
+            }
         }
     }
 }
