@@ -200,7 +200,12 @@ impl DesktopApp {
             if instance.widget_data() != Some(data_ptr) {
                 continue;
             }
-            if let Some(container_ptr) = instance.container_ptr() {
+            if let WidgetInstance::LuaScript(script) = &mut **instance {
+                // Lua 组件没有 WidgetContainer：旧版通过 `LuaScript::Draw` 自行绘制
+                // 背景、裁剪、脚本内容与标题栏，必须走 `draw_script`（`Item::draw`
+                // 对 LuaScript 是空实现，直接调用会导致组件添加后完全不可见）。
+                script.draw_script(context, bounds, state);
+            } else if let Some(container_ptr) = instance.container_ptr() {
                 // SAFETY: the instance lives in `widget_instances` for the
                 // whole rebuild generation.
                 let container = unsafe { &mut *container_ptr };

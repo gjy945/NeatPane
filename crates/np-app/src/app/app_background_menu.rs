@@ -183,9 +183,9 @@ fn append_pair(
 
 /// Legacy `BuildAddWidgetMenuItems`.
 fn build_add_widget_menu_items(
-    all_lua_widgets: &[LuaWidgetMenuEntry],
-    lua_widgets: &[LuaWidgetMenuEntry],
-    state: &LuaMenuState,
+    _all_lua_widgets: &[LuaWidgetMenuEntry],
+    _lua_widgets: &[LuaWidgetMenuEntry],
+    _state: &LuaMenuState,
 ) -> Vec<MenuItem> {
     let mut items = Vec::new();
     let mut inline_group = 1u32;
@@ -230,153 +230,6 @@ fn build_add_widget_menu_items(
         glyphs::K_FILE_GROUP,
     );
 
-    if all_lua_widgets.is_empty() {
-        return items;
-    }
-
-    items.push(MenuItem {
-        separator: true,
-        ..Default::default()
-    });
-
-    items.push(MenuItem {
-        command: CONTEXT_ADD_LUA_WIDGET_SEARCH,
-        label: crate::l10n::tr("app.settings.widgets_search_hint"),
-        glyph: "\u{F68F}".to_owned(),
-        text_input: true,
-        input_text: state.search.clone(),
-        ..Default::default()
-    });
-
-    let source_count = |source: LuaWidgetMenuSource| {
-        all_lua_widgets
-            .iter()
-            .filter(|entry| entry.source == source)
-            .count() as i32
-    };
-    let builtin_count = source_count(LuaWidgetMenuSource::Builtin);
-    let installed_count = source_count(LuaWidgetMenuSource::Installed);
-    let development_count = source_count(LuaWidgetMenuSource::Development);
-    let filter = state.filter();
-    let filter_group = inline_group;
-    inline_group += 1;
-    let mut append_filter =
-        |command: u32, label: &str, count: i32, item_filter: LuaWidgetMenuFilter| {
-            items.push(MenuItem {
-                command,
-                label: format!("{label} {count}"),
-                checked: filter == item_filter,
-                inline_action: true,
-                inline_group: filter_group,
-                horizontal_scroll_action: true,
-                ..Default::default()
-            });
-        };
-    append_filter(
-        CONTEXT_ADD_LUA_WIDGET_FILTER_ALL,
-        &crate::l10n::tr("app.settings.widgets_filter_all"),
-        all_lua_widgets.len() as i32,
-        LuaWidgetMenuFilter::All,
-    );
-    if builtin_count > 0 {
-        append_filter(
-            CONTEXT_ADD_LUA_WIDGET_FILTER_BUILTIN,
-            &crate::l10n::tr("app.settings.widgets_filter_builtin"),
-            builtin_count,
-            LuaWidgetMenuFilter::Builtin,
-        );
-    }
-    if installed_count > 0 {
-        append_filter(
-            CONTEXT_ADD_LUA_WIDGET_FILTER_INSTALLED,
-            &crate::l10n::tr("app.settings.widgets_filter_installed"),
-            installed_count,
-            LuaWidgetMenuFilter::Installed,
-        );
-    }
-    if development_count > 0 {
-        append_filter(
-            CONTEXT_ADD_LUA_WIDGET_FILTER_DEVELOPMENT,
-            &crate::l10n::tr("app.settings.widgets_filter_development"),
-            development_count,
-            LuaWidgetMenuFilter::Development,
-        );
-    }
-    drop(append_filter);
-
-    items.push(MenuItem {
-        separator: true,
-        ..Default::default()
-    });
-    if lua_widgets.is_empty() {
-        items.push(MenuItem {
-            command: CONTEXT_ADD_LUA_WIDGET_EMPTY,
-            label: crate::l10n::tr("app.settings.widgets_filter_empty"),
-            glyph: glyphs::K_COLLECTION_GROUP.to_owned(),
-            enabled: false,
-            ..Default::default()
-        });
-        return items;
-    }
-
-    let page_count = lua_widget_menu_page_count(lua_widgets.len());
-    let page = state.page.min(page_count - 1);
-    let first = page * LUA_WIDGET_MENU_PAGE_SIZE;
-    let last = lua_widgets.len().min(first + LUA_WIDGET_MENU_PAGE_SIZE);
-    for (offset, entry) in lua_widgets[first..last].iter().enumerate() {
-        items.push(MenuItem {
-            command: CONTEXT_ADD_LUA_WIDGET_FIRST + offset as u32,
-            label: entry.display_name.clone(),
-            glyph: "\u{EE65}".to_owned(),
-            inline_action: true,
-            inline_group,
-            ..Default::default()
-        });
-        inline_group += 1;
-        items.push(MenuItem {
-            command: CONTEXT_PREVIEW_LUA_WIDGET_FIRST + offset as u32,
-            label: crate::l10n::tr("app.menu.preview"),
-            inline_action: true,
-            inline_group: inline_group - 1,
-            compact_inline_action: true,
-            ..Default::default()
-        });
-    }
-
-    if page_count > 1 {
-        items.push(MenuItem {
-            separator: true,
-            ..Default::default()
-        });
-        items.push(MenuItem {
-            command: CONTEXT_ADD_LUA_WIDGET_PREVIOUS_PAGE,
-            glyph: "\u{F15B}".to_owned(),
-            enabled: page > 0,
-            inline_action: true,
-            inline_group,
-            ..Default::default()
-        });
-        items.push(MenuItem {
-            command: CONTEXT_ADD_LUA_WIDGET_PAGE_STATUS,
-            label: {
-                let current_page = (page + 1).to_string();
-                let total_pages = page_count.to_string();
-                crate::l10n::tr_format("app.menu.lua_widgets_page", &[&current_page, &total_pages])
-            },
-            enabled: false,
-            inline_action: true,
-            inline_group,
-            ..Default::default()
-        });
-        items.push(MenuItem {
-            command: CONTEXT_ADD_LUA_WIDGET_NEXT_PAGE,
-            glyph: "\u{F181}".to_owned(),
-            enabled: page + 1 < page_count,
-            inline_action: true,
-            inline_group,
-            ..Default::default()
-        });
-    }
     items
 }
 
